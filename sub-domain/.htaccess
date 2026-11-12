@@ -140,6 +140,8 @@ RewriteRule ^inappdeletion/get-account-data-storage-time$ /inappdeletion/get-acc
 RewriteCond %{REQUEST_URI} ^/iap/display/list$
 RewriteRule ^iap/display/list$ /iap/display/list/ [L]
 
+RewriteCond %{REQUEST_URI} ^/sp/gacha-info$
+RewriteRule ^sp/gacha-info$ /sp/gacha-info/ [L]
 
 RewriteCond %{REQUEST_URI} ^/user/register$
 RewriteRule ^user/register$ /user/register/ [L]
@@ -259,9 +261,6 @@ RewriteRule ^trading/offer-morty$ /trading/offer-morty/ [L]
 
 RewriteCond %{REQUEST_URI} ^/session/use-item$
 RewriteRule ^session/use-item$ /session/use-item/ [L]
-
-RewriteCond %{REQUEST_URI} ^/sp/gacha-info$
-RewriteRule ^sp/gacha-info$ /sp/gacha-info/ [L]
 
 RewriteCond %{REQUEST_URI} ^/time$
 RewriteRule ^time$ /time/ [L]

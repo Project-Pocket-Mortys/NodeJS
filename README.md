@@ -47,38 +47,25 @@ This will install the currently required Node.js dependencies.
 Once the dependencies have been installed, configure the server and database connection according to your environment before starting the server.
 
 ## To Do
+* IVs and EVs need work base stats etc..
+* Need to work on levels of Wild Morty's based off level in party.
+* Need to work on levels of Bot's based off player level.
+* Need to work on catch rates based of HP etc..
+* Need to work on dynamic Attack power vs wild morty
+* Remove player as soon as they disconnect from the /SSE
 * Moving Mortys Event (fix morty spawning by sending it to the /SSE for the current player and battling)
 * Battle friends
 * PVP (XP calculated earned win or loss. Use Items as well.)
 * Raid & other event Battles
-* Fight Pit battles and scores
+* Fight Pit battles and scores (Battles & Update scores)
 * Use Items
 * Release Morties
 * Blend morties, Buy more deck slots
-* Challenges (Now just doesn't save.)
-* When battling morties we don't own insert into mortydex as false unless caught which should be true
+* Challenges (Now just doesn't save to unique player.)
 * When we change the positions of morties or decks or morties in decks we need to run room:user-modified
-* Correct stats to their proper stats when caught and let it scale for ivs and evs
 * Get the swap shop working again
 * Rotate Events
 * Rotate Morties in Gacha
-
-## Completed
-
-* <s>Leveling up player level and morties</s>
-* <s>Battle Bots</s>
-* <s>Upgrade Storage in Morty Daycare</s>
-* <s>Crafting</s>
-* <s>Battle & catch mortys</s>
-* <s>Lock Morties</s>
-* <s>Fix item spawning</s>
-* <s>Fix Morties roaming</s>
-* <s>Evolve Mortys</s>
-* <s>Healing</s>
-* <s>Buy deck slots</s>
-* <s>Learn Attacks</s>
-* <s>Swap Stop</s>
-* <s>Salesman Rick's</s>
 
 ## Contributing
 

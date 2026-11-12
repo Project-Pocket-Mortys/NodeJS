@@ -4,7 +4,7 @@ header("X-Powered-By: Express");
 header("Access-Control-Allow-Origin: *");
 header("Vary: Accept-Encoding");
 
-require '../pocket_f4894h398r8h9w9er8he98he.php';
+require '../../../pocket_f4894h398r8h9w9er8he98he.php';
 
 $input = file_get_contents("php://input");
 $data  = json_decode($input, true);
@@ -43,8 +43,8 @@ if (!$user) {
 */
 if (!empty($user["recovery_code_hash"])) {
   echo json_encode([
-    "success" => true,
-    "message" => "Already linked"
+    "success" => false,
+    "message" => "ALREADY_CLAIMED"
   ], JSON_UNESCAPED_SLASHES);
   exit;
 }

@@ -1,24 +1,37 @@
 <?php
-declare(strict_types=1);
-require __DIR__ . "/../auth.php";
-$user = require_user($pdo);
+// Only reachable through index.php (needs $pdo and a logged-in session)
+if (!isset($pdo) || empty($_SESSION['user']['id'])) {
+  header("Location: /");
+  exit;
+}
+
+$user = $_SESSION['user'];
+
+function pm_asset(string $path): string {
+    // Routes through your own domain so Cloudflare can cache the image
+    return '/images/pm.php?asset=' . urlencode($path);
+}
 
 /* =========================
    CHECK FOR LINK
    ========================= */
-  $email = $_SESSION["user"]["email"] ?? null;
-  if (!empty($email)){
-  $stmt = $pdo->prepare("SELECT email,recovery_code_hash FROM registered_users WHERE email = ?");
-  $stmt->execute([$email]);
-  $get_hash = $stmt->fetch();
-  $got_hash = $get_hash['recovery_code_hash'] ?? null;
-  
+$got_hash         = null;
+$discord_username = null;
+$get_player       = false;
+$username         = null;
+
+$stmt = $pdo->prepare("SELECT discord_username, recovery_code_hash FROM registered_users WHERE id = ?");
+$stmt->execute([(int)$user['id']]);
+$get_hash = $stmt->fetch();
+$got_hash         = $get_hash['recovery_code_hash'] ?? null;
+$discord_username = $get_hash['discord_username'] ?? null;
+
+if (!empty($got_hash)) {
   $stmt = $pdo->prepare("SELECT recovery_code_hash,player_id,username,level,xp,xp_lower,xp_upper,player_avatar_id FROM users WHERE recovery_code_hash = ?");
   $stmt->execute([$got_hash]);
   $get_player = $stmt->fetch();
-  
   $username = $get_player["username"] ?? null;
-  }
+}
 
 /* -------------------------------------------------
    XP / LEVEL MATH (Calculated via actual XP vs bounds)
@@ -55,15 +68,18 @@ if (isset($get_player['player_id'])) {
     ");
     $mortyStmt->execute([$get_player['player_id']]);
 
-    while ($m = $mortyStmt->fetch(PDO::FETCH_ASSOC)) {
-        $owned_morties[] = [
-            "morty_id"          => $m["morty_id"],
-            "level"             => (int)$m["level"],
-            "img"               => "https://pocketmortys.net/media/com_pocketmortys/assets/".$m["morty_id"]."Down_1.png",
-            "variant"           => $m["variant"] ?: "Normal",
-            "is_locked"         => (bool)$m["is_locked"],
-        ];
-    }
+while ($m = $mortyStmt->fetch(PDO::FETCH_ASSOC)) {
+    $owned_morties[] = [
+        "morty_id"  => $m["morty_id"],
+        "level"     => (int)$m["level"],
+        "img"       => pm_asset(
+            "media/com_pocketmortys/assets/" . $m["morty_id"] . "Down_1.png"
+        ),
+        "variant"   => $m["variant"] ?: "Normal",
+        "is_locked" => (bool)$m["is_locked"],
+    ];
+}
+
 }
 
 // Query all users including created_with_ip
@@ -71,7 +87,7 @@ $sql = "SELECT
             username, 
             last_seen,
             created_with_ip,
-            (last_seen >= (NOW() - INTERVAL 5 MINUTE)) AS is_online
+            (last_seen >= (NOW() - INTERVAL 1 MINUTE)) AS is_online
         FROM users 
         ORDER BY is_online DESC, last_seen DESC";
 
@@ -164,7 +180,7 @@ body{
 
   background-color: #0d1b15;
 
-  background-image: url('../images/bk.png');
+  background-image: url('../images/bk2.jpg');
   background-repeat: no-repeat;
   background-position: center center;
   background-size: cover;
@@ -471,11 +487,8 @@ a{
  */
 
 .tabs-row{
-  width: 100%;
-  min-width: 0;
-
   display: flex;
-  align-items: flex-end;
+  align-items: stretch;
 
   gap: 5px;
 
@@ -501,7 +514,7 @@ a{
   align-items: center;
   justify-content: center;
 
-  gap: 7px;
+  gap: 4px;
 
   min-height: 40px;
 
@@ -539,13 +552,17 @@ a{
   /*
    * This makes the tab touch the container.
    */
-  margin-bottom: -1px;
+  margin-bottom: 0px;
 
   z-index: 2;
 
-  flex: 0 0 auto;
+  /* equal-width tabs: each takes an equal share of the row */
+  flex: 1 1 0;
 
-  white-space: nowrap;
+  /* let long labels wrap instead of stretching their tab */
+  white-space: normal;
+  text-align: center;
+  line-height: 1.2;
 
   transition:
     border-color 0.2s ease,
@@ -584,8 +601,7 @@ a{
 }
 
 .tabs-spacer{
-  flex: 1 0 20px;
-  min-width: 20px;
+  display: none;
 }
 
 /* =========================================================
@@ -596,14 +612,15 @@ a{
   width: 100%;
   min-width: 0;
 
-  margin-top: 0;
+  /* Pull up 1px so the active tab sits on top of the border beneath it */
+  margin-top: -1px;
   padding: 16px;
 
   position: relative;
   z-index: 1;
 
-  /* No top border */
-  border-top: none;
+  /* Top border runs under the tabs and fills the gaps between them */
+  border-top: 1px solid rgba(61,255,160,0.8);
 
   /* Keep the other 3 borders */
   border-right: 1px solid rgba(61,255,160,0.8);
@@ -611,7 +628,7 @@ a{
   border-left: 1px solid rgba(61,255,160,0.8);
 
   border-top-left-radius: 0;
-  border-top-right-radius: 22px;
+  border-top-right-radius: 0;
   border-bottom-left-radius: 22px;
   border-bottom-right-radius: 22px;
 
@@ -1619,12 +1636,12 @@ a{
   .tab-content-container{
     width: 100%;
 
-    margin-top: 0;
+    margin-top: -1px;
 
     padding: 10px;
 
     border-top-left-radius: 0;
-    border-top-right-radius: 16px;
+    border-top-right-radius: 0;
 
     border-bottom-left-radius: 16px;
     border-bottom-right-radius: 16px;
@@ -1900,6 +1917,41 @@ a{
     animation-iteration-count: 1 !important;
   }
 }
+
+/* =========================================================
+   LINKING / RECOVERY PANEL — matches tab-content-container
+   ========================================================= */
+.link-panel{
+  width: 100%;
+  min-width: 0;
+  margin-top: 18px;
+  padding: 16px;
+
+  position: relative;
+  z-index: 1;
+
+  border: 1px solid rgba(61,255,160,0.8);
+  border-radius: 22px;
+
+  background: rgba(6,22,20,0.95);
+
+  box-shadow:
+    0 0 18px rgba(61,255,160,0.10),
+    inset 0 0 24px rgba(61,255,160,0.05);
+}
+
+.link-panel h2{
+  margin: 0 0 12px;
+  text-align: center;
+}
+.link-panel .rowBtns{
+  justify-content: center;
+}
+@media (max-width: 640px){
+  .link-panel .rowBtns{
+    justify-items: center;
+  }
+}
   </style>
 </head>
 <body>
@@ -1912,17 +1964,17 @@ a{
         $get_avatar = $get_player['player_avatar_id'] ?? 'CharacterRickDefault';
         $get_avatar = str_replace('Avatar', 'Character', $get_avatar);
     ?>
-        <img class="identity-avatar" src="https://pocketmortys.net/media/com_pocketmortys/assets/<?= htmlspecialchars($get_avatar) ?>Front.png" alt="" />
+        <img class="identity-avatar" src="<?= htmlspecialchars(pm_asset('media/com_pocketmortys/assets/' . $get_avatar . 'Front.png'), ENT_QUOTES, 'UTF-8') ?>" alt="" />
         <div style="min-width:0;">
-          <div class="identity-name"><?= htmlspecialchars($username ?? "Unlinked Traveler") ?></div>
-          <div class="identity-email">Email: <?= htmlspecialchars($user["email"]) ?></div>
+          <div class="identity-name"><?= htmlspecialchars($discord_username) ?></div>
+          <div class="identity-email">Email: <?= htmlspecialchars($user["discord_email"]) ?></div>
         </div>
       </div>
       <div class="identity-right">
         <?php if (!empty($username)): ?>
           <div class="pill-connected">
             <svg viewBox="0 0 24 24" fill="none"><path d="M5 12.5l4.5 4.5L19 7" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            Connected to <?= htmlspecialchars($username) ?>
+            <?= htmlspecialchars($username) ?>
           </div>
         <?php else: ?>
           <div class="pill-connected" style="border-color: rgba(239,59,70,0.4); background: rgba(239,59,70,0.08);">Not linked</div>
@@ -1936,25 +1988,32 @@ a{
 
       <!-- ---------- LEFT: Tabbed Content Panel ---------- -->
       <section style="background: transparent; border: none; box-shadow: none; padding: 0;">
+	  <?php if (!empty($get_player) && !empty($got_hash)): ?>
         <div class="tabs-row">
-          <button class="tab-btn active" type="button" data-target="tab-morties">
-            Owned Morties
+          <button class="tab-btn active" type="button" data-target="tab-events">
+            Events
           </button>
-          <button class="tab-btn" type="button" data-target="tab-events">
-            Current Events
+		  <button class="tab-btn" type="button" data-target="tab-shop">
+            Shop
+          </button>
+          <button class="tab-btn" type="button" data-target="tab-morties">
+            Morties
           </button>
 		  <button class="tab-btn" type="button" data-target="player-tab">
-            Player List (<?php echo $online_count; ?>)
+            Players (<?php echo $online_count; ?>)
           </button>
-          <button class="tab-btn" type="button" data-target="tab-shop">
-            Shop
+		  <button class="tab-btn" type="button" data-target="tab-server-list">
+            Servers
           </button>
           <div class="tabs-spacer"></div>
         </div>
-
+        
         <div class="tab-content-container">
 
 <div id="player-tab" class="tab-pane">
+<?php if ($online_count == 0){ ?>
+<div class="empty-state">No players online.</div>
+<?php }else{ ?>
   <div class="player-list" id="playerListContainer">
     <!-- Items rendered dynamically via JS -->
   </div>
@@ -1963,9 +2022,10 @@ a{
       Load More Players
     </button>
   </div>
+<?php } ?>
 </div>
 
-<div id="tab-morties" class="tab-pane active">
+<div id="tab-morties" class="tab-pane">
   <div class="morty-toolbar">
     <div class="view-toggle">
       <button type="button" class="view-toggle-btn active" data-view="grid" title="Grid view">
@@ -2015,18 +2075,56 @@ a{
   </div>
 </div>
 
-          <div id="tab-events" class="tab-pane">
+          <div id="tab-events" class="tab-pane active">
             <div class="empty-state">No active events in this dimension right now. Check back soon!</div>
           </div>
 
           <div id="tab-shop" class="tab-pane">
             <div class="empty-state">The Blips and Chitz shop is currently closed.</div>
           </div>
+		  
+		  <div id="tab-server-list" class="tab-pane">
+            <div class="empty-state">No servers online right now.</div>
+          </div>
         </div>
-      </section>
+		<?php endif; ?>
 
+    <!-- ================= LINKING / RECOVERY CODE ================= -->
+<?php if (empty($get_player) && !empty($got_hash)): ?>
+    <div class="link-panel">
+      <h2 style='color:white;'>Link Your Account</h2>
+      <div class="empty-state">
+        Go into the game on your phone, open Settings &rarr; FAQ, log in to your account,
+        then select "Link Account."
+      </div>
+
+      <div class="rowBtns">
+	  <a class="btn primary" href="pocketmortys://Braze?RewardCampaign=<?= htmlspecialchars($got_hash) ?>">Link Account</a>
+      </div>
+    </div>
+<?php endif; ?>
+
+<?php if (empty($got_hash)): ?>
+    <div class="link-panel">
+      <h2 style='color:white;'>Generate Recovery Code</h2>
+      <div class="empty-state" style="text-align:left;">
+        Generate a code so you can link your accounts.
+      </div>
+      <div class="rowBtns">
+        <button class="btn primary" id="btnGen">Generate Recovery Code</button>
+        <button class="btn ghost" id="btnCopy" style="display:none;">Copy</button>
+      </div>
+      <div id="codeBox" class="codeBox"></div>
+      <div id="msgOk" class="msg ok"></div>
+      <div id="msgErr" class="msg err"></div>
+    </div>
+<?php endif; ?>
+
+      </section>
+	  
       <!-- ---------- RIGHT COLUMN: 2 Panels Stacked ---------- -->
       <div class="right-panels-column">
+	  <?php if (!empty($get_player) && !empty($got_hash)): ?>
         <!-- FIRST RIGHT PANEL: Account Overview -->
         <aside class="panel">
           <h2 style="text-align: center;">Account Overview</h2>
@@ -2056,7 +2154,8 @@ a{
     </div>
   <?php endif; ?>
         </aside>
-
+       <?php endif; ?>
+	   
         <!-- SECOND RIGHT PANEL: Dimension & Quick Stats -->
         <aside class="panel">
           <h2 style="text-align: center;">Stats</h2>
@@ -2076,52 +2175,6 @@ a{
       </div>
 
     </div>
-
-    <!-- ================= LINKING / RECOVERY CODE ================= -->
-<?php if (empty($get_player) && !empty($got_hash)): ?>
-  <section class="panel">
-    <div class="empty-state">
-      This is your dashboard. Account information will become available once you link your account.
-      Go into the game on your phone, open Settings &rarr; FAQ, log in to your account,
-      then select "Link Account."
-    </div>
-
-    <div class="rowBtns">
-      <a
-        class="btn primary"
-        href="pocketmortys://Braze?LinkAccount=<?= htmlspecialchars($got_hash) ?>"
-      >
-        Link Account
-      </a>
-    </div>
-  </section>
-<?php endif; ?>
-
-    <?php if (empty($got_hash)): ?>
-      <div class="main-grid">
-        <section class="panel">
-          <h2>Generate Recovery Code</h2>
-          <div class="empty-state" style="text-align:left;">
-            Generate a code so you can link your accounts.
-          </div>
-          <div class="rowBtns">
-            <button class="btn primary" id="btnGen">Generate Recovery Code</button>
-            <button class="btn ghost" id="btnCopy" style="display:none;">Copy</button>
-          </div>
-          <div id="codeBox" class="codeBox"></div>
-          <div id="msgOk" class="msg ok"></div>
-          <div id="msgErr" class="msg err"></div>
-        </section>
-
-        <aside class="panel">
-          <h2>Security Tips</h2>
-          <div class="empty-state" style="text-align:left;">
-            &bull; Save your code in a password manager.<br>
-            &bull; Don't screenshot it on shared devices.
-          </div>
-        </aside>
-      </div>
-    <?php endif; ?>
 
   </div>
 <script>
@@ -2156,7 +2209,7 @@ a{
 
             // Update online tab badge
             if (playerTabBtn) {
-                playerTabBtn.textContent = `Player List (${data.online_count})`;
+                playerTabBtn.textContent = `Players (${data.online_count})`;
             }
 
             if (!data.players || data.players.length === 0) {

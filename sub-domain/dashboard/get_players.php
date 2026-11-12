@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-require __DIR__ . "/../auth.php";
+require __DIR__ . "/auth.php";
 $user = require_user($pdo);
 
 header('Content-Type: application/json');

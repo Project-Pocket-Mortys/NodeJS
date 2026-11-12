@@ -2,6 +2,10 @@
 declare(strict_types=1);
 require __DIR__ . "../../pocket_f4894h398r8h9w9er8he98he.php";   // IMPORTANT: make sure filename matches
 
+define('DISCORD_CLIENT_ID',     'client_id');
+define('DISCORD_CLIENT_SECRET', 'client_secret');
+define('DISCORD_REDIRECT_URI',  'https://dashboard.bps-pmnet.com/discord-callback.php');
+
 if (session_status() !== PHP_SESSION_ACTIVE) {
   session_start();
 }
@@ -24,7 +28,7 @@ function require_user(PDO $pdo): array {
   $hash = token_hash($token);
 
   $stmt = $pdo->prepare("
-    SELECT u.id, u.email, recovery_code_hash
+    SELECT u.id, u.discord_email, recovery_code_hash
     FROM user_sessions s
     JOIN registered_users u ON u.id = s.user_id
     WHERE s.token_hash = ?
@@ -45,7 +49,7 @@ function require_user(PDO $pdo): array {
   // 3) Restore session
   $_SESSION["user"] = [
     "id"    => (int)$user["id"],
-    "email" => $user["email"]
+    "discord_email" => $user["discord_email"]
   ];
 
   // keep token in session so dashboard works even without remember cookie

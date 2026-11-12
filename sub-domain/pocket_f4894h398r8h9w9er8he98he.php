@@ -10,9 +10,9 @@ ini_set('display_errors', '1');
 
 /** ✅ Configure these */
 $DB_HOST = "localhost";
-$DB_NAME = "yourdatabase";
-$DB_USER = "youruername";
-$DB_PASS = "yourpassword";
+$DB_NAME = "pocket_mortys";
+$DB_USER = "tocomemeyou9423";
+$DB_PASS = "A451Wd*2YqlVtY11";
 
 /** Cookie settings */
 $COOKIE_NAME = "pm_remember";

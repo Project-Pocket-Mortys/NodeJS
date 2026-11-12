@@ -1,3 +1,6 @@
+require('dotenv').config(); // <-- Load .env variables at the very top
+const protocol = process.env.PROTOCOL
+const domain = process.env.SERVER_DOMAIN
 const express = require('express');
 const crypto = require('crypto');
 const bcrypt = require('bcrypt');
@@ -24,10 +27,10 @@ const toBool = (val) => val === true || val === 1 || String(val).toLowerCase() =
 
 // ---------------- 1. DATABASE CONFIGURATION ----------------
 const pool = mysql.createPool({
-    host: 'localhost',
-    user: 'yourdbusername',
-    password: 'yourdbuserpassword',
-    database: 'yourdbpassword',
+    host: process.env.DB_HOST,
+    user: process.env.DB_USER,
+    password: process.env.DB_PASSWORD,
+    database: process.env.DB_NAME,
     waitForConnections: true,
     connectionLimit: 8,
     queueLimit: 0,
@@ -174,83 +177,178 @@ function populateRoomPickups(roomId) {
     return formattedPickups;
 }
 
-function populateRoomMorties(roomId) {
+// ============================================
+// WILD MORTY SPAWNER
+// ============================================
+
+function spawnWildMorty(roomId, placement = null) {
     const key = String(roomId);
-    const shuffledPlacements = shuffleArray(WILD_MORTY_PLACEMENTS);
-    const safeDate = new Date().toISOString();
-    const formattedMorties = [];
+    const roomMorties = SpawnedMorties.get(key) || [];
 
-    for (let i = 0; i < WILD_MORTIES_CONFIG.count; i++) {
-        const placement = shuffledPlacements[i];
-        const selected = getWeightedRandom(WILD_MORTIES_CONFIG.morties, 0);
-        const wildMortyId = `wild_morty_${Date.now()}_${i}_${getRandomInt(100, 999)}`;
+    // Find an available placement if one wasn't supplied.
+    if (!placement) {
+        const occupiedPlacements = new Set(
+            roomMorties.map(m => JSON.stringify(m.placement))
+        );
 
-        formattedMorties.push({
-            morty_id: String(selected.morty_id),
-            placement: [Number(placement[0]), Number(placement[1])],
-            state: "WORLD",
-            division: getRandomInt(1, 4), // Matches schema range 1-4
-            variant: "Normal",
-            shiny_if_potion: Math.random() < 0.2, // Realistic shiny distribution
-            _created: safeDate,
-            _updated: safeDate,
-            wild_morty_id: String(wildMortyId)
-        });
+        const availablePlacements = shuffleArray(WILD_MORTY_PLACEMENTS)
+            .filter(p => !occupiedPlacements.has(
+                JSON.stringify([Number(p[0]), Number(p[1])])
+            ));
+
+        if (availablePlacements.length === 0) {
+            console.warn(`[WILD SPAWNER] No available placements in room ${key}`);
+            return null;
+        }
+
+        placement = availablePlacements[0];
     }
 
-    SpawnedMorties.set(key, formattedMorties);
-    return formattedMorties;
-}
-
-function respawnWildMorty(roomId, oldWildMortyId) {
-    const key = String(roomId);
-    let morties = SpawnedMorties.get(key) || [];
-
-    // 1. Remove the defeated/caught Morty from memory
-    morties = morties.filter(m => m.wild_morty_id !== oldWildMortyId);
-
-    // 2. Pick a placement coordinates set not currently occupied by remaining Morties
-    const usedPlacements = new Set(morties.map(m => `${m.placement[0]},${m.placement[1]}`));
-    const availablePlacements = WILD_MORTY_PLACEMENTS.filter(
-        p => !usedPlacements.has(`${p[0]},${p[1]}`)
-    );
-
-    // Fallback to full list if all coordinates are occupied
-    const poolToPickFrom = availablePlacements.length > 0 ? availablePlacements : WILD_MORTY_PLACEMENTS;
-    const placement = poolToPickFrom[Math.floor(Math.random() * poolToPickFrom.length)];
-
-    // 3. Generate the replacement Morty
-    const selected = getWeightedRandom(WILD_MORTIES_CONFIG.morties, 0);
     const safeDate = new Date().toISOString();
-    const newWildMortyId = `wild_morty_${Date.now()}_${getRandomInt(100, 999)}`;
+    const selected = getWeightedRandom(WILD_MORTIES_CONFIG.morties, 0);
 
-    const newMorty = {
+    // 1 in 5,000 shiny chance.
+    const isShiny = Math.random() < 0.0002;
+
+    const wildMortyId =
+        `wild_morty_${Date.now()}_${getRandomInt(100, 999)}_${Math.floor(Math.random() * 1000000)}`;
+
+    const newWildMorty = {
         morty_id: String(selected.morty_id),
         placement: [Number(placement[0]), Number(placement[1])],
         state: "WORLD",
         division: getRandomInt(1, 4),
         variant: "Normal",
-        shiny_if_potion: Math.random() < 0.2,
         _created: safeDate,
         _updated: safeDate,
-        wild_morty_id: String(newWildMortyId)
+        wild_morty_id: String(wildMortyId),
+        is_shiny: isShiny ? "Shiny" : "Normal"
     };
 
-    // 4. Save back to memory map
-    morties.push(newMorty);
-    SpawnedMorties.set(key, morties);
+    // Register the new Morty in the room.
+    roomMorties.push(newWildMorty);
+    SpawnedMorties.set(key, roomMorties);
 
-    return newMorty;
+    console.log(`[WILD SPAWNER] Spawned ${newWildMorty.morty_id} ` + `(${newWildMorty.is_shiny}) in room ${key}`);
+
+    return newWildMorty;
+}
+
+
+// ============================================
+// REPLACE A DEFEATED OR CAUGHT WILD MORTY
+// ============================================
+
+function replaceWildMorty(roomId, wildMortyId) {
+    const key = String(roomId);
+    const roomMorties = SpawnedMorties.get(key) || [];
+
+    // Find the old Morty.
+    const oldMorty = roomMorties.find(
+        m => String(m.wild_morty_id) === String(wildMortyId)
+    );
+
+    if (!oldMorty) {
+        console.warn(
+            `[WILD SPAWNER] Could not find Morty ${wildMortyId} in room ${key}`
+        );
+        return null;
+    }
+
+    // Remove the old Morty first so its spot becomes vacant.
+    const remainingMorties = roomMorties.filter(
+        m => String(m.wild_morty_id) !== String(wildMortyId)
+    );
+
+    SpawnedMorties.set(key, remainingMorties);
+
+    // Spawn a replacement at a random available placement from WILD_MORTY_PLACEMENTS.
+    // Leaving out the second argument passes `null` to spawnWildMorty, triggering random selection.
+    const replacement = spawnWildMorty(key);
+
+    if (!replacement) {
+        console.error(
+            `[WILD SPAWNER] Failed to replace Morty ${wildMortyId} in room ${key}`
+        );
+        return null;
+    }
+
+    console.log(`[WILD SPAWNER] Replaced ${wildMortyId} with ${replacement.wild_morty_id} at a new random location`);
+
+    return {
+        removed: oldMorty,
+        spawned: replacement
+    };
+}
+
+
+// ============================================
+// GENERATE INITIAL ROOM MORTYS
+// ============================================
+
+function populateRoomMorties(roomId) {
+    const key = String(roomId);
+
+    // Start with an empty room.
+    SpawnedMorties.set(key, []);
+
+    // Shuffle available placements.
+    const shuffledPlacements = shuffleArray(WILD_MORTY_PLACEMENTS);
+
+    const formattedMorties = [];
+
+    for (let i = 0; i < WILD_MORTIES_CONFIG.count; i++) {
+        const placement = shuffledPlacements[i];
+
+        if (!placement) {
+            console.error(
+                `[WILD SPAWNER] Not enough placements for room ${key}`
+            );
+            break;
+        }
+
+        const morty = spawnWildMorty(key, placement);
+
+        if (morty) {
+            formattedMorties.push(morty);
+        }
+    }
+
+    console.log(
+        `[WILD SPAWNER] Populated room ${key} with ${formattedMorties.length} Mortys`
+    );
+
+    return formattedMorties;
+}
+
+function getOrPopulateRoomMorties(roomId) {
+    if (!roomId || String(roomId).toLowerCase() === "null" || String(roomId).trim() === "") {
+        console.error(`[DIAGNOSTIC TRACE] Caught invalid roomId passed to getOrPopulateRoomMorties:`, roomId);
+        console.trace(); // Prints the full stack trace to your console
+        return [];
+    }
+    const key = String(roomId);
+    return SpawnedMorties.has(key) ? SpawnedMorties.get(key) : populateRoomMorties(key);
 }
 
 function getOrPopulateRoomItems(roomId) {
+    if (!roomId || String(roomId).toLowerCase() === "null" || String(roomId).trim() === "") {
+        console.error(`[DIAGNOSTIC TRACE] Caught invalid roomId passed to getOrPopulateRoomItems:`, roomId);
+        console.trace();
+        return [];
+    }
     const key = String(roomId);
     return SpawnedItems.has(key) ? SpawnedItems.get(key) : populateRoomPickups(key);
 }
 
-function getOrPopulateRoomMorties(roomId) {
+function getOrPopulateRoomBots(roomId, playerLevel = 1) {
+    if (!roomId || String(roomId).toLowerCase() === "null" || String(roomId).trim() === "") {
+        console.error(`[DIAGNOSTIC TRACE] Caught invalid roomId passed to getOrPopulateRoomBots:`, roomId);
+        console.trace();
+        return [];
+    }
     const key = String(roomId);
-    return SpawnedMorties.has(key) ? SpawnedMorties.get(key) : populateRoomMorties(key);
+    return SpawnedBots.has(key) ? SpawnedBots.get(key) : populateRoomBots(key, playerLevel);
 }
 
 // Random spawn locations for bots
@@ -313,25 +411,26 @@ function populateRoomBots(roomId, playerLevel = 1) {
     return bots;
 }
 
-function getOrPopulateRoomBots(roomId, playerLevel = 1) {
-    const key = String(roomId);
-    return SpawnedBots.has(key) ? SpawnedBots.get(key) : populateRoomBots(key, playerLevel);
-}
-
 // --- SERVER-DRIVEN WORLD INITIALIZATION ---
 async function initializeWorldRooms() {
     try {
         console.log(">>> Initializing world rooms and pre-spawning entities...");
         const [rooms] = await pool.execute("SELECT room_id FROM room_ids");
         
+        console.log(">>> Raw rooms fetched from database:", JSON.stringify(rooms));
+
         for (const room of rooms) {
+            if (!room.room_id || String(room.room_id).toLowerCase() === 'null' || String(room.room_id).trim() === '') {
+                console.warn(`[DIAGNOSTIC LOGGER] Skipped invalid room row from DB:`, room);
+                continue;
+            }
+            
             const rId = String(room.room_id);
-            // Server generates everything autonomously
             populateRoomPickups(rId);
             populateRoomMorties(rId);
-            populateRoomBots(rId, 1); // Default level 1 baseline on boot
+            populateRoomBots(rId, 1);
         }
-        console.log(`>>> Successfully pre-spawned entities for ${rooms.length} rooms.`);
+        console.log(`>>> Successfully pre-spawned entities for rooms.`);
     } catch (err) {
         console.error(">>> Error during world room initialization:", err);
     }
@@ -384,63 +483,6 @@ setInterval(async () => {
 
                 for (const [bid, b] of Battles.entries()) {
                     if (!b || typeof b !== "object") continue;
-
-                    // ── PvWM ────────────────────────────────────────────────
-                    if (b.battle_type === "PvWM") {
-                        const bPlayerId = String(b.player_id || b.player?.player_id || "");
-                        if (bPlayerId !== player_id) continue;
-
-                        if (b.timeoutId) clearTimeout(b.timeoutId);
-
-                        const bRoomId     = String(b.room_id || b.meta?.room_id || room_id);
-                        const wildMortyId = String(b.meta?.wild_morty_id || "");
-
-                        const roomMorties = SpawnedMorties.get(bRoomId);
-                        if (roomMorties && wildMortyId) {
-                            const wildPayload = roomMorties.find(
-                                m => String(m.wild_morty_id) === wildMortyId
-                            );
-                            if (wildPayload) {
-                                wildPayload.state    = "WORLD";
-                                wildPayload._updated = new Date().toISOString();
-                                SpawnedMorties.set(bRoomId, roomMorties);
-                                await broadcastRoomSSE(bRoomId, "room:wild-morty-state-changed", {
-                                    wild_morty_id: wildMortyId,
-                                    state: "WORLD"
-                                });
-                            }
-                        }
-
-                        //console.log(`[Timeout] Freed PvWM battle ${bid} for ${player_id}`);
-                        Battles.delete(bid);
-                        continue;
-                    }
-
-                    // ── PvB ─────────────────────────────────────────────────
-                    if (b.battle_type === "PvB") {
-                        if (String(b.player_id) !== player_id) continue;
-
-                        if (b.timeoutId) clearTimeout(b.timeoutId);
-
-                        const bRoomId  = String(b.room_id || room_id);
-                        const bots     = SpawnedBots.get(bRoomId) || [];
-                        const staleBot = bots.find(x => String(x.bot_id) === String(b.bot_id));
-                        if (staleBot) {
-                            staleBot.state    = "WORLD";
-                            staleBot._updated = new Date().toISOString();
-                        }
-
-                        await broadcastRoomSSE(bRoomId, "room:bot-state-changed", {
-                            bot_id: b.bot_id, state: "WORLD"
-                        });
-                        await broadcastRoomSSE(bRoomId, "room:user-state-changed", {
-                            player_id: player_id, state: "WORLD"
-                        });
-
-                        //console.log(`[Timeout] Freed PvB battle ${bid} for ${player_id}`);
-                        Battles.delete(bid);
-                        continue;
-                    }
 					/*
                     // ── PvP — award the win to whoever is still connected ────
                     if (b.battle_type === "PvP") {
@@ -846,56 +888,6 @@ function getTotalXpForLevel(level) {
     return total;
 }
 
-// -------------------- IronSource S2S Reward Callback --------------------
-app.get('/api/ads/ironsource/reward', async (req, res) => {
-    // Set headers
-    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-
-    try {
-        // Extract parameters sent by ironSource LevelPlay
-        // Depending on your dashboard setup, parameters can be query params (req.query) or body params (req.body)
-        const userId = req.query.user_id || req.query.userId || req.query.sid;
-        const rewards = req.query.rewards || req.query.reward;
-        const eventId = req.query.event_id || req.query.eventId || req.query.oid;
-        const timestamp = req.query.timestamp;
-        const signature = req.query.signature || req.query.hmac;
-
-        // Your private key from the ironSource LevelPlay dashboard settings
-        const privateKey = process.env.IRONSOURCE_PRIVATE_KEY || "ba1375";
-
-        // Optional: Validate signature (Formula: md5(timestamp + eventId + userId + rewards + privateKey))
-        if (signature && timestamp && eventId && userId && rewards) {
-            const crypto = require('crypto');
-            // Ensure userId is URL-decoded if ironSource sends it URL-encoded
-            const decodedUserId = decodeURIComponent(userId);
-            const rawString = `${timestamp}${eventId}${decodedUserId}${rewards}${privateKey}`;
-            const generatedSignature = crypto.createHash('md5').update(rawString).digest('hex');
-
-            if (generatedSignature !== signature) {
-                console.warn(`[IronSource S2S] Signature mismatch. Received: ${signature}, Generated: ${generatedSignature}`);
-                return res.status(403).send("Signature verification failed");
-            }
-        }
-
-        // TODO: Check for duplicate eventId in your database to prevent double-crediting
-        // const isDuplicate = await checkAndSaveEventId(eventId);
-        // if (isDuplicate) { return res.status(400).send("Duplicate event ID"); }
-
-        // TODO: Grant currency or item to the player in your database
-        // await grantPlayerRewards(userId, rewards);
-
-        console.log(`[IronSource S2S Success] Rewarded user ${userId} with ${rewards} units. Event ID: ${eventId}`);
-
-        // LevelPlay expects the eventId followed by ":OK" with a 200 OK status to confirm success
-        return res.status(200).send(`${eventId}:OK`);
-
-    } catch (err) {
-        console.error("[IronSource S2S Error]", err);
-        return res.status(500).send("SERVER_ERROR");
-    }
-});
-
 app.post('/trading/config', (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('X-Powered-By', 'Express');
@@ -990,7 +982,7 @@ app.post('/user/login', async (req, res) => {
         const tags = user.tags;
         
         const session_id = crypto.randomUUID(); 
-        const ping_url = 'https://rat.game.bps-pmnet.com/session/ping-dynamic';
+		const ping_url = `${protocol}://${domain}/session/ping-dynamic`;
         
         const iat = Math.floor(Date.now() / 1000); 
         const exp = iat + 60; 
@@ -1024,7 +1016,7 @@ app.post('/user/login', async (req, res) => {
         const jwt = `${base64Header}.${base64Payload}.${base64Signature}`;
 
         const responseData = {
-            session_url: `https://rat.game.bps-pmnet.com/sse/?token=${jwt}`,
+            session_url: `${protocol}://${domain}/sse/?token=${jwt}`,
             session_url_ttl: "60"
         };
 
@@ -1127,7 +1119,7 @@ app.get('/sse', async (req, res) => {
 
     const player_id = String(user.player_id);
     const tags = normalizeTags(user.tags);
-    const ping_url = String(profile?.ping_url || "https://rat.game.bps-pmnet.com/session/ping-dynamic");
+    const ping_url = String(profile?.ping_url || `${protocol}://${domain}/session/ping-dynamic`);
 
     // --- 1. REGISTER CONNECTION FOR DYNAMIC PING ROUTING ---
     const sessionHex = session_id.replaceAll("-", "");
@@ -1183,6 +1175,73 @@ app.get('/sse', async (req, res) => {
                 activeRoomSseConnections.delete(rid);
             }
         }
+
+        // ============================================================
+        // IMMEDIATE BATTLE CLEANUP ON DISCONNECT
+        // ============================================================
+        if (typeof Battles !== 'undefined' && Battles instanceof Map) {
+            for (const [bid, b] of Battles.entries()) {
+                if (!b || typeof b !== "object") continue;
+
+                // ── PvWM (Wild Morty Battle) ─────────────────────────
+                if (b.battle_type === "PvWM") {
+                    const bPlayerId = String(b.player_id || b.player?.player_id || "");
+                    if (bPlayerId !== player_id) continue;
+
+                    if (b.timeoutId) clearTimeout(b.timeoutId);
+
+                    const bRoomId     = String(b.room_id || b.meta?.room_id || room_id);
+                    const wildMortyId = String(b.meta?.wild_morty_id || "");
+
+                    const roomMorties = SpawnedMorties.get(bRoomId);
+                    if (roomMorties && wildMortyId) {
+                        const wildPayload = roomMorties.find(
+                            m => String(m.wild_morty_id) === wildMortyId
+                        );
+                        if (wildPayload) {
+                            wildPayload.state    = "WORLD";
+                            wildPayload._updated = new Date().toISOString();
+                            SpawnedMorties.set(bRoomId, roomMorties);
+                            
+                            // Broadcast immediately to the room so other clients see it too
+                            broadcastRoomSSE(bRoomId, "room:wild-morty-state-changed", {
+                                wild_morty_id: wildMortyId,
+                                state: "WORLD"
+                            });
+                        }
+                    }
+
+                    console.log(`[SSE Close] Freed PvWM battle ${bid} for disconnected player ${player_id}`);
+                    Battles.delete(bid);
+                    continue;
+                }
+
+                // ── PvB (Bot Battle) ─────────────────────────────────
+                if (b.battle_type === "PvB") {
+                    if (String(b.player_id) !== player_id) continue;
+
+                    if (b.timeoutId) clearTimeout(b.timeoutId);
+
+                    const bRoomId  = String(b.room_id || room_id);
+                    const bots     = SpawnedBots.get(bRoomId) || [];
+                    const staleBot = bots.find(x => String(x.bot_id) === String(b.bot_id));
+                    if (staleBot) {
+                        staleBot.state    = "WORLD";
+                        staleBot._updated = new Date().toISOString();
+                    }
+
+                    broadcastRoomSSE(bRoomId, "room:bot-state-changed", {
+                        bot_id: b.bot_id, state: "WORLD"
+                    });
+                    broadcastRoomSSE(bRoomId, "room:user-state-changed", {
+                        player_id: player_id, state: "WORLD"
+                    });
+
+                    Battles.delete(bid);
+                    continue;
+                }
+            }
+        }
     });
 
     // Room entry wait-stage loop
@@ -1196,6 +1255,12 @@ app.get('/sse', async (req, res) => {
     }
 
     if (!connectionActive || room_id === "" || room_id === "0") return res.end();
+	
+	// ---> ADD THIS SAFETY CHECK <---
+    if (!room_id || room_id.toLowerCase() === "null" || room_id === "0") {
+        return res.end();
+    }
+    // --------------------------------
 	
 	if (!activeRoomSseConnections.has(room_id)) {
         activeRoomSseConnections.set(room_id, new Set());
@@ -1384,7 +1449,7 @@ app.post('/session/player-details', async (req, res) => {
             decks: decks,
             owned_items: itemRows,
             owned_avatars: avatars,
-            mortydex: dexRows.map(r => ({ morty_id: String(r.morty_id), caught: Boolean(r.caught) })),
+            mortydex: dexRows.map(r => ({ morty_id: String(r.morty_id), caught: toBool(r.caught) })),
             tags: [],
             play_shiny_potion: null,
             xp_lower: parseInt(user.xp_lower),
@@ -2393,16 +2458,16 @@ if (playerSse) {
 		
         users.push({
             player_id: "NaN",
-            username: "Twitch.TV/ConspiracyRick",
+            username: "conspiracyrick.com",
             player_avatar_id: "AvatarRickEvil",
             level: 100,
             owned_morties: "",
             state: "WORLD",
-			placement: [27, 34]
+			placement: [18, 34]
         });
 
         const pickups = SpawnedItems.get(room_id) || populateRoomPickups(room_id);
-        const wild_morties = SpawnedMorties.get(room_id) || populateRoomMorties(room_id);
+        const wild_morties = (SpawnedMorties.get(room_id) || populateRoomMorties(room_id)).map(({is_shiny,level,xp,hp,hp_stat,attack_stat,defence_stat,speed_stat,owned_attacks,...morty}) => morty);
         const bots = SpawnedBots.get(room_id) || populateRoomBots(room_id, parseInt(me.level || 1, 10));
 
         const responseData = {
@@ -3296,7 +3361,7 @@ app.post('/session/battle-wild-morty', async (req, res) => {
         }
 		
 		// Get Morties ONLY from the player's current room
-        const roomMorties = SpawnedMorties.get(roomId) || [];
+        const roomMorties = SpawnedMorties.get(String(roomId)) || [];
 
         const wildPayload = roomMorties.find(
             m => String(m.wild_morty_id) === String(wildMortyIdInput)
@@ -3479,6 +3544,22 @@ app.post('/session/battle-wild-morty', async (req, res) => {
             active_owned_morty: activeOwnedMorty,
             move_log: moveLog
         };
+		
+		// Determine wild Morty level from the lowest-level Morty
+		// in the player's active deck.
+		const activeDeckLevels = deckMortyIds
+    		.map(ownedMortyId => {
+        		const morty = ownedMortiesRows.find(
+            		m => String(m.owned_morty_id) === String(ownedMortyId)
+        		);
+
+        		return morty ? Number(morty.level) : NaN;
+    		})
+    		.filter(level => Number.isFinite(level) && level > 0);
+
+		const wildMortyLevel = activeDeckLevels.length > 0
+    		? Math.min(...activeDeckLevels)
+    		: Math.max(1, Number(playerRow.level) || 1);
 
         const wildOwnedPlayerId = crypto.randomUUID();
         const opponentHP = 20;
@@ -3490,11 +3571,36 @@ app.post('/session/battle-wild-morty', async (req, res) => {
             owned_morties: [{
                 owned_morty_id: wildMortyIdInput,
                 morty_id: extractedMortyTemplateId,
-                level: 5,
+                level: wildMortyLevel,
                 xp: 5,
                 hp: opponentHP,
-                variant: wildPayload.variant || "Normal",
-                hp_stat: opponentHP
+                variant: wildPayload.is_shiny,
+                hp_stat: opponentHP,
+				attack_stat: 5,
+				defence_stat: 5,
+				speed_stat: 5,
+                owned_attacks: [
+                    {
+                        attack_id: "AttackFanArt",
+                        pp: 5,
+                        position: 0
+                    },
+                    {
+                        attack_id: "AttackWetTongue",
+                        pp: 5,
+                        position: 1
+                    },
+                    {
+                        attack_id: "AttackScratchAndSniff",
+                        pp: 5,
+                        position: 2
+                    },
+                    {
+                        attack_id: "AttackLick",
+                        pp: 18,
+                        position: 3
+                    }
+                ]
             }],
             streak: 0,
             shiny_if_potion: toBool(wildPayload.shiny_if_potion || false),
@@ -3525,37 +3631,6 @@ app.post('/session/battle-wild-morty', async (req, res) => {
             const sseSend = typeof conn === "function" ? conn : conn.sseSend;
             sseSend("battle:start", payloadStr);
         }
-		
-        // ── 5-minute timeout: free the morty if the battle is abandoned ──────
-        const PVWM_TIMEOUT_MS = 5 * 60 * 1000;
-
-        const pvwmTimeoutId = setTimeout(async () => {
-            const activeBattle = Battles.get(battleId);
-            if (!activeBattle || activeBattle.state === "ENDED") return;
-
-            console.log(`[PvWM TIMEOUT] Battle ${battleId} expired — freeing morty ${wildMortyIdInput}`);
-
-            const currentMorties = SpawnedMorties.get(roomId) || [];
-            const freed = currentMorties.find(
-                m => String(m.wild_morty_id) === String(wildMortyIdInput)
-            );
-            if (freed) {
-                freed.state    = "WORLD";
-                freed._updated = new Date().toISOString();
-                SpawnedMorties.set(roomId, currentMorties);
-            }
-
-            await broadcastRoomSSE(roomId, "room:wild-morty-state-changed", {
-                wild_morty_id: wildMortyIdInput,
-                state: "WORLD"
-            });
-            await broadcastRoomSSE(roomId, "room:user-state-changed", {
-                player_id: playerId,
-                state: "WORLD"
-            });
-
-            Battles.delete(battleId);
-        }, PVWM_TIMEOUT_MS);
 
         // Store keyed by battleId (was Battles.set(obj) with no value — a bug)
         Battles.set(battleId, {
@@ -3563,18 +3638,29 @@ app.post('/session/battle-wild-morty', async (req, res) => {
             player_id:  playerId,
             room_id:    roomId,
             state:      "ACTIVE",
-            created_at: new Date().toISOString(),
-            timeoutId:  pvwmTimeoutId
+            created_at: new Date().toISOString()
         });
 
         SpawnedMorties.set(roomId, roomMorties);
 
         //console.log(`${playerRow.username} has started a battle with ${wildMortyIdInput} in room ${roomId}`);
+		
+		// stmt_5: Document MortyDex capture reference
+        const [existingDex] = await pool.execute(
+            'SELECT 1 FROM mortydex WHERE player_id = ? AND morty_id = ? LIMIT 1',
+            [playerId, extractedMortyTemplateId]
+        );
+        if (existingDex.length === 0) {
+            await pool.execute(
+                'INSERT INTO mortydex (player_id, morty_id, caught) VALUES (?, ?, ?)',
+                [playerId, extractedMortyTemplateId, 'false']
+            );
+        }
 
         return res.json({ success: true });
 
     } catch (err) {
-        console.error(">>> [WILD MORTY BATTLE INITIATION CRITICAL ERROR]:", err);
+        console.error(">>> [WILD MORTY BATTLE]:", err);
         return res.status(500).json({ success: false, error: "Server error", detail: err.message });
     }
 });
@@ -4272,32 +4358,23 @@ app.post('/session/battle/move', async (req, res) => {
 
         if (battle.battle_type == "PvWM") {
             // ========================
-            // HELPERS
-            // ========================
-            const getAiMove = () => {
-                const moves = ["AttackBatteringRam", "AttackVileSpew"];
-                return moves[Math.floor(Math.random() * moves.length)];
-            };
-
-            // ========================
             // TURN LOGIC ENGINE
             // ========================
             let outcome = "CONTINUE";
             let turnDatas = [];
             let xpDatas = [];
 
-            const aiMove = getAiMove();
-
             const opponentId = battle.opponent?.player_id;
+			const wildMorty = battle.opponent?.owned_morties?.[0];
             const wildOwnedMortyId = battle.opponent?.owned_morties?.[0]?.owned_morty_id;
             const wildMortyId = battle.opponent?.owned_morties?.[0]?.morty_id;
 
             let playerHp = battle.player?.owned_morties?.[0]?.hp;
             let enemyHp = battle.opponent?.owned_morties?.[0]?.hp;
-			
+			let maxHp = Number(wildMorty?.hp_stat);
 			
 			// Get Morties ONLY from the player's current room
-			const roomMorties = SpawnedMorties.get(roomId) || [];
+			const roomMorties = SpawnedMorties.get(String(roomId)) || [];
 
 			const wildPayload = roomMorties.find(
                 m => String(m.wild_morty_id) === String(wildOwnedMortyId)
@@ -4307,16 +4384,104 @@ app.post('/session/battle/move', async (req, res) => {
 				//console.log(`[PvWM] Morty ${wildOwnedMortyId} does not exist in room ${roomId}`);
                 return res.status(409).json({success: false,error: "Morty does not exist in this room"});
             }
+			
+			const getAiMove = (wildMorty) => {
+			    const wildAttacks = wildMorty?.owned_attacks || [];
+
+			    const availableAttacks = wildAttacks.filter(
+			        attack => Number(attack.pp) > 0
+			    );
+
+			    if (availableAttacks.length === 0) {
+			        return "AttackStruggle";
+			    }
+
+			    const selectedAttack = availableAttacks[
+			        Math.floor(Math.random() * availableAttacks.length)
+			    ];
+
+			    return selectedAttack.attack_id;
+			};
+			
+			// Select an attack from the actual wild Morty.
+            const aiMove = getAiMove(wildMorty);
 
             //console.log(">>> Opponent Player ID:", opponentId);
             //console.log(">>> Opponent Owned Morty ID:", wildOwnedMortyId);
             //console.log(">>> Wild Morty ID:", wildMortyId);
+			
+            // ------------------------
+            // CASE: RUN FROM BATTLE (Place this right at the top of PvWM logic)
+            // ------------------------
+            if (type === "RUN") {
+                if (wildPayload) {
+                    wildPayload.state = "WORLD";
+                    wildPayload._updated = new Date().toISOString();
+                }
+
+                await sendPrivateSSE(playerId, "battle:turn-result", {
+                    battle_id: battleId,
+                    outcome: "RUN",
+                    turn_datas: [{
+                        type: "RUN",
+                        attacker_player_id: playerId
+                    }],
+                    player_datas: {
+                        player: {
+                            attacks_to_learn: [],
+                            move_log: {
+                                cooldown: { ATTACK: 0, RUN: 0 },
+                                count: { ATTACK: 0, RUN: 1 },
+                                cooldown_next: { ITEM: 1 },
+                                last_move_type: "RUN"
+                            }
+                        },
+                        opponent: {}
+                    },
+                    battle_abandoned: true
+                });
+
+                if (roomId && wildOwnedMortyId) {
+                    await broadcastRoomSSE(roomId, "room:wild-morty-state-changed", {
+                        wild_morty_id: wildOwnedMortyId,
+                        state: "WORLD"
+                    });
+
+                    await broadcastRoomSSE(roomId, "room:user-state-changed", {
+                        player_id: playerId,
+                        state: "WORLD"
+                    });
+                }
+
+                if (battle.timeoutId) clearTimeout(battle.timeoutId);
+                Battles.delete(battleId);
+
+                return res.json({ success: true });
+            }
 
             // ------------------------
             // CASE A: ITEM (CATCH)
             // ------------------------
             if (type === "ITEM" && moveId === "ItemMortyChip") {
-                const success = (Math.floor(Math.random() * 100) + 1) <= 40;
+                // Calculate HP factor (ranges from 0.0 to 1.0; lower HP = higher catch chance)
+                const hpFactor = maxHp > 0 ? (enemyHp / maxHp) : 1.0;
+
+                // Base catch rate modifier (e.g., standard Chip has a base multiplier)
+                // You can adjust this base value depending on the chip used (e.g., Super Chip could be higher)
+                let baseCatchChance = 50; // Base 50% chance at full health
+
+                // Formula: As HP drops, catch rate increases (up to +35% bonus when HP is very low)
+                // catchChance = base + (maxHealthBonus * (1 - (enemyHp / maxHp)))
+                const hpBonus = 35 * (1.0 - hpFactor);
+                let finalCatchRate = Math.min(95, Math.floor(baseCatchChance + hpBonus));
+
+                // Optional: Adjust for Shinies or special variants if desired
+                if (wildMorty?.variant === "Shiny") {
+                    finalCatchRate = Math.max(10, finalCatchRate - 20); // Shinies are harder to catch
+                }
+
+                // Roll the random chance (1 to 100)
+                const success = (Math.floor(Math.random() * 100) + 1) <= finalCatchRate;
 
                 // Retrieve updated item configuration
                 const [itemRows] = await pool.execute(
@@ -4347,84 +4512,91 @@ app.post('/session/battle/move', async (req, res) => {
                 if (success) {
 				    const key = String(roomId);
 				    let roomMorties = SpawnedMorties.get(key) || [];
+					
+					// Retrieve the actual wild Morty before removing it
+					const caughtWildMorty = roomMorties.find(
+    					m => String(m.wild_morty_id) === String(wildOwnedMortyId)
+					);
 
-				    // 1. Remove the old wild Morty from memory
-				    if (Array.isArray(roomMorties)) {
-                        roomMorties = roomMorties.filter(m => m.wild_morty_id !== wildOwnedMortyId);
-				    }
+					if (!caughtWildMorty) {
+    					throw new Error(`Wild Morty not found: ${wildOwnedMortyId}`);
+					}
 
-				    // 2. Determine non-overlapping placements
-				    const currentPlacements = roomMorties.map(m => m.placement ? m.placement.join(',') : '');
-				    const availablePlacements = WILD_MORTY_PLACEMENTS.filter(
-                        p => !currentPlacements.includes(p.join(','))
-				    );
-				    const placementSource = availablePlacements.length > 0 ? availablePlacements : WILD_MORTY_PLACEMENTS;
-				    const chosenPlacement = placementSource[Math.floor(Math.random() * placementSource.length)];
+// Replace the caught Morty using the dedicated wild Morty spawner.
+const replacementResult = replaceWildMorty(
+    roomId,
+    wildOwnedMortyId
+);
 
-				    // 3. Construct new wild Morty payload
-				    const selectedMorty = getWeightedRandom(WILD_MORTIES_CONFIG.morties, 0);
-				    const safeDate = new Date().toISOString();
-				    const newWildMortyId = `wild_morty_${Date.now()}_${getRandomInt(100, 999)}`;
+if (!replacementResult) {
+    throw new Error(`Failed to replace caught wild Morty: ${wildOwnedMortyId}`);
+}
 
-				    const newWildMorty = {
-                        morty_id: String(selectedMorty.morty_id),
-                        placement: [Number(chosenPlacement[0]), Number(chosenPlacement[1])],
-                        state: "WORLD",
-                        division: getRandomInt(1, 4),
-                        variant: "Normal",
-                        shiny_if_potion: Math.random() < 0.2,
-                        _created: safeDate,
-                        _updated: safeDate,
-                        wild_morty_id: String(newWildMortyId)
-                    };
+const newWildMorty = replacementResult.spawned;
 
-                    // 4. Update SpawnedMorties Map
-                    roomMorties.push(newWildMorty);
-                    SpawnedMorties.set(key, roomMorties);
+// Broadcast despawn and replacement spawn.
+await broadcastRoomSSE(roomId, "room:wild-morty-removed", {
+    wild_morty_id: wildOwnedMortyId
+});
 
-                    // 5. Broadcast despawn & spawn events to the room
-                    await broadcastRoomSSE(roomId, "room:wild-morty-removed", { wild_morty_id: wildOwnedMortyId });
-                    await broadcastRoomSSE(roomId, "room:wild-morty-added", { wild_morty: newWildMorty });
+await broadcastRoomSSE(roomId, "room:wild-morty-added", {
+    wild_morty: newWildMorty
+});
 
                     const newOwnedMortyId = crypto.randomUUID();
 
-                    const newMorty = {
-                        owned_morty_id: newOwnedMortyId,
-                        player_id: playerId,
-                        morty_id: wildMortyId,
-                        level: 5,
-                        xp: 250,
-                        hp: 20,
-                        hp_stat: 20,
-                        attack_stat: 80,
-                        defence_stat: 50,
-                        speed_stat: 20,
-                        variant: "Normal",
-                        owned_attacks: [{
-                                attack_id: "AttackFanArt",
-                                pp: 5,
-                                position: 0
-                            },
-                            {
-                                attack_id: "AttackWetTongue",
-                                pp: 5,
-                                position: 1
-                            },
-                            {
-                                attack_id: "AttackScratchAndSniff",
-                                pp: 5,
-                                position: 2
-                            },
-                            {
-                                attack_id: "AttackLick",
-                                pp: 18,
-                                position: 3
-                            }
-                        ]
-                    };
+const newMorty = {
+    owned_morty_id: newOwnedMortyId,
+    player_id: playerId,
+	
+    morty_id: String(caughtWildMorty.morty_id),
+    level: battle.opponent?.owned_morties?.[0].level,
+    xp: battle.opponent?.owned_morties?.[0].xp,
+    hp: battle.opponent?.owned_morties?.[0].hp,
+    hp_stat: battle.opponent?.owned_morties?.[0].hp_stat,
+    attack_stat: battle.opponent?.owned_morties?.[0].attack_stat,
+    defence_stat: battle.opponent?.owned_morties?.[0].defence_stat,
+    speed_stat: battle.opponent?.owned_morties?.[0].speed_stat,
+    variant: caughtWildMorty.is_shiny,
+    owned_attacks: battle.opponent.owned_morties[0].owned_attacks.map(attack => ({
+        attack_id: attack.attack_id,
+        pp: attack.pp,
+        pp_stat: attack.pp_stat ?? attack.pp,
+        position: attack.position
+    }))
+};
 
-                    // Insert the caught Morty into your database table
-                    await pool.execute(`INSERT INTO owned_morties (player_id, owned_morty_id, morty_id, level, xp, hp, hp_stat, attack_stat, defence_stat, speed_stat, variant, attacks_array) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [playerId, newMorty.owned_morty_id, newMorty.morty_id, newMorty.level, newMorty.xp, newMorty.hp, newMorty.hp_stat, newMorty.attack_stat, newMorty.defence_stat, newMorty.speed_stat, newMorty.variant, newMorty.owned_attacks]);
+// Insert the caught Morty into the database
+await pool.execute(
+    `INSERT INTO owned_morties
+    (player_id, owned_morty_id, morty_id, level, xp, hp, hp_stat,
+     attack_stat, defence_stat, speed_stat, variant, attacks_array)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+        playerId,
+        newMorty.owned_morty_id,
+        newMorty.morty_id,
+        newMorty.level,
+        newMorty.xp,
+        newMorty.hp,
+        newMorty.hp_stat,
+        newMorty.attack_stat,
+        newMorty.defence_stat,
+        newMorty.speed_stat,
+        newMorty.variant,
+        JSON.stringify(newMorty.owned_attacks)
+    ]
+);
+
+// ============================================================
+// UPDATE OR INSERT MORTYDEX ENTRY TO TRUE (CAUGHT)
+// ============================================================
+await pool.execute(
+    `INSERT INTO mortydex (player_id, morty_id, caught) 
+     VALUES (?, ?, 'true') 
+     ON DUPLICATE KEY UPDATE caught = 'true'`,
+    [playerId, String(caughtWildMorty.morty_id)]
+);
 
                     const [deckRows] = await pool.execute(`SELECT owned_morty_ids FROM decks WHERE player_id = ? AND deck_id = ?`, [playerId, activeDeckId]);
 
@@ -4474,7 +4646,7 @@ app.post('/session/battle/move', async (req, res) => {
                                     level: newMorty.level,
                                     added_to_active_deck: !isDeckFull,
                                     owned_morty_limit_reached: false,
-                                    variant: "Normal",
+                                    variant: newMorty.variant,
                                     owned_morty: newMorty
                                 }],
                                 attacks_to_learn: [],
@@ -4496,11 +4668,13 @@ app.post('/session/battle/move', async (req, res) => {
                             opponent: {}
                         }
                     }, playerId);
+					
+					Battles.delete(battleId);
 
-                    // Side effects run sequentially at block terminal boundary
+                    // if not caught
                 } else {
 
-                    const playerDamage = 20; // Fixed rand(20, 20)
+                    const playerDamage = 7;
                     const aiDamage = Math.floor(Math.random() * (3 - 1 + 1)) + 1;
 
                     const enemyHpAfter = Math.max(enemyHp - playerDamage, 0);
@@ -4571,7 +4745,7 @@ app.post('/session/battle/move', async (req, res) => {
             // CASE B: ATTACK ACTION
             // ------------------------
             if (type === "ATTACK") {
-                const playerDamage = 20; // Fixed rand(20, 20)
+                const playerDamage = 7;
                 const aiDamage = Math.floor(Math.random() * (3 - 1 + 1)) + 1;
 
                 const enemyHpAfter = Math.max(enemyHp - playerDamage, 0);
@@ -4701,145 +4875,64 @@ app.post('/session/battle/move', async (req, res) => {
             battle.player.owned_morties[0].hp = playerHp;
             battle.opponent.owned_morties[0].hp = enemyHp;
 
-            // ========================
-            // CONDITIONAL EMISSION PIPELINE
-            // ========================
-            if (type === "RUN") {
-                // Immediately lock it in memory
-                wildPayload.state = "WORLD";
-                wildPayload._updated = new Date().toISOString();
-				
-                await sendPrivateSSE(
-                    playerId,
-                    "battle:turn-result",
-                    {
-                        battle_id: battleId,
-                        outcome: "RUN",
-                        turn_datas: turnDatas,
-                        player_datas: {
-                            player: {
-                                attacks_to_learn: [],
-                                move_log: {
-                                    cooldown: {
-                                        ATTACK: 0,
-                                        RUN: 0
-                                    },
-                                    count: {
-                                        ATTACK: turnDatas.length,
-                                        RUN: 1
-                                    },
-                                    cooldown_next: {
-                                        ITEM: 1
-                                    },
-                                    last_move_type: type
-                                }
-                            },
-                            opponent: {}
-                        },
-                        battle_abandoned: true
-                    }
-                );
-				
-				await broadcastRoomSSE(roomId, "room:wild-morty-state-changed", {
-                    wild_morty_id: wildOwnedMortyId,
-                    state: "WORLD"
-                });
-                await broadcastRoomSSE(roomId, "room:user-state-changed", {
-                    player_id: playerId,
-                    state: "WORLD"
-                });
+if (outcome === "WIN") {
 
-            }
-
-
-            if (outcome === "WIN") {
-                sendPrivateSSE(playerId, "battle:turn-result", {
-                    battle_id: battleId,
-                    outcome: "WIN",
-                    turn_datas: turnDatas,
-                    player_datas: {
-                        player: {
-							/*
-                            player_xp_datas: {
-                                streak: 0,
-                                streak_old: 0,
-                                xp_earned: 60,
-                                xp_multiplier: 0,
-                                player_datas: [{
-                                    level: 1,
-                                    xp: 60,
-                                    xp_lower: 0,
-                                    xp_upper: 64
-                                }]
-                            },
-                            xp_datas: xpDatas,
-                            rewards: [{
-                                type: "ITEM",
-                                item_id: "ItemCircuitBoard",
-                                quantity: 10,
-                                amount_received: 0,
-                                amount: 1
-                            }],
-							*/
-                            attacks_to_learn: [],
-                            move_log: {
-                                cooldown: {
-                                    ATTACK: 0
-                                },
-                                count: {
-                                    ATTACK: turnDatas.length
-                                },
-                                cooldown_next: {
-                                    ITEM: 1
-                                },
-                                last_move_type: type
-                            }
-                        },
-                        opponent: {}
-                    }
-                });
-
-				const key = String(roomId);
-                let roomMorties = SpawnedMorties.get(key) || [];
-
-                // 1. Remove the old wild Morty from memory
-                if (Array.isArray(roomMorties)) {
-                    roomMorties = roomMorties.filter(m => m.wild_morty_id !== wildOwnedMortyId);
+    await sendPrivateSSE(playerId, "battle:turn-result", {
+        battle_id: battleId,
+        outcome: "WIN",
+        turn_datas: turnDatas,
+        player_datas: {
+            player: {
+                attacks_to_learn: [],
+                move_log: {
+                    cooldown: {
+                        ATTACK: 0
+                    },
+                    count: {
+                        ATTACK: turnDatas.length
+                    },
+                    cooldown_next: {
+                        ITEM: 1
+                    },
+                    last_move_type: type
                 }
+            },
+            opponent: {}
+        }
+    });
 
-                // 2. Determine non-overlapping placements
-                const currentPlacements = roomMorties.map(m => m.placement ? m.placement.join(',') : '');
-                const availablePlacements = WILD_MORTY_PLACEMENTS.filter(
-                    p => !currentPlacements.includes(p.join(','))
-                );
-                const placementSource = availablePlacements.length > 0 ? availablePlacements : WILD_MORTY_PLACEMENTS;
-                const chosenPlacement = placementSource[Math.floor(Math.random() * placementSource.length)];
+    // Remove defeated Morty and spawn its replacement.
+    const replacementResult = replaceWildMorty(
+        roomId,
+        wildOwnedMortyId
+    );
 
-                // 3. Construct new wild Morty payload
-                const selectedMorty = getWeightedRandom(WILD_MORTIES_CONFIG.morties, 0);
-                const safeDate = new Date().toISOString();
-                const newWildMortyId = `wild_morty_${Date.now()}_${getRandomInt(100, 999)}`;
+    if (!replacementResult) {
+        throw new Error(
+            `Failed to replace defeated wild Morty: ${wildOwnedMortyId}`
+        );
+    }
 
-                const newWildMorty = {
-                    morty_id: String(selectedMorty.morty_id),
-                    placement: [Number(chosenPlacement[0]), Number(chosenPlacement[1])],
-                    state: "WORLD",
-                    division: getRandomInt(1, 4),
-                    variant: "Normal",
-                    shiny_if_potion: Math.random() < 0.2,
-                    _created: safeDate,
-                    _updated: safeDate,
-                    wild_morty_id: String(newWildMortyId)
-                };
+    const oldMorty = replacementResult.removed;
+    const newWildMorty = replacementResult.spawned;
 
-                // 4. Update SpawnedMorties Map
-                roomMorties.push(newWildMorty);
-                SpawnedMorties.set(key, roomMorties);
-				
-				broadcastRoomSSE(roomId, "room:wild-morty-removed", { wild_morty_id: wildOwnedMortyId });
-				broadcastRoomSSE(roomId, "room:wild-morty-added", { wild_morty: newWildMorty });
-				broadcastRoomSSE(roomId, "room:user-state-changed", { player_id: playerId, state: "WORLD" });
-            }
+    // Broadcast removal and replacement.
+    await broadcastRoomSSE(roomId, "room:wild-morty-removed", {
+        wild_morty_id: oldMorty.wild_morty_id
+    });
+
+    await broadcastRoomSSE(roomId, "room:wild-morty-added", {
+        wild_morty: newWildMorty
+    });
+
+    // Return player to the world.
+    await broadcastRoomSSE(roomId, "room:user-state-changed", {
+        player_id: playerId,
+        state: "WORLD"
+    });
+	
+	Battles.delete(battleId);
+}
 
             // Post-Turn Cleanups for absolute resolution shifts (Lose / Caught)
             if (outcome === "LOSE") {
@@ -4855,10 +4948,10 @@ app.post('/session/battle/move', async (req, res) => {
                     player_id: playerId,
                     state: "WORLD"
                 });
+				Battles.delete(battleId);
             }
 			
 			if (battle.timeoutId) clearTimeout(battle.timeoutId);
-			Battles.delete(battleId);
         } // end of PvWM battle
 		
 if (battle.battle_type == "PvB") {
@@ -4982,10 +5075,68 @@ if (battle.battle_type == "PvB") {
             });
 
         } else {
-            // Enemy eliminated -> Process Victory Calculation
-            outcome = "WIN";
+            // The active bot Morty fainted. Automatically bring in the next
+            // living Morty; only award victory after the entire bot team is down.
+            const botTeam = Array.isArray(battle.opponent_morties)
+                ? battle.opponent_morties
+                : [];
+            const nextBotMorty = botTeam.find(m =>
+                String(m.owned_morty_id) !== String(wildOwnedMortyId)
+                && Number(m.hp || 0) > 0
+            );
 
-            const [mortyRows] = await pool.execute(
+            if (nextBotMorty) {
+                // Persist the defeated Morty's zero HP in the battle team.
+                const defeatedBotMorty = botTeam.find(m =>
+                    String(m.owned_morty_id) === String(wildOwnedMortyId)
+                );
+                if (defeatedBotMorty) defeatedBotMorty.hp = 0;
+
+                battle.opponent_active_morty = String(nextBotMorty.owned_morty_id);
+                battle.opponent_morty_id = nextBotMorty.morty_id;
+                battle.opponent_hp = Number(nextBotMorty.hp);
+                enemyHp = Number(nextBotMorty.hp);
+
+                // Match the PvP switch-turn structure. The bot's switch consumes
+                // its action, so the newly switched-in Morty does not attack yet.
+                turnDatas.push({
+                    type: "SWITCH",
+                    attacker_player_id: String(opponentId),
+                    defender_player_id: String(playerId),
+                    owned_morty_id: String(nextBotMorty.owned_morty_id)
+                });
+                turnDatas.push({
+                    type: "NONE",
+                    attacker_player_id: String(playerId),
+                    defender_player_id: String(opponentId)
+                });
+
+                outcome = "CONTINUE";
+                await sendPrivateSSE(playerId, "battle:turn-result", {
+                    battle_id: battleId,
+                    outcome,
+                    turn_datas: turnDatas,
+                    player_datas: {
+                        player: {
+                            active_owned_morty: battle.player_active_morty,
+                            move_log: {
+                                cooldown: { ATTACK: 0 },
+                                count: { ATTACK: turnDatas.length },
+                                cooldown_next: { ITEM: 1 },
+                                last_move_type: type
+                            }
+                        },
+                        opponent: {
+                            active_owned_morty: battle.opponent_active_morty,
+                            owned_morties: botTeam
+                        }
+                    }
+                });
+            } else {
+                // No living bot Morties remain -> Process the actual victory.
+                outcome = "WIN";
+
+                const [mortyRows] = await pool.execute(
                 `SELECT level, xp, hp_stat, attack_stat, defence_stat, speed_stat
                  FROM owned_morties WHERE owned_morty_id = ? AND player_id = ? LIMIT 1`,
                 [ownedMortyId, playerId]
@@ -5000,7 +5151,7 @@ if (battle.battle_type == "PvB") {
 
             const attacker = { level: currentMortyLevel };
             const defender = {
-                level:   botPayload?.owned_morties?.[0]?.level || 5,
+                level:   botTeam.find(m => String(m.owned_morty_id) === String(wildOwnedMortyId))?.level || 5,
                 base_xp: 64
             };
 
@@ -5066,6 +5217,7 @@ if (battle.battle_type == "PvB") {
                     ]
                     : [ mortyDataEntry ]
             }];
+            }
         }
     }
 
@@ -5117,11 +5269,21 @@ if (battle.battle_type == "PvB") {
         botPayload.state    = "WORLD";
         botPayload._updated = new Date().toISOString();
 		
-		// Calculate real XP gain and level up
-        const XP_EARNED_PVB = 5;
+		// Calculate dynamic Trainer XP earned matching original game mechanics
+        const playerLevel = parseInt(userRows[0].level, 10);
+        const botLevel = botPayload.level;
+        
+        // Trainer/bot battle formula: (Base XP * Level / 7) * LevelModifier * TrainerModifier(1.5)
+        const baseXp = 64; 
+        const trainerModifier = 1.5;
+        const rawModifier = 1.0 - 0.25 * (playerLevel - botLevel);
+        const levelModifier = Math.max(0.2, Math.min(1.0, rawModifier));
+        
+        const XP_EARNED_PVB = Math.floor((baseXp * botLevel / 7.0) * levelModifier * trainerModifier);
+
         const { level: newLevel, xp: newXp, xp_lower: newXpLower, xp_upper: newXpUpper, didLevelUp } = calculateTrainerLevelUp(
-            parseInt(userRows[0].level),
-            parseInt(userRows[0].xp),
+            playerLevel,
+            parseInt(userRows[0].xp, 10),
             XP_EARNED_PVB
         );
 
@@ -5395,16 +5557,16 @@ app.post('/session/room-details', async (req, res) => {
 		
         usersPayload.push({
             player_id: "NaN",
-            username: "Twitch.TV/ConspiracyRick",
+            username: "conspiracyrick.com",
             player_avatar_id: "AvatarRickEvil",
             level: 100,
             owned_morties: "",
             state: "WORLD",
-			placement: [27, 34]
+			placement: [18, 34]
         });
 
         const pickups = SpawnedItems.get(roomId) || populateRoomPickups(roomId);
-        const wild_morties = SpawnedMorties.get(roomId) || populateRoomMorties(roomId);
+        const wild_morties = (SpawnedMorties.get(roomId) || populateRoomMorties(roomId)).map(({is_shiny,level,xp,hp,hp_stat,attack_stat,defence_stat,speed_stat,owned_attacks,...morty}) => morty);
         const bots = SpawnedBots.get(roomId) || populateRoomBots(roomId, parseInt(me.level || 1, 10));
 
         // --------------------------------------------------------------------
@@ -5730,7 +5892,7 @@ app.post('/user/register', async (req, res) => {
                     0,        // int
                     125,      // int
                     216,      // int
-                    '{"attack_id":"AttackOutburst","pp":12,"pp_stat":12,"position":0}'
+                    '[{"attack_id":"AttackOutburst","pp":12,"pp_stat":12,"position":0}]'
                 ]);
 
                 await connection.commit();
@@ -6714,9 +6876,9 @@ app.post('/session/battle-bot', async (req, res) => {
             morty_id: m.morty_id || botPayload.morty_id || "MortyAndroid",
             level: parseInt(m.level || 5, 10),
             xp: parseInt(m.xp || 5, 10),
-            hp: parseInt(m.hp || 20, 10),
+            hp: parseInt(m.hp ?? 20, 10),
             variant: m.variant || botPayload.variant || "Normal",
-            hp_stat: parseInt(m.hp_stat || m.hp || 20, 10)
+            hp_stat: parseInt(m.hp_stat ?? m.hp ?? 20, 10)
         }));
 
 
@@ -6887,8 +7049,11 @@ app.post('/session/battle-bot', async (req, res) => {
             move_log: moveLog
         };
 
-        // Grab the first Morty's owned_morty_id (or fallback to botIdInput)
-        const activeOpponentMortyId = opponentOwnedMorties[0]?.owned_morty_id || botIdInput;
+        // Start with the first living Morty in the bot's team.
+        const firstLivingOpponentMorty = opponentOwnedMorties.find(m => Number(m.hp) > 0);
+        const activeOpponentMortyId = firstLivingOpponentMorty?.owned_morty_id
+            || opponentOwnedMorties[0]?.owned_morty_id
+            || botIdInput;
 
         const opponentPayload = {
             player_id: botPayload.bot_id,
@@ -6928,6 +7093,7 @@ app.post('/session/battle-bot', async (req, res) => {
             opponent_active_morty: opponentActiveMortyId,
             opponent_morty_id: opponentMortyTemplateId,
             opponent_hp: opponentHpValue,
+            opponent_morties: opponentOwnedMorties.map(m => ({ ...m })),
 
             player_active_morty: playerActiveMortyId,
             player_hp: playerHpValue,
@@ -8248,8 +8414,15 @@ app.post('/moving-mortys/events/list', async (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Vary', 'Accept-Encoding');
+	
+	 const player_id = String(req.body.player_id || "");
 
     try {
+		// Send the claimed reward once in battle.
+        await sendPrivateSSE(player_id, "moving-mortys:claimed-reward", {
+            player_id: player_id,
+        });
+		
         const [rows] = await pool.execute(`
             SELECT
                 event_id,
@@ -8257,58 +8430,75 @@ app.post('/moving-mortys/events/list', async (req, res) => {
                 current_state,
                 event_state_next_timestamp
             FROM events
+            WHERE current_state IN ('build_up', 'active')
             ORDER BY event_state_next_timestamp ASC
         `);
 
         const now = Date.now();
 
-        // Find an event whose end timestamp is still in the future.
-        const upcomingOrActiveEvent = rows.find(row => {
-            if (!row.event_state_next_timestamp) return false;
-
-            const eventTimestamp =
-                new Date(row.event_state_next_timestamp).getTime();
-
-            return Number.isFinite(eventTimestamp) &&
-                eventTimestamp > now;
-        });
-
-        if (upcomingOrActiveEvent) {
-            const eventEnd = new Date(
-                upcomingOrActiveEvent.event_state_next_timestamp
-            ).toISOString();
-
-            // Only display the event if it is currently active.
-            if (String(upcomingOrActiveEvent.current_state).toLowerCase() === 'active') {
-                return res.status(200).json({
-                    event_data: [{
-                        event_id: upcomingOrActiveEvent.event_id,
-                        reward_morty_id: upcomingOrActiveEvent.asset_id,
-						
-						easy_mode: {
-						    mode_id: 'moving-mortys-easy',
-						    cost_of_entry: 10,
-						    dimensions_available: 1,
-						    shiny_reward_chance: 0.01,
-						    pulsing_reward_chance: 0.01
-						},
-
-						hard_mode: {
-						    mode_id: 'moving-mortys-hard',
-						    cost_of_entry: 10,
-						    dimensions_available: 1,
-						    shiny_reward_chance: 0.02,
-						    pulsing_reward_chance: 0.02
-						},			
-                        event_end: eventEnd
-                    }]					
-                });
+        // Find an event that is currently active.
+        const activeEvent = rows.find(row => {
+            if (String(row.current_state).toLowerCase() !== 'active') {
+                return false;
             }
 
-            // No active event: provide the next scheduled event.
+            const timestamp = new Date(
+                row.event_state_next_timestamp
+            ).getTime();
+
+            return Number.isFinite(timestamp) && timestamp > now;
+        });
+
+        // If an event is active, return its event data and end timestamp.
+        if (activeEvent) {
+            return res.status(200).json({
+                event_data: [{
+                    event_id: activeEvent.event_id,
+                    reward_morty_id: activeEvent.asset_id,
+
+                    easy_mode: {
+                        mode_id: 'moving-mortys-easy',
+                        cost_of_entry: 10,
+                        dimensions_available: 1,
+                        shiny_reward_chance: 0.01,
+                        pulsing_reward_chance: 0.01
+                    },
+
+                    hard_mode: {
+                        mode_id: 'moving-mortys-hard',
+                        cost_of_entry: 10,
+                        dimensions_available: 1,
+                        shiny_reward_chance: 0.02,
+                        pulsing_reward_chance: 0.02
+                    },
+
+                    event_end: new Date(
+                        activeEvent.event_state_next_timestamp
+                    ).toISOString()
+                }]
+            });
+        }
+
+        // Find an event that is building up.
+        const buildUpEvent = rows.find(row => {
+            if (String(row.current_state).toLowerCase() !== 'build_up') {
+                return false;
+            }
+
+            const timestamp = new Date(
+                row.event_state_next_timestamp
+            ).getTime();
+
+            return Number.isFinite(timestamp) && timestamp > now;
+        });
+
+        // If an event is building up, return when it becomes active.
+        if (buildUpEvent) {
             return res.status(200).json({
                 event_data: [],
-                next_event_active: eventEnd
+                next_event_active: new Date(
+                    buildUpEvent.event_state_next_timestamp
+                ).toISOString()
             });
         }
 
@@ -8316,6 +8506,7 @@ app.post('/moving-mortys/events/list', async (req, res) => {
         return res.status(200).json({
             event_data: []
         });
+
     } catch (err) {
         console.error('[Moving Mortys Events List]', err);
 
@@ -8925,8 +9116,8 @@ app.post('/session/owned_morties/learn-attacks', async (req, res) => {
                     if (rawAttackId !== null && rawAttackId !== undefined && String(rawAttackId).trim() !== '') {
                         attacksArray.push({
                             attack_id: String(rawAttackId),
-                            pp: 12,
-                            pp_stat: 12,
+                            pp: 2,
+                            pp_stat: 2,
                             position: slotIndex
                         });
                         slotIndex++;
