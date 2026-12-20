@@ -79,10 +79,13 @@ per daily event; winning or catching its Morty grants the reward once.
 
 ### Summer's Van (Fyre)
 
-Summer's Van has no seeded catalog or assumed live prices. Configure each event and offer in the
-database. `response_json` must contain the complete client-compatible response body for
-`/lte/fyre/events/list`; the server returns this JSON as-is. The corresponding offers table is the
-authoritative purchase catalog. Offer rewards currently support `ITEM`, `COIN`, and `COUPON`.
+Summer's Van has no verified live catalog or prices. Configure each event and offer in the
+database. The event's `response_json` supplies the top-level client payload. If it contains an
+empty `offers` array, the server fills it from `fyre_offers`, including each offer's configured
+`display_json` fields and purchase/reward data. This is a best-effort listing shape; the original
+client's exact Fyre offer schema has not been recovered. Add any client-specific card fields to
+`display_json`. The offers table remains authoritative for purchase validation and rewards.
+Offer rewards currently support `ITEM`, `COIN`, and `COUPON`.
 
 For example, after running the migration:
 

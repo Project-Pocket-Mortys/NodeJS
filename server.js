@@ -9116,7 +9116,7 @@ app.post('/lte/fyre/events/list', async (req, res) => {
 
     try {
         const [rows] = await pool.execute(`
-            SELECT response_json
+            SELECT event_id, response_json
             FROM fyre_events
             WHERE active = 1 AND starts_at <= UTC_TIMESTAMP() AND ends_at > UTC_TIMESTAMP()
             ORDER BY starts_at DESC
@@ -9127,6 +9127,37 @@ app.post('/lte/fyre/events/list', async (req, res) => {
         const response = parseEventJson(rows[0].response_json, null);
         if (!response || typeof response !== 'object' || Array.isArray(response)) {
             throw new Error('Configured Fyre event response_json must contain a JSON object');
+        }
+        if (Array.isArray(response.offers) && response.offers.length === 0) {
+            const [offerRows] = await pool.execute(`
+                SELECT offer_id, offer_type, item_id, currency, price,
+                       rewards_json, max_purchases, display_json
+                FROM fyre_offers
+                WHERE event_id = ?
+                ORDER BY offer_type, offer_id
+            `, [rows[0].event_id]);
+            response.offers = offerRows.map(offer => {
+                const display = offer.display_json
+                    ? parseEventJson(offer.display_json, null)
+                    : {};
+                const rewards = parseEventJson(offer.rewards_json, null);
+                if (!display || typeof display !== 'object' || Array.isArray(display)) {
+                    throw new Error(`Invalid display_json configured for Fyre offer ${offer.offer_id}`);
+                }
+                if (!Array.isArray(rewards) || rewards.length === 0) {
+                    throw new Error(`Invalid rewards_json configured for Fyre offer ${offer.offer_id}`);
+                }
+                return {
+                    ...display,
+                    offer_id: String(offer.offer_id),
+                    offer_type: String(offer.offer_type),
+                    item_id: offer.item_id === null ? null : String(offer.item_id),
+                    currency: String(offer.currency),
+                    price: Number(offer.price),
+                    max_purchases: offer.max_purchases === null ? null : Number(offer.max_purchases),
+                    rewards
+                };
+            });
         }
         return res.json(response);
     } catch (error) {
