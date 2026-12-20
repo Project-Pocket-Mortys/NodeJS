@@ -428,7 +428,6 @@ async function initializeWorldRooms() {
             const rId = String(room.room_id);
             populateRoomPickups(rId);
             populateRoomMorties(rId);
-            populateRoomBots(rId, 1);
         }
         console.log(`>>> Successfully pre-spawned entities for rooms.`);
     } catch (err) {
@@ -1123,7 +1122,8 @@ app.get('/sse', async (req, res) => {
 
     // --- 1. REGISTER CONNECTION FOR DYNAMIC PING ROUTING ---
     const sessionHex = session_id.replaceAll("-", "");
-    activeSseConnections.set(player_id, { sseSend, kick: null });
+    const activeConnection = { sseSend, kick: null };
+    activeSseConnections.set(player_id, activeConnection);
     sessionHexToPlayerId.set(sessionHex, player_id);
 
     const sessionPayload = {
@@ -1157,16 +1157,43 @@ app.get('/sse', async (req, res) => {
     const kick = (reason = "kicked") => {
         if (!connectionActive) return;
         sseSend("error", JSON.stringify({ error: reason }));
-        res.end(); // triggers req.on('close') which cleans up the maps
+        res.end(); // triggers res.on('close') which cleans up the maps
     };
-    activeSseConnections.get(player_id).kick = kick;
+    activeConnection.kick = kick;
 
     // --- 2. CLEAN UP REGISTRY MAP ON CLOSE ---
-    req.on('close', () => {
+    res.on('close', () => {
         connectionActive = false;
 
-        activeSseConnections.delete(player_id);
-        sessionHexToPlayerId.delete(sessionHex);
+        const ownsActiveConnection = activeSseConnections.get(player_id) === activeConnection;
+        if (ownsActiveConnection) {
+            activeSseConnections.delete(player_id);
+            if (sessionHexToPlayerId.get(sessionHex) === player_id) {
+                sessionHexToPlayerId.delete(sessionHex);
+            }
+            livePlayerPositions.delete(player_id);
+            unregisterPlayerUdpSession(sessionHex);
+
+            void (async () => {
+                const [rows] = await pool.execute(
+                    "SELECT room_id FROM users WHERE player_id = ? AND session_id = ? LIMIT 1",
+                    [player_id, session_id]
+                );
+                const disconnectedRoomId = String(rows[0]?.room_id || room_id || "");
+                if (disconnectedRoomId && disconnectedRoomId !== "0" && disconnectedRoomId.toLowerCase() !== "null") {
+                    await pool.execute(
+                        "UPDATE users SET room_id = NULL, state = NULL WHERE player_id = ? AND session_id = ?",
+                        [player_id, session_id]
+                    );
+                    broadcastRoomSSE(disconnectedRoomId, "room:user-removed", {
+                        room_id: disconnectedRoomId,
+                        player_id
+                    }, player_id);
+                }
+            })().catch(err => {
+                console.error(`[SSE Close] Failed to remove player ${player_id} from room:`, err.message);
+            });
+        }
 
         // room_id may have changed since this handler was registered — sweep
         // every room to be certain this sseSend isn't left behind anywhere.
@@ -1179,7 +1206,7 @@ app.get('/sse', async (req, res) => {
         // ============================================================
         // IMMEDIATE BATTLE CLEANUP ON DISCONNECT
         // ============================================================
-        if (typeof Battles !== 'undefined' && Battles instanceof Map) {
+        if (ownsActiveConnection && typeof Battles !== 'undefined' && Battles instanceof Map) {
             for (const [bid, b] of Battles.entries()) {
                 if (!b || typeof b !== "object") continue;
 
@@ -2880,9 +2907,11 @@ app.post('/session/collect-pickup', async (req, res) => {
     }
     pickupsInProgress.add(pickupId);
 
-    const connection = await pool.getConnection();
+    let connection;
 
     try {
+        connection = await pool.getConnection();
+
         // 1. Resolve player and room context
         const [playerRows] = await connection.execute(`
             SELECT player_id, room_id FROM users
@@ -3046,7 +3075,7 @@ app.post('/session/collect-pickup', async (req, res) => {
 
     } finally {
         pickupsInProgress.delete(pickupId); // always release the lock
-        connection.release();
+        connection?.release();
     }
 });
 
@@ -9400,9 +9429,11 @@ app.post('/session/recipe/use', async (req, res) => {
 
     const MAX_ITEM_LIMIT = 10;
 
-    const connection = await pool.getConnection();
+    let connection;
 
     try {
+        connection = await pool.getConnection();
+
         const body = req.body || {};
 
         const session_id = String(body.session_id || '').trim();
@@ -9703,7 +9734,7 @@ app.post('/session/recipe/use', async (req, res) => {
         });
 
     } finally {
-        connection.release();
+        connection?.release();
     }
 });
 

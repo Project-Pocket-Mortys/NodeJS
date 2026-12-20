@@ -49,10 +49,9 @@ Once the dependencies have been installed, configure the server and database con
 ## To Do
 * IVs and EVs need work base stats etc..
 * Need to work on levels of Wild Morty's based off level in party.
-* Need to work on levels of Bot's based off player level.
+* Balance shared-room bot levels for players with different levels (bots use the first entrant's level).
 * Need to work on catch rates based of HP etc..
 * Need to work on dynamic Attack power vs wild morty
-* Remove player as soon as they disconnect from the /SSE
 * Moving Mortys Event (fix morty spawning by sending it to the /SSE for the current player and battling)
 * Battle friends
 * PVP (XP calculated earned win or loss. Use Items as well.)
