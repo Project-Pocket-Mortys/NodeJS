@@ -52,7 +52,6 @@ Once the dependencies have been installed, configure the server and database con
 * Balance shared-room bot levels for players with different levels (bots use the first entrant's level).
 * Need to work on catch rates based of HP etc..
 * Need to work on dynamic Attack power vs wild morty
-* Moving Mortys Event (fix morty spawning by sending it to the /SSE for the current player and battling)
 * Battle friends
 * PVP (XP calculated earned win or loss. Use Items as well.)
 * Raid & other event Battles
@@ -65,6 +64,51 @@ Once the dependencies have been installed, configure the server and database con
 * Get the swap shop working again
 * Rotate Events
 * Rotate Morties in Gacha
+
+## Event setup
+
+The event routes require the additional tables in `migrations/20261220_moving_mortys_fyre.sql`.
+Run that migration against an existing database before deploying this version; fresh installs
+can use the matching definitions in `pocket_mortys.sql`.
+
+### Moving Mortys
+
+The server treats the event as a UTC daily schedule: it opens at 00:00 UTC, enters its grace
+period at 21:00 UTC, and ends at the next midnight. A location cycle lasts 10 minutes.
+These schedule values and the default entry prices are implementation assumptions, not confirmed
+live-game values. Entry prices can be overridden with `MOVING_MORTYS_EASY_COST` (default 1000
+coins) and `MOVING_MORTYS_HARD_COST` (default 5 coupons). The event's Morty comes from the
+`asset_id` on the active `moving-mortys` row in `events`. A pass can be purchased once per player
+per daily event; winning or catching its Morty grants the reward once.
+
+### Summer's Van (Fyre)
+
+Summer's Van has no seeded catalog or assumed live prices. Configure each event and offer in the
+database. `response_json` must contain the complete client-compatible response body for
+`/lte/fyre/events/list`; the server returns this JSON as-is. The corresponding offers table is the
+authoritative purchase catalog. Offer rewards currently support `ITEM`, `COIN`, and `COUPON`.
+
+For example, after running the migration:
+
+```sql
+INSERT INTO fyre_events (event_id, starts_at, ends_at, response_json)
+VALUES (
+  'summer-van-example',
+  '2099-12-20 00:00:00',
+  '2099-12-27 00:00:00',
+  '{"event_id":"summer-van-example","offers":[]}'
+);
+
+INSERT INTO fyre_offers
+  (event_id, offer_id, offer_type, item_id, currency, price, rewards_json, max_purchases)
+VALUES
+  ('summer-van-example', 'battery-single', 'ITEM', 'ItemBattery', 'COIN', 100, '[{"type":"ITEM","item_id":"ItemBattery","amount":1}]', NULL),
+  ('summer-van-example', 'starter-pack', 'PACK', NULL, 'COUPON', 2, '[{"type":"ITEM","item_id":"ItemBattery","amount":2},{"type":"COIN","amount":100}]', 1);
+```
+
+Replace the example dates, prices, rewards, and listing JSON with the intended event catalog.
+Purchases are rejected outside the configured event window and use the database offer ID and
+price, not client-submitted prices.
 
 ## Contributing
 

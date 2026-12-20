@@ -3352,7 +3352,7 @@ app.post('/shard/scores', async (req, res) => {
 });
 
 // -------------------- INITIATE WILD MORTY BATTLE (PvWM) --------------------
-app.post('/session/battle-wild-morty', async (req, res) => {
+const startWildMortyBattle = async (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Access-Control-Allow-Origin', '*');
 
@@ -3411,6 +3411,27 @@ app.post('/session/battle-wild-morty', async (req, res) => {
                 success: false,
                 error: "Morty is already in battle"
             });
+        }
+
+        if (wildPayload.moving_mortys_event_id) {
+            const event = movingMortysEventFor();
+            const livePosition = livePlayerPositions.get(playerId);
+            const placement = Array.isArray(wildPayload.placement) ? wildPayload.placement : [];
+            const distance = livePosition
+                ? Math.abs(Number(livePosition.x) - Number(placement[0]))
+                    + Math.abs(Number(livePosition.y) - Number(placement[1]))
+                : Number.POSITIVE_INFINITY;
+            if (String(wildPayload.moving_mortys_player_id) !== playerId
+                || wildPayload.moving_mortys_event_id !== event.event_id
+                || movingMortysPhase(event) === 'END'
+                || Number(wildPayload.cycle) !== movingMortysCycle(event)
+                || !Number.isFinite(distance)
+                || distance > 4) {
+                return res.status(409).json({
+                    success: false,
+                    error: "Moving Mortys encounter is no longer available"
+                });
+            }
         }
 		
 		// Immediately lock it in memory
@@ -3650,7 +3671,8 @@ app.post('/session/battle-wild-morty', async (req, res) => {
             meta: {
             player_id: playerId,
             room_id: roomId,
-            wild_morty_id: wildMortyIdInput
+            wild_morty_id: wildMortyIdInput,
+            moving_mortys_event_id: wildPayload.moving_mortys_event_id || null
             }
         };
         
@@ -3692,7 +3714,9 @@ app.post('/session/battle-wild-morty', async (req, res) => {
         console.error(">>> [WILD MORTY BATTLE]:", err);
         return res.status(500).json({ success: false, error: "Server error", detail: err.message });
     }
-});
+};
+
+app.post('/session/battle-wild-morty', startWildMortyBattle);
 
 // ============================================================================
 // ⏱️ BATTLE READY & INITIALIZATION
@@ -4538,7 +4562,80 @@ app.post('/session/battle/move', async (req, res) => {
                     success: success
                 });
 
-                if (success) {
+                if (success && wildPayload.moving_mortys_event_id) {
+                    const eventRoomMorties = SpawnedMorties.get(String(roomId)) || [];
+                    const caughtWildMorty = eventRoomMorties.find(
+                        morty => String(morty.wild_morty_id) === String(wildOwnedMortyId)
+                    );
+                    if (!caughtWildMorty) throw new Error(`Wild Morty not found: ${wildOwnedMortyId}`);
+                    const reward = await awardMovingMorty(
+                        playerId,
+                        wildPayload.moving_mortys_event_id,
+                        {
+                            ...battle.opponent.owned_morties[0],
+                            morty_id: caughtWildMorty.morty_id,
+                            variant: caughtWildMorty.variant || caughtWildMorty.is_shiny || 'Normal'
+                        }
+                    );
+                    const caught = !reward.owned_morty_limit_reached;
+                    if (caught) {
+                        SpawnedMorties.set(String(roomId), eventRoomMorties.filter(
+                            morty => String(morty.wild_morty_id) !== String(wildOwnedMortyId)
+                        ));
+                        await broadcastRoomSSE(roomId, 'room:wild-morty-removed', {
+                            wild_morty_id: wildOwnedMortyId
+                        });
+                    } else {
+                        caughtWildMorty.state = 'WORLD';
+                        caughtWildMorty._updated = new Date().toISOString();
+                        await broadcastRoomSSE(roomId, 'room:wild-morty-state-changed', {
+                            wild_morty_id: wildOwnedMortyId,
+                            state: 'WORLD'
+                        });
+                    }
+                    await sendPrivateSSE(playerId, 'battle:turn-result', {
+                        battle_id: battleId,
+                        outcome: caught ? 'CAUGHT' : 'WIN',
+                        turn_datas: turnDatas,
+                        player_datas: {
+                            player: {
+                                owned_items: ownedItems,
+                                rewards: [{
+                                    type: 'MORTY',
+                                    morty_id: String(caughtWildMorty.morty_id),
+                                    level: Number(reward.owned_morty?.level || battle.opponent.owned_morties[0].level || 1),
+                                    added_to_active_deck: Boolean(reward.added_to_active_deck),
+                                    owned_morty_limit_reached: reward.owned_morty_limit_reached,
+                                    variant: String(reward.owned_morty?.variant || caughtWildMorty.variant || caughtWildMorty.is_shiny || 'Normal'),
+                                    ...(reward.owned_morty ? { owned_morty: reward.owned_morty } : {})
+                                }],
+                                attacks_to_learn: [],
+                                move_log: {
+                                    cooldown: { ATTACK: 0, ITEM: 1 },
+                                    count: { ATTACK: 1, ITEM: 1 },
+                                    cooldown_next: { ITEM: 2 },
+                                    last_move_type: 'ITEM'
+                                }
+                            },
+                            opponent: {}
+                        }
+                    }, playerId);
+                    if (reward.added_to_active_deck) {
+                        await broadcastRoomSSE(roomId, 'room:user-modified', {
+                            player_id: playerId,
+                            username: battle.player.username,
+                            player_avatar_id: battle.player.player_avatar_id,
+                            level: battle.player.level,
+                            owned_morties: reward.active_deck_owned_morty_ids,
+                            state: 'WORLD'
+                        });
+                    }
+                    await broadcastRoomSSE(roomId, 'room:user-state-changed', {
+                        player_id: playerId,
+                        state: 'WORLD'
+                    });
+                    Battles.delete(battleId);
+                } else if (success) {
 				    const key = String(roomId);
 				    let roomMorties = SpawnedMorties.get(key) || [];
 					
@@ -4904,7 +5001,77 @@ await pool.execute(
             battle.player.owned_morties[0].hp = playerHp;
             battle.opponent.owned_morties[0].hp = enemyHp;
 
-if (outcome === "WIN") {
+if (outcome === "WIN" && wildPayload.moving_mortys_event_id) {
+    const reward = await awardMovingMorty(
+        playerId,
+        wildPayload.moving_mortys_event_id,
+        {
+            ...battle.opponent.owned_morties[0],
+            morty_id: wildPayload.morty_id,
+            variant: wildPayload.variant || wildPayload.is_shiny || 'Normal'
+        }
+    );
+    if (!reward.owned_morty_limit_reached) {
+        const eventRoomMorties = SpawnedMorties.get(String(roomId)) || [];
+        SpawnedMorties.set(String(roomId), eventRoomMorties.filter(
+            morty => String(morty.wild_morty_id) !== String(wildOwnedMortyId)
+        ));
+        await broadcastRoomSSE(roomId, 'room:wild-morty-removed', {
+            wild_morty_id: wildOwnedMortyId
+        });
+    } else {
+        wildPayload.state = 'WORLD';
+        wildPayload._updated = new Date().toISOString();
+    }
+
+    await sendPrivateSSE(playerId, 'battle:turn-result', {
+        battle_id: battleId,
+        outcome: 'WIN',
+        turn_datas: turnDatas,
+        player_datas: {
+            player: {
+                attacks_to_learn: [],
+                rewards: [{
+                    type: 'MORTY',
+                    morty_id: String(wildPayload.morty_id),
+                    level: Number(wildPayload.level || 1),
+                    added_to_active_deck: Boolean(reward.added_to_active_deck),
+                    owned_morty_limit_reached: reward.owned_morty_limit_reached,
+                    variant: String(wildPayload.variant || 'Normal'),
+                    ...(reward.owned_morty ? { owned_morty: reward.owned_morty } : {})
+                }],
+                move_log: {
+                    cooldown: { ATTACK: 0 },
+                    count: { ATTACK: turnDatas.length },
+                    cooldown_next: { ITEM: 1 },
+                    last_move_type: type
+                }
+            },
+            opponent: {}
+        }
+    }, playerId);
+    if (reward.added_to_active_deck) {
+        await broadcastRoomSSE(roomId, 'room:user-modified', {
+            player_id: playerId,
+            username: battle.player.username,
+            player_avatar_id: battle.player.player_avatar_id,
+            level: battle.player.level,
+            owned_morties: reward.active_deck_owned_morty_ids,
+            state: 'WORLD'
+        });
+    }
+    await broadcastRoomSSE(roomId, 'room:user-state-changed', {
+        player_id: playerId,
+        state: 'WORLD'
+    });
+    if (reward.owned_morty_limit_reached) {
+        await broadcastRoomSSE(roomId, 'room:wild-morty-state-changed', {
+            wild_morty_id: wildOwnedMortyId,
+            state: 'WORLD'
+        });
+    }
+    Battles.delete(battleId);
+} else if (outcome === "WIN") {
 
     await sendPrivateSSE(playerId, "battle:turn-result", {
         battle_id: battleId,
@@ -8439,111 +8606,369 @@ app.post('/arena/rewards/pending/list', async (req, res) => {
 });
 
 
+const MOVING_MORTYS_CYCLE_SECONDS = 600;
+const MOVING_MORTYS_DAY_SECONDS = 24 * 60 * 60;
+const MOVING_MORTYS_GRACE_SECONDS = 21 * 60 * 60;
+const MOVING_MORTYS_MODES = {
+    'moving-mortys-easy': {
+        mode_id: 'moving-mortys-easy',
+        cost_of_entry: movingMortysCost('MOVING_MORTYS_EASY_COST', 1000),
+        currency: 'COIN',
+        dimensions_available: 2,
+        shiny_reward_chance: 0.02,
+        pulsing_reward_chance: 0.01
+    },
+    'moving-mortys-hard': {
+        mode_id: 'moving-mortys-hard',
+        cost_of_entry: movingMortysCost('MOVING_MORTYS_HARD_COST', 5),
+        currency: 'COUPON',
+        dimensions_available: 4,
+        shiny_reward_chance: 0.1,
+        pulsing_reward_chance: 0.05
+    }
+};
+
+function movingMortysEventFor(timestamp = Date.now()) {
+    const nowSeconds = Math.floor(timestamp / 1000);
+    const start = Math.floor(nowSeconds / MOVING_MORTYS_DAY_SECONDS) * MOVING_MORTYS_DAY_SECONDS;
+    const date = new Date(start * 1000);
+    const day = `${date.getUTCFullYear()}${String(date.getUTCMonth() + 1).padStart(2, '0')}${String(date.getUTCDate()).padStart(2, '0')}`;
+    return {
+        event_id: `moving-mortys-${day}`,
+        start,
+        grace: start + MOVING_MORTYS_GRACE_SECONDS,
+        end: start + MOVING_MORTYS_DAY_SECONDS
+    };
+}
+
+function movingMortysPhase(event, timestamp = Date.now()) {
+    const nowSeconds = Math.floor(timestamp / 1000);
+    if (nowSeconds < event.grace) return 'ACTIVE';
+    if (nowSeconds < event.end) return 'GRACE';
+    return 'END';
+}
+
+function movingMortysCycle(event, timestamp = Date.now()) {
+    const nowSeconds = Math.floor(timestamp / 1000);
+    return Math.max(0, Math.floor((Math.min(nowSeconds, event.end - 1) - event.start) / MOVING_MORTYS_CYCLE_SECONDS));
+}
+
+function movingMortysHash(value) {
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < value.length; i++) {
+        hash ^= value.charCodeAt(i);
+        hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+    return hash >>> 0;
+}
+
+function parseEventJson(value, fallback = {}) {
+    if (value && typeof value === 'object') return value;
+    try {
+        return JSON.parse(String(value));
+    } catch (error) {
+        return fallback;
+    }
+}
+
+function fyreError(res, status, code) {
+    return res.status(status).json({ error: { code } });
+}
+
+function movingMortysCost(environmentName, defaultCost) {
+    const cost = Number(process.env[environmentName] ?? defaultCost);
+    if (!Number.isSafeInteger(cost) || cost < 0) {
+        throw new Error(`${environmentName} must be a non-negative integer`);
+    }
+    return cost;
+}
+
+async function syncMovingMortysSpawn({ playerId, pass, event, cycle, mortyId, dimension, location, roomId }) {
+    const wildMortyId = String(pass.wild_morty_id);
+    const targetRoomId = roomId ? String(roomId) : '';
+    const [targetRooms] = targetRoomId
+        ? await pool.execute('SELECT world_id FROM room_ids WHERE room_id = ? LIMIT 1', [targetRoomId])
+        : [[]];
+    const canSpawnHere = targetRooms.length > 0 && Number(targetRooms[0].world_id) === Number(dimension);
+
+    for (const [existingRoomId, roomMorties] of SpawnedMorties) {
+        const existing = roomMorties.find(morty => String(morty.wild_morty_id) === wildMortyId);
+        if (!existing) continue;
+        if (existing.state !== 'WORLD') return false;
+        if (!canSpawnHere || String(existingRoomId) !== targetRoomId || Number(existing.cycle) !== cycle) {
+            SpawnedMorties.set(existingRoomId, roomMorties.filter(
+                morty => String(morty.wild_morty_id) !== wildMortyId
+            ));
+            await broadcastRoomSSE(existingRoomId, 'room:wild-morty-removed', {
+                wild_morty_id: wildMortyId
+            });
+        }
+    }
+    if (!canSpawnHere) return true;
+
+    const roomMorties = SpawnedMorties.get(targetRoomId) || [];
+    const existing = roomMorties.find(morty => String(morty.wild_morty_id) === wildMortyId);
+    if (existing) return true;
+
+    const mode = MOVING_MORTYS_MODES[pass.mode_id] || MOVING_MORTYS_MODES['moving-mortys-easy'];
+    const variantRoll = movingMortysHash(wildMortyId) / 0x100000000;
+    const variant = variantRoll < mode.pulsing_reward_chance
+        ? 'Pulsing'
+        : variantRoll < mode.pulsing_reward_chance + mode.shiny_reward_chance
+            ? 'Shiny'
+            : 'Normal';
+    const movingMorty = {
+        morty_id: String(mortyId),
+        placement: location.map(Number),
+        state: 'WORLD',
+        division: 4,
+        variant,
+        is_shiny: variant,
+        cycle,
+        _created: new Date().toISOString(),
+        _updated: new Date().toISOString(),
+        wild_morty_id: wildMortyId,
+        moving_mortys_event_id: event.event_id,
+        moving_mortys_player_id: String(playerId)
+    };
+    roomMorties.push(movingMorty);
+    SpawnedMorties.set(targetRoomId, roomMorties);
+    await broadcastRoomSSE(targetRoomId, 'room:wild-morty-added', { wild_morty: movingMorty });
+    return true;
+}
+
+async function awardMovingMorty(playerId, eventId, wildMorty) {
+    const connection = await pool.getConnection();
+    try {
+        await connection.beginTransaction();
+        const [claimResult] = await connection.execute(
+            `UPDATE moving_morty_passes
+             SET claimed = 1
+             WHERE player_id = ? AND event_id = ? AND claimed = 0`,
+            [playerId, eventId]
+        );
+        if (claimResult.affectedRows !== 1) {
+            throw new Error(`Moving Mortys reward already claimed or pass not found for ${playerId}/${eventId}`);
+        }
+
+        const [userRows] = await connection.execute(
+            'SELECT active_deck_id, morty_slots FROM users WHERE player_id = ? LIMIT 1 FOR UPDATE',
+            [playerId]
+        );
+        if (!userRows.length) throw new Error(`Player not found when awarding Moving Mortys reward: ${playerId}`);
+        const user = userRows[0];
+        const [countRows] = await connection.execute(
+            'SELECT COUNT(*) AS morty_count FROM owned_morties WHERE player_id = ?',
+            [playerId]
+        );
+        if (Number(countRows[0]?.morty_count || 0) >= Number(user.morty_slots ?? 350)) {
+            await connection.rollback();
+            return { owned_morty_limit_reached: true };
+        }
+
+        const ownedMortyId = crypto.randomUUID();
+        const attacks = Array.isArray(wildMorty.owned_attacks) ? wildMorty.owned_attacks : [];
+        await connection.execute(`
+            INSERT INTO owned_morties
+                (player_id, owned_morty_id, morty_id, level, xp, hp, hp_stat,
+                 attack_stat, defence_stat, speed_stat, variant, attacks_array)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `, [
+            playerId,
+            ownedMortyId,
+            String(wildMorty.morty_id),
+            Number(wildMorty.level || 1),
+            Number(wildMorty.xp || 0),
+            Number(wildMorty.hp_stat || wildMorty.hp || 1),
+            Number(wildMorty.hp_stat || wildMorty.hp || 1),
+            Number(wildMorty.attack_stat || 1),
+            Number(wildMorty.defence_stat || 1),
+            Number(wildMorty.speed_stat || 1),
+            String(wildMorty.variant || 'Normal'),
+            JSON.stringify(attacks)
+        ]);
+
+        const [dexRows] = await connection.execute(
+            'SELECT id FROM mortydex WHERE player_id = ? AND morty_id = ? LIMIT 1',
+            [playerId, String(wildMorty.morty_id)]
+        );
+        if (dexRows.length) {
+            await connection.execute('UPDATE mortydex SET caught = ? WHERE id = ?', ['true', dexRows[0].id]);
+        } else {
+            await connection.execute(
+                'INSERT INTO mortydex (player_id, morty_id, caught) VALUES (?, ?, ?)',
+                [playerId, String(wildMorty.morty_id), 'true']
+            );
+        }
+
+        let addedToActiveDeck = false;
+        let activeDeckOwnedMortyIds = [];
+        if (user.active_deck_id !== null && user.active_deck_id !== undefined) {
+            const [deckRows] = await connection.execute(
+                'SELECT id, owned_morty_ids FROM decks WHERE player_id = ? AND deck_id = ? LIMIT 1 FOR UPDATE',
+                [playerId, user.active_deck_id]
+            );
+            if (deckRows.length) {
+                let deckIds = [];
+                try {
+                    const rawIds = deckRows[0].owned_morty_ids;
+                    deckIds = Array.isArray(rawIds) ? rawIds : JSON.parse(String(rawIds || '[]'));
+                } catch {
+                    deckIds = parseIdList(deckRows[0].owned_morty_ids);
+                }
+                if (!Array.isArray(deckIds)) deckIds = [];
+                deckIds = deckIds.map(String).filter(Boolean);
+                if (deckIds.length < 5) {
+                    deckIds.push(ownedMortyId);
+                    activeDeckOwnedMortyIds = deckIds;
+                    await connection.execute(
+                        'UPDATE decks SET owned_morty_ids = ? WHERE id = ?',
+                        [JSON.stringify(deckIds), deckRows[0].id]
+                    );
+                    addedToActiveDeck = true;
+                }
+            }
+        }
+
+        await connection.commit();
+        return {
+            owned_morty_limit_reached: false,
+            owned_morty: {
+                owned_morty_id: ownedMortyId,
+                player_id: playerId,
+                morty_id: String(wildMorty.morty_id),
+                level: Number(wildMorty.level || 1),
+                xp: Number(wildMorty.xp || 0),
+                hp: Number(wildMorty.hp_stat || wildMorty.hp || 1),
+                hp_stat: Number(wildMorty.hp_stat || wildMorty.hp || 1),
+                attack_stat: Number(wildMorty.attack_stat || 1),
+                defence_stat: Number(wildMorty.defence_stat || 1),
+                speed_stat: Number(wildMorty.speed_stat || 1),
+                variant: String(wildMorty.variant || 'Normal'),
+                owned_attacks: attacks
+            },
+            added_to_active_deck: addedToActiveDeck,
+            active_deck_owned_morty_ids: activeDeckOwnedMortyIds
+        };
+    } catch (error) {
+        try {
+            await connection.rollback();
+        } catch (rollbackError) {
+            console.error('[Moving Mortys Reward] Rollback failed:', rollbackError);
+        }
+        throw error;
+    } finally {
+        connection.release();
+    }
+}
+
 app.post('/moving-mortys/events/list', async (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Vary', 'Accept-Encoding');
-	
-	 const player_id = String(req.body.player_id || "");
 
     try {
-		// Send the claimed reward once in battle.
-        await sendPrivateSSE(player_id, "moving-mortys:claimed-reward", {
-            player_id: player_id,
-        });
-		
         const [rows] = await pool.execute(`
-            SELECT
-                event_id,
-                asset_id,
-                current_state,
-                event_state_next_timestamp
+            SELECT event_id, asset_id, shard_id
             FROM events
-            WHERE current_state IN ('build_up', 'active')
-            ORDER BY event_state_next_timestamp ASC
+            WHERE is_raid = 0 AND event_id = 'moving-mortys' AND current_state = 'active'
+            LIMIT 1
         `);
+        const sourceEvent = rows[0];
+        if (!sourceEvent || !sourceEvent.asset_id) {
+            return res.json({ event_data: [] });
+        }
 
         const now = Date.now();
+        const event = movingMortysEventFor(now);
+        const phase = movingMortysPhase(event, now);
+        const [dimensions] = await pool.execute(
+            'SELECT DISTINCT world_id FROM room_ids WHERE CAST(world_id AS UNSIGNED) > 0 ORDER BY CAST(world_id AS UNSIGNED)'
+        );
+        const worldIds = dimensions
+            .map(row => Number(row.world_id))
+            .filter(worldId => Number.isInteger(worldId) && worldId > 0);
 
-        // Find an event that is currently active.
-        const activeEvent = rows.find(row => {
-            if (String(row.current_state).toLowerCase() !== 'active') {
-                return false;
+        const modes = Object.fromEntries(Object.entries(MOVING_MORTYS_MODES).map(([id, mode]) => [
+            id,
+            { ...mode, dimensions_available: Math.min(mode.dimensions_available, worldIds.length) }
+        ]));
+        const eventData = {
+            event_id: event.event_id,
+            reward_morty_id: String(sourceEvent.asset_id),
+            easy_mode: modes['moving-mortys-easy'],
+            hard_mode: modes['moving-mortys-hard'],
+            active_start: new Date(event.start * 1000).toISOString(),
+            grace_start: new Date(event.grace * 1000).toISOString(),
+            event_end: new Date(event.end * 1000).toISOString(),
+            phase,
+            maintenance: false,
+            cycle_duration: MOVING_MORTYS_CYCLE_SECONDS
+        };
+        const response = { event_data: [eventData] };
+        if (phase !== 'ACTIVE') response.next_event_active = new Date(event.end * 1000).toISOString();
+
+        const sessionId = String(req.body?.session_id || '');
+        if (sessionId) {
+            const [users] = await pool.execute(
+                'SELECT player_id, room_id FROM users WHERE session_id = ? LIMIT 1',
+                [sessionId]
+            );
+            if (users.length) {
+                const [passes] = await pool.execute(
+                    'SELECT mode_id, shard_id, claimed, last_cycle, wild_morty_id FROM moving_morty_passes WHERE player_id = ? AND event_id = ? LIMIT 1',
+                    [users[0].player_id, event.event_id]
+                );
+                const pass = passes[0];
+                if (pass) {
+                    const mode = modes[pass.mode_id] || modes['moving-mortys-easy'];
+                    const cycle = movingMortysCycle(event, now);
+                    const dimension = worldIds[movingMortysHash(`${pass.shard_id}:${cycle}:dim`) % Math.max(1, mode.dimensions_available)] || 1;
+                    const location = WILD_MORTY_PLACEMENTS[movingMortysHash(`${pass.shard_id}:${cycle}:tile`) % WILD_MORTY_PLACEMENTS.length];
+                    response.update_data = {
+                        event_id: event.event_id,
+                        mode_id: pass.mode_id,
+                        shard_id: pass.shard_id,
+                        wild_morty_id: String(pass.wild_morty_id),
+                        dimension,
+                        location: { x: location[0], z: location[1] },
+                        previous_timestamp: event.start + cycle * MOVING_MORTYS_CYCLE_SECONDS,
+                        timestamp: Math.min(event.start + (cycle + 1) * MOVING_MORTYS_CYCLE_SECONDS, event.end),
+                        has_claimed_reward: Boolean(pass.claimed),
+                        next_event_active: phase === 'ACTIVE' ? null : new Date(event.end * 1000).toISOString()
+                    };
+
+                    if (!pass.claimed && Number(pass.last_cycle) < cycle) {
+                        await pool.execute(
+                            'UPDATE moving_morty_passes SET last_cycle = ? WHERE player_id = ? AND event_id = ?',
+                            [cycle, users[0].player_id, event.event_id]
+                        );
+                        const message = response.update_data;
+                        for (const eventName of ['moving_mortys_pre_teleport', 'moving_mortys_teleport', 'moving_mortys_post_teleport']) {
+                            await sendPrivateSSE(String(users[0].player_id), eventName, message);
+                        }
+                    }
+                    if (!pass.claimed) {
+                        await syncMovingMortysSpawn({
+                            playerId: users[0].player_id,
+                            pass,
+                            event,
+                            cycle,
+                            mortyId: sourceEvent.asset_id,
+                            dimension,
+                            location,
+                            roomId: users[0].room_id
+                        });
+                    }
+                }
             }
-
-            const timestamp = new Date(
-                row.event_state_next_timestamp
-            ).getTime();
-
-            return Number.isFinite(timestamp) && timestamp > now;
-        });
-
-        // If an event is active, return its event data and end timestamp.
-        if (activeEvent) {
-            return res.status(200).json({
-                event_data: [{
-                    event_id: activeEvent.event_id,
-                    reward_morty_id: activeEvent.asset_id,
-
-                    easy_mode: {
-                        mode_id: 'moving-mortys-easy',
-                        cost_of_entry: 10,
-                        dimensions_available: 1,
-                        shiny_reward_chance: 0.01,
-                        pulsing_reward_chance: 0.01
-                    },
-
-                    hard_mode: {
-                        mode_id: 'moving-mortys-hard',
-                        cost_of_entry: 10,
-                        dimensions_available: 1,
-                        shiny_reward_chance: 0.02,
-                        pulsing_reward_chance: 0.02
-                    },
-
-                    event_end: new Date(
-                        activeEvent.event_state_next_timestamp
-                    ).toISOString()
-                }]
-            });
         }
 
-        // Find an event that is building up.
-        const buildUpEvent = rows.find(row => {
-            if (String(row.current_state).toLowerCase() !== 'build_up') {
-                return false;
-            }
-
-            const timestamp = new Date(
-                row.event_state_next_timestamp
-            ).getTime();
-
-            return Number.isFinite(timestamp) && timestamp > now;
-        });
-
-        // If an event is building up, return when it becomes active.
-        if (buildUpEvent) {
-            return res.status(200).json({
-                event_data: [],
-                next_event_active: new Date(
-                    buildUpEvent.event_state_next_timestamp
-                ).toISOString()
-            });
-        }
-
-        // No active or upcoming event.
-        return res.status(200).json({
-            event_data: []
-        });
+        return res.json(response);
 
     } catch (err) {
         console.error('[Moving Mortys Events List]', err);
-
-        return res.status(500).json({
-            event_data: [],
-            error: 'SERVER_ERROR',
-            debug: err.message
-        });
+        return res.status(500).json({ error: { code: 'SERVER_ERROR' } });
     }
 });
 
@@ -8552,68 +8977,205 @@ app.post('/moving-mortys/purchase-pass', async (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Access-Control-Allow-Origin', '*');
 
-    const eventId = String(
-        req.body?.event_id ?? req.query?.event_id ?? 'moving-mortys-001'
-    );
+    const sessionId = String(req.body?.session_id || '');
+    const requestedEventId = String(req.body?.event_id || '');
+    const modeId = String(req.body?.mode_id || '');
 
     try {
-        const [rows] = await pool.execute(
-            `SELECT *
-             FROM events
-             WHERE event_id = ?
-             LIMIT 1`,
-            [eventId]
-        );
-
-        const event = rows[0];
-
-        if (!event) {
-            return res.status(404).json({
-                error: 'EVENT_NOT_FOUND',
-                event_id: eventId
-            });
+        if (!sessionId || !requestedEventId || !modeId) return fyreError(res, 400, 'INVALID_REQUEST');
+        const event = movingMortysEventFor();
+        if ((requestedEventId !== event.event_id && requestedEventId !== 'moving-mortys')
+            || movingMortysPhase(event) !== 'ACTIVE') {
+            return fyreError(res, 409, 'EVENT_INACTIVE');
         }
+        const mode = MOVING_MORTYS_MODES[modeId];
+        if (!mode) return fyreError(res, 400, 'INVALID_MODE');
 
-        const now = Math.floor(Date.now() / 1000);
+        const [sourceRows] = await pool.execute(
+            `SELECT asset_id, shard_id FROM events
+             WHERE is_raid = 0 AND event_id = 'moving-mortys' AND current_state = 'active' LIMIT 1`
+        );
+        if (!sourceRows.length || !sourceRows[0].asset_id) return fyreError(res, 404, 'EVENT_NOT_FOUND');
+        const sourceEvent = sourceRows[0];
+        const [dimensions] = await pool.execute(
+            'SELECT DISTINCT world_id FROM room_ids WHERE CAST(world_id AS UNSIGNED) > 0 ORDER BY CAST(world_id AS UNSIGNED)'
+        );
+        const worldIds = dimensions.map(row => Number(row.world_id))
+            .filter(n => Number.isInteger(n) && n > 0);
+        if (!worldIds.length) return fyreError(res, 503, 'NO_EVENT_DIMENSIONS');
+        const connection = await pool.getConnection();
+        try {
+            await connection.beginTransaction();
+            const [users] = await connection.execute(
+                'SELECT player_id, room_id, coins, coupons FROM users WHERE session_id = ? LIMIT 1 FOR UPDATE',
+                [sessionId]
+            );
+            if (!users.length) {
+                await connection.rollback();
+                return fyreError(res, 401, 'NOT_AUTHENTICATED');
+            }
+            const user = users[0];
+            const [existing] = await connection.execute(
+                'SELECT claimed, wild_morty_id FROM moving_morty_passes WHERE player_id = ? AND event_id = ? LIMIT 1',
+                [user.player_id, event.event_id]
+            );
+            if (existing.length) {
+                await connection.rollback();
+                return fyreError(res, 409, 'PLAYER_ALREADY_IN_EVENT');
+            }
 
-        // Debug-only reconstruction of PurchasePassResponse.
-        const response = {
-            coins: 0,
-            coupons: 0,
-            shard_id: String(event.shard_id ?? ''),
-            update_data: {
-                event_id: String(event.event_id ?? ''),
-                mode_id: String(
-                    req.body?.mode_id ??
-                    req.query?.mode_id ??
-                    ''
-                ),
-                shard_id: String(event.shard_id ?? ''),
-                dimension: Number(event.world_id ?? 1),
-                location: {
-                    x: 35,
-                    z: 56
-                },
-                previous_timestamp: now,
-                timestamp: now,
+            const currencyColumn = mode.currency === 'COUPON' ? 'coupons' : 'coins';
+            const balance = Number(user[currencyColumn] || 0);
+            if (balance < mode.cost_of_entry) {
+                await connection.rollback();
+                return fyreError(res, 409, 'NOT_ENOUGH_CURRENCY');
+            }
+            await connection.execute(
+                `UPDATE users SET ${currencyColumn} = ${currencyColumn} - ? WHERE player_id = ?`,
+                [mode.cost_of_entry, user.player_id]
+            );
+
+            const shardId = `${event.event_id}:${modeId}`;
+            const wildMortyId = crypto.randomUUID();
+            const cycle = movingMortysCycle(event);
+            await connection.execute(
+                `INSERT INTO moving_morty_passes
+                    (player_id, event_id, mode_id, shard_id, claimed, last_cycle, wild_morty_id)
+                 VALUES (?, ?, ?, ?, 0, ?, ?)`,
+                [user.player_id, event.event_id, modeId, shardId, cycle, wildMortyId]
+            );
+            const [updatedBalance] = await connection.execute(
+                'SELECT coins, coupons FROM users WHERE player_id = ? LIMIT 1',
+                [user.player_id]
+            );
+            await connection.commit();
+
+            const dimension = worldIds[movingMortysHash(`${shardId}:${cycle}:dim`) % Math.min(mode.dimensions_available, worldIds.length)];
+            const location = WILD_MORTY_PLACEMENTS[movingMortysHash(`${shardId}:${cycle}:tile`) % WILD_MORTY_PLACEMENTS.length];
+            const updateData = {
+                event_id: event.event_id,
+                mode_id: modeId,
+                shard_id: shardId,
+                wild_morty_id: wildMortyId,
+                dimension,
+                location: { x: location[0], z: location[1] },
+                previous_timestamp: event.start + cycle * MOVING_MORTYS_CYCLE_SECONDS,
+                timestamp: Math.min(event.start + (cycle + 1) * MOVING_MORTYS_CYCLE_SECONDS, event.end),
                 has_claimed_reward: false,
                 next_event_active: null
-            }
-        };
-
-        return res.status(200).json(response);
+            };
+            await syncMovingMortysSpawn({
+                playerId: user.player_id,
+                pass: { mode_id: modeId, wild_morty_id: wildMortyId },
+                event,
+                cycle,
+                mortyId: sourceEvent.asset_id,
+                dimension,
+                location,
+                roomId: user.room_id
+            });
+            return res.json({
+                coins: Number(updatedBalance[0]?.coins || 0),
+                coupons: Number(updatedBalance[0]?.coupons || 0),
+                shard_id: shardId,
+                update_data: updateData
+            });
+        } catch (error) {
+            await connection.rollback();
+            throw error;
+        } finally {
+            connection.release();
+        }
     } catch (err) {
-        console.error(
-            '[Moving Mortys Purchase Pass] Database error:',
-            err.message
-        );
-
-        return res.status(500).json({
-            error: 'SERVER_ERROR'
-        });
+        console.error('[Moving Mortys Purchase Pass]', err);
+        return res.status(500).json({ error: { code: 'SERVER_ERROR' } });
     }
 });
 
+app.post('/moving-mortys/battle', async (req, res) => {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+
+    const sessionId = String(req.body?.session_id || '');
+    const requestedEventId = String(req.body?.event_id || '');
+    if (!sessionId || !requestedEventId) return fyreError(res, 400, 'INVALID_REQUEST');
+
+    try {
+        const now = Date.now();
+        const event = movingMortysEventFor(now);
+        if (requestedEventId !== event.event_id || movingMortysPhase(event, now) === 'END') {
+            return fyreError(res, 409, 'EVENT_INACTIVE');
+        }
+
+        const [[userRows], [eventRows], [passRows]] = await Promise.all([
+            pool.execute('SELECT player_id, room_id FROM users WHERE session_id = ? LIMIT 1', [sessionId]),
+            pool.execute(`SELECT asset_id FROM events WHERE is_raid = 0 AND event_id = 'moving-mortys' AND current_state = 'active' LIMIT 1`),
+            pool.execute(
+                `SELECT mode_id, shard_id, claimed, last_cycle, wild_morty_id
+                 FROM moving_morty_passes
+                 WHERE player_id = (SELECT player_id FROM users WHERE session_id = ? LIMIT 1)
+                   AND event_id = ? LIMIT 1`,
+                [sessionId, event.event_id]
+            )
+        ]);
+        if (!userRows.length) return fyreError(res, 401, 'NOT_AUTHENTICATED');
+        if (!eventRows.length || !eventRows[0].asset_id) return fyreError(res, 404, 'EVENT_NOT_FOUND');
+        if (!passRows.length) return fyreError(res, 404, 'NO_SUCH_PLAYER');
+        const user = userRows[0];
+        const pass = passRows[0];
+        if (toBool(pass.claimed)) return fyreError(res, 409, 'PLAYER_ALREADY_IN_EVENT');
+        if (!user.room_id || String(user.room_id) === '0') return fyreError(res, 409, 'NOT_IN_CORRECT_DIMENSION');
+
+        const mode = MOVING_MORTYS_MODES[pass.mode_id];
+        if (!mode) return fyreError(res, 409, 'INVALID_MODE');
+        const cycle = movingMortysCycle(event, now);
+        const [roomRows] = await pool.execute(
+            `SELECT room_id, world_id FROM room_ids
+             WHERE CAST(world_id AS UNSIGNED) > 0
+             ORDER BY CAST(world_id AS UNSIGNED)`
+        );
+        const [allRooms] = await pool.execute(
+            'SELECT DISTINCT world_id FROM room_ids WHERE CAST(world_id AS UNSIGNED) > 0 ORDER BY CAST(world_id AS UNSIGNED)'
+        );
+        const worldIds = allRooms.map(row => Number(row.world_id)).filter(n => Number.isInteger(n) && n > 0);
+        if (!worldIds.length) return fyreError(res, 503, 'NO_EVENT_DIMENSIONS');
+        const dimension = worldIds[movingMortysHash(`${pass.shard_id}:${cycle}:dim`) % Math.max(1, Math.min(mode.dimensions_available, worldIds.length))] || 1;
+        const eventRoom = roomRows.find(row =>
+            String(row.room_id) === String(user.room_id) && Number(row.world_id) === dimension
+        );
+        if (!eventRoom) {
+            return fyreError(res, 409, 'NOT_IN_CORRECT_DIMENSION');
+        }
+        const location = WILD_MORTY_PLACEMENTS[movingMortysHash(`${pass.shard_id}:${cycle}:tile`) % WILD_MORTY_PLACEMENTS.length];
+        const livePosition = livePlayerPositions.get(String(user.player_id));
+        if (!livePosition || Math.abs(livePosition.x - location[0]) + Math.abs(livePosition.y - location[1]) > 4) {
+            return fyreError(res, 409, 'NOT_IN_CORRECT_DIMENSION');
+        }
+
+        const roomId = String(user.room_id);
+        const spawnSynced = await syncMovingMortysSpawn({
+            playerId: user.player_id,
+            pass,
+            event,
+            cycle,
+            mortyId: eventRows[0].asset_id,
+            dimension,
+            location,
+            roomId
+        });
+        if (!spawnSynced) return fyreError(res, 409, 'PLAYER_ALREADY_IN_EVENT');
+        const roomMorties = SpawnedMorties.get(roomId) || [];
+        const movingMorty = roomMorties.find(morty => String(morty.wild_morty_id) === String(pass.wild_morty_id));
+        if (!movingMorty) return fyreError(res, 409, 'MORTY_NOT_FOUND');
+        if (movingMorty.state !== 'WORLD') return fyreError(res, 409, 'PLAYER_ALREADY_IN_EVENT');
+        req.body.wild_morty_id = String(pass.wild_morty_id);
+        req.body.moving_mortys_event_id = event.event_id;
+        return startWildMortyBattle(req, res);
+    } catch (error) {
+        console.error('[Moving Mortys Battle]', error);
+        return res.status(500).json({ error: { code: 'SERVER_ERROR' } });
+    }
+});
 
 app.post('/inappdeletion/get-account-data-storage-time', (req, res) => {
     // 1. Set required HTTP response headers
@@ -8628,15 +9190,164 @@ app.post('/inappdeletion/get-account-data-storage-time', (req, res) => {
     });
 });
 
-app.post('/lte/fyre/events/list', (req, res) => {
-    // Set standard game server response headers
+app.post('/lte/fyre/events/list', async (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('X-Powered-By', 'Express');
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Vary', 'Accept-Encoding');
 
-    // Return empty JSON object
-    return res.status(200).json({});
+    try {
+        const [rows] = await pool.execute(`
+            SELECT response_json
+            FROM fyre_events
+            WHERE active = 1 AND starts_at <= UTC_TIMESTAMP() AND ends_at > UTC_TIMESTAMP()
+            ORDER BY starts_at DESC
+            LIMIT 1
+        `);
+        if (!rows.length) return res.json({});
+
+        const response = parseEventJson(rows[0].response_json, null);
+        if (!response || typeof response !== 'object' || Array.isArray(response)) {
+            throw new Error('Configured Fyre event response_json must contain a JSON object');
+        }
+        return res.json(response);
+    } catch (error) {
+        console.error('[Fyre Events List]', error);
+        return res.status(500).json({ error: { code: 'SERVER_ERROR' } });
+    }
+});
+
+async function purchaseFyreOffer(req, res, offerType) {
+    const body = req.body || {};
+    const sessionId = String(body.session_id || '');
+    const eventId = String(body.event_id || '');
+    const offerId = String(body.offer_id || body.pack_id || '');
+    const itemId = String(body.item_id || '');
+
+    if (!sessionId || !eventId || (offerType === 'ITEM' ? !itemId : !offerId)) {
+        return fyreError(res, 400, 'INVALID_REQUEST');
+    }
+
+    const connection = await pool.getConnection();
+    try {
+        await connection.beginTransaction();
+
+        const [events] = await connection.execute(`
+            SELECT event_id
+            FROM fyre_events
+            WHERE event_id = ? AND active = 1
+              AND starts_at <= UTC_TIMESTAMP() AND ends_at > UTC_TIMESTAMP()
+            LIMIT 1
+            FOR UPDATE
+        `, [eventId]);
+        if (!events.length) {
+            await connection.rollback();
+            return fyreError(res, 404, 'EVENT_NOT_ACTIVE');
+        }
+
+        const [users] = await connection.execute(
+            'SELECT player_id, coins, coupons FROM users WHERE session_id = ? LIMIT 1 FOR UPDATE',
+            [sessionId]
+        );
+        if (!users.length) {
+            await connection.rollback();
+            return fyreError(res, 401, 'NOT_AUTHENTICATED');
+        }
+        const user = users[0];
+        const offerQuery = offerType === 'ITEM'
+            ? `SELECT * FROM fyre_offers WHERE event_id = ? AND offer_type = 'ITEM' AND item_id = ? LIMIT 1 FOR UPDATE`
+            : `SELECT * FROM fyre_offers WHERE event_id = ? AND offer_type = 'PACK' AND offer_id = ? LIMIT 1 FOR UPDATE`;
+        const offerValue = offerType === 'ITEM' ? itemId : offerId;
+        const [offers] = await connection.execute(offerQuery, [eventId, offerValue]);
+        if (!offers.length) {
+            await connection.rollback();
+            return fyreError(res, 404, 'OFFER_NOT_FOUND');
+        }
+        const offer = offers[0];
+        const currencyColumn = offer.currency === 'COUPON' ? 'coupons' : 'coins';
+        const price = Number(offer.price);
+        if (!Number.isSafeInteger(price) || price < 0) throw new Error(`Invalid price configured for Fyre offer ${offer.offer_id}`);
+        if (Number(user[currencyColumn] || 0) < price) {
+            await connection.rollback();
+            return fyreError(res, 409, offer.currency === 'COUPON' ? 'NO_COUPON' : 'NO_COIN');
+        }
+
+        const rewards = parseEventJson(offer.rewards_json, null);
+        if (!Array.isArray(rewards) || rewards.length === 0) {
+            throw new Error(`Invalid rewards_json configured for Fyre offer ${offer.offer_id}`);
+        }
+        const [purchaseRows] = await connection.execute(
+            'SELECT purchases FROM fyre_purchases WHERE player_id = ? AND event_id = ? AND offer_id = ? LIMIT 1 FOR UPDATE',
+            [user.player_id, eventId, offer.offer_id]
+        );
+        const purchaseCount = Number(purchaseRows[0]?.purchases || 0);
+        const purchaseLimit = offer.max_purchases === null ? null : Number(offer.max_purchases);
+        if (purchaseLimit !== null && purchaseCount >= purchaseLimit) {
+            await connection.rollback();
+            return fyreError(res, 409, 'PURCHASE_LIMIT_REACHED');
+        }
+
+        await connection.execute(
+            `UPDATE users SET ${currencyColumn} = ${currencyColumn} - ? WHERE player_id = ?`,
+            [price, user.player_id]
+        );
+        const results = [];
+        for (const reward of rewards) {
+            const amount = Number(reward?.amount);
+            if (!Number.isSafeInteger(amount) || amount < 1) {
+                throw new Error(`Invalid reward quantity configured for Fyre offer ${offer.offer_id}`);
+            }
+            if (reward.type === 'ITEM' && typeof reward.item_id === 'string' && reward.item_id) {
+                results.push(await grantItem(connection, user.player_id, reward.item_id, amount));
+            } else if (reward.type === 'COIN') {
+                results.push(await grantCoins(connection, user.player_id, amount));
+            } else if (reward.type === 'COUPON') {
+                await connection.execute('UPDATE users SET coupons = coupons + ? WHERE player_id = ?', [amount, user.player_id]);
+                results.push({ type: 'COUPON', amount, amount_received: amount });
+            } else {
+                throw new Error(`Unsupported reward configured for Fyre offer ${offer.offer_id}`);
+            }
+        }
+        await connection.execute(`
+            INSERT INTO fyre_purchases (player_id, event_id, offer_id, purchases)
+            VALUES (?, ?, ?, 1)
+            ON DUPLICATE KEY UPDATE purchases = purchases + 1
+        `, [user.player_id, eventId, offer.offer_id]);
+
+        const [balances] = await connection.execute(
+            'SELECT coins, coupons FROM users WHERE player_id = ? LIMIT 1',
+            [user.player_id]
+        );
+        await connection.commit();
+        return res.json({
+            coins: Number(balances[0]?.coins || 0),
+            coupons: Number(balances[0]?.coupons || 0),
+            result: offerType === 'ITEM' ? results[0] : { type: 'PACK', offer_id: offer.offer_id, rewards: results },
+            owned_items: results.filter(result => result.type === 'ITEM')
+        });
+    } catch (error) {
+        try {
+            await connection.rollback();
+        } catch (rollbackError) {
+            console.error('[Fyre Purchase] Rollback failed:', rollbackError);
+        }
+        console.error('[Fyre Purchase]', error);
+        return res.status(500).json({ error: { code: 'SERVER_ERROR' } });
+    } finally {
+        connection.release();
+    }
+}
+
+app.post('/lte/fyre/purchase/item', async (req, res) => {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    return purchaseFyreOffer(req, res, 'ITEM');
+});
+
+app.post('/lte/fyre/purchase/pack', async (req, res) => {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    return purchaseFyreOffer(req, res, 'PACK');
 });
 
 app.post('/event/pendingRewards', (req, res) => {

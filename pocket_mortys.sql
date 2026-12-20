@@ -88,6 +88,51 @@ INSERT INTO `events` (`id`, `is_raid`, `event_id`, `shard_id`, `current_state`, 
 (1, 0, 'RaidBossKillerAsteroid_2025', '78496e72-fb88-11f0-b2fd-8b24d97da62f', 'build_up', 1, '37,58', 'killer_asteroid', 'RaidBossKillerAsteroid', 10, 0, 30860800, 60275, '2028-01-01 00:00:00', 0, '50', '1', '0'),
 (2, 0, 'moving-mortys', '1a82771a-5b6c-435c-9942-017121ae0b4a', 'active', 1, '35,56', NULL, 'MortyMiami', NULL, NULL, NULL, NULL, '2026-10-16 03:10:06', 0, NULL, NULL, NULL);
 
+CREATE TABLE `moving_morty_passes` (
+  `player_id` varchar(64) NOT NULL,
+  `event_id` varchar(64) NOT NULL,
+  `mode_id` varchar(64) NOT NULL,
+  `shard_id` varchar(128) NOT NULL,
+  `claimed` tinyint(1) NOT NULL DEFAULT '0',
+  `last_cycle` int NOT NULL DEFAULT '0',
+  `wild_morty_id` varchar(64) NOT NULL,
+  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`player_id`, `event_id`),
+  UNIQUE KEY `uk_moving_morty_wild_id` (`wild_morty_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE `fyre_events` (
+  `event_id` varchar(64) NOT NULL,
+  `starts_at` datetime NOT NULL,
+  `ends_at` datetime NOT NULL,
+  `response_json` longtext NOT NULL,
+  `active` tinyint(1) NOT NULL DEFAULT '1',
+  PRIMARY KEY (`event_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE `fyre_offers` (
+  `event_id` varchar(64) NOT NULL,
+  `offer_id` varchar(64) NOT NULL,
+  `offer_type` enum('ITEM','PACK') NOT NULL,
+  `item_id` varchar(64) DEFAULT NULL,
+  `currency` enum('COIN','COUPON') NOT NULL,
+  `price` int unsigned NOT NULL,
+  `rewards_json` longtext NOT NULL,
+  `max_purchases` int unsigned DEFAULT NULL,
+  `display_json` longtext DEFAULT NULL,
+  PRIMARY KEY (`event_id`, `offer_id`),
+  KEY `idx_fyre_offers_event_type_item` (`event_id`, `offer_type`, `item_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE `fyre_purchases` (
+  `player_id` varchar(64) NOT NULL,
+  `event_id` varchar(64) NOT NULL,
+  `offer_id` varchar(64) NOT NULL,
+  `purchases` int unsigned NOT NULL DEFAULT '0',
+  `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`player_id`, `event_id`, `offer_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
 CREATE TABLE `friend_list` (
   `id` int NOT NULL,
   `player_id_a` text COLLATE utf8mb4_general_ci,
