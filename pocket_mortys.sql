@@ -27,6 +27,23 @@ CREATE TABLE `player_challenges` (
   KEY `idx_player_challenges_claimed` (`player_id`, `claimed_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
+CREATE TABLE `arena_events` (
+  `event_id` varchar(64) NOT NULL,
+  `starts_at` datetime NOT NULL,
+  `ends_at` datetime NOT NULL,
+  `phase` varchar(32) NOT NULL DEFAULT 'active',
+  `phase_ends_at` datetime NOT NULL,
+  `starting_energy` int unsigned NOT NULL DEFAULT '100',
+  `energy_refill_time_minutes` int unsigned NOT NULL DEFAULT '10',
+  `battle_energy_cost` int unsigned NOT NULL DEFAULT '0',
+  `battle_premium_energy_cost` int unsigned NOT NULL DEFAULT '0',
+  `max_regen_energy` int unsigned NOT NULL DEFAULT '100',
+  `maintenance` tinyint(1) NOT NULL DEFAULT '0',
+  `active` tinyint(1) NOT NULL DEFAULT '1',
+  PRIMARY KEY (`event_id`),
+  KEY `idx_arena_events_schedule` (`active`, `starts_at`, `ends_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
 INSERT INTO `challenges` (`id`, `challenge_id`, `target`, `reward_type`, `reward_amount`, `reward_id`, `reward_parameters`, `cooldown`, `is_daily`, `tag`, `tag_id`, `challange_name`, `progress`, `cooldown_expires`, `in_cooldown`, `end_time`) VALUES
 (1, '9e5d1da5-e8d1-46a0-bb66-3ffc6b9c21ee', 3, 'COUPON', 1, NULL, NULL, 0, 1, 'BattleWinPvWM', NULL, NULL, 0, NULL, 0, '2026-01-28 04:59:59'),
 (2, '98d200db-fb67-46df-94ea-d73667b52ec0', 1, 'ITEM', 1, 'ItemGreatSerum', NULL, 0, 1, 'PurchaseItemName', 'ItemPoisonCure', NULL, 0, NULL, 0, '2026-01-28 04:59:59'),

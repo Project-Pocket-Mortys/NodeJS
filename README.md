@@ -55,11 +55,10 @@ Once the dependencies have been installed, configure the server and database con
 * Implement raid and other event battles; the current boss route is only a stub.
 * Implement Fight Pit battles, scoring, and rewards.
 * Implement Morty release and Morty blending flows.
-* Implement purchases for additional decks and verify Morty-slot purchases.
-* Synchronize every deck/party change to the room with `room:user-modified`.
+* Verify Morty-slot purchases and send room updates for any remaining party-position changes.
 * Complete challenge progress tracking for all supported actions and verify player-specific cooldown/reward flows.
 * Restore the Swap Shop.
-* Rotate events and Gacha content from scheduled data instead of static responses.
+* Populate current Gacha rotation data and scheduled Arena events; persist Arena scores and implement its battle/reward flow.
 
 ## Event setup
 
@@ -106,6 +105,13 @@ VALUES
 Replace the example dates, prices, rewards, and listing JSON with the intended event catalog.
 Purchases are rejected outside the configured event window and use the database offer ID and
 price, not client-submitted prices.
+
+Gacha promotion information is built from the active `gacha_promos` schedule and its related
+Morty, attack, and drop-rate tables. Set future promotion periods and populate those tables to
+rotate content; when no promotion is active, the endpoint reports no active promo.
+
+Arena event listings are read from `arena_events`. Add a row with UTC `starts_at`, `ends_at`,
+and `phase_ends_at` values; only active events within their schedule window are returned.
 
 ## Contributing
 

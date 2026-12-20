@@ -52,3 +52,20 @@ CREATE TABLE IF NOT EXISTS `player_challenges` (
   PRIMARY KEY (`player_id`, `challenge_id`),
   KEY `idx_player_challenges_claimed` (`player_id`, `claimed_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE IF NOT EXISTS `arena_events` (
+  `event_id` varchar(64) NOT NULL,
+  `starts_at` datetime NOT NULL,
+  `ends_at` datetime NOT NULL,
+  `phase` varchar(32) NOT NULL DEFAULT 'active',
+  `phase_ends_at` datetime NOT NULL,
+  `starting_energy` int unsigned NOT NULL DEFAULT '100',
+  `energy_refill_time_minutes` int unsigned NOT NULL DEFAULT '10',
+  `battle_energy_cost` int unsigned NOT NULL DEFAULT '0',
+  `battle_premium_energy_cost` int unsigned NOT NULL DEFAULT '0',
+  `max_regen_energy` int unsigned NOT NULL DEFAULT '100',
+  `maintenance` tinyint(1) NOT NULL DEFAULT '0',
+  `active` tinyint(1) NOT NULL DEFAULT '1',
+  PRIMARY KEY (`event_id`),
+  KEY `idx_arena_events_schedule` (`active`, `starts_at`, `ends_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;

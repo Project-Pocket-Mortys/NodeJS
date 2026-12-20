@@ -1904,369 +1904,137 @@ app.post('/session/emote/room', async (req, res) => {
 });
 
 
-app.post('/session/gacha-info', (req, res) => {
-    // Custom response headers matching your PHP setup
-    res.setHeader('X-Powered-By', 'Express');
+app.post('/session/gacha-info', async (req, res) => {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Vary', 'Accept-Encoding');
 
-    const gachaData = {
-        gacha_promo: {
-            gacha_promo_id: "GachaMPPromo20230207_2025",
-            period: [1769438400, 1870042600],
-            image_url: "https://assets.bps-pmnet.com/Media/Promos/GachaBackgrounds/Cust1605801458922.png",
-            drop_chance: "0.06",
-            gacha_promo_content: [
-                {
-                    morty_id: "MortyBirdingMan",
-                    speed: [46, 59],
-                    attack: [50, 63],
-                    defence: [60, 73],
-                    hp: [86, 101],
-                    level: [32, 34],
-                    owned_attacks: [
-                        {
-                            attack_id: "AttackSparkle",
-                            pp_stat: 10,
-                            effects: [{ stat: "Accuracy", type: "Stat", power: 3, to_self: true, accuracy: 0.95 }],
-                            position: 0,
-                            pp: 10
-                        },
-                        {
-                            attack_id: "AttackArtsyFartsy",
-                            pp_stat: 5,
-                            effects: [
-                                { type: "Hit", power: 85, accuracy: 0.95, continue_on_miss: false },
-                                { type: "Poison", accuracy: 1 }
-                            ],
-                            position: 1,
-                            pp: 5
-                        },
-                        {
-                            attack_id: "AttackStarGaze",
-                            pp_stat: 15,
-                            effects: [{ stat: "Speed", type: "Stat", power: -2, accuracy: 0.95 }],
-                            position: 2,
-                            pp: 15
-                        },
-                        {
-                            attack_id: "AttackUpbeat",
-                            pp_stat: 10,
-                            effects: [
-                                { type: "Hit", power: 90, accuracy: 0.75, continue_on_miss: false },
-                                { stat: "Speed", type: "Stat", power: 1, to_self: true, accuracy: 0.75 },
-                                { stat: "Attack", type: "Stat", power: 1, to_self: true, accuracy: 0.75 }
-                            ],
-                            position: 3,
-                            pp: 10
-                        }
-                    ]
-                },
-                {
-                    morty_id: "MortyChick",
-                    speed: [69, 83],
-                    attack: [60, 73],
-                    defence: [66, 80],
-                    hp: [103, 119],
-                    level: [32, 34],
-                    owned_attacks: [
-                        {
-                            attack_id: "AttackServingUp",
-                            pp_stat: 8,
-                            effects: [{ type: "Hit", power: 95, accuracy: 0.9 }],
-                            position: 0,
-                            pp: 8
-                        },
-                        {
-                            attack_id: "AttackHarden",
-                            pp_stat: 15,
-                            effects: [{ stat: "Defence", type: "Stat", power: 2, to_self: true, accuracy: 0.95 }],
-                            position: 1,
-                            pp: 15
-                        },
-                        {
-                            attack_id: "AttackWetTongue",
-                            pp_stat: 5,
-                            effects: [
-                                { type: "Hit", power: 15, accuracy: 0.95 },
-                                { type: "Hit", power: 20 },
-                                { type: "Hit", power: 30, accuracy: 0.8 },
-                                { type: "Hit", power: 35, accuracy: 0.5 }
-                            ],
-                            position: 2,
-                            pp: 5
-                        },
-                        {
-                            attack_id: "AttackSalivate",
-                            pp_stat: 15,
-                            effects: [{ stat: "Attack", type: "Stat", power: 2, to_self: true, accuracy: 0.95 }],
-                            position: 3,
-                            pp: 15
-                        }
-                    ]
-                },
-                {
-                    morty_id: "MortyRobotChicken",
-                    speed: [76, 90],
-                    attack: [50, 63],
-                    defence: [66, 80],
-                    hp: [103, 119],
-                    level: [32, 34],
-                    owned_attacks: [
-                        {
-                            attack_id: "AttackLaserStare",
-                            pp_stat: 8,
-                            effects: [
-                                { stat: "Accuracy", type: "Stat", power: 2, to_self: true, accuracy: 0.8 },
-                                { stat: "Attack", type: "Stat", power: 2, to_self: true, accuracy: 0.8 }
-                            ],
-                            position: 0,
-                            pp: 8
-                        },
-                        {
-                            attack_id: "AttackDinnerTime",
-                            pp_stat: 5,
-                            effects: [{ type: "Hit", power: 120, accuracy: 0.95 }],
-                            position: 1,
-                            pp: 5
-                        },
-                        {
-                            attack_id: "AttackFlutter",
-                            pp_stat: 8,
-                            effects: [{ type: "Hit", power: 100, accuracy: 0.95 }],
-                            position: 2,
-                            pp: 8
-                        },
-                        {
-                            attack_id: "AttackBlink",
-                            pp_stat: 12,
-                            effects: [{ stat: "Accuracy", type: "Stat", power: 2, to_self: true, accuracy: 0.95 }],
-                            position: 3,
-                            pp: 12
-                        }
-                    ]
-                },
-                {
-                    morty_id: "MortyDrone",
-                    speed: [69, 83],
-                    attack: [69, 83],
-                    defence: [69, 83],
-                    hp: [106, 122],
-                    level: [32, 34],
-                    owned_attacks: [
-                        {
-                            attack_id: "AttackStaticShock",
-                            pp_stat: 5,
-                            effects: [
-                                { stat: "Defence", type: "Stat", power: 2, to_self: true },
-                                { type: "Paralyse", accuracy: 0.5, continue_on_miss: false },
-                                { type: "Paralyse", to_self: true }
-                            ],
-                            position: 0,
-                            pp: 5
-                        },
-                        {
-                            attack_id: "AttackCrush",
-                            pp_stat: 8,
-                            effects: [{ type: "Hit", power: 90, accuracy: 0.95 }],
-                            position: 1,
-                            pp: 8
-                        },
-                        {
-                            attack_id: "AttackWall",
-                            pp_stat: 10,
-                            effects: [{ stat: "Defence", type: "Stat", power: 3, to_self: true, accuracy: 0.95 }],
-                            position: 2,
-                            pp: 10
-                        },
-                        {
-                            attack_id: "AttackGrab",
-                            pp_stat: 5,
-                            effects: [
-                                { type: "Paralyse", accuracy: 0.6, continue_on_miss: false },
-                                { stat: "Attack", type: "Stat", power: -1 }
-                            ],
-                            position: 3,
-                            pp: 5
-                        }
-                    ]
-                },
-                {
-                    morty_id: "MortyTurkerSoldier",
-                    speed: [50, 63],
-                    attack: [50, 63],
-                    defence: [49, 62],
-                    hp: [98, 114],
-                    level: [32, 34],
-                    owned_attacks: [
-                        {
-                            attack_id: "AttackPerchAndPoop",
-                            pp_stat: 10,
-                            effects: [
-                                { type: "Hit", power: 50, accuracy: 0.9 },
-                                { type: "Hit", power: 50, accuracy: 0.9, continue_on_miss: false },
-                                { stat: "Defence", type: "Stat", power: -1, accuracy: 0.95 }
-                            ],
-                            position: 0,
-                            pp: 10
-                        },
-                        {
-                            attack_id: "AttackGobbleTango",
-                            pp_stat: 5,
-                            effects: [{ type: "Hit", power: 100, accuracy: 0.8 }],
-                            position: 1,
-                            pp: 5
-                        },
-                        {
-                            attack_id: "AttackPray",
-                            pp_stat: 10,
-                            effects: [{ stat: "Attack", type: "Stat", power: 3, to_self: true, accuracy: 0.95 }],
-                            position: 2,
-                            pp: 10
-                        },
-                        {
-                            attack_id: "AttackDefend",
-                            pp_stat: 10,
-                            effects: [{ stat: "Defence", type: "Stat", power: 3, to_self: true, accuracy: 0.95 }],
-                            position: 3,
-                            pp: 10
-                        }
-                    ]
+    try {
+        const now = Math.floor(Date.now() / 1000);
+        const [[promoRows], [gachaRows]] = await Promise.all([
+            pool.execute(`
+                SELECT gacha_promo_id, period_start, period_end, image_url,
+                       drop_chance, gacha_promo_chance
+                FROM gacha_promos
+                WHERE period_start <= ? AND period_end >= ?
+                ORDER BY period_start DESC
+                LIMIT 1
+            `, [now, now]),
+            pool.execute('SELECT gacha_id, cost, lvl_min, lvl_max FROM gachas ORDER BY id')
+        ]);
+
+        const promo = promoRows[0] || null;
+        const gacha = [];
+        for (const product of gachaRows) {
+            const [contentRows] = await pool.execute(`
+                SELECT id, reward, quantity, division_guarantee
+                FROM gacha_contents WHERE gacha_id = ? ORDER BY id
+            `, [product.gacha_id]);
+            const content = [];
+            for (const row of contentRows) {
+                const parameters = { division_chances: null };
+                if (row.division_guarantee !== null) {
+                    parameters.division_guarantee = Number(row.division_guarantee);
                 }
-            ]
-        },
-        drop_rates: [80, 12, 6, 2],
-        gacha_promo_chance: "0.06",
-        gacha: [
-            {
-                gacha_id: "GachaMPProduct1",
-                cost: 5,
-                gacha_content: [
-                    {
-                        quantity: 1,
-                        reward: "ITEM",
-                        parameters: {
-                            ids: [
-                                "ItemMortyChip",
-                                "ItemPureSerum",
-                                "ItemHalzinger",
-                                "ItemPureHalzinger",
-                                "ItemFullRecover",
-                                "ItemMrMeeseek",
-                                "ItemMegaSeedAttack",
-                                "ItemMegaSeedDefence",
-                                "ItemMegaSeedSpeed",
-                                "ItemMegaSeedLevelUp"
-                            ],
-                            division_chances: null
-                        }
-                    },
-                    {
-                        quantity: 1,
-                        reward: "MORTY",
-                        parameters: { division_chances: null }
-                    },
-                    {
-                        quantity: 2,
-                        reward: "MORTY",
-                        parameters: { division_guarantee: 2, division_chances: null }
-                    }
-                ],
-                level: [32, 34]
-            },
-            {
-                gacha_id: "GachaMPProduct2",
-                cost: 15,
-                gacha_content: [
-                    {
-                        quantity: 1,
-                        reward: "MORTY",
-                        parameters: { division_guarantee: 3, division_chances: null }
-                    },
-                    {
-                        quantity: 3,
-                        reward: "MORTY",
-                        parameters: { division_guarantee: 2, division_chances: null }
-                    },
-                    {
-                        quantity: 4,
-                        reward: "ITEM",
-                        parameters: {
-                            ids: [
-                                "ItemMortyChip",
-                                "ItemPureSerum",
-                                "ItemHalzinger",
-                                "ItemPureHalzinger",
-                                "ItemFullRecover",
-                                "ItemMrMeeseek",
-                                "ItemMegaSeedAttack",
-                                "ItemMegaSeedDefence",
-                                "ItemMegaSeedSpeed",
-                                "ItemMegaSeedLevelUp"
-                            ],
-                            division_chances: null
-                        }
-                    },
-                    {
-                        quantity: 3,
-                        reward: "MORTY",
-                        parameters: { division_chances: null }
-                    }
-                ],
-                level: [32, 34]
-            },
-            {
-                gacha_id: "GachaMPProduct3",
-                cost: 40,
-                gacha_content: [
-                    {
-                        quantity: 4,
-                        reward: "MORTY",
-                        parameters: { division_guarantee: 2, division_chances: null }
-                    },
-                    {
-                        quantity: 3,
-                        reward: "MORTY",
-                        parameters: { division_chances: null }
-                    },
-                    {
-                        quantity: 1,
-                        reward: "MORTY",
-                        parameters: { division_guarantee: 4, division_chances: null }
-                    },
-                    {
-                        quantity: 2,
-                        reward: "MORTY",
-                        parameters: { division_guarantee: 3, division_chances: null }
-                    },
-                    {
-                        quantity: 10,
-                        reward: "ITEM",
-                        parameters: {
-                            ids: [
-                                "ItemMortyChip",
-                                "ItemPureSerum",
-                                "ItemHalzinger",
-                                "ItemPureHalzinger",
-                                "ItemFullRecover",
-                                "ItemMrMeeseek",
-                                "ItemMegaSeedAttack",
-                                "ItemMegaSeedDefence",
-                                "ItemMegaSeedSpeed",
-                                "ItemMegaSeedLevelUp"
-                            ],
-                            division_chances: null
-                        }
-                    }
-                ],
-                level: [32, 34]
+                if (row.reward === 'ITEM') {
+                    const [itemRows] = await pool.execute(
+                        'SELECT item_id FROM gacha_content_items WHERE gacha_content_id = ? ORDER BY id',
+                        [row.id]
+                    );
+                    parameters.ids = itemRows.map(item => String(item.item_id));
+                }
+                content.push({
+                    quantity: Number(row.quantity),
+                    reward: String(row.reward),
+                    parameters
+                });
             }
-        ]
-    };
+            gacha.push({
+                gacha_id: String(product.gacha_id),
+                cost: Number(product.cost),
+                gacha_content: content,
+                level: [Number(product.lvl_min), Number(product.lvl_max)]
+            });
+        }
 
-    return res.status(200).json(gachaData);
+        let gachaPromo = null;
+        let dropRates = [];
+        if (promo) {
+            const [mortyRows] = await pool.execute(`
+                SELECT morty_id, variant, lvl_min, lvl_max, hp_min, hp_max,
+                       atk_min, atk_max, def_min, def_max, spd_min, spd_max
+                FROM gacha_promo_mortys
+                WHERE gacha_promo_id = ?
+                ORDER BY id
+            `, [promo.gacha_promo_id]);
+            const mortyContent = [];
+            for (const morty of mortyRows) {
+                const [attackRows] = await pool.execute(`
+                    SELECT a.id AS promo_attack_id, a.position, a.attack_id, a.pp, a.pp_stat,
+                           e.effect_type, e.stat, e.power, e.accuracy, e.to_self, e.continue_on_miss
+                    FROM gacha_promo_morty_attacks a
+                    LEFT JOIN gacha_promo_attack_effects e ON e.promo_attack_id = a.id
+                    WHERE a.gacha_promo_id = ? AND a.morty_id = ?
+                    ORDER BY a.position, e.id
+                `, [promo.gacha_promo_id, morty.morty_id]);
+                const attacksById = new Map();
+                for (const attack of attackRows) {
+                    let output = attacksById.get(Number(attack.promo_attack_id));
+                    if (!output) {
+                        output = {
+                            attack_id: String(attack.attack_id),
+                            pp_stat: Number(attack.pp_stat),
+                            position: Number(attack.position),
+                            pp: Number(attack.pp),
+                            effects: []
+                        };
+                        attacksById.set(Number(attack.promo_attack_id), output);
+                    }
+                    if (attack.effect_type) {
+                        const effect = { type: String(attack.effect_type) };
+                        if (attack.stat !== null) effect.stat = String(attack.stat);
+                        if (attack.power !== null) effect.power = Number(attack.power);
+                        if (attack.accuracy !== null) effect.accuracy = Number(attack.accuracy);
+                        if (attack.to_self !== null) effect.to_self = Boolean(attack.to_self);
+                        if (attack.continue_on_miss !== null) effect.continue_on_miss = Boolean(attack.continue_on_miss);
+                        output.effects.push(effect);
+                    }
+                }
+                mortyContent.push({
+                    morty_id: String(morty.morty_id),
+                    speed: [Number(morty.spd_min), Number(morty.spd_max)],
+                    attack: [Number(morty.atk_min), Number(morty.atk_max)],
+                    defence: [Number(morty.def_min), Number(morty.def_max)],
+                    hp: [Number(morty.hp_min), Number(morty.hp_max)],
+                    level: [Number(morty.lvl_min), Number(morty.lvl_max)],
+                    owned_attacks: [...attacksById.values()]
+                });
+            }
+            gachaPromo = {
+                gacha_promo_id: String(promo.gacha_promo_id),
+                period: [Number(promo.period_start), Number(promo.period_end)],
+                image_url: promo.image_url,
+                drop_chance: String(promo.drop_chance),
+                gacha_promo_content: mortyContent
+            };
+            const [rateRows] = await pool.execute(
+                'SELECT division, chance FROM gacha_drop_rates WHERE gacha_promo_id = ? ORDER BY division',
+                [promo.gacha_promo_id]
+            );
+            dropRates = rateRows.map(row => Number(row.chance));
+        }
+
+        return res.json({
+            gacha_promo: gachaPromo,
+            drop_rates: dropRates,
+            gacha_promo_chance: promo ? String(promo.gacha_promo_chance) : '0',
+            gacha
+        });
+    } catch (error) {
+        console.error('[Gacha Info]', error);
+        return res.status(500).json({ error: { code: 'SERVER_ERROR' } });
+    }
 });
-
 
 // -------------------- 11. DIMENSIONS OWNERSHIP --------------------
 app.post('/session/dimensions/query', (req, res) => {
@@ -7957,47 +7725,45 @@ app.post('/session/battle-invite/revoke', async (req, res) => {
 
 
 
-app.post('/arena/events/list', (req, res) => {
-    // 1. Set required HTTP headers matching the Pocket Mortys client expectations
+app.post('/arena/events/list', async (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('X-Powered-By', 'Express');
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Vary', 'Accept-Encoding');
 
-    // 2. Define active arena/event configuration
-    // (You can move these values to your DB or a dynamic config file later)
-    const eventConfig = {
-        event_id: "daddb670-cdca-11ef-aa7c-d3a467998ef3",
-        current_phase: "active",
-        starting_energy: 100,
-        energy_refill_time_minutes: 10,
-        battle_energy_cost: 0,
-        battle_premium_energy_cost: 0,
-        max_regen_energy: 100,
-        maintenance: false
-    };
-
-    // 3. Construct the response payload
-    const responsePayload = {
-        events: [
-            {
-                event_id: eventConfig.event_id,
-                current_phase: eventConfig.current_phase,
-                reward_time_remaining: 739971457,
-                phase_time_remaining: 737971457,
-                data_time: new Date().toISOString(),
-                starting_energy: eventConfig.starting_energy,
-                energy_refill_time_minutes: eventConfig.energy_refill_time_minutes,
-                battle_energy_cost: eventConfig.battle_energy_cost,
-                battle_premium_energy_cost: eventConfig.battle_premium_energy_cost,
-                max_regen_energy: eventConfig.max_regen_energy,
-                maintenance: eventConfig.maintenance
-            }
-        ]
-    };
-
-    // 4. Send response
-    return res.status(200).json(responsePayload);
+    try {
+        const [rows] = await pool.execute(`
+            SELECT event_id, phase,
+                   GREATEST(0, TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), ends_at)) AS reward_time_remaining,
+                   GREATEST(0, TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), phase_ends_at)) AS phase_time_remaining,
+                   starting_energy, energy_refill_time_minutes, battle_energy_cost,
+                   battle_premium_energy_cost, max_regen_energy, maintenance
+            FROM arena_events
+            WHERE active = 1
+              AND starts_at <= UTC_TIMESTAMP()
+              AND ends_at > UTC_TIMESTAMP()
+            ORDER BY starts_at DESC
+        `);
+        const dataTime = new Date().toISOString();
+        return res.json({
+            events: rows.map(row => ({
+                event_id: String(row.event_id),
+                current_phase: String(row.phase),
+                reward_time_remaining: Number(row.reward_time_remaining),
+                phase_time_remaining: Number(row.phase_time_remaining),
+                data_time: dataTime,
+                starting_energy: Number(row.starting_energy),
+                energy_refill_time_minutes: Number(row.energy_refill_time_minutes),
+                battle_energy_cost: Number(row.battle_energy_cost),
+                battle_premium_energy_cost: Number(row.battle_premium_energy_cost),
+                max_regen_energy: Number(row.max_regen_energy),
+                maintenance: Boolean(row.maintenance)
+            }))
+        });
+    } catch (error) {
+        console.error('[Arena Events List]', error);
+        return res.status(500).json({ error: { code: 'SERVER_ERROR' } });
+    }
 });
 
 
@@ -9904,6 +9670,73 @@ app.post('/session/deck/set-active', async (req, res) => {
             error: "Server error",
             detail: err.message
         });
+    }
+});
+
+app.post('/session/decks/slots/buy', async (req, res) => {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+
+    const sessionId = String(req.body?.session_id || '');
+    if (!sessionId) return res.status(401).json({ error: { code: 'NOT_AUTHENTICATED' } });
+
+    const connection = await pool.getConnection();
+    try {
+        await connection.beginTransaction();
+        const [configRows] = await connection.execute(`
+            SELECT starting_deck_slots, max_deck_slots, cost_additional_slot
+            FROM deck_config
+            ORDER BY id
+            LIMIT 1
+        `);
+        if (!configRows.length) {
+            await connection.rollback();
+            return res.status(500).json({ error: { code: 'DECK_CONFIG_NOT_FOUND' } });
+        }
+        const config = configRows[0];
+        const [userRows] = await connection.execute(
+            'SELECT player_id, decks_owned, coupons FROM users WHERE session_id = ? LIMIT 1 FOR UPDATE',
+            [sessionId]
+        );
+        if (!userRows.length) {
+            await connection.rollback();
+            return res.status(401).json({ error: { code: 'INVALID_SESSION' } });
+        }
+        const user = userRows[0];
+        const ownedDecks = Number(user.decks_owned ?? config.starting_deck_slots);
+        const maxDecks = Number(config.max_deck_slots);
+        const cost = Number(config.cost_additional_slot);
+        if (!Number.isSafeInteger(ownedDecks) || !Number.isSafeInteger(maxDecks)
+            || !Number.isSafeInteger(cost) || ownedDecks < 0 || maxDecks < 1 || cost < 0) {
+            throw new Error('Invalid deck slot configuration or player deck count');
+        }
+        if (ownedDecks >= maxDecks) {
+            await connection.rollback();
+            return res.status(409).json({ error: { code: 'MAX_DECKS_BOUGHT' } });
+        }
+        if (Number(user.coupons || 0) < cost) {
+            await connection.rollback();
+            return res.status(409).json({ error: { code: 'NOT_ENOUGH_COUPONS' } });
+        }
+
+        const newDeckCount = ownedDecks + 1;
+        const newCouponBalance = Number(user.coupons || 0) - cost;
+        await connection.execute(
+            'UPDATE users SET decks_owned = ?, coupons = ? WHERE player_id = ?',
+            [newDeckCount, newCouponBalance, user.player_id]
+        );
+        await connection.commit();
+        return res.json({ deck_slots: newDeckCount, coupons: newCouponBalance });
+    } catch (error) {
+        try {
+            await connection.rollback();
+        } catch (rollbackError) {
+            console.error('[Buy Deck Slot] Rollback failed:', rollbackError);
+        }
+        console.error('[Buy Deck Slot]', error);
+        return res.status(500).json({ error: { code: 'SERVER_ERROR' } });
+    } finally {
+        connection.release();
     }
 });
 
