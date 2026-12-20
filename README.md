@@ -80,12 +80,13 @@ per daily event; winning or catching its Morty grants the reward once.
 ### Summer's Van (Fyre)
 
 Summer's Van has no verified live catalog or prices. Configure each event and offer in the
-database. The event's `response_json` supplies the top-level client payload. If it contains an
-empty `offers` array, the server fills it from `fyre_offers`, including each offer's configured
-`display_json` fields and purchase/reward data. This is a best-effort listing shape; the original
-client's exact Fyre offer schema has not been recovered. Add any client-specific card fields to
-`display_json`. The offers table remains authoritative for purchase validation and rewards.
-Offer rewards currently support `ITEM`, `COIN`, and `COUPON`.
+database. The client expects an `event_data` list containing LTE event data (`event_id`, numeric
+`phase`, `event_state_next_timestamp`, and `dimension_id`) with a nested `sale` object. The server
+converts a legacy event template containing `event_id` into that shape and builds `sale.items`
+from `fyre_offers` as `{id, item_id, cost}`. `phase: 3` means ACTIVE. For a pack, configure
+`display_json` as the raw `sale.pack_data` array expected by the client; the client dump exposes
+its keys and value types, but no real pack example was available. Purchases use offer IDs and
+server-side prices. Offer rewards currently support `ITEM`, `COIN`, and `COUPON`.
 
 For example, after running the migration:
 
@@ -95,14 +96,13 @@ VALUES (
   'summer-van-example',
   '2099-12-20 00:00:00',
   '2099-12-27 00:00:00',
-  '{"event_id":"summer-van-example","offers":[]}'
+  '{"event_id":"summer-van-example","phase":3,"dimension_id":0}'
 );
 
 INSERT INTO fyre_offers
   (event_id, offer_id, offer_type, item_id, currency, price, rewards_json, max_purchases)
 VALUES
-  ('summer-van-example', 'battery-single', 'ITEM', 'ItemBattery', 'COIN', 100, '[{"type":"ITEM","item_id":"ItemBattery","amount":1}]', NULL),
-  ('summer-van-example', 'starter-pack', 'PACK', NULL, 'COUPON', 2, '[{"type":"ITEM","item_id":"ItemBattery","amount":2},{"type":"COIN","amount":100}]', 1);
+  ('summer-van-example', 'battery-single', 'ITEM', 'ItemBattery', 'COUPON', 1, '[{"type":"ITEM","item_id":"ItemBattery","amount":1}]', NULL);
 ```
 
 Replace the example dates, prices, rewards, and listing JSON with the intended event catalog.

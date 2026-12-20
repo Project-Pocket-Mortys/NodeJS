@@ -9116,7 +9116,9 @@ app.post('/lte/fyre/events/list', async (req, res) => {
 
     try {
         const [rows] = await pool.execute(`
-            SELECT event_id, response_json
+            SELECT event_id,
+                   DATE_FORMAT(ends_at, '%Y-%m-%dT%H:%i:%s.000Z') AS ends_at_iso,
+                   response_json
             FROM fyre_events
             WHERE active = 1 AND starts_at <= UTC_TIMESTAMP() AND ends_at > UTC_TIMESTAMP()
             ORDER BY starts_at DESC
@@ -9128,38 +9130,72 @@ app.post('/lte/fyre/events/list', async (req, res) => {
         if (!response || typeof response !== 'object' || Array.isArray(response)) {
             throw new Error('Configured Fyre event response_json must contain a JSON object');
         }
-        if (Array.isArray(response.offers) && response.offers.length === 0) {
-            const [offerRows] = await pool.execute(`
-                SELECT offer_id, offer_type, item_id, currency, price,
-                       rewards_json, max_purchases, display_json
-                FROM fyre_offers
-                WHERE event_id = ?
-                ORDER BY offer_type, offer_id
-            `, [rows[0].event_id]);
-            response.offers = offerRows.map(offer => {
-                const display = offer.display_json
-                    ? parseEventJson(offer.display_json, null)
-                    : {};
-                const rewards = parseEventJson(offer.rewards_json, null);
-                if (!display || typeof display !== 'object' || Array.isArray(display)) {
-                    throw new Error(`Invalid display_json configured for Fyre offer ${offer.offer_id}`);
-                }
-                if (!Array.isArray(rewards) || rewards.length === 0) {
-                    throw new Error(`Invalid rewards_json configured for Fyre offer ${offer.offer_id}`);
-                }
-                return {
-                    ...display,
-                    offer_id: String(offer.offer_id),
-                    offer_type: String(offer.offer_type),
-                    item_id: offer.item_id === null ? null : String(offer.item_id),
-                    currency: String(offer.currency),
-                    price: Number(offer.price),
-                    max_purchases: offer.max_purchases === null ? null : Number(offer.max_purchases),
-                    rewards
-                };
-            });
+        const [offerRows] = await pool.execute(`
+            SELECT offer_id, offer_type, item_id, currency, price, display_json
+            FROM fyre_offers
+            WHERE event_id = ?
+            ORDER BY offer_type, offer_id
+        `, [rows[0].event_id]);
+        const eventTemplate = Array.isArray(response.event_data)
+            ? response.event_data[0]
+            : response.event_data && typeof response.event_data === 'object'
+                ? response.event_data
+                : response;
+        if (!eventTemplate || typeof eventTemplate !== 'object' || Array.isArray(eventTemplate)) {
+            throw new Error('Configured Fyre event_data must contain an event object');
         }
-        return res.json(response);
+        const saleTemplate = eventTemplate.sale && typeof eventTemplate.sale === 'object'
+            ? eventTemplate.sale
+            : {};
+        const sale = { ...saleTemplate };
+        const itemOffers = offerRows.filter(offer => offer.offer_type === 'ITEM');
+        if (!Array.isArray(sale.items) || sale.items.length === 0) {
+            sale.items = itemOffers.map(offer => ({
+                id: String(offer.offer_id),
+                item_id: String(offer.item_id),
+                cost: Number(offer.price)
+            }));
+        }
+        const packOffers = offerRows.filter(offer => offer.offer_type === 'PACK');
+        if (packOffers.length > 1) {
+            throw new Error(`Fyre sale ${rows[0].event_id} has multiple pack offers; the client supports one`);
+        }
+        const packOffer = packOffers[0];
+        if (packOffer) {
+            sale.pack_id ??= String(packOffer.offer_id);
+            sale.pack_cost ??= Number(packOffer.price);
+            if (!Array.isArray(sale.pack_data) || sale.pack_data.length === 0) {
+                const packData = packOffer.display_json
+                    ? parseEventJson(packOffer.display_json, null)
+                    : null;
+                if (packData !== null && !Array.isArray(packData)) {
+                    throw new Error(`Fyre pack display_json must be an array for ${packOffer.offer_id}`);
+                }
+                if (packData) sale.pack_data = packData;
+            }
+        }
+        const event = {
+            ...eventTemplate,
+            event_id: String(eventTemplate.event_id || rows[0].event_id),
+            phase: Number(eventTemplate.phase ?? 3),
+            event_state_next_timestamp: eventTemplate.event_state_next_timestamp || rows[0].ends_at_iso,
+            dimension_id: Number(eventTemplate.dimension_id ?? 0),
+            sale
+        };
+        delete event.offers;
+        if (!Number.isSafeInteger(event.phase) || !Number.isSafeInteger(event.dimension_id)) {
+            throw new Error('Fyre event phase and dimension_id must be integers');
+        }
+        const responseBody = { ...response, event_data: [event] };
+        delete responseBody.offers;
+        if (!Array.isArray(response.event_data)) {
+            delete responseBody.event_id;
+            delete responseBody.phase;
+            delete responseBody.event_state_next_timestamp;
+            delete responseBody.dimension_id;
+            delete responseBody.sale;
+        }
+        return res.json(responseBody);
     } catch (error) {
         console.error('[Fyre Events List]', error);
         return res.status(500).json({ error: { code: 'SERVER_ERROR' } });
@@ -9171,7 +9207,7 @@ async function purchaseFyreOffer(req, res, offerType) {
     const sessionId = String(body.session_id || '');
     const eventId = String(body.event_id || '');
     const offerId = String(body.offer_id || body.pack_id || '');
-    const itemId = String(body.item_id || '');
+    const itemId = String(body.item_id || body.id || '');
 
     if (!sessionId || !eventId || (offerType === 'ITEM' ? !itemId : !offerId)) {
         return fyreError(res, 400, 'INVALID_REQUEST');
@@ -9203,11 +9239,30 @@ async function purchaseFyreOffer(req, res, offerType) {
             return fyreError(res, 401, 'NOT_AUTHENTICATED');
         }
         const user = users[0];
-        const offerQuery = offerType === 'ITEM'
-            ? `SELECT * FROM fyre_offers WHERE event_id = ? AND offer_type = 'ITEM' AND item_id = ? LIMIT 1 FOR UPDATE`
-            : `SELECT * FROM fyre_offers WHERE event_id = ? AND offer_type = 'PACK' AND offer_id = ? LIMIT 1 FOR UPDATE`;
-        const offerValue = offerType === 'ITEM' ? itemId : offerId;
-        const [offers] = await connection.execute(offerQuery, [eventId, offerValue]);
+        let offers;
+        if (offerType === 'ITEM') {
+            [offers] = await connection.execute(
+                `SELECT * FROM fyre_offers
+                 WHERE event_id = ? AND offer_type = 'ITEM' AND offer_id = ?
+                 LIMIT 1 FOR UPDATE`,
+                [eventId, itemId]
+            );
+            if (!offers.length) {
+                [offers] = await connection.execute(
+                    `SELECT * FROM fyre_offers
+                     WHERE event_id = ? AND offer_type = 'ITEM' AND item_id = ?
+                     LIMIT 1 FOR UPDATE`,
+                    [eventId, itemId]
+                );
+            }
+        } else {
+            [offers] = await connection.execute(
+                `SELECT * FROM fyre_offers
+                 WHERE event_id = ? AND offer_type = 'PACK' AND offer_id = ?
+                 LIMIT 1 FOR UPDATE`,
+                [eventId, offerId]
+            );
+        }
         if (!offers.length) {
             await connection.rollback();
             return fyreError(res, 404, 'OFFER_NOT_FOUND');
@@ -9271,7 +9326,7 @@ async function purchaseFyreOffer(req, res, offerType) {
         return res.json({
             coins: Number(balances[0]?.coins || 0),
             coupons: Number(balances[0]?.coupons || 0),
-            result: offerType === 'ITEM' ? results[0] : { type: 'PACK', offer_id: offer.offer_id, rewards: results },
+            result: offerType === 'ITEM' ? results[0] : results,
             owned_items: results.filter(result => result.type === 'ITEM')
         });
     } catch (error) {
