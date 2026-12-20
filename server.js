@@ -8659,7 +8659,8 @@ async function awardMovingMorty(playerId, eventId, wildMorty) {
         }
 
         const [userRows] = await connection.execute(
-            'SELECT active_deck_id, morty_slots FROM users WHERE player_id = ? LIMIT 1 FOR UPDATE',
+            `SELECT active_deck_id, morty_slots, room_id, username, player_avatar_id, level
+             FROM users WHERE player_id = ? LIMIT 1 FOR UPDATE`,
             [playerId]
         );
         if (!userRows.length) throw new Error(`Player not found when awarding Moving Mortys reward: ${playerId}`);
@@ -8738,6 +8739,16 @@ async function awardMovingMorty(playerId, eventId, wildMorty) {
         }
 
         await connection.commit();
+        if (addedToActiveDeck && user.room_id && String(user.room_id) !== '0') {
+            broadcastRoomSSE(String(user.room_id), 'room:user-modified', {
+                player_id: String(playerId),
+                username: user.username,
+                player_avatar_id: user.player_avatar_id,
+                level: Number(user.level || 1),
+                owned_morties: activeDeckOwnedMortyIds,
+                state: 'WORLD'
+            });
+        }
         return {
             owned_morty_limit_reached: false,
             owned_morty: {
