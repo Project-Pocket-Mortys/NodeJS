@@ -42,3 +42,13 @@ CREATE TABLE IF NOT EXISTS `fyre_purchases` (
   `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`player_id`, `event_id`, `offer_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE IF NOT EXISTS `player_challenges` (
+  `player_id` varchar(64) NOT NULL,
+  `challenge_id` varchar(36) NOT NULL,
+  `progress` int unsigned NOT NULL DEFAULT '0',
+  `cooldown_expires` datetime DEFAULT NULL,
+  `claimed_at` datetime DEFAULT NULL,
+  PRIMARY KEY (`player_id`, `challenge_id`),
+  KEY `idx_player_challenges_claimed` (`player_id`, `claimed_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;

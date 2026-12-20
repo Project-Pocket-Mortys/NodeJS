@@ -17,6 +17,16 @@ CREATE TABLE `challenges` (
   `end_time` timestamp NULL DEFAULT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
+CREATE TABLE `player_challenges` (
+  `player_id` varchar(64) NOT NULL,
+  `challenge_id` varchar(36) NOT NULL,
+  `progress` int unsigned NOT NULL DEFAULT '0',
+  `cooldown_expires` datetime DEFAULT NULL,
+  `claimed_at` datetime DEFAULT NULL,
+  PRIMARY KEY (`player_id`, `challenge_id`),
+  KEY `idx_player_challenges_claimed` (`player_id`, `claimed_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
 INSERT INTO `challenges` (`id`, `challenge_id`, `target`, `reward_type`, `reward_amount`, `reward_id`, `reward_parameters`, `cooldown`, `is_daily`, `tag`, `tag_id`, `challange_name`, `progress`, `cooldown_expires`, `in_cooldown`, `end_time`) VALUES
 (1, '9e5d1da5-e8d1-46a0-bb66-3ffc6b9c21ee', 3, 'COUPON', 1, NULL, NULL, 0, 1, 'BattleWinPvWM', NULL, NULL, 0, NULL, 0, '2026-01-28 04:59:59'),
 (2, '98d200db-fb67-46df-94ea-d73667b52ec0', 1, 'ITEM', 1, 'ItemGreatSerum', NULL, 0, 1, 'PurchaseItemName', 'ItemPoisonCure', NULL, 0, NULL, 0, '2026-01-28 04:59:59'),

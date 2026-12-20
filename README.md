@@ -47,29 +47,26 @@ This will install the currently required Node.js dependencies.
 Once the dependencies have been installed, configure the server and database connection according to your environment before starting the server.
 
 ## To Do
-* IVs and EVs need work base stats etc..
-* Need to work on levels of Wild Morty's based off level in party.
-* Balance shared-room bot levels for players with different levels (bots use the first entrant's level).
-* Need to work on catch rates based of HP etc..
-* Need to work on dynamic Attack power vs wild morty
-* Battle friends
-* PVP (XP calculated earned win or loss. Use Items as well.)
-* Raid & other event Battles
-* Fight Pit battles and scores (Battles & Update scores)
-* Use Items
-* Release Morties
-* Blend morties, Buy more deck slots
-* Challenges (Now just doesn't save to unique player.)
-* When we change the positions of morties or decks or morties in decks we need to run room:user-modified
-* Get the swap shop working again
-* Rotate Events
-* Rotate Morties in Gacha
+* Add verified IV/EV and Morty base-stat data and use it consistently in battle calculations.
+* Replace placeholder wild-battle/PvP damage with verified attack effects, accuracy, status, and stat calculations.
+* Tune and verify wild-Morty catch rates against the original game.
+* Finish and verify battle-friend invitations and PvP outcomes; persist results and implement XP/rewards.
+* Implement battle items beyond Morty Chips and verify item consumption/effects.
+* Implement raid and other event battles; the current boss route is only a stub.
+* Implement Fight Pit battles, scoring, and rewards.
+* Implement Morty release and Morty blending flows.
+* Implement purchases for additional decks and verify Morty-slot purchases.
+* Synchronize every deck/party change to the room with `room:user-modified`.
+* Complete challenge progress tracking for all supported actions and verify player-specific cooldown/reward flows.
+* Restore the Swap Shop.
+* Rotate events and Gacha content from scheduled data instead of static responses.
 
 ## Event setup
 
-The event routes require the additional tables in `migrations/20261220_moving_mortys_fyre.sql`.
-Run that migration against an existing database before deploying this version; fresh installs
-can use the matching definitions in `pocket_mortys.sql`.
+Event and player-specific challenge routes require the additional tables in
+`migrations/20261220_moving_mortys_fyre.sql`. Run that migration against an existing database
+before deploying this version; fresh installs can use the matching definitions in
+`pocket_mortys.sql`.
 
 ### Moving Mortys
 

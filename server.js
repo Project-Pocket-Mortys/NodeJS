@@ -15,6 +15,7 @@ const SpawnedMorties = new Map();
 const SpawnedItems = new Map();
 const SpawnedBots = new Map();
 const Battles = new Map();
+const BattleInvites = new Map();
 
 const pickupsInProgress = new Set();
 const app = express();
@@ -22,7 +23,18 @@ const app = express();
 app.use(express.json());
 
 // Helper functions (assuming defined in scope)
-const parseIdList = (str) => String(str || "").split(',').map(id => id.trim()).filter(Boolean);
+const parseIdList = (value) => {
+    if (Array.isArray(value)) return value.map(id => String(id).trim()).filter(Boolean);
+    const raw = String(value || '').trim();
+    if (!raw) return [];
+    try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed.map(id => String(id).trim()).filter(Boolean);
+    } catch {
+        // Existing rows may contain comma-separated IDs rather than JSON.
+    }
+    return raw.split(',').map(id => id.trim()).filter(Boolean);
+};
 const toBool = (val) => val === true || val === 1 || String(val).toLowerCase() === 'true';
 
 // ---------------- 1. DATABASE CONFIGURATION ----------------
@@ -389,7 +401,9 @@ function populateRoomBots(roomId, playerLevel = 1) {
             owned_morties.push({
                 owned_morty_id: `bot_morty_${Date.now()}_${j}_${getRandomInt(100, 999)}`,
                 morty_id: String(selectedMorty.morty_id),
-                hp: 20 + (botLevel * 2), // Arbitrary HP scaling if the client relies on it
+                level: botLevel,
+                hp: 20 + (botLevel * 2),
+                hp_stat: 20 + (botLevel * 2),
                 variant: "Normal"
             });
         }
@@ -4563,6 +4577,7 @@ app.post('/session/battle/move', async (req, res) => {
                 });
 
                 if (success && wildPayload.moving_mortys_event_id) {
+                    await recordChallengeProgress(playerId, 'WildMorty');
                     const eventRoomMorties = SpawnedMorties.get(String(roomId)) || [];
                     const caughtWildMorty = eventRoomMorties.find(
                         morty => String(morty.wild_morty_id) === String(wildOwnedMortyId)
@@ -5002,6 +5017,8 @@ await pool.execute(
             battle.opponent.owned_morties[0].hp = enemyHp;
 
 if (outcome === "WIN" && wildPayload.moving_mortys_event_id) {
+    await recordChallengeProgress(playerId, 'BattleWinPvWM');
+    await recordChallengeProgress(playerId, 'WildMorty');
     const reward = await awardMovingMorty(
         playerId,
         wildPayload.moving_mortys_event_id,
@@ -5072,6 +5089,8 @@ if (outcome === "WIN" && wildPayload.moving_mortys_event_id) {
     }
     Battles.delete(battleId);
 } else if (outcome === "WIN") {
+    await recordChallengeProgress(playerId, 'BattleWinPvWM');
+    await recordChallengeProgress(playerId, 'WildMorty');
 
     await sendPrivateSSE(playerId, "battle:turn-result", {
         battle_id: battleId,
@@ -6250,34 +6269,56 @@ app.post('/session/dispense-item', async (req, res) => {
 });
 
 
+async function recordChallengeProgress(playerId, tag, tagId = null, amount = 1) {
+    if (!playerId || !tag || !Number.isSafeInteger(amount) || amount <= 0) return;
+    try {
+        const [challenges] = await pool.execute(`
+            SELECT challenge_id, target
+            FROM challenges
+            WHERE tag = ? AND (tag_id = ? OR tag_id IS NULL)
+              AND (end_time IS NULL OR end_time > UTC_TIMESTAMP())
+        `, [tag, tagId]);
+        for (const challenge of challenges) {
+            const target = Math.max(0, Number(challenge.target) || 0);
+            await pool.execute(`
+                INSERT INTO player_challenges (player_id, challenge_id, progress)
+                VALUES (?, ?, LEAST(?, ?))
+                ON DUPLICATE KEY UPDATE
+                    progress = IF(cooldown_expires IS NULL OR cooldown_expires <= UTC_TIMESTAMP(),
+                                  LEAST(?, progress + VALUES(progress)), progress)
+            `, [playerId, challenge.challenge_id, amount, target, target]);
+        }
+    } catch (error) {
+        console.error(`[Challenge Progress] Unable to update ${tag} for ${playerId}:`, error);
+    }
+}
+
 app.post('/session/challenge/list', async (req, res) => {
     res.setHeader('X-Powered-By', 'Express');
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Vary', 'Accept-Encoding');
 
+    const sessionId = String(req.body?.session_id || req.headers['session_id'] || '');
+    if (!sessionId) return res.status(400).json({ error: 'Missing session_id' });
+
     try {
-        const query = `
-            SELECT 
-                challenge_id,
-                target,
-                reward_type,
-                reward_amount,
-                reward_id,
-                reward_parameters,
-                cooldown,
-                is_daily,
-                tag,
-                tag_id,
-                challange_name,
-                progress,
-                cooldown_expires,
-                in_cooldown,
-                end_time
-            FROM challenges
-        `;
-
-        const [rows] = await pool.query(query);
-
+        const [users] = await pool.execute(
+            'SELECT player_id FROM users WHERE session_id = ? LIMIT 1',
+            [sessionId]
+        );
+        if (!users.length) return res.status(401).json({ error: 'NOT_AUTHENTICATED' });
+        const [rows] = await pool.execute(`
+            SELECT c.challenge_id, c.target, c.reward_type, c.reward_amount, c.reward_id,
+                   c.reward_parameters, c.cooldown, c.is_daily, c.tag, c.tag_id,
+                   c.challange_name, COALESCE(pc.progress, 0) AS progress,
+                   pc.cooldown_expires,
+                   (pc.cooldown_expires IS NOT NULL AND pc.cooldown_expires > UTC_TIMESTAMP()) AS in_cooldown,
+                   c.end_time
+            FROM challenges c
+            LEFT JOIN player_challenges pc
+              ON pc.challenge_id = c.challenge_id AND pc.player_id = ?
+            WHERE c.end_time IS NULL OR c.end_time > UTC_TIMESTAMP()
+        `, [users[0].player_id]);
         // Format MySQL values to match expected JSON types (booleans & ISO dates)
         const challenges = rows.map(row => ({
             challenge_id: row.challenge_id,
@@ -6317,33 +6358,65 @@ app.post('/session/challenge/claim-reward', async (req, res) => {
         return res.status(400).json({ error: 'Missing challenge_id or session_id' });
     }
 
+    const connection = await pool.getConnection();
     try {
-        // 1. Fetch challenge details from DB
-        const [rows] = await pool.query(`SELECT * FROM challenges WHERE challenge_id = ?`,[challenge_id]);
-
-        if (rows.length === 0) {
+        await connection.beginTransaction();
+        const [users] = await connection.execute(
+            'SELECT player_id FROM users WHERE session_id = ? LIMIT 1 FOR UPDATE',
+            [session_id]
+        );
+        if (!users.length) {
+            await connection.rollback();
+            return res.status(401).json({ error: 'NOT_AUTHENTICATED' });
+        }
+        const playerId = String(users[0].player_id);
+        const [rows] = await connection.execute(`
+            SELECT c.*, COALESCE(pc.progress, 0) AS player_progress,
+                   pc.cooldown_expires AS player_cooldown_expires, pc.claimed_at
+            FROM challenges c
+            LEFT JOIN player_challenges pc
+              ON pc.challenge_id = c.challenge_id AND pc.player_id = ?
+            WHERE c.challenge_id = ? LIMIT 1 FOR UPDATE
+        `, [playerId, challenge_id]);
+        if (!rows.length) {
+            await connection.rollback();
             return res.status(404).json({ error: 'Challenge not found' });
         }
-
         const challengeData = rows[0];
-
-        // 2. Calculate cooldown expiration (e.g. current time + cooldown seconds)
-        const now = Math.floor(Date.now() / 1000);
-        const cooldownDuration = challengeData.cooldown || 86400; // default 24h if set to 0
-        const cooldownExpires = now + cooldownDuration;
-
-        // 3. Mark challenge as in cooldown in DB
-        //await pool.query(`UPDATE challenges SET in_cooldown = 1, cooldown_expires = FROM_UNIXTIME(?) WHERE challenge_id = ?`,[cooldownExpires, challenge_id]);
-
-        // 4. Determine total item quantity in user inventory (example logic)
-        let totalQuantity = challengeData.reward_amount;
-        if (challengeData.reward_type === 'ITEM' && challengeData.reward_id) {
-            // Option to fetch existing user quantity from user inventory table:
-            // const [inv] = await db.query(`SELECT quantity FROM user_items WHERE session_id = ? AND item_id = ?`, [session_id, challengeData.reward_id]);
-            // totalQuantity = (inv[0]?.quantity || 0) + challengeData.reward_amount;
+        if (Number(challengeData.player_progress) < Number(challengeData.target || 0)
+            || (challengeData.player_cooldown_expires
+                && new Date(challengeData.player_cooldown_expires).getTime() > Date.now())
+            || (!Boolean(challengeData.is_daily) && challengeData.claimed_at)) {
+            await connection.rollback();
+            return res.status(409).json({ error: 'CHALLENGE_NOT_REWARDABLE' });
         }
-
-        // 5. Construct payload matching exact client response format
+        const rewardAmount = Number(challengeData.reward_amount || 0);
+        if (!Number.isSafeInteger(rewardAmount) || rewardAmount < 0) {
+            throw new Error(`Invalid reward amount for challenge ${challenge_id}`);
+        }
+        let reward;
+        if (challengeData.reward_type === 'ITEM' && challengeData.reward_id) {
+            reward = await grantItem(connection, playerId, String(challengeData.reward_id), rewardAmount);
+        } else if (challengeData.reward_type === 'COIN') {
+            reward = await grantCoins(connection, playerId, rewardAmount);
+        } else if (challengeData.reward_type === 'COUPON') {
+            await connection.execute('UPDATE users SET coupons = coupons + ? WHERE player_id = ?', [rewardAmount, playerId]);
+            reward = { type: 'COUPON', amount: rewardAmount, amount_received: rewardAmount };
+        } else {
+            throw new Error(`Unsupported reward type for challenge ${challenge_id}: ${challengeData.reward_type}`);
+        }
+        const cooldownSeconds = Math.max(0, Number(challengeData.cooldown) || 0);
+        const cooldownExpires = cooldownSeconds
+            ? new Date(Date.now() + cooldownSeconds * 1000)
+            : null;
+        await connection.execute(`
+            INSERT INTO player_challenges (player_id, challenge_id, progress, cooldown_expires, claimed_at)
+            VALUES (?, ?, 0, IF(? > 0, DATE_ADD(UTC_TIMESTAMP(), INTERVAL ? SECOND), NULL), UTC_TIMESTAMP())
+            ON DUPLICATE KEY UPDATE
+                progress = 0,
+                cooldown_expires = IF(? > 0, DATE_ADD(UTC_TIMESTAMP(), INTERVAL ? SECOND), NULL),
+                claimed_at = UTC_TIMESTAMP()
+        `, [playerId, challenge_id, cooldownSeconds, cooldownSeconds, cooldownSeconds, cooldownSeconds]);
         const responseData = {
             challenge: {
                 challenge_id: challengeData.challenge_id,
@@ -6357,26 +6430,32 @@ app.post('/session/challenge/claim-reward', async (req, res) => {
                 tag: challengeData.tag,
                 tag_id: challengeData.tag_id,
                 challange_name: challengeData.challange_name,
-                progress: challengeData.progress,
-                cooldown_expires: cooldownExpires,
-                in_cooldown: true,
+                progress: 0,
+                cooldown_expires: cooldownExpires ? Math.floor(cooldownExpires.getTime() / 1000) : null,
+                in_cooldown: Boolean(cooldownExpires),
                 end_time: challengeData.end_time ? new Date(challengeData.end_time).toISOString() : null
             },
             reward: {
-                type: challengeData.reward_type,
+                ...reward,
                 item_id: challengeData.reward_id,
-                quantity: totalQuantity,
-                amount_received: challengeData.reward_amount,
-                amount: challengeData.reward_amount
+                quantity: reward.quantity ?? reward.amount_received,
+                amount: rewardAmount
             },
             challenge_reward: true
         };
-
+        await connection.commit();
         return res.status(200).json(responseData);
 
     } catch (error) {
+        try {
+            await connection.rollback();
+        } catch (rollbackError) {
+            console.error('Challenge claim rollback failed:', rollbackError);
+        }
         console.error('Error claiming challenge reward:', error);
         return res.status(500).json({ error: 'Internal Server Error' });
+    } finally {
+        connection.release();
     }
 });
 
@@ -6624,6 +6703,8 @@ app.post('/session/buy-item', async (req, res) => {
             await pool.execute('INSERT INTO owned_items (player_id, item_id, quantity) VALUES (?, ?, 1)',[player_id, item_id]);
             final_qty = 1;
         }
+
+        await recordChallengeProgress(player_id, 'PurchaseItemName', item_id);
 
         // Success response
         return res.status(200).json({
@@ -7118,6 +7199,23 @@ app.post('/session/battle-bot', async (req, res) => {
             deckMortyIds = [ownedMortiesRows[0].owned_morty_id];
         }
 
+        const partyLevels = deckMortyIds
+            .map(ownedId => Number(ownedMortiesRows.find(m => String(m.owned_morty_id) === String(ownedId))?.level))
+            .filter(level => Number.isFinite(level) && level > 0);
+        const playerBattleLevel = Math.max(1, Math.min(100, Math.floor(
+            (partyLevels.length ? Math.min(...partyLevels) : Number(playerRow.level)) || 1
+        )));
+        for (const morty of opponentOwnedMorties) {
+            const baseLevel = Math.max(1, Number(morty.level) || 1);
+            const hpScale = (20 + playerBattleLevel * 2) / (20 + baseLevel * 2);
+            morty.hp_stat = Math.max(1, Math.round(Number(morty.hp_stat || morty.hp || 1) * hpScale));
+            morty.hp = Math.min(
+                morty.hp_stat,
+                Math.max(1, Math.round(Number(morty.hp || morty.hp_stat) * hpScale))
+            );
+            morty.level = playerBattleLevel;
+        }
+
         // Compile attack profiles map grouped by owned instances
         const attacksByOwnedMorty = {};
         const ownedMortyIds = ownedMortiesRows.map(m => m.owned_morty_id);
@@ -7499,6 +7597,17 @@ app.post('/session/battle-invite/create', async (req, res) => {
     };
 
     const token = jwt.sign(tokenPayload, process.env.JWT_SECRET || 'super_secret_battle_key_2026', { expiresIn: `${battleInviteTtl}s` });
+    const now = Date.now();
+    for (const [inviteId, invite] of BattleInvites) {
+      if (invite.expires_at <= now) BattleInvites.delete(inviteId);
+    }
+    BattleInvites.set(battleInviteId, {
+        from_player_id: playerId,
+        to_player_id: String(opponent.player_id),
+        battle_type,
+        token,
+        expires_at: now + battleInviteTtl * 1000
+    });
 
     // 6. Construct HTTP response payload
     const payload = {
@@ -7568,6 +7677,15 @@ app.post('/session/battle-invite/response', async (req, res) => {
     }
 
     const { from_player_id, to_player_id, battle_invite_id, battle_type } = decodedToken;
+    const pendingInvite = BattleInvites.get(String(battle_invite_id));
+    if (!pendingInvite
+        || pendingInvite.expires_at <= Date.now()
+        || pendingInvite.token !== token
+        || pendingInvite.from_player_id !== String(from_player_id)
+        || pendingInvite.to_player_id !== String(to_player_id)) {
+        BattleInvites.delete(String(battle_invite_id));
+        return res.status(410).json({ success: false, error: 'Battle invite expired or revoked' });
+    }
 
     // 2. Resolve the responding user (must be the recipient: to_player_id)
     const [userRows] = await pool.execute(
@@ -7589,6 +7707,7 @@ app.post('/session/battle-invite/response', async (req, res) => {
     if (!roomId || roomId === "0") {
         return res.status(409).json({ success: false, error: "Player is not in a room" });
     }
+    BattleInvites.delete(String(battle_invite_id));
 
     // 3. Fetch sender details
     const [senderRows] = await pool.execute(
@@ -7801,9 +7920,31 @@ app.post('/session/battle-invite/revoke', async (req, res) => {
   // but you can set it explicitly if needed:
   res.setHeader('X-Powered-By', 'Express');
 
-  res.json({
-    success: true
-  });
+  const sessionId = String(req.body?.session_id || req.headers['session_id'] || '');
+  const inviteId = String(req.body?.battle_invite_id || req.headers['battle_invite_id'] || '');
+  if (!sessionId || !inviteId) {
+    return res.status(400).json({ success: false, error: 'Missing session_id or battle_invite_id' });
+  }
+  try {
+    const [users] = await pool.execute(
+      'SELECT player_id FROM users WHERE session_id = ? LIMIT 1',
+      [sessionId]
+    );
+    if (!users.length) return res.status(401).json({ success: false, error: 'Not authenticated' });
+    const invite = BattleInvites.get(inviteId);
+    if (!invite) return res.status(404).json({ success: false, error: 'Battle invite not found' });
+    if (invite.from_player_id !== String(users[0].player_id)) {
+      return res.status(403).json({ success: false, error: 'Only the inviter can revoke this invite' });
+    }
+    BattleInvites.delete(inviteId);
+    await sendPrivateSSE(invite.to_player_id, 'battle-invite:revoked', {
+      battle_invite_id: inviteId
+    });
+    return res.json({ success: true });
+  } catch (error) {
+    console.error('Error revoking battle invite:', error);
+    return res.status(500).json({ success: false, error: 'Internal server error' });
+  }
 });
 
 
@@ -9397,7 +9538,7 @@ app.post('/session/deck/edit', async (req, res) => {
     try {
         // 2. Load user by session_id
         const [userRows] = await pool.execute(`
-            SELECT player_id, username, player_avatar_id, level, xp, streak, active_deck_id, decks_owned, xp_lower, xp_upper, tags
+            SELECT player_id, username, player_avatar_id, level, xp, streak, room_id, active_deck_id, decks_owned, xp_lower, xp_upper, tags
             FROM users
             WHERE session_id = ?
             LIMIT 1
@@ -9562,6 +9703,18 @@ app.post('/session/deck/edit', async (req, res) => {
             });
         }
 
+        const activeDeckIds = decks.find(deck => deck.deck_id === Number(user.active_deck_id))?.owned_morty_ids || [];
+        if (user.room_id && String(user.room_id) !== '0') {
+            await broadcastRoomSSE(String(user.room_id), 'room:user-modified', {
+                player_id: String(playerId),
+                username: user.username,
+                player_avatar_id: user.player_avatar_id,
+                level: Number(user.level || 1),
+                owned_morties: activeDeckIds,
+                state: 'WORLD'
+            });
+        }
+
         // Decode tags
         let tags = [];
         if (user.tags) {
@@ -9624,7 +9777,7 @@ app.post('/session/deck/set-active', async (req, res) => {
     try {
         // 2. Load user by session_id
         const [userRows] = await pool.execute(`
-            SELECT player_id, username, player_avatar_id, level, xp, streak, active_deck_id, decks_owned, xp_lower, xp_upper, tags
+            SELECT player_id, username, player_avatar_id, level, xp, streak, room_id, active_deck_id, decks_owned, xp_lower, xp_upper, tags
             FROM users
             WHERE session_id = ?
             LIMIT 1
@@ -9703,6 +9856,17 @@ app.post('/session/deck/set-active', async (req, res) => {
             decks.push({
                 deck_id: parseInt(r.deck_id, 10),
                 owned_morty_ids: list
+            });
+        }
+
+        if (user.room_id && String(user.room_id) !== '0') {
+            await broadcastRoomSSE(String(user.room_id), 'room:user-modified', {
+                player_id: String(playerId),
+                username: user.username,
+                player_avatar_id: user.player_avatar_id,
+                level: Number(user.level || 1),
+                owned_morties: parseIdList(ids),
+                state: 'WORLD'
             });
         }
 
