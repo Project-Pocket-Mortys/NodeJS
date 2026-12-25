@@ -1,0 +1,59 @@
+{
+ "musicVolume": 0.32,
+ "battleDuck": 0.25,
+ "playlist": [
+  {
+   "file": "music/theme.mp3",
+   "title": "Main theme"
+  },
+  {
+   "file": "music/summer.mp3",
+   "title": "Way to Go Summer"
+  },
+  {
+   "file": "music/collars.mp3",
+   "title": "Put On Your Collars"
+  },
+  {
+   "file": "music/elevator.mp3",
+   "title": "Elevator Music"
+  }
+ ],
+ "ambient": [
+  {
+   "file": "portal-loop.mp3",
+   "x": 30.5,
+   "z": 37.7,
+   "volume": 0.5,
+   "max": 35.1
+  },
+  {
+   "file": "gacha-loop.mp3",
+   "x": 10.5,
+   "z": 8.5,
+   "volume": 0.6,
+   "max": 35.1
+  },
+  {
+   "file": "gacha-loop.mp3",
+   "x": 8.1,
+   "z": 60.2,
+   "volume": 0.6,
+   "max": 35.1
+  },
+  {
+   "file": "gacha-loop.mp3",
+   "x": 51.5,
+   "z": 75.5,
+   "volume": 0.6,
+   "max": 35.1
+  },
+  {
+   "file": "gacha-loop.mp3",
+   "x": 14.5,
+   "z": 29.5,
+   "volume": 0.6,
+   "max": 35.1
+  }
+ ]
+}

@@ -1,0 +1,483 @@
+{
+ "331688632530501633": {
+  "createdAt": 1794462061495,
+  "lastLogin": 1797897845959,
+  "profile": {
+   "roster": [
+    {
+     "instanceId": "4ea27cc2-bdd9-4b63-8746-d1183cb72ad9",
+     "mortyId": "MortyDefault",
+     "level": 2,
+     "xp": 21,
+     "ivs": {
+      "hp": 8,
+      "attack": 8,
+      "defence": 8,
+      "speed": 8
+     },
+     "attacks": [
+      "AttackOutburst"
+     ],
+     "hp": null
+    },
+    {
+     "instanceId": "37257329-75b1-4587-842b-82ebf6da1435",
+     "mortyId": "MortyBlueShirt",
+     "level": 6,
+     "xp": 216,
+     "ivs": {
+      "hp": 10,
+      "attack": 1,
+      "defence": 8,
+      "speed": 11
+     },
+     "attacks": [
+      "AttackOutburst",
+      "AttackCry"
+     ],
+     "hp": null
+    },
+    {
+     "instanceId": "e824cd11-5a36-43d7-afe1-17a52b90eb8c",
+     "mortyId": "MortyStrugglingArtist",
+     "level": 5,
+     "xp": 132,
+     "ivs": {
+      "hp": 10,
+      "attack": 1,
+      "defence": 2,
+      "speed": 2
+     },
+     "attacks": [
+      "AttackOutburst",
+      "AttackDenial"
+     ],
+     "hp": null
+    }
+   ],
+   "dimension": "1",
+   "inventory": {
+    "ItemMortyChip": 0,
+    "ItemSerum": 0
+   },
+   "trainerXp": 216,
+   "lastHealedAt": 1794733353122
+  }
+ },
+ "748706419515326555": {
+  "createdAt": 1794598875185,
+  "lastLogin": 1794598875185,
+  "profile": {
+   "roster": [
+    {
+     "instanceId": "6bc2cd80-f728-4988-b833-79e2040f8cc4",
+     "mortyId": "MortyDefault",
+     "level": 1,
+     "xp": 1,
+     "ivs": {
+      "hp": 8,
+      "attack": 8,
+      "defence": 8,
+      "speed": 8
+     },
+     "attacks": [
+      "AttackOutburst"
+     ],
+     "hp": null
+    }
+   ],
+   "dimension": "1",
+   "inventory": {
+    "ItemMortyChip": 3,
+    "ItemSerum": 2
+   },
+   "trainerXp": 0
+  }
+ },
+ "1563626626716143619": {
+  "createdAt": 1794599798427,
+  "lastLogin": 1794599798427,
+  "profile": {
+   "roster": [
+    {
+     "instanceId": "6aa818a3-6521-4030-91fa-27b3b0dd93c1",
+     "mortyId": "MortyDefault",
+     "level": 1,
+     "xp": 1,
+     "ivs": {
+      "hp": 8,
+      "attack": 8,
+      "defence": 8,
+      "speed": 8
+     },
+     "attacks": [
+      "AttackOutburst"
+     ],
+     "hp": null
+    }
+   ],
+   "dimension": "1",
+   "inventory": {
+    "ItemMortyChip": 3,
+    "ItemSerum": 2
+   },
+   "trainerXp": 0,
+   "lastHealedAt": 1794600010319
+  }
+ },
+ "1462930567459897586": {
+  "createdAt": 1794609828996,
+  "lastLogin": 1794609844410,
+  "profile": {
+   "roster": [
+    {
+     "instanceId": "22af5d44-fb4a-49e2-96ce-0a149966b17e",
+     "mortyId": "MortyDefault",
+     "level": 1,
+     "xp": 1,
+     "ivs": {
+      "hp": 8,
+      "attack": 8,
+      "defence": 8,
+      "speed": 8
+     },
+     "attacks": [
+      "AttackOutburst"
+     ],
+     "hp": null
+    }
+   ],
+   "dimension": "1",
+   "inventory": {
+    "ItemMortyChip": 2,
+    "ItemSerum": 2
+   },
+   "trainerXp": 0
+  }
+ },
+ "794745246604460062": {
+  "createdAt": 1794743139780,
+  "lastLogin": 1794743139780,
+  "profile": {
+   "roster": [
+    {
+     "instanceId": "293bbea9-d8dd-4a67-b7d5-680e6f2152e4",
+     "mortyId": "MortyDefault",
+     "level": 1,
+     "xp": 1,
+     "ivs": {
+      "hp": 8,
+      "attack": 8,
+      "defence": 8,
+      "speed": 8
+     },
+     "attacks": [
+      "AttackOutburst"
+     ],
+     "hp": null
+    }
+   ],
+   "dimension": "1",
+   "inventory": {
+    "ItemMortyChip": 3,
+    "ItemSerum": 2
+   },
+   "trainerXp": 0
+  }
+ },
+ "1252176934130024530": {
+  "createdAt": 1794820999169,
+  "lastLogin": 1794820999169,
+  "profile": {
+   "roster": [
+    {
+     "instanceId": "2f1ca5ca-5d96-41be-8a2a-f0c8a63b69a0",
+     "mortyId": "MortyDefault",
+     "level": 1,
+     "xp": 1,
+     "ivs": {
+      "hp": 8,
+      "attack": 8,
+      "defence": 8,
+      "speed": 8
+     },
+     "attacks": [
+      "AttackOutburst"
+     ],
+     "hp": null
+    }
+   ],
+   "dimension": "1",
+   "inventory": {
+    "ItemMortyChip": 3,
+    "ItemSerum": 2
+   },
+   "trainerXp": 0
+  }
+ },
+ "405173681682251787": {
+  "createdAt": 1794890916432,
+  "lastLogin": 1794944599216,
+  "profile": {
+   "roster": [
+    {
+     "instanceId": "bd97437f-8eef-42a6-907c-c4c249e213c2",
+     "mortyId": "MortyDefault",
+     "level": 1,
+     "xp": 1,
+     "ivs": {
+      "hp": 8,
+      "attack": 8,
+      "defence": 8,
+      "speed": 8
+     },
+     "attacks": [
+      "AttackOutburst"
+     ],
+     "hp": null
+    }
+   ],
+   "dimension": "1",
+   "inventory": {
+    "ItemMortyChip": 3,
+    "ItemSerum": 2
+   },
+   "trainerXp": 0
+  }
+ },
+ "615655619558637576": {
+  "createdAt": 1794914705696,
+  "lastLogin": 1794914705696,
+  "profile": {
+   "roster": [
+    {
+     "instanceId": "ed699481-dec2-445d-b96f-f54f38e5a618",
+     "mortyId": "MortyDefault",
+     "level": 1,
+     "xp": 1,
+     "ivs": {
+      "hp": 8,
+      "attack": 8,
+      "defence": 8,
+      "speed": 8
+     },
+     "attacks": [
+      "AttackOutburst"
+     ],
+     "hp": null
+    }
+   ],
+   "dimension": "1",
+   "inventory": {
+    "ItemMortyChip": 3,
+    "ItemSerum": 2
+   },
+   "trainerXp": 0
+  }
+ },
+ "831748178087772170": {
+  "createdAt": 1795149417647,
+  "lastLogin": 1795149417647,
+  "profile": {
+   "roster": [
+    {
+     "instanceId": "fc86504b-9d96-4c5a-b484-9bfea101a904",
+     "mortyId": "MortyDefault",
+     "level": 1,
+     "xp": 1,
+     "ivs": {
+      "hp": 8,
+      "attack": 8,
+      "defence": 8,
+      "speed": 8
+     },
+     "attacks": [
+      "AttackOutburst"
+     ],
+     "hp": null
+    },
+    {
+     "instanceId": "83d134f6-4146-4cd7-b73c-da26ae248306",
+     "mortyId": "MortyRabbit",
+     "level": 2,
+     "xp": 8,
+     "ivs": {
+      "hp": 4,
+      "attack": 11,
+      "defence": 5,
+      "speed": 7
+     },
+     "attacks": [
+      "AttackNibble",
+      "AttackSneer"
+     ],
+     "hp": null
+    }
+   ],
+   "dimension": "1",
+   "inventory": {
+    "ItemMortyChip": 2,
+    "ItemSerum": 2
+   },
+   "trainerXp": 0,
+   "lastHealedAt": 1795150158077
+  }
+ },
+ "1206982993307242568": {
+  "createdAt": 1797689659802,
+  "lastLogin": 1797689851393,
+  "profile": {
+   "roster": [
+    {
+     "instanceId": "ce8c19e6-6987-4640-8862-4c836d80b99f",
+     "mortyId": "MortyDefault",
+     "level": 1,
+     "xp": 1,
+     "ivs": {
+      "hp": 8,
+      "attack": 8,
+      "defence": 8,
+      "speed": 8
+     },
+     "attacks": [
+      "AttackOutburst"
+     ],
+     "hp": null
+    },
+    {
+     "instanceId": "61a9b5d5-5656-4f36-8f13-3890eca15fe7",
+     "mortyId": "MortyHelmet",
+     "level": 1,
+     "xp": 1,
+     "ivs": {
+      "hp": 12,
+      "attack": 6,
+      "defence": 5,
+      "speed": 9
+     },
+     "attacks": [
+      "AttackSpar",
+      "AttackAttention"
+     ],
+     "hp": null
+    }
+   ],
+   "dimension": "1",
+   "inventory": {
+    "ItemMortyChip": 2,
+    "ItemSerum": 2
+   },
+   "trainerXp": 0,
+   "lastHealedAt": 1797689955251
+  }
+ },
+ "695906582982295583": {
+  "createdAt": 1797699883362,
+  "lastLogin": 1797699883362,
+  "profile": {
+   "roster": [
+    {
+     "instanceId": "b5912c18-1fab-4f4e-9b6d-bf4f2f058444",
+     "mortyId": "MortyDefault",
+     "level": 2,
+     "xp": 12,
+     "ivs": {
+      "hp": 8,
+      "attack": 8,
+      "defence": 8,
+      "speed": 8
+     },
+     "attacks": [
+      "AttackOutburst"
+     ],
+     "hp": null
+    }
+   ],
+   "dimension": "1",
+   "inventory": {
+    "ItemMortyChip": 3,
+    "ItemSerum": 2
+   },
+   "trainerXp": 11,
+   "lastHealedAt": 1797700231399
+  }
+ },
+ "1463206377043398862": {
+  "createdAt": 1797998011031,
+  "lastLogin": 1797998011031,
+  "profile": {
+   "roster": [
+    {
+     "instanceId": "cb3a7ce6-d757-4768-9643-e5f80227f6b6",
+     "mortyId": "MortyDefault",
+     "level": 1,
+     "xp": 1,
+     "ivs": {
+      "hp": 8,
+      "attack": 8,
+      "defence": 8,
+      "speed": 8
+     },
+     "attacks": [
+      "AttackOutburst"
+     ],
+     "hp": null
+    },
+    {
+     "instanceId": "c66dfe93-f6b8-4a8f-aa86-7594834e3dc2",
+     "mortyId": "MortySurvivor",
+     "level": 1,
+     "xp": 1,
+     "ivs": {
+      "hp": 3,
+      "attack": 7,
+      "defence": 5,
+      "speed": 1
+     },
+     "attacks": [
+      "AttackSlumber",
+      "AttackFortify"
+     ],
+     "hp": null
+    }
+   ],
+   "dimension": "1",
+   "inventory": {
+    "ItemMortyChip": 2,
+    "ItemSerum": 2
+   },
+   "trainerXp": 0,
+   "lastHealedAt": 1797998336471
+  }
+ },
+ "1585162528990957650": {
+  "createdAt": 1798002887257,
+  "lastLogin": 1798003020551,
+  "profile": {
+   "roster": [
+    {
+     "instanceId": "926c9490-c365-46ef-a9fd-bc70b721fae9",
+     "mortyId": "MortyDefault",
+     "level": 1,
+     "xp": 1,
+     "ivs": {
+      "hp": 8,
+      "attack": 8,
+      "defence": 8,
+      "speed": 8
+     },
+     "attacks": [
+      "AttackOutburst"
+     ],
+     "hp": null
+    }
+   ],
+   "dimension": "1",
+   "inventory": {
+    "ItemMortyChip": 3,
+    "ItemSerum": 2
+   },
+   "trainerXp": 0
+  }
+ }
+}

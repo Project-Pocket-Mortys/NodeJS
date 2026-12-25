@@ -1,0 +1,67 @@
+{
+ "musicVolume": 0.32,
+ "battleDuck": 0.25,
+ "playlist": [
+  {
+   "file": "music/elevator.mp3",
+   "title": "Elevator Music"
+  },
+  {
+   "file": "music/a_ton_of_bad_memories.mp3",
+   "title": "A Ton Of Bad Memories"
+  },
+  {
+   "file": "music/bar_music.mp3",
+   "title": "Bar Music"
+  },
+  {
+   "file": "music/come_together.mp3",
+   "title": "Come Together"
+  },
+  {
+   "file": "music/do_you_feel_it.mp3",
+   "title": "Do You Feel It"
+  },
+  {
+   "file": "music/get_schwifty.mp3",
+   "title": "Get Schwifty"
+  },
+  {
+   "file": "music/goodbye_moon_men.mp3",
+   "title": "Goodbye Moon Men"
+  },
+  {
+   "file": "music/head_bent_over.mp3",
+   "title": "Head Bent Over"
+  },
+  {
+   "file": "music/let_me_out_dance.mp3",
+   "title": "Let Me Out Dance"
+  },
+  {
+   "file": "music/roy.mp3",
+   "title": "Roy"
+  },
+  {
+   "file": "music/slow_jam.mp3",
+   "title": "Slow Jam"
+  },
+  {
+   "file": "music/tiny_rick_song.mp3",
+   "title": "Tiny Rick Song"
+  },
+  {
+   "file": "music/wedding_music.mp3",
+   "title": "Wedding Music"
+  }
+ ],
+ "ambient": [
+  {
+   "file": "portal-loop.mp3",
+   "x": 30.5,
+   "z": 37.7,
+   "volume": 0.5,
+   "max": 35.1
+  }
+ ]
+}

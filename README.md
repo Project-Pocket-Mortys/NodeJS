@@ -39,7 +39,54 @@ If you are installing the server manually, make sure `package.json` and `server.
 From the project directory, run:
 
 ```bash
-npm install
+sudo apt-get update && sudo apt-get install -y npm && sudo npm install --prefix /var/pocket_mortys_nodejs && sudo npm install -g pm2
+sudo apt-get install -y nginx && sudo tee /etc/nginx/sites-available/rat.game >/dev/null <<'EOF'
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name rat.game.bps-pmnet.com;
+
+    ssl_certificate /etc/letsencrypt/live/rat.game.bps-pmnet.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/rat.game.bps-pmnet.com/privkey.pem;
+
+    # Recommended SSL security parameters
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_ciphers HIGH:!aNULL:!MD5;
+
+    # Route all incoming requests to the Node.js server
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # WebSocket support (essential for SSE / real-time connections)
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+
+        proxy_buffering off;
+        proxy_cache off;
+
+        proxy_read_timeout 900s;
+        proxy_send_timeout 900s;
+    }
+}
+
+# Catch HTTP traffic and force HTTPS redirection safely
+server {
+    listen 80;
+    listen [::]:80;
+    server_name rat.game.bps-pmnet.com;
+    return 301 https://$host$request_uri;
+}
+EOF
+sudo rm -f /etc/nginx/sites-enabled/default && sudo ln -sf /etc/nginx/sites-available/rat.game /etc/nginx/sites-enabled/rat.game && sudo nginx -t && sudo systemctl reload nginx
+sudo apt-get install -y certbot python3-certbot-nginx && sudo systemctl stop nginx && sudo certbot certonly --standalone -d rat.game.bps-pmnet.com --non-interactive --agree-tos -m your-email@example.com
+sudo nginx -t && sudo systemctl start nginx
+sudo pm2 start /var/pocket_mortys_nodejs/official_game_server.js --name "official-morty-game-server" --node-args="--env-file=/var/pocket_mortys_nodejs/.env"
 ```
 
 This will install the currently required Node.js dependencies.
@@ -52,7 +99,6 @@ Once the dependencies have been installed, configure the server and database con
 * Need to work on levels of Bot's based off player level.
 * Need to work on catch rates based of HP etc..
 * Need to work on dynamic Attack power vs wild morty
-* Remove player as soon as they disconnect from the /SSE
 * Moving Mortys Event (fix morty spawning by sending it to the /SSE for the current player and battling)
 * Battle friends
 * PVP (XP calculated earned win or loss. Use Items as well.)

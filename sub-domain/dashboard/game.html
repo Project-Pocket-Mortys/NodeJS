@@ -1,0 +1,856 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Pocket Mortys</title>
+<style>
+*,*::before,*::after{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{
+  margin:0;
+  padding:0;
+  width:100%;
+  height:100%;
+  height:100dvh;
+  background:#000;
+  overflow:hidden;
+  overscroll-behavior:none;
+  touch-action:none;
+  user-select:none;
+  -webkit-user-select:none;
+  -webkit-touch-callout:none;
+  font:14px system-ui,sans-serif;
+  color:#fff;
+}
+canvas{display:block;width:100%;height:100%}
+
+/* ---- Loading Screen Styles ---- */
+#loading-screen {
+  position: fixed;
+  inset: 0;
+  background: #000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  z-index: 9999;
+  font-family: 'Trebuchet MS', system-ui, sans-serif;
+  color: #fff;
+  transition: opacity 0.4s ease;
+}
+
+.loading-container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(10px, 2.5vmin, 16px);
+}
+
+.morty-loader {
+  position: relative;
+  width: clamp(96px, 24vmin, 140px);
+  height: clamp(96px, 24vmin, 140px);
+}
+
+.morty-face-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.pupil-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.anim-pupil {
+  fill: #111;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.left-pupil {
+  animation: moveLeftPupil 2.8s infinite ease-out;
+}
+
+.right-pupil {
+  animation: moveRightPupil 2.8s infinite ease-out;
+}
+
+@keyframes moveLeftPupil {
+  0%   { transform: translate(-5px, -4px); }
+  21%  { transform: translate(-5px, -4px); }
+  25%  { transform: translate(4.5px, 6px); }
+  46%  { transform: translate(4.5px, 6px); }
+  50%  { transform: translate(-5.5px, 7px); }
+  71%  { transform: translate(-5.5px, 7px); }
+  75%  { transform: translate(4px, -3px); }
+  96%  { transform: translate(4px, -3px); }
+  100% { transform: translate(-5px, -4px); }
+}
+
+@keyframes moveRightPupil {
+  0%   { transform: translate(-3px, -4px); }
+  21%  { transform: translate(-3px, -4px); }
+  25%  { transform: translate(5.5px, 6px); }
+  46%  { transform: translate(5.5px, 6px); }
+  50%  { transform: translate(-3px, 7px); }
+  71%  { transform: translate(-3px, 7px); }
+  75%  { transform: translate(6px, -4px); }
+  96%  { transform: translate(6px, -4px); }
+  100% { transform: translate(-3px, -4px); }
+}
+
+.loading-text {
+  font-size: clamp(18px, 4.5vmin, 26px);
+  font-weight: 800;
+  letter-spacing: 0.5px;
+}
+
+/* ---- Responsive Overworld HUD ---- */
+.box{background:#4a4a4a;border:3px solid #111;border-radius:10px;box-shadow:inset 0 0 0 2px #fff}
+
+.tl{
+  position:fixed;
+  top:max(8px,env(safe-area-inset-top));
+  left:max(8px,env(safe-area-inset-left));
+  display:flex;
+  gap:clamp(6px, 1.5vw, 8px);
+  align-items:center;
+  padding:clamp(4px, 1vw, 6px) clamp(8px, 1.8vw, 10px);
+  max-width:calc(46vw - env(safe-area-inset-left));
+  z-index:2;
+}
+.tl img{width:clamp(30px, 7vmin, 44px);height:clamp(30px, 7vmin, 44px);flex-shrink:0;image-rendering:pixelated}
+.tl div{min-width:0}
+.tl b{display:block;font-size:clamp(12px, 2.8vmin, 14px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tl small{display:block;color:#ccc;font-size:clamp(10px, 2.3vmin, 12px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.tr{
+  position:fixed;
+  top:max(8px,env(safe-area-inset-top));
+  right:max(8px,env(safe-area-inset-right));
+  display:flex;
+  align-items:flex-start;
+  gap:clamp(6px, 1.5vw, 10px);
+  max-width:calc(52vw - env(safe-area-inset-right));
+  pointer-events:none;
+  z-index:2;
+}
+.tr>*{pointer-events:auto}
+
+.nm{
+  width:clamp(115px, 28vw, 230px);
+  min-width:0;
+}
+.nm b{
+  display:block;
+  text-align:right;
+  color:#ffd530;
+  font-size:clamp(14px, 3.4vmin, 20px);
+  padding-right:8px;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  text-shadow:-2px 0 #111,2px 0 #111,0 -2px #111,0 2px #111,2px 2px #111,-2px -2px #111;
+}
+.bar{
+  margin-top:3px;
+  height:clamp(26px, 5vmin, 34px);
+  background:#1a1d21;
+  border:3px solid #111;
+  box-shadow:0 0 0 2px #fff;
+  transform:skewX(-18deg);
+  display:flex;
+  align-items:center;
+  gap:clamp(4px, 1vw, 8px);
+  padding:0 clamp(8px, 1.5vw, 12px);
+  color:#fff;
+}
+.bar .l{font-size:clamp(9px, 1.8vmin, 11px);font-weight:700;color:#cfd3d8}
+.bar .n{font-weight:800;font-size:clamp(13px, 2.8vmin, 18px)}
+.chev{display:flex;gap:2px;margin-left:auto;flex:1;max-width:110px}
+.chev i{flex:1;min-width:4px;height:clamp(11px, 2.2vmin, 16px);background:#3a4048;clip-path:polygon(0 0,60% 0,100% 50%,60% 100%,0 100%,40% 50%)}
+.chev i.on{background:#35d4ff}
+
+.tr-icons{
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:clamp(4px, 1.2vmin, 8px);
+  flex-shrink:0;
+}
+.pda{width:clamp(54px, 11vmin, 86px);display:block}
+.pda svg{display:block;width:100%;height:auto;filter:drop-shadow(0 3px 0 rgba(0,0,0,.35))}
+.mapi{width:clamp(38px, 7.5vmin, 56px);height:clamp(38px, 7.5vmin, 56px);padding:0;border:0;background:none;cursor:pointer;filter:drop-shadow(0 3px 0 rgba(0,0,0,.35))}
+.mapi svg,.snd svg{width:100%;height:100%;display:block}
+.snd{width:clamp(32px, 6.5vmin, 46px);height:clamp(32px, 6.5vmin, 46px);padding:0;border:0;background:none;cursor:pointer;filter:drop-shadow(0 3px 0 rgba(0,0,0,.35))}
+.snd .x{display:none}.snd.off .x{display:inline}.snd.off .w{display:none}
+
+/* ---- Responsive Touch Controls ---- */
+.a{
+  position:fixed;
+  right:max(14px,env(safe-area-inset-right));
+  bottom:max(14px,env(safe-area-inset-bottom));
+  width:clamp(64px, 15vmin, 92px);
+  height:clamp(64px, 15vmin, 92px);
+  border-radius:50%;
+  background:#fff;
+  border:clamp(5px, 1vmin, 7px) solid #f08cb7;
+  box-shadow:0 0 0 3px #111;
+  font:900 clamp(34px, 8vmin, 52px) system-ui,sans-serif;
+  color:#111;
+  display:grid;
+  place-items:center;
+  cursor:pointer;
+  user-select:none;
+  z-index:2;
+}
+.a:active{background:#f08cb7}
+.a.ready{border-color:#ffd530;animation:pulse 1s infinite}@keyframes pulse{50%{transform:scale(1.08)}}
+
+.btn{border:3px solid #111;border-radius:10px;box-shadow:inset 0 0 0 2px #fff;background:#ffd530;color:#111;font-weight:700;padding:9px 14px;cursor:pointer;text-decoration:none}
+.btn.dis{opacity:.5;cursor:not-allowed}
+
+#pad{
+  --cell: clamp(44px, 10.5vmin, 62px);
+  position:fixed;
+  left:max(14px,env(safe-area-inset-left));
+  bottom:max(14px,env(safe-area-inset-bottom));
+  display:grid;
+  grid-template-columns:repeat(3,var(--cell));
+  grid-template-rows:repeat(3,var(--cell));
+  gap:0;
+  user-select:none;
+  z-index:2;
+}
+#pad button{background:#fff;color:#111;font-size:clamp(18px, 4vmin, 24px);border:clamp(3px, 0.7vmin, 5px) solid #f08cb7;box-shadow:0 0 0 3px #111;margin:0;padding:0;cursor:pointer}
+#pad button.pressed{background:#f08cb7}
+body.has-gamepad #pad,
+body.has-gamepad #abtn {
+  display: none;
+}
+#pad [data-d=up]{border-radius:14px 14px 0 0;border-bottom:0}#pad [data-d=down]{border-radius:0 0 14px 14px;border-top:0}
+#pad [data-d=left]{border-radius:14px 0 0 14px;border-right:0}#pad [data-d=right]{border-radius:0 14px 14px 0;border-left:0}
+#pad .hub{background:#fff;position:relative}#pad .hub:after{content:"";position:absolute;inset:25%;background:#8a2f5c;border:3px solid #111;border-radius:4px}
+
+/* ---- Modals & Dialogs ---- */
+#map{position:fixed;inset:0;background:#000d;display:none;place-items:center;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);z-index:5}
+#map img{max-width:94vw;max-height:88dvh;object-fit:contain;border:3px solid #111;border-radius:10px}
+#err{position:fixed;left:max(12px,env(safe-area-inset-left));right:max(12px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));background:#7a1f1f;border:3px solid #111;border-radius:10px;padding:10px;display:none;z-index:9;white-space:pre-wrap;max-height:40dvh;overflow:auto}
+#dlg{position:fixed;inset:0;background:#000a;display:none;place-items:center;padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));z-index:8}
+#dlg .panel{background:#4a4a4a;border:3px solid #111;border-radius:12px;box-shadow:inset 0 0 0 2px #fff;width:min(560px,94vw);max-height:84dvh;display:flex;flex-direction:column;padding:16px;position:relative}
+#dlg h2{margin:0 36px 8px 0;color:#ffd530;font-size:clamp(18px, 4vmin, 24px);text-shadow:-2px 0 #111,2px 0 #111,0 -2px #111,0 2px #111}
+#db{overflow-y:auto;-webkit-overflow-scrolling:touch;line-height:1.35;touch-action:pan-y}#db p{margin:6px 0}
+#dlg .x{position:absolute;top:8px;right:10px;width:34px;height:34px;padding:0;font-size:22px;line-height:1}
+.acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px;justify-content:flex-end}
+.row{display:flex;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid #666}
+.row img{width:44px;height:44px;object-fit:contain;image-rendering:pixelated;flex-shrink:0}.row small{color:#ccc;display:block}
+.row .rt{margin-left:auto;text-align:right;color:#ffd530;white-space:nowrap}
+
+/* Compact adjustments for ultra-short landscape WebViews */
+@media (max-height: 430px) {
+  .tr-icons { flex-direction: row; align-items: center; }
+}
+</style>
+<script type="importmap">{"imports":{"three":"/vendor/three/three.module.js"}}</script>
+</head><body>
+
+<!-- Loading Screen Markup -->
+<div id="loading-screen">
+  <div class="loading-container">
+    <div class="morty-loader">
+      <img class="morty-face-img" src="/assets/LoadingScreen.png" alt="Loading">
+      <svg class="pupil-layer" viewBox="0 0 100 100">
+        <circle class="anim-pupil left-pupil" cx="35" cy="48" r="3.2" />
+        <circle class="anim-pupil right-pupil" cx="65" cy="48" r="3.2" />
+      </svg>
+    </div>
+    <div class="loading-text">Loading...</div>
+  </div>
+</div>
+
+<div class="tl box"><img id="mi" alt=""><div><b id="mn">Morty</b><small id="ms"></small></div></div>
+<div class="tr">
+ <div class="nm"><b id="tn">Trainer</b><div class="bar"><span class="l">LVL</span><span class="n">1</span><span class="chev"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div></div>
+ <div class="tr-icons">
+  <a class="pda" href="/" title="Menu"><svg viewBox="0 0 64 48"><rect x="3" y="6" width="58" height="38" rx="8" fill="#5d6a7a" stroke="#111" stroke-width="4"/><rect x="12" y="13" width="40" height="22" rx="3" fill="#111"/><rect x="15" y="16" width="10" height="7" fill="#ff4d4d"/><rect x="27" y="16" width="10" height="7" fill="#ffd530"/><rect x="39" y="16" width="10" height="7" fill="#37d67a"/><rect x="15" y="25" width="10" height="7" fill="#26d4e6"/><rect x="27" y="25" width="10" height="7" fill="#b266ff"/><rect x="39" y="25" width="10" height="7" fill="#ff7bd0"/></svg></a>
+  <button class="mapi" id="mapb" title="Map"><svg viewBox="0 0 48 48"><path d="M5 12l13-5 12 5 13-5v29l-13 5-12-5-13 5z" fill="#7be07b" stroke="#111" stroke-width="3" stroke-linejoin="round"/><path d="M18 7v29M30 12v29" stroke="#111" stroke-width="3"/><path d="M22 20l5 5m0-5l-5 5" stroke="#e5484d" stroke-width="3"/></svg></button>
+  <button class="snd" id="snd" title="Sound"><svg viewBox="0 0 48 48"><path d="M6 18h8l10-8v28l-10-8H6z" fill="#fff" stroke="#111" stroke-width="3" stroke-linejoin="round"/><g class="w" fill="none" stroke="#111" stroke-width="3.5" stroke-linecap="round"><path d="M31 18q5 6 0 12"/><path d="M36 13q9 11 0 22"/></g><path class="x" d="M30 16l14 16M44 16L30 32" stroke="#e5484d" stroke-width="4" stroke-linecap="round"/></svg></button>
+ </div>
+</div>
+<div id="pad"><span></span><button data-d="up">&#9650;</button><span></span><button data-d="left">&#9664;</button><span class="hub"></span><button data-d="right">&#9654;</button><span></span><button data-d="down">&#9660;</button><span></span></div>
+<div class="a" id="abtn">A</div>
+<div id="map"><img src="/assets/world-map.png" alt="Mortyland map"></div>
+<div id="dlg"><div class="panel"><button class="btn x" id="dx">&times;</button><h2 id="dt"></h2><div id="db"></div><div class="acts" id="da"></div></div></div>
+<div id="err"></div>
+<script type="module">
+import * as THREE from 'three'
+import { OBJLoader } from '/vendor/three/addons/loaders/OBJLoader.js'
+import { createMultiplayer } from '../mp-client.js'
+const $=s=>document.querySelector(s), G='/assets/generated'
+const showErr=m=>{const e=$('#err');e.textContent=m;e.style.display='block'}
+addEventListener('error',e=>showErr('Script error: '+e.message))
+addEventListener('unhandledrejection',e=>showErr('Error: '+(e.reason&&e.reason.message||e.reason)))
+const getJson=async(url,opt)=>{const r=await fetch(url,opt);if(r.status===401)location.href='/'
+  if(!r.ok)throw new Error(url+' returned '+r.status+(r.status===404?' (server.js is out of date: replace it and restart)':''))
+  return r.json()}
+const D={up:[0,1],down:[0,-1],left:[-1,0],right:[1,0]}
+const sx=x=>-(x+.5), sz=y=>y+.5
+const SPEED=4.5, FPS=8, T=new THREE.TextureLoader()
+const tex=u=>new Promise((ok,no)=>T.load(u,t=>{t.colorSpace=THREE.SRGBColorSpace;ok(t)},undefined,()=>no(new Error('missing '+u))))
+
+// Reliable viewport size helper for any WebView, iframe, or browser window
+function getViewportSize(){
+  const vv=window.visualViewport
+  const w=Math.max(1,Math.round(vv?vv.width:(document.documentElement.clientWidth||window.innerWidth)))
+  const h=Math.max(1,Math.round(vv?vv.height:(document.documentElement.clientHeight||window.innerHeight)))
+  return{w,h}
+}
+
+const me=await getJson('/api/me'); $('#tn').textContent=me.user.name
+const [start,world,content]=await Promise.all([getJson('/api/game/start',{method:'POST'}),getJson('/data/world-1.json'),getJson('/data/content.json')])
+
+// ---- sound ----
+const audioCfg=await getJson('/data/music.json')
+let actx=null,master,musicGain,track=-1,muted=localStorage.getItem('pm_mute')==='1'
+const ambient=[],bufs=new Map()
+const loadBuf=async f=>{if(!bufs.has(f))bufs.set(f,await actx.decodeAudioData(await (await fetch('/assets/audio/'+f)).arrayBuffer()));return bufs.get(f)}
+async function playNext(){track=(track+1)%audioCfg.playlist.length
+  try{const s=actx.createBufferSource();s.buffer=await loadBuf(audioCfg.playlist[track].file);s.connect(musicGain);s.onended=playNext;s.start()}catch(e){console.warn('music',e);setTimeout(playNext,3000)}}
+function startAudio(){if(actx){if(actx.state==='suspended')actx.resume();return}
+  actx=new(window.AudioContext||window.webkitAudioContext)();master=actx.createGain();master.gain.value=muted?0:1;master.connect(actx.destination)
+  musicGain=actx.createGain();musicGain.gain.value=audioCfg.musicVolume;musicGain.connect(master)
+  for(const a of audioCfg.ambient)loadBuf(a.file).then(b=>{const s=actx.createBufferSource();s.buffer=b;s.loop=true;const g=actx.createGain();g.gain.value=0;s.connect(g);g.connect(master);s.start();ambient.push({...a,g})}).catch(()=>{})
+  playNext()}
+for(const ev of['pointerdown','keydown','touchstart'])addEventListener(ev,startAudio)
+function setMute(m){muted=m;localStorage.setItem('pm_mute',m?'1':'0');$('#snd').classList.toggle('off',m);if(master)master.gain.setTargetAtTime(m?0:1,actx.currentTime,.1)}
+$('#snd').onclick=()=>{startAudio();setMute(!muted)};setMute(muted)
+function audioTick(px,py){if(!actx)return
+  musicGain.gain.setTargetAtTime(audioCfg.musicVolume*(inBattle?audioCfg.battleDuck:1),actx.currentTime,.3)
+  for(const a of ambient)a.g.gain.setTargetAtTime(a.volume*Math.max(0,1-Math.hypot(px+.5-a.x,py+.5-a.z)/a.max),actx.currentTime,.2)}
+window.pmAudio={state:()=>actx&&actx.state,track:()=>track,ambient:()=>ambient.length}
+
+const qs=new URLSearchParams(location.search)
+if(qs.has('spawn')){const at=(qs.get('at')||'').split(',').map(Number),body=at.length===2&&at.every(Number.isInteger)?{x:at[0],y:at[1]}:{}
+  start.profile.pos=(await getJson('/api/game/reset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).pos}
+const prof=start.profile, walk=new Set(), hmap=new Map()
+for(const [x,y,h] of world.tiles){walk.add(x+','+y);hmap.set(x+','+y,h)}
+const party=prof.roster.slice(0,5).map(m=>({m,def:content.mortys.find(d=>d.id===m.mortyId)||{}}))
+$('#mi').src=G+'/'+party[0].def.icon; $('#mn').textContent=party[0].def.name||party[0].m.mortyId
+$('#ms').textContent='Lv '+party[0].m.level+(party[0].def.element?' · '+party[0].def.element:'')
+
+// ---- renderer / responsive camera ----
+const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'})
+document.body.prepend(renderer.domElement)
+const scene=new THREE.Scene(); scene.background=new THREE.Color(0x3b9cff)
+const cam=new THREE.OrthographicCamera(-12,12,8,-8,.1,120)
+const camOff=new THREE.Vector3(0,20,-15), camLook=new THREE.Vector3(0,-20,16.5)
+
+function resize(){
+  const {w,h}=getViewportSize(), a=w/h
+  // Smoothly scale frustum across portrait, square, widescreen, and ultrawide WebViews
+  const baseRadius=7.2
+  const hw=a>=1?Math.min(12,Math.max(8,baseRadius*Math.sqrt(a))):Math.max(4.6,baseRadius*Math.sqrt(a))
+  const hh=hw/a
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2))
+  renderer.setSize(w,h,false)
+  cam.left=-hw;cam.right=hw;cam.top=hh;cam.bottom=-hh;cam.updateProjectionMatrix()
+}
+addEventListener('resize',resize)
+addEventListener('orientationchange',()=>setTimeout(resize,60))
+if(window.visualViewport)window.visualViewport.addEventListener('resize',resize)
+if(window.ResizeObserver)new ResizeObserver(resize).observe(document.documentElement)
+resize()
+
+// ---- Mortyland scene ----
+const SC='/assets/mortyland', terrain=new THREE.Group(); scene.add(terrain)
+const sc=await getJson(SC+'/scene.json'), floorMeshes=[]
+for(const g of sc.groups){
+  const [pb,ub,ib]=await Promise.all(['pos','uv','idx'].map(e=>fetch(`${SC}/${g.id}.${e}`).then(r=>r.arrayBuffer())))
+  const geo=new THREE.BufferGeometry()
+  geo.setAttribute('position',new THREE.BufferAttribute(new Float32Array(pb),3)); geo.setAttribute('uv',new THREE.BufferAttribute(new Float32Array(ub),2))
+  geo.setIndex(new THREE.BufferAttribute(new Uint32Array(ib),1))
+  const mat=new THREE.MeshBasicMaterial({side:g.sprite?THREE.DoubleSide:g.outline?THREE.FrontSide:THREE.BackSide,opacity:g.opacity,transparent:true,alphaTest:g.opacity<1?.02:.35,polygonOffset:!!g.sprite,polygonOffsetFactor:-2,color:new THREE.Color(...g.color)})
+  if(g.tex){const t=await tex(SC+'/tex/'+g.tex);t.wrapS=t.wrapT=THREE.RepeatWrapping;mat.map=t}
+  const m=new THREE.Mesh(geo,mat);m.name=g.names.join(',');terrain.add(m);if(g.names.includes('Floor'))floorMeshes.push(m)}
+const dyn=[]
+for(const d of sc.dyn||[]){
+  const [pb,ub,ib]=await Promise.all(['pos','uv','idx'].map(e=>fetch(`${SC}/${d.id}.${e}`).then(r=>r.arrayBuffer())))
+  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(new Float32Array(pb),3));geo.setAttribute('uv',new THREE.BufferAttribute(new Float32Array(ub),2))
+  geo.setIndex(new THREE.BufferAttribute(new Uint32Array(ib),1))
+  const mat=new THREE.MeshBasicMaterial({side:THREE.BackSide,transparent:true,alphaTest:.35})
+  if(d.tex){const t=await tex(SC+'/tex/'+d.tex);t.wrapS=t.wrapT=THREE.RepeatWrapping;mat.map=t}
+  const m=new THREE.Mesh(geo,mat);m.position.set(...d.pivot);terrain.add(m);dyn.push({m,axis:new THREE.Vector3(...d.axis).normalize(),speed:d.speed*Math.PI/180})}
+scene.updateMatrixWorld(true)
+const ray=new THREE.Raycaster(), gcache=new Map()
+function gy(x,y){const k=x+','+y;if(gcache.has(k))return gcache.get(k)
+  ray.set(new THREE.Vector3(sx(x),100,sz(y)),new THREE.Vector3(0,-1,0))
+  const hit=ray.intersectObjects(floorMeshes,false)[0],v=hit?hit.point.y:(hmap.get(k)??0);gcache.set(k,v);return v}
+
+// ---- sprites ----
+async function actor(base,prefix,height,z){
+  const fr={};for(const d of['Down','Side','Up'])fr[d]=await Promise.all([1,2,3,4].map(n=>tex(`${base}/${prefix}${d}_${n}.png`)))
+  fr.SideR=fr.Side.map(t=>{const c=t.clone();c.wrapS=THREE.RepeatWrapping;c.repeat.x=-1;c.offset.x=1;c.needsUpdate=true;return c})
+  const s=new THREE.Sprite(new THREE.SpriteMaterial({transparent:true,depthTest:false}));s.center.set(.5,0);s.renderOrder=z;scene.add(s)
+  return{s,fr,height}}
+function pose(a,dir,frame,x,y,z){const d=dir==='up'?'Up':dir==='down'?'Down':dir==='right'?'SideR':'Side',t=a.fr[d][frame%4]
+  if(a.s.material.map!==t){a.s.material.map=t;a.s.material.needsUpdate=true}
+  const w=a.height*t.image.width/t.image.height;a.s.scale.set(w,a.height,1);a.s.position.set(sx(x),y,sz(z))}
+const rick=await actor(G+'/trainer','CharacterRickDefault',1.7,4)
+const pals=[];for(const p of party)pals.push(await actor(G+'/world-mortys',p.def.assetId||p.m.mortyId,1.4,3))
+const shTex=(()=>{const c=document.createElement('canvas');c.width=c.height=64;const x=c.getContext('2d'),g=x.createRadialGradient(32,32,2,32,32,30);g.addColorStop(0,'rgba(0,0,0,.45)');g.addColorStop(1,'rgba(0,0,0,0)');x.fillStyle=g;x.fillRect(0,0,64,64);return new THREE.CanvasTexture(c)})()
+const shadow=()=>{const m=new THREE.Mesh(new THREE.PlaneGeometry(1.2,.7),new THREE.MeshBasicMaterial({map:shTex,transparent:true,depthTest:false}));m.rotation.x=-Math.PI/2;m.renderOrder=2;scene.add(m);return m}
+const shR=shadow(),shP=pals.map(shadow)
+function label(name,lvl){const c=document.createElement('canvas');c.width=512;c.height=128;const x=c.getContext('2d');x.textAlign='center'
+  x.fillStyle='#222';x.beginPath();x.roundRect(176,6,160,44,22);x.fill();x.strokeStyle='#fff';x.lineWidth=3;x.stroke()
+  x.fillStyle='#bbb';x.font='700 22px system-ui';x.fillText('LVL',222,38);x.fillStyle='#fff';x.font='800 32px system-ui';x.fillText(String(lvl),290,40)
+  x.font='800 44px system-ui';x.lineWidth=8;x.strokeStyle='#111';x.strokeText(name,256,102);x.fillStyle='#ffd530';x.fillText(name,256,102)
+  const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace
+  const s=new THREE.Sprite(new THREE.SpriteMaterial({map:t,transparent:true,depthTest:false}));s.center.set(.5,0);s.scale.set(3,.75,1);s.renderOrder=6;scene.add(s);return s}
+const tag=label(me.user.name,1);tag.visible=false
+
+// ---- movement ----
+let dlgOpen=false, lastPost=Promise.resolve(), inBattle=false
+let cur={...prof.pos},face=prof.pos.dir||'down',path=[{x:cur.x,y:cur.y}]
+for(let i=0;i<pals.length+2;i++)path.push({x:cur.x,y:cur.y+1+i})
+let step=null,held=null,clock=0
+const post=(x,y,d)=>fetch('/api/game/position',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({x,y,dir:d})})
+  .then(r=>r.json()).then(j=>{if(!j.accepted&&!step){cur={x:j.pos.x,y:j.pos.y};path[0]={...cur}}}).catch(()=>{})
+function tryStep(d){if(step||dlgOpen)return;face=d;const[dx,dy]=D[d],nx=cur.x+dx,ny=cur.y+dy
+  if(!walk.has(nx+','+ny))return;step={from:{...cur},to:{x:nx,y:ny},t:0};path.unshift({x:nx,y:ny});path.length=pals.length+3;lastPost=post(nx,ny,d)}
+const keys={ArrowUp:'up',KeyW:'up',ArrowDown:'down',KeyS:'down',ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right'}
+addEventListener('keydown',e=>{if(keys[e.code]){e.preventDefault();held=keys[e.code]}})
+addEventListener('keyup',e=>{if(keys[e.code]===held)held=null})
+addEventListener('blur',()=>{held=null})
+document.addEventListener('visibilitychange',()=>{if(document.hidden)held=null})
+
+const padEl=$('#pad')
+const padButtons=[...padEl.querySelectorAll('button[data-d]')]
+let activePadPointerId=null
+
+function setHeld(dir){
+  held=dir
+  for(const b of padButtons)b.classList.toggle('pressed',b.dataset.d===dir)
+}
+
+addEventListener('blur',()=>{activePadPointerId=null;setHeld(null)})
+document.addEventListener('visibilitychange',()=>{if(document.hidden){activePadPointerId=null;setHeld(null)}})
+
+function dirFromPoint(x,y){
+  const target=document.elementFromPoint(x,y)
+  const btn=target&&target.closest('#pad button[data-d]')
+  return btn?btn.dataset.d:null
+}
+function releasePad(pointerId){
+  if(activePadPointerId!==null&&pointerId!==undefined&&pointerId!==activePadPointerId)return
+  activePadPointerId=null
+  setHeld(null)
+}
+padEl.addEventListener('pointerdown',e=>{
+  const btn=e.target.closest('button[data-d]')
+  if(!btn)return
+  e.preventDefault()
+  activePadPointerId=e.pointerId
+  setHeld(btn.dataset.d)
+  try{padEl.setPointerCapture(e.pointerId)}catch{}
+})
+padEl.addEventListener('pointermove',e=>{
+  if(e.pointerId!==activePadPointerId)return
+  e.preventDefault()
+  setHeld(dirFromPoint(e.clientX,e.clientY))
+})
+for(const ev of['pointerup','pointercancel','lostpointercapture']){
+  padEl.addEventListener(ev,e=>releasePad(e.pointerId))
+}
+
+// ---- gamepad support ----
+const DEADZONE = 0.45
+let gamepadActive = false
+let prevPadInteract = false
+let prevPadCancel = false
+
+function updateGamepadUI(connected) {
+  gamepadActive = connected
+  document.body.classList.toggle('has-gamepad', connected)
+  if (connected) {
+    activePadPointerId = null
+    setHeld(null)
+  }
+}
+
+function scanGamepads() {
+  const pads = navigator.getGamepads ? navigator.getGamepads() : []
+  let pad = null
+  for (const p of pads) {
+    if (p && p.connected) { pad = p; break }
+  }
+
+  if (!pad) {
+    if (gamepadActive) updateGamepadUI(false)
+    prevPadInteract = false
+    prevPadCancel = false
+    return
+  }
+
+  if (!gamepadActive) updateGamepadUI(true)
+
+  const b = (i) => !!(pad.buttons[i] && pad.buttons[i].pressed)
+  const axX = pad.axes[0] || 0
+  const axY = pad.axes[1] || 0
+
+  let dir = null
+  if (b(12) || axY < -DEADZONE) dir = 'up'
+  else if (b(13) || axY > DEADZONE) dir = 'down'
+  else if (b(14) || axX < -DEADZONE) dir = 'left'
+  else if (b(15) || axX > DEADZONE) dir = 'right'
+
+  if (!dlgOpen && !inBattle) {
+    setHeld(dir)
+  } else {
+    setHeld(null)
+  }
+
+  const aPressed = b(0)
+  if (aPressed && !prevPadInteract && !inBattle) {
+    startAudio()
+    if (!dlgOpen) interact()
+  }
+  prevPadInteract = aPressed
+
+  const cancelPressed = b(1) || b(9)
+  if (cancelPressed && !prevPadCancel && dlgOpen && !inBattle) {
+    closeDlg()
+  }
+  prevPadCancel = cancelPressed
+}
+
+addEventListener('gamepadconnected', () => scanGamepads())
+addEventListener('gamepaddisconnected', () => scanGamepads())
+
+$('#mapb').onclick=()=>$('#map').style.display='grid'; $('#map').onclick=()=>$('#map').style.display='none'
+
+// ---- interactions ----
+const inter=await getJson('/data/interactables.json')
+const near=()=>{if(step||dlgOpen||face!=='up')return null
+  const px=cur.x+.5,pz=cur.y+.5
+  return inter.find(i=>Math.abs(px-i.x)<=1.05&&(i.z-pz)>=.4&&(i.z-pz)<=(i.kind==='portal'?2.5:2))||null}
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))
+const npcText=id=>esc((content.npcs.find(n=>n.id===id)||{}).description||'').split('*').join('<br>')
+const itemName=id=>(content.items.find(i=>i.id===id)||{}).name||id
+function openDlg(title,body,acts=[]){dlgOpen=true;held=null;$('#dt').textContent=title;$('#db').innerHTML=body
+  const a=$('#da');a.innerHTML='';for(const x of acts){const b=document.createElement('button');b.className='btn'+(x.dis?' dis':'');b.textContent=x.label
+    if(x.dis){b.disabled=true;b.title=x.dis}else b.onclick=x.run;a.append(b)}
+  $('#dlg').style.display='grid'}
+const closeDlg=()=>{dlgOpen=false;$('#dlg').style.display='none'}
+const closeBtn={label:'Close',run:closeDlg}
+async function interact(){const it=near();if(!it)return
+  if(it.kind==='portal')return openDlg('Portal Guard Rick','<p>'+npcText('NPCRickPortalGuard')+'</p>',[{label:'Enter portal',dis:'Battle dimensions are not playable yet'},closeBtn])
+  if(it.kind==='heal')return openDlg('Healing Center','<p>Patch up your party.</p>',[{label:'Heal party',run:async()=>{
+    const r=await getJson('/api/game/heal',{method:'POST'});applySummary(r);$('#db').innerHTML='<p>Your party ('+r.healed+') is fully healed.</p>'}},closeBtn])
+  if(it.kind==='shop'){const s=await getJson('/api/game/shop')
+    const rows=s.items.map(i=>`<div class="row"><img src="${G}/${esc(i.icon)}" alt=""><div><b>${esc(i.name)}</b><small>${esc(i.description)}</small></div>
+      <div class="rt">${i.price==null?'Price not set':esc(i.price)+' '+esc(s.currency)}<small>Store level ${esc(i.storeLevel)}</small></div></div>`).join('')
+    return openDlg("Salesman Rick's",`<p>${npcText('NPCRickShopping')}</p>${rows||'<p>Nothing for sale.</p>'}`,[{label:'Buy',dis:'Prices and payments are controlled by the server and are not set yet'},closeBtn])}
+  if(it.kind==='lab'){const rows=content.recipes.map(r=>`<div class="row"><div><b>${esc(r.name)}</b><small>${r.ingredients.map(i=>esc(itemName(i))).join(' + ')}</small></div>
+      <div class="rt">${esc(itemName(r.resultItemId))}</div></div>`).join('')
+    return openDlg('Morty Labs',rows,[{label:'Craft',dis:'Crafting needs an inventory, which is not built yet'},closeBtn])}
+  if(it.kind==='storage'){const rows=party.map(p=>`<div class="row"><img src="${G}/${esc(p.def.icon)}" alt=""><div><b>${esc(p.def.name||p.m.mortyId)}</b><small>Lv ${p.m.level}</small></div></div>`).join('')
+    return openDlg('Morty Storage',`<p><i>"${npcText('NPCRickStorageGuard')}"</i> — Guard Rick</p>${rows}`,[closeBtn])}}
+$('#abtn').addEventListener('click',interact);$('#dx').onclick=closeDlg;$('#dlg').addEventListener('click',e=>{if(e.target.id==='dlg')closeDlg()})
+addEventListener('keydown',e=>{if(e.code==='Escape')closeDlg();else if(['Space','Enter','KeyE'].includes(e.code)){e.preventDefault();if(!dlgOpen)interact()}})
+let wasReady=false
+
+// ---- wild Mortys and battles ----
+const call=async(url,method='GET',body)=>{const r=await fetch(url,{method,headers:{'Content-Type':'application/json'},body:body&&JSON.stringify(body)})
+  if(r.status===401)location.href='/';return {status:r.status,...(await r.json().catch(()=>({})))}}
+function applySummary(sm){if(!sm)return
+  if(sm.trainer){const t=sm.trainer;$('.bar .n').textContent=t.level;const k=Math.floor(8*Math.max(0,Math.min(1,(t.xp-t.lower)/(t.upper-t.lower))))
+    document.querySelectorAll('.chev i').forEach((i,n)=>i.classList.toggle('on',n<k))}
+  if(sm.party&&sm.party[0]){const l=sm.party[0];$('#ms').textContent='Lv '+l.level+' · HP '+l.hp+'/'+l.maxHp}}
+applySummary(start)
+const wilds=new Map()
+const wildFrames=async id=>{try{return await Promise.all([1,2,3,4].map(n=>tex(`${G}/world-mortys/${id}Down_${n}.png`)))}catch{return null}}
+async function syncWilds(list){
+  for(const [id,w] of wilds)if(!list.some(s=>s.id===id)){scene.remove(w.s,w.tag,w.sh);wilds.delete(id)}
+  for(const sp of list){if(wilds.has(sp.id))continue
+    const fr=(await wildFrames(sp.assetId))||(await wildFrames('MortyDefault'))
+    const s=new THREE.Sprite(new THREE.SpriteMaterial({map:fr[0],transparent:true,depthTest:false}));s.center.set(.5,0);s.renderOrder=3;scene.add(s)
+    const y=gy(sp.x,sp.y),w=1.4*fr[0].image.width/fr[0].image.height;s.scale.set(w,1.4,1);s.position.set(sx(sp.x),y,sz(sp.y))
+    const tag=label(sp.name,sp.level);tag.position.set(sx(sp.x),y+1.5,sz(sp.y));const sh=shadow();sh.position.set(sx(sp.x),y+.03,sz(sp.y))
+    wilds.set(sp.id,{sp,s,fr,tag,sh,cool:0})}}
+
+// Battle screen, laid out on a fixed 1219x684 stage and scaled to fit any WebView or aspect ratio.
+export function createBattleUI({ G, call, content, onClose }) {
+    const U = G + '/ui', BG = G + '/battle-backgrounds'
+    const RAR = [{ n: 'Common', bg: '#aeeeff', fg: '#1c6f8f' }, { n: 'Rare', bg: '#a6ffa6', fg: '#14661b' }, { n: 'Epic', bg: '#fff27a', fg: '#7a6200' }, { n: 'Exotic', bg: '#ff8cf0', fg: '#7a0f72' }]
+    const css = document.createElement('style')
+    css.textContent = `
+#bt{position:fixed;inset:0;width:100%;height:100%;height:100dvh;z-index:7;display:none;background:#000 url(${BG}/mpdimension1-background.png) center/cover no-repeat;overflow:hidden;font-family:Ubuntu,"Trebuchet MS",system-ui,sans-serif;color:#222;user-select:none;-webkit-user-select:none}
+#bt .stage{position:absolute;left:50%;top:50%;width:1219px;height:684px;transform-origin:50% 50%;background:url(${BG}/mpdimension1-background.png) 0 0/100% 100% no-repeat;overflow:hidden}
+#bt .stage::before{content:'';position:absolute;inset:0;background:url(${BG}/mpdimension1-overlay.png) center/cover no-repeat;opacity:.7}
+#bt .arena{position:absolute;left:0;top:0;width:1219px;height:548px;overflow:hidden}
+#bt .spr{position:absolute;height:560px;transform:translateX(-50%);display:none}
+#bt .floor{position:absolute;left:0;top:548px;width:1219px;height:136px;background:#000}
+#bt .info{position:absolute;width:704px;height:128px;background-size:100% 100%;background-repeat:no-repeat;display:none}
+#bt .info .el{position:absolute;left:14px;top:12px;width:48px;height:42px;object-fit:contain}
+#bt .info .nm{position:absolute;left:74px;top:6px;font:700 31px/46px Ubuntu,system-ui,sans-serif;color:#1c1c1c;text-shadow:1px 2px 0 rgba(255,255,255,.55);white-space:nowrap}
+#bt .hpp{position:absolute;left:16px;top:52px;width:506px;height:36px;border-radius:18px;background:#0a0a0a}
+#bt .hpp b{position:absolute;left:12px;top:0;font:800 27px/36px Ubuntu,system-ui;color:#fff}
+#bt .hb{position:absolute;left:62px;top:7px;width:306px;height:22px;border-radius:11px;background:#777;overflow:hidden}
+#bt .hb i{display:block;height:100%;width:100%;background:#1fe81f;transition:width .6s,background .6s}
+#bt .hpp span{position:absolute;right:16px;top:0;font:600 25px/36px Ubuntu,system-ui;color:#fff}
+#bt .rar{position:absolute;left:540px;top:52px;width:150px;height:36px;border-radius:18px;font:600 24px/36px Ubuntu,system-ui;text-align:center}
+#bt .tail{position:absolute;background:#000;display:none}
+#bt .lvl{position:absolute;display:none}
+#bt .xp{position:absolute;left:640px;top:386px;width:465px;height:34px;border-radius:17px;background:#0a0a0a;padding:5px;box-sizing:border-box;display:none}
+#bt .xp div{height:100%;border-radius:12px;background:repeating-linear-gradient(90deg,#8a8a8a 0 7px,#555 7px 10px);overflow:hidden}
+#bt .xp i{display:block;height:100%;background:#d83cf0;transition:width .6s}
+#bt .layer{position:absolute;left:0;top:0;width:1219px;height:684px;pointer-events:none;z-index:2}
+#bt button{background-color:transparent;outline:0}
+#bt .msg{z-index:3}
+#bt .layer>*{pointer-events:auto}
+#bt .cb{position:absolute;top:480px;width:272px;height:125px;background-size:100% 100%;background-repeat:no-repeat;border:0;cursor:pointer;font:700 43px/108px Ubuntu,system-ui;color:#222;text-shadow:0 2px 0 rgba(255,255,255,.35);padding:0}
+#bt .cb:active{filter:brightness(1.25)}
+#bt .ab{position:absolute;top:466px;width:275px;height:125px;background-size:100% 100%;background-repeat:no-repeat;border:0;cursor:pointer;font:700 31px/1.05 Ubuntu,system-ui;color:#222;text-shadow:0 2px 0 rgba(255,255,255,.4);padding:0 38px 10px;display:flex;align-items:center;justify-content:center;text-align:center}
+#bt .ab:disabled{filter:grayscale(1) brightness(.7);cursor:not-allowed}
+#bt .ap{position:absolute;top:556px;width:170px;height:34px;background:#fff;border-radius:0 0 14px 14px;font:700 23px/34px Ubuntu,system-ui;text-align:center;clip-path:polygon(8% 0,92% 0,100% 100%,0 100%)}
+#bt .ei{position:absolute;top:452px;width:70px;height:44px;object-fit:contain;filter:drop-shadow(0 2px 0 #000)}
+#bt .back{position:absolute;top:475px;width:160px;height:112px;background:url(${U}/button-middle-normal-up.png) 0 0/100% 100% no-repeat;filter:hue-rotate(-28deg) saturate(1.5) brightness(.92);border:0;cursor:pointer}
+#bt .back::after{content:'';position:absolute;left:50%;top:50%;width:60px;height:40px;transform:translate(-50%,-45%);background:#16060a;clip-path:polygon(0 0,100% 0,50% 100%)}
+#bt .msg{position:absolute;left:35px;top:582px;width:1150px;height:90px;box-sizing:border-box;background:#ffd9d9;border:5px solid #fff;border-radius:22px;box-shadow:0 0 0 3px #1a1a1a;text-align:center;font:500 36px/76px Ubuntu,system-ui;color:#1a1a1a;white-space:nowrap;overflow:hidden}
+#bt .msg i{position:absolute;right:16px;top:26px;font-style:normal;font-size:30px;line-height:1;color:#111}
+#bt .scr{z-index:1;position:absolute;left:0;top:0;width:1219px;height:600px;display:none;background:#1a54c8 repeating-linear-gradient(0deg,rgba(255,255,255,.08) 0 2px,transparent 2px 22px)}
+#bt .rows{position:absolute;left:160px;top:12px;width:900px}
+#bt .row{position:relative;height:90px;margin-bottom:10px;border:5px solid #000;border-radius:22px;box-shadow:inset 0 0 0 3px #fff;background:linear-gradient(#35e8ff,#10b4f0);box-sizing:border-box;cursor:pointer}
+#bt .row.sel{outline:6px solid #ffd530}#bt .row.out{filter:grayscale(.9) brightness(.8)}
+#bt .row img.ic{position:absolute;left:8px;top:5px;width:70px;height:70px;object-fit:contain}
+#bt .row .n{position:absolute;left:92px;top:2px;font:700 29px/36px Ubuntu,system-ui;white-space:nowrap}
+#bt .row .d{position:absolute;left:92px;top:34px;font:500 20px/26px Ubuntu,system-ui;color:#064}
+#bt .pill{position:absolute;height:34px;border-radius:17px;background:#0a0a0a;color:#fff;font:800 24px/34px Ubuntu,system-ui}
+#bt .pill.lv{background:#0a0a0a}#bt .pill .o{display:inline-block;height:100%;padding:0 14px;border-radius:17px;background:linear-gradient(#ffa21a,#ff6a00);color:#fff;text-shadow:1px 1px 0 #8a3600}
+#bt .tag{position:absolute;left:-76px;top:12px;width:44px;height:64px;border:4px solid #000;border-radius:10px;background:#ffe84a;font:800 24px/1 Ubuntu,system-ui}
+#bt .tag span{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) rotate(-90deg);white-space:nowrap}
+#bt .head{position:absolute;left:140px;top:70px;width:940px;height:72px;border-radius:36px;border:4px solid #bff;background:#1a6ad0;box-shadow:0 0 0 3px #08336e;color:#fff;font:700 40px/66px Ubuntu,system-ui;text-align:center;text-shadow:0 3px 0 #08336e}
+#bt .gb{position:absolute;top:490px;width:240px;height:92px;border:0;cursor:pointer;font:700 40px/80px Ubuntu,system-ui;color:#222;background:url(${U}/button-middle-normal-up.png) 0 0/100% 100% no-repeat;filter:grayscale(1) brightness(1.15)}
+#bt .gb:disabled{filter:grayscale(1) brightness(.75);cursor:not-allowed}#bt .gb.on{filter:none}
+#bt .dlg{position:absolute;left:62px;top:245px;width:1100px;height:200px;box-sizing:border-box;background:#fff;border:8px solid #f4a79e;border-radius:12px;box-shadow:0 0 0 4px #111;font:500 42px/184px Ubuntu,system-ui;text-align:center;display:none;z-index:3}
+#bt .dbtn{position:absolute;top:420px;width:230px;height:84px;border:0;background-size:100% 100%;font:700 38px/70px Ubuntu,system-ui;color:#222;cursor:pointer;display:none;z-index:4}`
+    document.head.append(css)
+    const root = document.createElement('div')
+    root.id = 'bt'
+    const card = (p, l, t) => `<div class="info" id="${p}c" style="left:${l}px;top:${t}px"><img class="el" alt=""><div class="nm"></div>
+      <div class="hpp"><b>HP</b><div class="hb"><i></i></div><span></span></div><div class="rar"></div></div>
+      <div class="lvl" id="${p}l"></div><div class="tail" id="${p}t"></div>`
+    root.innerHTML = `<div class="stage">
+  <div class="arena"><img id="bof" class="spr" style="left:1000px;top:80px" alt=""><img id="bmb" class="spr" style="left:228px;top:185px" alt=""><img id="brk" class="spr" style="left:240px;top:120px;height:520px" alt=""></div>
+  <div class="floor"></div>${card('bo', 18, 24)}${card('bm', 500, 288)}
+  <div class="xp" id="bxp"><div><i></i></div></div>
+  <div class="layer" id="bcmd"></div><div class="scr" id="bscr"></div>
+  <div class="msg"><span id="bmsg"></span><i id="bnx">&#9660;</i></div>
+  <div class="dlg" id="bdl">Would you like to run from this battle?</div>
+  <button class="dbtn" id="bres" style="left:400px;background-image:url(${U}/button-command-hover-left.png)">Resume</button>
+  <button class="dbtn" id="brun" style="left:640px;background-image:url(${U}/button-command-hover-middle.png)">Run</button></div>`
+    document.body.append(root)
+    const $ = (s) => root.querySelector(s), stage = $('.stage')
+    const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+    const itemDef = (id) => content.items.find((i) => i.id === id) || { name: id, description: '', icon: '' }
+    const fit = () => {
+        const { w, h } = getViewportSize()
+        stage.style.transform = `translate(-50%,-50%) scale(${Math.min(w / 1219, h / 684)})`
+    }
+    addEventListener('resize', fit)
+    addEventListener('orientationchange', () => setTimeout(fit, 60))
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', fit)
+    if (window.ResizeObserver) new ResizeObserver(fit).observe(document.documentElement)
+    const badge = (n, w = 180) => `<svg viewBox="0 0 180 64" width="${w}" height="${w * 64 / 180}"><defs><linearGradient id="bg1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffa21a"/><stop offset="1" stop-color="#ff6a00"/></linearGradient></defs>
+      <path d="M16 3H170Q177 3 177 10V54Q177 61 170 61H16L3 32Z" fill="#000"/><path d="M19 9H169V55H19L9 32Z" fill="url(#bg1)" stroke="#fff" stroke-width="2.5"/>
+      <g fill="none" stroke="#ff5400" stroke-width="9" opacity=".55"><path d="M92 14L74 32L92 50"/><path d="M116 14L98 32L116 50"/></g>
+      <text x="30" y="40" font-size="22" font-weight="800" fill="#fff" stroke="#8a3600" stroke-width="3" paint-order="stroke">LVL</text>
+      <text x="162" y="47" text-anchor="end" font-size="44" font-weight="800" fill="#fff" stroke="#8a3600" stroke-width="4" paint-order="stroke">${n}</text></svg>`
+    const rIdx = (m) => Math.max(0, RAR.findIndex((r) => r.n === m.rarity))
+    const hpColor = (hp, mx) => (hp / mx <= 0.25 ? '#ee3b3b' : hp / mx <= 0.5 ? '#f0c820' : '#1fe81f')
+    let v = null, last = null, busy = false, tap = null, sel = null
+
+    function setCard(p, m, own) {
+        const c = $('#' + p + 'c'), r = RAR[rIdx(m)]
+        c.style.backgroundImage = `url(${U}/info-bar-background-${rIdx(m) + 1}.png)`
+        const el = c.querySelector('.el'); el.style.display = m.element && m.element !== 'Normal' ? 'block' : 'none'; el.src = `${U}/element-${String(m.element).toLowerCase()}.png`
+        c.querySelector('.nm').textContent = m.name
+        const bar = c.querySelector('.hb i'); bar.style.width = Math.max(0, (m.hp / m.maxHp) * 100) + '%'; bar.style.background = hpColor(m.hp, m.maxHp)
+        c.querySelector('.hpp span').textContent = `${m.hp}/${m.maxHp}`
+        const rar = c.querySelector('.rar'); rar.style.background = r.bg; rar.style.color = r.fg; rar.innerHTML = (r.n === 'Exotic' ? '<span style="color:#9b2fd0">&#9733;</span> ' : '') + r.n
+        const l = $('#' + p + 'l'); l.innerHTML = badge(m.level)
+        if (own && m.xp) $('#bxp i').style.width = Math.max(0, Math.min(100, ((m.xp.value - m.xp.lower) / (m.xp.upper - m.xp.lower)) * 100)) + '%'
+    }
+    const place = (p, o) => { const c = $('#' + p + 'c'), l = $('#' + p + 'l'), t = $('#' + p + 't'); for (const e of [c, l, t]) e.style.display = o ? 'block' : 'none' }
+    const place2 = () => {
+        Object.assign($('#bol').style, { left: '585px', top: '14px' }); Object.assign($('#bml').style, { left: '468px', top: '381px' })
+        Object.assign($('#bot').style, { left: '722px', top: '92px', width: '84px', height: '28px', clipPath: 'polygon(0 0,100% 100%,0 100%)' })
+        Object.assign($('#bmt').style, { left: '416px', top: '338px', width: '90px', height: '26px', clipPath: 'polygon(100% 0,0 100%,100% 100%)' })
+    }
+    function say(text, o = {}) {
+        $('#bmsg').textContent = text; $('#bnx').style.visibility = o.arrow === false ? 'hidden' : 'visible'
+        if (o.arrow === false) return Promise.resolve()
+        return new Promise((res) => { const go = () => { tap = null; res() }; tap = go; setTimeout(go, o.auto || 1700) })
+    }
+    root.addEventListener('click', () => { if (tap) tap() })
+    addEventListener('keydown', (e) => { if (tap && root.style.display === 'block' && (e.code === 'Space' || e.code === 'Enter')) tap() })
+    const clearMenus = () => { $('#bcmd').innerHTML = ''; $('#bscr').style.display = 'none'; $('#bscr').innerHTML = '' }
+    const btn = (cls, html, style, fn, extra = '') => { const b = document.createElement('button'); b.className = cls; b.innerHTML = html; Object.assign(b.style, style); if (fn) b.onclick = fn; if (extra) b.disabled = true; return b }
+
+    function menuMain() {
+        clearMenus(); busy = false; say('What will you do?', { arrow: false })
+        const L = $('#bcmd'), defs = [['attack', 'ATTACK', 105], ['item', 'ITEM', 352], ['switch', 'SWITCH', 604], ['run', 'RUN', 850]]
+        for (const [k, label, x] of defs) L.append(btn('cb', label, { left: x + 'px', backgroundImage: `url(${U}/button-command-${k}.png)` }, () => ({ attack: menuAttack, item: menuItems, switch: () => menuSwitch(false), run: askRun })[k](), k === 'switch' && !v.player.bench.length ? 'x' : ''))
+    }
+    function menuAttack() {
+        clearMenus(); say('What will you do?', { arrow: false })
+        const L = $('#bcmd'), atks = v.player.active.attacks, ok = (a) => a.ap === null || a.ap > 0
+        const xs = [30, 292, 554, 816], parts = ['left', 'middle', 'middle', 'right']
+        const list = atks.some(ok) ? atks : [{ id: 'AttackStruggle', name: 'Struggle', element: 'Normal', kind: 'normal', ap: null, maxAp: null }]
+        list.forEach((a, i) => {
+            const part = list.length === 1 ? 'middle' : parts[Math.min(i, 3)] === 'right' && i < list.length - 1 ? 'middle' : parts[Math.min(i, 3)]
+            L.append(btn('ab', esc(a.name), { left: xs[i] + 'px', backgroundImage: `url(${U}/button-${part}-${a.kind}-up.png)` }, () => act({ type: 'attack', attackId: a.id }), ok(a) ? '' : 'x'))
+            if (a.maxAp) { const t = document.createElement('div'); t.className = 'ap'; t.style.left = xs[i] + 52 + 'px'; t.textContent = `AP ${a.ap}/${a.maxAp}`; L.append(t) }
+            if (a.element && a.element !== 'Normal') { const e = document.createElement('img'); e.className = 'ei'; e.src = `${U}/element-${a.element.toLowerCase()}.png`; e.style.left = xs[i] + 100 + 'px'; L.append(e) }
+        })
+        L.append(btn('back', '', { left: '1040px' }, menuMain))
+    }
+    function blueprint(title, rowsHtml, buttons) {
+        clearMenus(); const S = $('#bscr'); S.style.display = 'block'
+        S.innerHTML = (title ? `<div class="head">${title}</div>` : '') + `<div class="rows" style="top:${title ? 160 : 12}px">${rowsHtml}</div>`
+        const L = $('#bcmd'); for (const b of buttons) L.append(b)
+    }
+    function menuItems() {
+        sel = null; const inv = v.player.inventory, ids = Object.keys(inv).filter((k) => inv[k] > 0)
+        say('Select an item.', { arrow: false })
+        const rows = ids.map((id) => { const d = itemDef(id); return `<div class="row" data-id="${esc(id)}" style="height:92px"><img class="ic" src="${G}/${esc(d.icon)}" alt=""><div class="n">${esc(d.name)}</div><div class="d">${esc(d.description)}</div>
+          <div class="pill" style="right:18px;top:29px;width:120px;text-align:center">${inv[id]}</div></div>` }).join('') || '<div class="row" style="height:92px"><div class="n" style="top:28px">You have no items.</div></div>'
+        const use = btn('gb', 'Use', { left: '520px' }, () => act(sel === 'ItemMortyChip' ? { type: 'capture' } : { type: 'item', itemId: sel }), 'x')
+        blueprint('Your Items', rows, [use, btn('back', '', { left: '780px', top: '490px' }, menuMain)])
+        $('#bscr').querySelectorAll('.row[data-id]').forEach((r) => r.onclick = () => { sel = r.dataset.id; $('#bscr').querySelectorAll('.row').forEach((x) => x.classList.toggle('sel', x === r)); use.disabled = false; use.classList.add('on') })
+    }
+    function menuSwitch(forced) {
+        sel = null; const all = [v.player.active, ...v.player.bench]
+        say('Select a Morty.', { arrow: false })
+        const rows = all.map((m, i) => { const r = RAR[rIdx(m)]
+            const evo = m.evoReq ? `<div class="pill" style="left:480px;top:50px;width:232px;padding:0 6px;box-sizing:border-box;display:flex;align-items:center;gap:6px"><span style="font-size:19px">EVO</span><div style="flex:1;height:16px;border-radius:8px;background:repeating-linear-gradient(90deg,#456 0 14px,#789 14px 16px)"></div></div>` : `<div class="pill" style="left:480px;top:50px;width:232px;text-align:center;background:#d025d0;font-size:23px">Fully Evolved</div>`
+            return `<div class="row${m.hp <= 0 ? ' out' : ''}" data-i="${i}">${i === 0 ? '<div class="tag"><span>Out</span></div>' : ''}<img class="ic" src="${G}/${esc(m.icon)}" alt=""><div class="n">${esc(m.name)}</div>
+              <div class="pill" style="left:560px;top:6px;width:210px;text-align:center;background:${r.bg};color:${r.fg};font-size:22px">${r.n === 'Exotic' ? '&#9733; ' : ''}${r.n}</div>
+              <div class="pill" style="left:92px;top:50px;width:220px"><b style="position:absolute;left:10px;font-size:22px">HP</b><div style="position:absolute;left:46px;top:9px;width:60px;height:16px;border-radius:8px;background:#777;overflow:hidden"><i style="display:block;height:100%;width:${Math.max(0, m.hp / m.maxHp * 100)}%;background:${hpColor(m.hp, m.maxHp)}"></i></div><span style="position:absolute;right:10px;font-size:22px">${m.hp}/${m.maxHp}</span></div>
+              <div class="pill lv" style="left:330px;top:50px;width:136px"><span class="o">LVL</span><span style="position:absolute;right:16px">${m.level}</span></div>${evo}
+              ${m.element && m.element !== 'Normal' ? `<img src="${U}/element-${m.element.toLowerCase()}.png" style="position:absolute;right:10px;top:22px;width:56px;height:44px;object-fit:contain" alt="">` : ''}</div>` }).join('')
+        const go = btn('gb', 'Switch', { left: '380px' }, () => act({ type: 'switch', instanceId: all[sel].instanceId }), 'x')
+        const st = btn('gb', 'Stats', { left: '630px' }, null, 'x')
+        blueprint('', rows, forced ? [go] : [go, st, btn('back', '', { left: '890px', top: '490px' }, menuMain)])
+        $('#bscr').querySelectorAll('.row').forEach((r) => r.onclick = () => { const i = +r.dataset.i; if (i === 0 || all[i].hp <= 0) return; sel = i; $('#bscr').querySelectorAll('.row').forEach((x) => x.classList.toggle('sel', x === r)); go.disabled = false; go.classList.add('on') })
+    }
+    function askRun() {
+        busy = true; for (const id of ['#bdl', '#bres', '#brun']) $(id).style.display = 'block'
+        $('#bres').onclick = () => { for (const id of ['#bdl', '#bres', '#brun']) $(id).style.display = 'none'; busy = false }
+        $('#brun').onclick = () => { for (const id of ['#bdl', '#bres', '#brun']) $(id).style.display = 'none'; busy = false; act({ type: 'run' }) }
+    }
+    function paint() {
+        const o = v.opponent.active, p = v.player.active
+        setCard('bo', o, false); setCard('bm', p, true)
+        const set = (id, path) => { const e = $(id); if (e.dataset.p !== path) { e.dataset.p = path; e.src = `${G}/${path}` } }
+        set('#bof', o.front); set('#bmb', p.back)
+    }
+    async function act(action) {
+        if (busy) return
+        busy = true; clearMenus()
+        const r = await call('/api/battle/action', 'POST', action)
+        if (r.error) { await say(r.error, { auto: 1500 }); busy = false; return v.phase === 'forced_switch' ? menuSwitch(true) : menuMain() }
+        last = r; v = r.battle; paint()
+        for (const l of v.lines) await say(l)
+        if (v.phase === 'complete') {
+            const res = v.result
+            if (res.reason === 'capture') await say(`${res.captured} joined your party!`)
+            if (res.reason === 'defeat') await say('Your party was healed.')
+            root.style.display = 'none'; return onClose(last, res)
+        }
+        if (r.error) { await say(r.error, { auto: 1500 }); busy = false; return v.phase === 'forced_switch' ? menuSwitch(true) : menuMain() }
+        menuMain()
+    }
+    async function open(view) {
+        v = view; last = null; busy = true; clearMenus(); fit(); root.style.display = 'block'
+        $('#bdl').style.display = $('#bres').style.display = $('#brun').style.display = 'none'
+        paint(); place2()
+        const fresh = v.turn === 1 && v.lines.length === 1
+        const o = v.opponent.active, show = (sel2, on) => { $(sel2).style.display = on ? 'block' : 'none' }
+        show('#bof', true); show('#boc', true); show('#bol', true); show('#bot', true)
+        const mine = (on) => { for (const q of ['#bmb', '#bmc', '#bml', '#bmt', '#bxp']) show(q, on) }
+        if (fresh) {
+            const rk = $('#brk'); rk.src = `${G}/trainer/CharacterRickDefaultUp_1.png`; rk.style.display = 'block'; mine(false)
+            await say(`You challenged a wild ${o.name}!`)
+            rk.style.display = 'none'; mine(true); await say(`Go ${v.player.active.name}!`)
+        } else mine(true)
+        if (v.phase === 'forced_switch') { busy = false; return menuSwitch(true) }
+        menuMain()
+    }
+    return { open }
+}
+
+const ui = createBattleUI({
+  G, 
+  call, 
+  content, 
+  onClose: (r, res) => {
+    applySummary(r);
+    if (res && res.reason === 'defeat') { location.reload(); return; }
+    if (r && r.spawns) syncWilds(r.spawns);
+    for (const w of wilds.values()) w.cool = performance.now() + 2500;
+    inBattle = false;
+    dlgOpen = false;
+  }
+});
+async function startBattle(w){inBattle=true;dlgOpen=true;held=null
+  await lastPost;const r=await call('/api/battle/start','POST',{spawnId:w.sp.id})
+  if(r.error){w.cool=performance.now()+5000;inBattle=false;dlgOpen=false;openDlg('Battle','<p>'+esc(r.error)+'</p>',[closeBtn]);return}
+  ui.open(r.battle)}
+function contact(){if(inBattle||dlgOpen)return
+  for(const w of wilds.values())if(performance.now()>w.cool&&Math.abs(w.sp.x-cur.x)+Math.abs(w.sp.y-cur.y)<=1){startBattle(w);return}}
+await syncWilds((await call('/api/game/spawns')).spawns||[])
+const resume=(await call('/api/battle')).battle
+if(resume){inBattle=true;dlgOpen=true;ui.open(resume)}else contact()
+
+const loadingScreen = $('#loading-screen');
+if (loadingScreen) {
+  loadingScreen.style.opacity = '0';
+  setTimeout(() => loadingScreen.remove(), 500);
+  startAudio();
+}
+const mp=createMultiplayer({THREE,scene,G,gy,actor,pose,label,shadow,SPEED,FPS})
+mp.connect()
+const lerp=(a,b,t)=>a+(b-a)*t, last=performance.now()
+let prev=last
+function frame(now){
+  const dt=Math.min(.1,(now-prev)/1e3);prev=now;clock+=dt
+  scanGamepads()
+  if(!step&&held)tryStep(held)
+  for(const w of wilds.values()){const m=w.fr[Math.floor(clock*4)%4];if(w.s.material.map!==m){w.s.material.map=m;w.s.material.needsUpdate=true}}
+  for(const d of dyn)d.m.quaternion.setFromAxisAngle(d.axis,clock*d.speed)
+  const rdy=!!near();if(rdy!==wasReady){wasReady=rdy;$('#abtn').classList.toggle('ready',rdy)}
+  let p=1;if(step){step.t+=dt*SPEED;p=Math.min(1,step.t);if(step.t>=1){cur={...step.to};step=null;contact();if(held)tryStep(held);p=step?0:1}}
+  const moving=!!step,fr=moving?Math.floor(clock*FPS)%4:0
+  const px=step?lerp(step.from.x,step.to.x,p):cur.x,py=step?lerp(step.from.y,step.to.y,p):cur.y
+  const gh=step?lerp(gy(step.from.x,step.from.y),gy(step.to.x,step.to.y),p):gy(cur.x,cur.y)
+  mp.update(dt,clock)
+  audioTick(px,py)
+  pose(rick,face,fr,px,gh,py);shR.position.set(sx(px),gh+.03,sz(py));tag.position.set(sx(px),gh+rick.height+.1,sz(py))
+  pals.forEach((a,i)=>{const f=path[i+2]||path[path.length-1],t=path[i+1]||f
+    const q=step?p:1,x=step?lerp(f.x,t.x,q):t.x,y=step?lerp(f.y,t.y,q):t.y
+    const dx=t.x-f.x,dy=t.y-f.y,dir=step&&(dx||dy)?(Math.abs(dx)>Math.abs(dy)?(dx>0?'right':'left'):(dy>0?'up':'down')):face
+    pose(a,dir,moving?fr:0,x,gh,y);shP[i].position.set(sx(x),gh+.03,sz(y))})
+  const target=new THREE.Vector3(sx(px),gh,sz(py));cam.position.copy(target).add(camOff);cam.lookAt(cam.position.clone().add(camLook))
+  renderer.render(scene,cam);requestAnimationFrame(frame)}
+requestAnimationFrame(frame)
+</script></body></html>

@@ -1,0 +1,855 @@
+{
+  "groups": [
+    {
+      "id": "g0",
+      "outline": false,
+      "opacity": 1,
+      "sprite": false,
+      "tex": "FloorTex.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 33722,
+      "tris": 17592,
+      "names": [
+        "Floor"
+      ]
+    },
+    {
+      "id": "g1",
+      "outline": false,
+      "opacity": 1,
+      "sprite": false,
+      "tex": "ObjectTex.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 40819,
+      "tris": 22704,
+      "names": [
+        "HandRail",
+        "HandRail (1)",
+        "HandRail (10)",
+        "HandRail (11)"
+      ]
+    },
+    {
+      "id": "g2",
+      "outline": true,
+      "opacity": 1,
+      "sprite": false,
+      "tex": "ObjectTex.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 4965,
+      "tris": 3060,
+      "names": [
+        "TrackOutline"
+      ]
+    },
+    {
+      "id": "g3",
+      "outline": false,
+      "opacity": 1,
+      "sprite": false,
+      "tex": "PlantTex.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 6260,
+      "tris": 3134,
+      "names": [
+        "BurntTree",
+        "BurntTree (1)",
+        "BurntTree (2)",
+        "BurntTree (3)"
+      ]
+    },
+    {
+      "id": "g4",
+      "outline": false,
+      "opacity": 1,
+      "sprite": false,
+      "tex": "CarOldTex.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 3330,
+      "tris": 2274,
+      "names": [
+        "carOld",
+        "carOld (1)"
+      ]
+    },
+    {
+      "id": "g5",
+      "outline": false,
+      "opacity": 1,
+      "sprite": false,
+      "tex": null,
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 432,
+      "tris": 216,
+      "names": [
+        "Cube_003",
+        "HandRail",
+        "HandRail (1)",
+        "HandRail (10)"
+      ]
+    },
+    {
+      "id": "g6",
+      "outline": false,
+      "opacity": 1,
+      "sprite": false,
+      "tex": "CitadelStatuesTex.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 52,
+      "tris": 42,
+      "names": [
+        "MortyStatue"
+      ]
+    },
+    {
+      "id": "g7",
+      "outline": true,
+      "opacity": 1,
+      "sprite": false,
+      "tex": null,
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 58,
+      "tris": 38,
+      "names": [
+        "RickStatue1Outlines"
+      ]
+    },
+    {
+      "id": "g8",
+      "outline": true,
+      "opacity": 1,
+      "sprite": false,
+      "tex": "CitadelStatuesTex.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 56,
+      "tris": 28,
+      "names": [
+        "RickStatue1Outlines"
+      ]
+    },
+    {
+      "id": "g9",
+      "outline": false,
+      "opacity": 1,
+      "sprite": false,
+      "tex": "MortyHeadOld.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 3707,
+      "tris": 4656,
+      "names": [
+        "OldHead"
+      ]
+    },
+    {
+      "id": "g10",
+      "outline": false,
+      "opacity": 1,
+      "sprite": false,
+      "tex": "CitadelSignsTex.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 2716,
+      "tris": 1550,
+      "names": [
+        "FightPitSign",
+        "FightPitSign_Right",
+        "LabSignDown (1)",
+        "LabSignDown (2)"
+      ]
+    },
+    {
+      "id": "g11",
+      "outline": false,
+      "opacity": 1,
+      "sprite": false,
+      "tex": "signsAddedTex.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 48,
+      "tris": 32,
+      "names": [
+        "SignStore_001"
+      ]
+    },
+    {
+      "id": "g12",
+      "outline": false,
+      "opacity": 1,
+      "sprite": false,
+      "tex": "Dimension1PortalGateTex.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 390,
+      "tris": 298,
+      "names": [
+        "PortalGateDimension1"
+      ]
+    },
+    {
+      "id": "g13",
+      "outline": false,
+      "opacity": 1,
+      "sprite": true,
+      "tex": "sactx-0-256x512-ETC2-WorldDefault-b4aaf91f.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 36,
+      "tris": 18,
+      "names": [
+        "Quest",
+        "Shadow",
+        "Shadow (1)"
+      ]
+    },
+    {
+      "id": "g14",
+      "outline": false,
+      "opacity": 1,
+      "sprite": false,
+      "tex": "BuildingStorageSignTex.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 4,
+      "tris": 2,
+      "names": [
+        "Cube"
+      ]
+    },
+    {
+      "id": "g15",
+      "outline": false,
+      "opacity": 1,
+      "sprite": false,
+      "tex": "StoragePartsTex.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 1720,
+      "tris": 1315,
+      "names": [
+        "Cube_001",
+        "HeadMesh"
+      ]
+    },
+    {
+      "id": "g16",
+      "outline": false,
+      "opacity": 1,
+      "sprite": false,
+      "tex": "StorageTex.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 2056,
+      "tris": 1568,
+      "names": [
+        "MPbuildingMesh"
+      ]
+    },
+    {
+      "id": "g17",
+      "outline": false,
+      "opacity": 1,
+      "sprite": false,
+      "tex": "StoreTex.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 2379,
+      "tris": 1746,
+      "names": [
+        "MPbuildingMesh",
+        "MpMat",
+        "MpMat_001",
+        "MpMat_001 (1)"
+      ]
+    },
+    {
+      "id": "g18",
+      "outline": false,
+      "opacity": 1,
+      "sprite": true,
+      "tex": "CharacterRickStorageDown_1.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 20,
+      "tris": 10,
+      "names": [
+        "NPCSprite",
+        "Sprite"
+      ]
+    },
+    {
+      "id": "g19",
+      "outline": false,
+      "opacity": 1,
+      "sprite": false,
+      "tex": "BuildingMortyLabSignTex.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 28,
+      "tris": 26,
+      "names": [
+        "LabSign"
+      ]
+    },
+    {
+      "id": "g20",
+      "outline": false,
+      "opacity": 1,
+      "sprite": false,
+      "tex": "GenericBuildingTex.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 2613,
+      "tris": 1952,
+      "names": [
+        "MPbuildingMesh",
+        "MPbuildingMesh_001",
+        "MpMat",
+        "MpMat_001"
+      ]
+    },
+    {
+      "id": "g21",
+      "outline": false,
+      "opacity": 1,
+      "sprite": true,
+      "tex": "CharacterRickLabDown_1.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 12,
+      "tris": 6,
+      "names": [
+        "NPCSprite"
+      ]
+    },
+    {
+      "id": "g22",
+      "outline": false,
+      "opacity": 1,
+      "sprite": false,
+      "tex": "BuildingSalesmanRicksSignTex.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 8,
+      "tris": 4,
+      "names": [
+        "Cube_001"
+      ]
+    },
+    {
+      "id": "g23",
+      "outline": false,
+      "opacity": 1,
+      "sprite": false,
+      "tex": "StorePartsTex.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 28,
+      "tris": 14,
+      "names": [
+        "Plane"
+      ]
+    },
+    {
+      "id": "g24",
+      "outline": false,
+      "opacity": 1,
+      "sprite": true,
+      "tex": "CharacterRickSalesmanDown_1.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 12,
+      "tris": 6,
+      "names": [
+        "NPCSprite"
+      ]
+    },
+    {
+      "id": "g25",
+      "outline": false,
+      "opacity": 1,
+      "sprite": false,
+      "tex": "multiBuildingHealing.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 3637,
+      "tris": 3258,
+      "names": [
+        "MPHealingCenter",
+        "Mat"
+      ]
+    },
+    {
+      "id": "g26",
+      "outline": false,
+      "opacity": 1,
+      "sprite": false,
+      "tex": "BuildingHealingSignTex.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 42,
+      "tris": 40,
+      "names": [
+        "MPHealingSign"
+      ]
+    },
+    {
+      "id": "g27",
+      "outline": false,
+      "opacity": 1,
+      "sprite": true,
+      "tex": "CharacterRickHealingCenterDown_1.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 12,
+      "tris": 6,
+      "names": [
+        "NPCSprite"
+      ]
+    },
+    {
+      "id": "g28",
+      "outline": false,
+      "opacity": 1,
+      "sprite": false,
+      "tex": "CraftTableTex.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 3500,
+      "tris": 2032,
+      "names": [
+        "Bottom",
+        "Top"
+      ]
+    },
+    {
+      "id": "g29",
+      "outline": false,
+      "opacity": 1,
+      "sprite": false,
+      "tex": "BlockShadowTex.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 16,
+      "tris": 8,
+      "names": [
+        "Flooring"
+      ]
+    },
+    {
+      "id": "g30",
+      "outline": false,
+      "opacity": 1,
+      "sprite": false,
+      "tex": "GachaMachineBottomTexMP.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 2559,
+      "tris": 1938,
+      "names": [
+        "Bottom"
+      ]
+    },
+    {
+      "id": "g31",
+      "outline": false,
+      "opacity": 1,
+      "sprite": false,
+      "tex": "GachaMachineTopTexMP.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 6375,
+      "tris": 4410,
+      "names": [
+        "Top"
+      ]
+    },
+    {
+      "id": "g32",
+      "outline": false,
+      "opacity": 1,
+      "sprite": false,
+      "tex": "GachaMachineFloorTexMP.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 24,
+      "tris": 12,
+      "names": [
+        "flooring"
+      ]
+    },
+    {
+      "id": "g33",
+      "outline": false,
+      "opacity": 1,
+      "sprite": false,
+      "tex": "Building_ArenaMode_Tex.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 5231,
+      "tris": 7650,
+      "names": [
+        "Building_ArenaMode_Main"
+      ]
+    },
+    {
+      "id": "g34",
+      "outline": false,
+      "opacity": 1,
+      "sprite": true,
+      "tex": "NeonArena_1.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 4,
+      "tris": 2,
+      "names": [
+        "NeonSign"
+      ]
+    },
+    {
+      "id": "g35",
+      "outline": false,
+      "opacity": 1,
+      "sprite": false,
+      "tex": "Building_ArenaMode_Spotlight_Tex.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 36,
+      "tris": 32,
+      "names": [
+        "LightShaft_1",
+        "LightShaft_2"
+      ]
+    },
+    {
+      "id": "g36",
+      "outline": false,
+      "opacity": 1,
+      "sprite": false,
+      "tex": "MortySwap_D.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 447,
+      "tris": 471,
+      "names": [
+        "MortySwapBuilding"
+      ]
+    },
+    {
+      "id": "g37",
+      "outline": true,
+      "opacity": 1,
+      "sprite": false,
+      "tex": null,
+      "color": [
+        0,
+        0,
+        0
+      ],
+      "verts": 626,
+      "tris": 638,
+      "names": [
+        "RickSwap_OutlineLayer"
+      ]
+    },
+    {
+      "id": "g38",
+      "outline": false,
+      "opacity": 1,
+      "sprite": true,
+      "tex": "MortyFanDancerDown_4.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 8,
+      "tris": 4,
+      "names": [
+        "MortyFanDancerDown_4",
+        "MortyFanDancerDown_4 (6)"
+      ]
+    },
+    {
+      "id": "g39",
+      "outline": false,
+      "opacity": 1,
+      "sprite": true,
+      "tex": "MortySquidDown_3.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 4,
+      "tris": 2,
+      "names": [
+        "MortyFanDancerDown_4 (1)"
+      ]
+    },
+    {
+      "id": "g40",
+      "outline": false,
+      "opacity": 1,
+      "sprite": true,
+      "tex": "MortyBethPetDown_1.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 4,
+      "tris": 2,
+      "names": [
+        "MortyFanDancerDown_4 (2)"
+      ]
+    },
+    {
+      "id": "g41",
+      "outline": false,
+      "opacity": 1,
+      "sprite": true,
+      "tex": "MortyPaleDown_1.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 4,
+      "tris": 2,
+      "names": [
+        "MortyFanDancerDown_4 (3)"
+      ]
+    },
+    {
+      "id": "g42",
+      "outline": false,
+      "opacity": 1,
+      "sprite": true,
+      "tex": "MortyChristmasFutureDown_4.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 4,
+      "tris": 2,
+      "names": [
+        "MortyFanDancerDown_4 (4)"
+      ]
+    },
+    {
+      "id": "g43",
+      "outline": false,
+      "opacity": 1,
+      "sprite": true,
+      "tex": "MortyBirdPersonDown_4.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 4,
+      "tris": 2,
+      "names": [
+        "MortyFanDancerDown_4 (5)"
+      ]
+    },
+    {
+      "id": "g44",
+      "outline": false,
+      "opacity": 1,
+      "sprite": true,
+      "tex": "MortyHippieDown_4.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 4,
+      "tris": 2,
+      "names": [
+        "MortyFanDancerDown_4 (7)"
+      ]
+    },
+    {
+      "id": "g45",
+      "outline": false,
+      "opacity": 1,
+      "sprite": true,
+      "tex": "sactx-0-256x256-ETC2-MPMovingMortys-23bae03a.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 8,
+      "tris": 4,
+      "names": [
+        "Sprite",
+        "Sprite (1)"
+      ]
+    },
+    {
+      "id": "g46",
+      "outline": false,
+      "opacity": 1,
+      "sprite": true,
+      "tex": "CharacterRickDefaultDown_1.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 4,
+      "tris": 2,
+      "names": [
+        "Sprite"
+      ]
+    },
+    {
+      "id": "g47",
+      "outline": false,
+      "opacity": 1,
+      "sprite": true,
+      "tex": "SPRITE_YellowGoo.png",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "verts": 4,
+      "tris": 2,
+      "names": [
+        "YellowGoo"
+      ]
+    }
+  ],
+  "sprites": [],
+"dyn": [
+  {"id": "dyn0", "name": "Part1", "tex": "PortalTex.png", "pivot": [-30.501, 3.1594362589406844, 38.08304991598386], "axis": [0.0, -0.4067364916847432, 0.9135455250462271], "speed": 150},
+  {"id": "dyn1", "name": "Part2", "tex": "PortalTex.png", "pivot": [-30.501, 3.2278072888944744, 37.92948585340609], "axis": [0.0, -0.4067364916847432, 0.9135455250462271], "speed": 200},
+  {"id": "dyn2", "name": "Part3", "tex": "PortalTex.png", "pivot": [-30.501, 3.275688519131868, 37.82194280154985], "axis": [0.0, -0.4067364916847432, 0.9135455250462271], "speed": 200},
+  {"id": "dyn3", "name": "Part4", "tex": "PortalTex.png", "pivot": [-30.501, 3.3215778522747326, 37.76887362581306], "axis": [0.0, -0.4067364916847432, 0.9135455250462271], "speed": 150}
+]
+}
