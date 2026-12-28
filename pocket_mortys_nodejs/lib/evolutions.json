@@ -1,0 +1,766 @@
+{
+  "MortyAdSpace": [
+    3,
+    "MortyJerrysGame"
+  ],
+  "MortyAgent": [
+    3,
+    "MortySpy"
+  ],
+  "MortyArmomaly": [
+    3,
+    "MortyMutagen"
+  ],
+  "MortyArtCritic": [
+    5,
+    "MortyCubism"
+  ],
+  "MortyAsstManager": [
+    5,
+    "MortyNightManager"
+  ],
+  "MortyAtlantis": [
+    5,
+    "MortyPostAtlantis"
+  ],
+  "MortyBaby": [
+    3,
+    "MortyCollege"
+  ],
+  "MortyBackpacker": [
+    5,
+    "MortyExplorer"
+  ],
+  "MortyBacterium": [
+    3,
+    "MortyLandFish"
+  ],
+  "MortyBeard": [
+    5,
+    "MortyHipster"
+  ],
+  "MortyBeth": [
+    5,
+    "MortyRick"
+  ],
+  "MortyBirdosaur": [
+    3,
+    "MortyVolcan"
+  ],
+  "MortyBlob": [
+    3,
+    "MortyJelly"
+  ],
+  "MortyBlogger": [
+    3,
+    "MortyVlogger"
+  ],
+  "MortyBlueShirt": [
+    2,
+    "MortyRedShirt"
+  ],
+  "MortyBootCamp": [
+    3,
+    "MortyShellShocked"
+  ],
+  "MortyBronzeAge": [
+    5,
+    "MortyIronAge"
+  ],
+  "MortyBuff": [
+    5,
+    "MortyWrestler"
+  ],
+  "MortyCabinBoy": [
+    3,
+    "MortySwashbuckle"
+  ],
+  "MortyCacoon": [
+    5,
+    "MortyButterfly"
+  ],
+  "MortyCandelabra": [
+    3,
+    "MortyLamp"
+  ],
+  "MortyChickenTrader": [
+    3,
+    "MortyStockTrader"
+  ],
+  "MortyChimneySweep": [
+    5,
+    "MortyMaster"
+  ],
+  "MortyChops": [
+    5,
+    "MortyAfro"
+  ],
+  "MortyChristmasSweater": [
+    3,
+    "MortyElf"
+  ],
+  "MortyCob": [
+    5,
+    "MortyGangsterCob"
+  ],
+  "MortyCold": [
+    5,
+    "MortyFrozen"
+  ],
+  "MortyCollege": [
+    5,
+    "MortyAdult"
+  ],
+  "MortyConstructionDancer": [
+    5,
+    "MortyCowboyDancer"
+  ],
+  "MortyCount": [
+    5,
+    "MortyOldOne"
+  ],
+  "MortyCrewman": [
+    3,
+    "MortyEnsign"
+  ],
+  "MortyCucumber": [
+    3,
+    "MortyPickle"
+  ],
+  "MortyCultLeader": [
+    5,
+    "MortyGrandSage"
+  ],
+  "MortyCultOfMorty": [
+    3,
+    "MortyCultLeader"
+  ],
+  "MortyDangerous": [
+    5,
+    "MortyViolent"
+  ],
+  "MortyDapper": [
+    3,
+    "MortyPreppy"
+  ],
+  "MortyDenimShorts": [
+    3,
+    "MortyDoubleDenim"
+  ],
+  "MortyDetective": [
+    5,
+    "MortyHardboiled"
+  ],
+  "MortyDiamondEyes": [
+    3,
+    "MortyCacoon"
+  ],
+  "MortyDoctor": [
+    5,
+    "MortySurgeon"
+  ],
+  "MortyDog": [
+    5,
+    "MortyWerewolf"
+  ],
+  "MortyDogBite": [
+    3,
+    "MortyDog"
+  ],
+  "MortyDouble": [
+    3,
+    "MortyTriple"
+  ],
+  "MortyDoubleDenim": [
+    5,
+    "MortyTripleDenim"
+  ],
+  "MortyDoubleSnoozle": [
+    5,
+    "MortyTripleSnoozle"
+  ],
+  "MortyEasterEgg": [
+    5,
+    "MortyChick"
+  ],
+  "MortyEgg": [
+    10,
+    "MortyTheOneTrue"
+  ],
+  "MortyElf": [
+    5,
+    "MortySanta"
+  ],
+  "MortyEmployee": [
+    3,
+    "MortyAsstManager"
+  ],
+  "MortyEnsign": [
+    5,
+    "MortyLieutenant"
+  ],
+  "MortyExoAlpha": [
+    3,
+    "MortyExoOmega"
+  ],
+  "MortyExoOmega": [
+    5,
+    "MortyExoPrime"
+  ],
+  "MortyFaceHoleMorty": [
+    3,
+    "MortyFaceHoleSummer"
+  ],
+  "MortyFaceHoleSummer": [
+    5,
+    "MortyFaceHoleRick"
+  ],
+  "MortyFelon": [
+    5,
+    "MortyFederationPrisoner"
+  ],
+  "MortyFledgling": [
+    5,
+    "MortyPterodactyl"
+  ],
+  "MortyFlu": [
+    5,
+    "MortyMutantFlu"
+  ],
+  "MortyFork": [
+    5,
+    "MortySpork"
+  ],
+  "MortyFroopyBloop": [
+    5,
+    "MortyFroopyMoop"
+  ],
+  "MortyFroopyShloop": [
+    3,
+    "MortyFroopyBloop"
+  ],
+  "MortyGeriatric": [
+    5,
+    "MortyAncient"
+  ],
+  "MortyGhostly": [
+    5,
+    "MortyPhantom"
+  ],
+  "MortyGoodTime": [
+    3,
+    "MortyConstructionDancer"
+  ],
+  "MortyGreaser": [
+    5,
+    "MortyBiker"
+  ],
+  "MortyGreenShirt": [
+    5,
+    "MortyPurpleShirt"
+  ],
+  "MortyHandsOfTime": [
+    5,
+    "MortyManOfTime"
+  ],
+  "MortyHarpy": [
+    5,
+    "MortyPhoenix"
+  ],
+  "MortyHatchling": [
+    3,
+    "MortyFledgling"
+  ],
+  "MortyHead1": [
+    3,
+    "MortyHead2"
+  ],
+  "MortyHead2": [
+    5,
+    "MortyHead3"
+  ],
+  "MortyHighVoltage": [
+    5,
+    "MortyElectrokinesis"
+  ],
+  "MortyHiker": [
+    3,
+    "MortyBackpacker"
+  ],
+  "MortyHippie": [
+    5,
+    "MortyOffTheGrid"
+  ],
+  "MortyHot": [
+    5,
+    "MortyFlaming"
+  ],
+  "MortyInfected": [
+    3,
+    "MortyParasitic"
+  ],
+  "MortyIngested": [
+    5,
+    "MortyVoltamatron"
+  ],
+  "MortyJelly": [
+    5,
+    "MortyGoo"
+  ],
+  "MortyJerry": [
+    4,
+    "MortyBeth"
+  ],
+  "MortyJerrysGame": [
+    5,
+    "MortyPocketMortys"
+  ],
+  "MortyKarate": [
+    5,
+    "MortyNoMercy"
+  ],
+  "MortyKitchenBoy": [
+    3,
+    "MortyPastryChef"
+  ],
+  "MortyLamp": [
+    5,
+    "MortyDecorativeFireplace"
+  ],
+  "MortyLandFish": [
+    5,
+    "MortyPrimate"
+  ],
+  "MortyLawyer": [
+    5,
+    "MortyJudge"
+  ],
+  "MortyLogRide": [
+    5,
+    "MortyFerrisWheel"
+  ],
+  "MortyLoner": [
+    3,
+    "MortyDangerous"
+  ],
+  "MortyMagic": [
+    3,
+    "MortyMystic"
+  ],
+  "MortyMermaid": [
+    5,
+    "MortyReverseMermaid"
+  ],
+  "MortyMighty": [
+    5,
+    "MortyTheDark"
+  ],
+  "MortyMoon": [
+    3,
+    "MortySun"
+  ],
+  "MortyMotionCapture": [
+    5,
+    "MortyRainbowSuit"
+  ],
+  "MortyMouth": [
+    3,
+    "MortyStomach"
+  ],
+  "MortyMullet": [
+    3,
+    "MortyChops"
+  ],
+  "MortyMushroomPizza": [
+    5,
+    "MortyPepperoniPizza"
+  ],
+  "MortyMustache": [
+    3,
+    "MortyBeard"
+  ],
+  "MortyMutagen": [
+    5,
+    "MortyCarcinogenic"
+  ],
+  "MortyMystic": [
+    5,
+    "MortyWizard"
+  ],
+  "MortyNerveCell": [
+    3,
+    "MortySpine"
+  ],
+  "MortyNewBlood": [
+    3,
+    "MortyCount"
+  ],
+  "MortyNewShoot": [
+    3,
+    "MortyOfTheValley"
+  ],
+  "MortyNoEye": [
+    3,
+    "MortyOneEye"
+  ],
+  "MortyNoSkin": [
+    5,
+    "MortySkeleton"
+  ],
+  "MortyOfTheValley": [
+    5,
+    "Mortydrangea"
+  ],
+  "MortyOld": [
+    3,
+    "MortyGeriatric"
+  ],
+  "MortyOneEye": [
+    5,
+    "MortyThreeEye"
+  ],
+  "MortyOrange": [
+    5,
+    "MortyBanana"
+  ],
+  "MortyOrangeShirt": [
+    4,
+    "MortyGreenShirt"
+  ],
+  "MortyParade": [
+    3,
+    "MortyPride"
+  ],
+  "MortyParasitic": [
+    5,
+    "MortyHost"
+  ],
+  "MortyPastryChef": [
+    5,
+    "MortyHeadChef"
+  ],
+  "MortyPeace": [
+    3,
+    "MortyHippie"
+  ],
+  "MortyPetrified": [
+    5,
+    "MortyBoulder"
+  ],
+  "MortyPickle": [
+    5,
+    "MortyPickled"
+  ],
+  "MortyPixie": [
+    3,
+    "MortyHarpy"
+  ],
+  "MortyPizza": [
+    3,
+    "MortyMushroomPizza"
+  ],
+  "MortyPlumbusSlave": [
+    3,
+    "MortyPlumbusWorker"
+  ],
+  "MortyPlumbusWorker": [
+    5,
+    "MortyPlumbusMaster"
+  ],
+  "MortyPoorHouse": [
+    3,
+    "MortyChimneySweep"
+  ],
+  "MortyPossessed": [
+    3,
+    "MortyIngested"
+  ],
+  "MortyPreAtlantis": [
+    3,
+    "MortyAtlantis"
+  ],
+  "MortyPreppy": [
+    5,
+    "MortyBoyBand"
+  ],
+  "MortyPride": [
+    5,
+    "MortyFestival"
+  ],
+  "MortyPrince": [
+    5,
+    "MortyPrincess"
+  ],
+  "MortyPrincess": [
+    10,
+    "MortyQueen"
+  ],
+  "MortyPrisoner": [
+    3,
+    "MortyFelon"
+  ],
+  "MortyPuppetMorty": [
+    3,
+    "MortyPuppetSummer"
+  ],
+  "MortyPuppetSummer": [
+    5,
+    "MortyPuppetRick"
+  ],
+  "MortyPurge": [
+    5,
+    "MortyPurgeSuit"
+  ],
+  "MortyPurpleShirt": [
+    5,
+    "MortyRainbowShirt"
+  ],
+  "MortyRabbit": [
+    5,
+    "MortyEvilRabbit"
+  ],
+  "MortyRaptor": [
+    5,
+    "MortySaurus"
+  ],
+  "MortyRedShirt": [
+    3,
+    "MortyOrangeShirt"
+  ],
+  "MortyReptile": [
+    3,
+    "MortyRaptor"
+  ],
+  "MortyRockProp": [
+    3,
+    "MortyTreeProp"
+  ],
+  "MortyRollerDisco": [
+    5,
+    "MortyRollerDerby"
+  ],
+  "MortyRonin": [
+    3,
+    "MortySamurai"
+  ],
+  "MortyRookie": [
+    3,
+    "MortyDetective"
+  ],
+  "MortyRuby": [
+    3,
+    "MortySapphire"
+  ],
+  "MortySamurai": [
+    5,
+    "MortyShogun"
+  ],
+  "MortySandsOfTime": [
+    3,
+    "MortyHandsOfTime"
+  ],
+  "MortySapphire": [
+    5,
+    "MortyEmerald"
+  ],
+  "MortyScruffy": [
+    3,
+    "MortyUnkempt"
+  ],
+  "MortySelfDefence": [
+    3,
+    "MortyKarate"
+  ],
+  "MortyShellShocked": [
+    5,
+    "MortyRenegade"
+  ],
+  "MortySingleSnoozle": [
+    3,
+    "MortyDoubleSnoozle"
+  ],
+  "MortySkinSuit": [
+    3,
+    "MortyMotionCapture"
+  ],
+  "MortySleepy": [
+    5,
+    "MortyAsleep"
+  ],
+  "MortySlime": [
+    3,
+    "MortySnot"
+  ],
+  "MortySnot": [
+    5,
+    "MortyGunk"
+  ],
+  "MortySoldadoLoco": [
+    5,
+    "MortyEnforcerLoco"
+  ],
+  "MortySpine": [
+    5,
+    "MortyBigBrain"
+  ],
+  "MortySpooky": [
+    3,
+    "MortyGhostly"
+  ],
+  "MortySpoon": [
+    3,
+    "MortyFork"
+  ],
+  "MortySpy": [
+    5,
+    "MortySpecOps"
+  ],
+  "MortySquidFace": [
+    3,
+    "MortyTentacle"
+  ],
+  "MortyStatic": [
+    3,
+    "MortyHighVoltage"
+  ],
+  "MortyStockTrader": [
+    5,
+    "MortySpaceTrader"
+  ],
+  "MortyStomach": [
+    5,
+    "MortyIntestine"
+  ],
+  "MortyStoneAge": [
+    3,
+    "MortyBronzeAge"
+  ],
+  "MortyStoned": [
+    3,
+    "MortyPetrified"
+  ],
+  "MortyStool": [
+    3,
+    "MortyWoodenChair"
+  ],
+  "MortyStrawberry": [
+    3,
+    "MortyOrange"
+  ],
+  "MortyStrayCat": [
+    3,
+    "MortyTwoCat"
+  ],
+  "MortyStreetLoco": [
+    3,
+    "MortySoldadoLoco"
+  ],
+  "MortySummer": [
+    3,
+    "MortyJerry"
+  ],
+  "MortySun": [
+    5,
+    "MortyBlackhole"
+  ],
+  "MortySurvivalist": [
+    5,
+    "MortyWildMan"
+  ],
+  "MortySurvivor": [
+    3,
+    "MortySurvivalist"
+  ],
+  "MortySwashbuckle": [
+    5,
+    "MortyCaptain"
+  ],
+  "MortySwimmer": [
+    3,
+    "MortyMermaid"
+  ],
+  "MortyTeaCup": [
+    3,
+    "MortyLogRide"
+  ],
+  "MortyTelekinetic": [
+    5,
+    "MortyPsychokinetic"
+  ],
+  "MortyTelepathic": [
+    3,
+    "MortyTelekinetic"
+  ],
+  "MortyTentacle": [
+    5,
+    "MortyOcto"
+  ],
+  "MortyTestX1": [
+    3,
+    "MortyTestX46"
+  ],
+  "MortyTestX46": [
+    5,
+    "MortyTestX72"
+  ],
+  "MortyTired": [
+    3,
+    "MortySleepy"
+  ],
+  "MortyTourGuide": [
+    5,
+    "MortyMountainGuide"
+  ],
+  "MortyTourist": [
+    3,
+    "MortyTourGuide"
+  ],
+  "MortyTreeProp": [
+    5,
+    "MortyCowProp"
+  ],
+  "MortyTriple": [
+    5,
+    "MortyMulti"
+  ],
+  "MortyTwoCat": [
+    5,
+    "MortyCrazyCat"
+  ],
+  "MortyUnicorn": [
+    5,
+    "MortySuperUnicorn"
+  ],
+  "MortyUnicornChaser": [
+    3,
+    "MortyUnicorn"
+  ],
+  "MortyUnkempt": [
+    5,
+    "MortyHobo"
+  ],
+  "MortyVNeck": [
+    5,
+    "MortyVestTop"
+  ],
+  "MortyVainy": [
+    3,
+    "MortyNoSkin"
+  ],
+  "MortyVlogger": [
+    5,
+    "MortyInfluencer"
+  ],
+  "MortyVolcan": [
+    5,
+    "MortyPrancer"
+  ],
+  "MortyWonder": [
+    3,
+    "MortyMighty"
+  ],
+  "MortyWoodenChair": [
+    5,
+    "MortyArmChair"
+  ]
+}
