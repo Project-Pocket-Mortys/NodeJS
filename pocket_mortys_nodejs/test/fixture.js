@@ -1,0 +1,70 @@
+'use strict';
+const { mock, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const { readFileSync } = require('node:fs');
+const { randomUUID } = require('node:crypto');
+const { once } = require('node:events');
+const { setTimeout: delay } = require('node:timers/promises');
+const express = require('express');
+const mysql = require('mysql2/promise');
+const { EventEmitter } = require('node:events');
+
+const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8' }).trim();
+function setupServer() {
+    const env = {};
+    let container, pool, server, origin;
+
+    before(async () => {
+        // No game .env, existing DB, user data, external services or payment SDKs.
+        const password = randomUUID();
+        container = docker('run', '--rm', '-d', '--tmpfs', '/var/lib/mysql',
+            '-p', '127.0.0.1::3306', '-e', 'MARIADB_DATABASE=shop_test',
+            '-e', 'MARIADB_USER=fixture', '-e', 'MARIADB_PASSWORD='+password,
+            '-e', 'MARIADB_RANDOM_ROOT_PASSWORD=1',
+            'mariadb:10.11@sha256:7db29378d4fdab73f8123bbc2b48905c90d1a4b00cf848b028f1e81e623257f2');
+        const port = Number(docker('port', container, '3306/tcp').split(':').pop());
+        assert.ok(port > 0);
+        pool = mysql.createPool({ host:'127.0.0.1', port, user:'fixture', password, database:'shop_test' });
+        for (let i=0; ; ++i) {
+            try { await pool.query('SELECT 1'); break; }
+            catch (err) { if (i >= 100) throw err; await delay(300); }
+        }
+        const dump = readFileSync(require.resolve('../../pocket_mortys.sql'), 'utf8');
+        const ddl = dump.match(/^(?:CREATE|ALTER) TABLE [^;]*;/gm);
+        for (const stmt of ddl) await pool.query(stmt);
+
+        // Load the real entry point. Redirect the database and keep all external startup
+        // activity (including the public IP lookup and UDP listener) out of this test.
+        let app;
+        try {
+            mock.method(require('dotenv'), 'config', () => ({}));
+            mock.method(mysql, 'createPool', () => pool);
+            mock.method(require('node:dgram'), 'createSocket', () =>
+                Object.assign(new EventEmitter(), { bind() {} }));
+            mock.method(globalThis, 'fetch', async () => ({ok:true,json:async () => ({ip:'127.0.0.1'})}));
+            mock.method(globalThis, 'setInterval', () => ({}));
+            mock.method(express.application, 'listen', function () { app = this; });
+            require('../official_game_server');
+        } finally {
+            mock.restoreAll();
+        }
+        server = require('node:http').createServer(app).listen(0, '127.0.0.1');
+        await once(server, 'listening');
+        origin = 'http://127.0.0.1:'+server.address().port;
+        Object.assign(env,{pool,origin});
+    });
+
+    after(async () => {
+        try {
+            if (server) server.close();
+            if (pool) await pool.end();
+        } finally {
+            if (container) docker('rm', '-f', container);
+        }
+    });
+
+    return env;
+}
+
+module.exports = { setupServer };
