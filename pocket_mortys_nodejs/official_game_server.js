@@ -2,6 +2,7 @@ require('dotenv').config(); // <-- Load .env variables at the very top
 const protocol = process.env.PROTOCOL
 const domain = process.env.SERVER_DOMAIN
 const express = require('express');
+const {installShop, lockAccount, Rejection} = require('./lib/shop');
 const crypto = require('crypto');
 const bcrypt = require('bcrypt');
 const mysql = require('mysql2/promise');
@@ -3008,6 +3009,11 @@ app.post('/session/collect-pickup', async (req, res) => {
             try {
                 await connection.beginTransaction();
 
+                const owner = await lockAccount(connection, sessionId);
+                if (owner.player_id !== playerId || String(owner.room_id) !== roomId) {
+                    throw new Rejection(401, 'NOT_AUTHENTICATED');
+                }
+
                 for (const reward of contents) {
                     if (reward.type === "ITEM") {
                         results.push(await grantItem(connection, playerId, reward.item_id, parseInt(reward.amount, 10)));
@@ -3103,6 +3109,7 @@ app.post('/session/collect-pickup', async (req, res) => {
 
     } catch (err) {
         try { await connection.rollback(); } catch (_) {}
+        if (err instanceof Rejection) return res.status(err.status).json({error: 'Invalid session'});
         console.error(">>> [COLLECT PICKUP EXCEPTION]:", err.message);
         return res.status(500).json({ error: "Server error", detail: err.message });
 
@@ -6412,144 +6419,7 @@ app.post('/session/player-avatar/buy', async (req, res) => {
 });
 
 
-app.post('/session/buy-item', async (req, res) => {
-    // Set response headers
-    res.setHeader('X-Powered-By', 'Express');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Vary', 'Accept-Encoding');
-
-    const MAX_ITEM_LIMIT = 10;
-
-    try {
-        const body = req.body || {};
-        const session_id = String(body.session_id || '');
-        const item_id = String(body.item_id || '');
-
-        // Validation
-        if (!session_id || !item_id) {
-            return res.status(400).json({
-                error: { code: "BAD_REQUEST" }
-            });
-        }
-		
-		const SHOP_ITEMS = {
-		    ItemShinyPotion: { currency: 'coupons', price: 5 },
-		    ItemMortyChip: { currency: 'coins', price: 500 },
-		    ItemSerum: { currency: 'coins', price: 250 },
-		    ItemGreatSerum: { currency: 'coins', price: 500 },
-		    ItemPoisonCure: { currency: 'coins', price: 500 },
-		    ItemParalysisCure: { currency: 'coins', price: 500 },
-		    ItemPlutonicRock: { currency: 'coins', price: 200 }
-        };
-		
-		const shopItem = SHOP_ITEMS[item_id];
-		
-		if (!shopItem) {
-		    return res.status(409).json({
-                error: { code: "ITEM_NOT_AVAILABLE" }
-            });
-        }
-
-        // Validate user session
-        const [users] = await pool.execute(
-            'SELECT player_id,coins,coupons FROM users WHERE session_id = ? LIMIT 1',
-            [session_id]
-        );
-
-        const user = users[0];
-
-        if (!user) {
-            return res.status(401).json({
-                error: { code: "NOT_AUTHENTICATED" }
-            });
-        }
-
-        const player_id = user.player_id;
-		let coupons = user.coupons;
-        let coins = user.coins;
-
-        // Check if item already exists in inventory
-        const [items] = await pool.execute(
-            'SELECT quantity FROM owned_items WHERE player_id = ? AND item_id = ? LIMIT 1',
-            [player_id, item_id]
-        );
-
-        const existingItem = items[0];
-
-        // Check item limit BEFORE charging the player
-        if (existingItem) {
-            const current_qty = Number(existingItem.quantity);
-            // Limit reached
-            if (current_qty >= MAX_ITEM_LIMIT) {
-                return res.status(409).json({
-                    error: { code: "ITEM_LIMIT" }
-                });
-            }
-        }
-
-        // Charge player
-        if (shopItem.currency === 'coupons') {
-
-            if (coupons < shopItem.price) {
-                return res.status(409).json({
-                    error: { code: "NO_COUPON" }
-                });
-            }
-
-            coupons -= shopItem.price;
-
-        } else if (shopItem.currency === 'coins') {
-
-            if (coins < shopItem.price) {
-                return res.status(409).json({
-                    error: { code: "NO_COIN" }
-                });
-            }
-
-            coins -= shopItem.price;
-        }
-
-        // Save new currency balance
-        await pool.execute(
-            'UPDATE users SET coins = ?, coupons = ? WHERE player_id = ?',
-            [coins, coupons, player_id]
-        );
-
-        let final_qty = 1;
-
-        if (existingItem) {
-            const current_qty = Number(existingItem.quantity);
-			
-            // Update quantity
-            final_qty = Math.min(current_qty + 1, MAX_ITEM_LIMIT);
-            await pool.execute('UPDATE owned_items SET quantity = ? WHERE player_id = ? AND item_id = ?', [final_qty, player_id, item_id]);
-        } else {
-            // Insert new item record
-            await pool.execute('INSERT INTO owned_items (player_id, item_id, quantity) VALUES (?, ?, 1)',[player_id, item_id]);
-            final_qty = 1;
-        }
-
-        // Success response
-        return res.status(200).json({
-            coins: coins,
-            coupons: coupons,
-            result: {
-                type: "ITEM",
-                item_id: item_id,
-                quantity: final_qty,
-                amount_received: 1,
-                amount: 1
-            }
-        });
-
-    } catch (e) {
-        console.error("Item processing error:", e);
-        return res.status(500).json({
-            error: { code: "SERVER_ERROR" }
-        });
-    }
-});
-
+installShop(app, pool);
 
 // POST /session/heal
 app.post('/session/heal', async (req, res) => {
@@ -9804,97 +9674,6 @@ app.post('/session/recipe/use', async (req, res) => {
 
     } finally {
         connection.release();
-    }
-});
-
-app.post('/session/morty/slots/buy', async (req, res) => {
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('X-Powered-By', 'Express');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-
-    try {
-        const { session_id } = req.body;
-
-        if (!session_id) {
-            return res.status(400).json({
-                error: 'Missing session_id'
-            });
-        }
-		
-		// Find the player associated with this session
-        const [sessionRows] = await pool.execute(`
-            SELECT player_id, morty_slots, coupons
-            FROM users
-            WHERE session_id = ?
-            LIMIT 1
-        `, [session_id]);
-
-        if (!sessionRows.length) {
-            return res.status(401).json({
-                error: 'Invalid session'
-            });
-        }
-
-        const playerId = sessionRows[0].player_id;
-
-        if (!sessionRows.length) {
-            return res.status(404).json({
-                error: 'Player not found'
-            });
-        }
-
-        const currentSlots = Number(sessionRows[0].morty_slots);
-        const currentCoupons = Number(sessionRows[0].coupons);
-
-        const incrementSlotCount = 100;
-        const maxMortySlots = 750;
-        const costAdditionalSlot = 5;
-
-        // Already at maximum
-        if (currentSlots >= maxMortySlots) {
-            return res.status(400).json({
-                error: 'Maximum Morty storage reached'
-            });
-        }
-
-        // Not enough coupons
-        if (currentCoupons < costAdditionalSlot) {
-            return res.status(400).json({
-                error: 'Not enough coupons'
-            });
-        }
-
-        const newMortySlotsOwned = Math.min(
-            currentSlots + incrementSlotCount,
-            maxMortySlots
-        );
-
-        const newCoupons = currentCoupons - costAdditionalSlot;
-
-        // Save new values
-        await pool.execute(`
-            UPDATE users
-            SET morty_slots = ?,
-                coupons = ?
-            WHERE player_id = ?
-        `, [
-            newMortySlotsOwned,
-            newCoupons,
-            playerId
-        ]);
-
-        // Response
-        return res.json({
-            morty_slots: newMortySlotsOwned,
-            coupons: newCoupons
-        });
-
-    } catch (err) {
-        console.error('Error buying Morty storage slot:', err);
-
-        return res.status(500).json({
-            error: 'Internal server error'
-        });
     }
 });
 
