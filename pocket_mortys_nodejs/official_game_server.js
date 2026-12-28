@@ -16,6 +16,7 @@ const SpawnedMorties = new Map();
 const SpawnedItems = new Map();
 const SpawnedBots = new Map();
 const Battles = new Map();
+const {installEvolution, reserveParty} = require('./lib/evolution');
 
 const pickupsInProgress = new Set();
 const app = express();
@@ -23,33 +24,7 @@ const app = express();
 app.use(express.json());
 
 // Helper functions (assuming defined in scope)
-const parseIdList = (value) => {
-    if (!value) return [];
-
-    if (Array.isArray(value)) {
-        return value.map(id => String(id).trim()).filter(Boolean);
-    }
-
-    const str = String(value).trim();
-
-    if (!str) return [];
-
-    try {
-        const parsed = JSON.parse(str);
-
-        if (Array.isArray(parsed)) {
-            return parsed.map(id => String(id).trim()).filter(Boolean);
-        }
-
-        if (typeof parsed === "string") {
-            return [parsed.trim()].filter(Boolean);
-        }
-    } catch (err) {
-        // Fall back to comma-separated IDs.
-    }
-
-    return str.split(",").map(id => id.trim()).filter(Boolean);
-};
+const {parseIdList, activeParty} = require('./lib/party');
 const toBool = (val) => val === true || val === 1 || String(val).toLowerCase() === 'true';
 
 // ---------------- 1. DATABASE CONFIGURATION ----------------
@@ -1402,6 +1377,86 @@ app.get('/sse', async (req, res) => {
 });
 
 // -------------------- 8. PLAYER DETAILS & INVENTORY --------------------
+function projectOwnedMorty(row) {
+    let ownedAttacks = [];
+
+    try {
+        ownedAttacks = JSON.parse(row.attacks_array || "[]").map(a => ({
+            attack_id: String(a.attack_id),
+            position: parseInt(a.position),
+            pp: parseInt(a.pp),
+            pp_stat: parseInt(a.pp_stat ?? a.pp)
+        }));
+    } catch (e) {
+        ownedAttacks = [];
+    }
+
+    return {
+        owned_morty_id: String(row.owned_morty_id),
+        morty_id: String(row.morty_id),
+        level: parseInt(row.level),
+        xp: parseInt(row.xp),
+        hp: parseInt(row.hp),
+        hp_stat: parseInt(row.hp_stat),
+        attack_stat: parseInt(row.attack_stat),
+        defence_stat: parseInt(row.defence_stat),
+        variant: row.variant,
+        speed_stat: parseInt(row.speed_stat),
+        is_locked: [1, '1', true, 'true'].includes(row.is_locked),
+        is_trading_locked: [1, '1', true, 'true'].includes(row.is_trading_locked),
+        fight_pit_id: (!row.fight_pit_id || row.fight_pit_id === 'null') ? null : row.fight_pit_id,
+        evolution_points: parseInt(row.evolution_points),
+        owned_attacks: ownedAttacks,
+        xp_lower: parseInt(row.xp_lower),
+        xp_upper: parseInt(row.xp_upper)
+    };
+}
+
+installEvolution(app, pool, Battles, projectOwnedMorty, projectLockProfile);
+
+function projectLockProfile(user, deckRows) {
+    // Format decks list
+    const formattedDecks = deckRows.map(d => ({
+        deck_id: parseInt(d.deck_id, 10),
+        owned_morty_ids: typeof d.owned_morty_ids === 'string'
+            ? JSON.parse(d.owned_morty_ids)
+            : (d.owned_morty_ids || [])
+    }));
+
+    // Parse tags safely
+    let parsedTags = [];
+    try {
+        parsedTags = typeof user.tags === 'string' ? JSON.parse(user.tags) : (user.tags || []);
+    } catch (e) {
+        parsedTags = [];
+    }
+
+    // 4) XP Bracket Calculation
+    const currentLevel = parseInt(user.level, 10) || 1;
+    const xpHolder = parseInt(user.xp, 10) || 0;
+    const xpLower = Math.pow(currentLevel, 3);
+    const xpUpper = Math.pow(currentLevel + 1, 3);
+
+    // Extract active_deck_id from the user profile
+    const activeDeckId = parseInt(user.active_deck_id, 10) || 0;
+
+    // Construct final payload
+    return {
+        player_id: user.player_id,
+        username: user.username,
+        player_avatar_id: user.player_avatar_id || "AvatarRickDefault",
+        level: currentLevel,
+        xp: xpHolder,
+        streak: parseInt(user.streak, 10) || 0,
+        active_deck_id: activeDeckId,
+        decks_owned: parseInt(user.decks_owned, 10) || 1,
+        decks: formattedDecks,
+        xp_lower: xpLower,
+        xp_upper: xpUpper,
+        tags: parsedTags
+    };
+}
+
 app.post('/session/player-details', async (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -1431,38 +1486,7 @@ app.post('/session/player-details', async (req, res) => {
 
         for (const row of mortyRows) {
 
-        let ownedAttacks = [];
-
-        try {
-            ownedAttacks = JSON.parse(row.attacks_array || "[]").map(a => ({
-                attack_id: String(a.attack_id),
-                position: parseInt(a.position),
-                pp: parseInt(a.pp),
-                pp_stat: parseInt(a.pp)
-            }));
-        } catch (e) {
-            ownedAttacks = [];
-        }
-
-            mortyMap.set(row.owned_morty_id, {
-                owned_morty_id: String(row.owned_morty_id),
-                morty_id: String(row.morty_id),
-                level: parseInt(row.level),
-                xp: parseInt(row.xp),
-                hp: parseInt(row.hp),
-                hp_stat: parseInt(row.hp_stat),
-                attack_stat: parseInt(row.attack_stat),
-                defence_stat: parseInt(row.defence_stat),
-                variant: row.variant,
-                speed_stat: parseInt(row.speed_stat),
-                is_locked: [1, '1', true, 'true'].includes(row.is_locked),
-                is_trading_locked: [1, '1', true, 'true'].includes(row.is_trading_locked),
-                fight_pit_id: (!row.fight_pit_id || row.fight_pit_id === 'null') ? null : row.fight_pit_id,
-                evolution_points: parseInt(row.evolution_points),
-                owned_attacks: ownedAttacks,
-                xp_lower: parseInt(row.xp_lower),
-                xp_upper: parseInt(row.xp_upper)
-            });
+            mortyMap.set(row.owned_morty_id, projectOwnedMorty(row));
         }
 
         const activeDeckRow = deckRows.find(d => d.deck_id === user.active_deck_id);
@@ -3403,6 +3427,7 @@ app.post('/session/battle-wild-morty', async (req, res) => {
         return res.status(400).json({ success: false, error: "Missing session_id or wild_morty_id" });
     }
 
+    let releaseParty;
     try {
         // 1. Resolve active user session context
         const [userRows] = await pool.execute(
@@ -3414,6 +3439,8 @@ app.post('/session/battle-wild-morty', async (req, res) => {
         }
 
         const playerId = String(userRows[0].player_id);
+        releaseParty = reserveParty(playerId);
+        if (!releaseParty) return res.status(409).json({success:false, error:'Party busy'});
         const roomId = String(userRows[0].room_id || "");
 
         if (!roomId || roomId === "0") {
@@ -3472,19 +3499,7 @@ app.post('/session/battle-wild-morty', async (req, res) => {
         }
         const playerRow = playerRows[0];
 
-        // 5. Decode user active party structures to parse active deck configuration
-        let deckMortyIds = [];
-        const activeDeckId = String(playerRow.active_deck_id || "");
-
-        if (activeDeckId && activeDeckId !== "0") {
-            const [deckRows] = await pool.execute(
-                "SELECT owned_morty_ids FROM decks WHERE deck_id = ? LIMIT 1",
-                [activeDeckId]
-            );
-            if (deckRows.length && deckRows[0].owned_morty_ids) {
-                deckMortyIds = parseIdList(deckRows[0].owned_morty_ids);
-            }
-        }
+        let deckMortyIds = await activeParty(pool, playerId, playerRow.active_deck_id);
 
         // 6. Gather collection map arrays of owned sub-assets
         const [ownedMortiesRows] = await pool.execute(`
@@ -3731,6 +3746,8 @@ app.post('/session/battle-wild-morty', async (req, res) => {
     } catch (err) {
         console.error(">>> [WILD MORTY BATTLE]:", err);
         return res.status(500).json({ success: false, error: "Server error", detail: err.message });
+    } finally {
+        releaseParty?.();
     }
 });
 
@@ -6653,98 +6670,6 @@ app.get('/promos/active', (req, res) => {
 });
 
 
-// POST /session/owned_morties/lock
-app.post('/session/owned_morties/lock', async (req, res) => {
-    try {
-        const { session_id, player_id, owned_morty_id, is_locked } = req.body;
-
-        const targetPlayerId = player_id || session_id;
-        if (!targetPlayerId) {
-            return res.status(400).json({ error: "Missing player reference identifier." });
-        }
-
-        // 1) Query user profile attributes from DB (includes active_deck_id)
-        const [userRows] = await pool.query(
-            `SELECT player_id, username, player_avatar_id, level, xp, streak, 
-                    active_deck_id, decks_owned, tags 
-             FROM users 
-             WHERE player_id = ? OR session_id = ? 
-             LIMIT 1`,
-            [targetPlayerId, targetPlayerId]
-        );
-
-        const user = userRows[0];
-        if (!user) {
-            return res.status(404).json({ error: "Player profile missing." });
-        }
-
-        // 2) OPTIONAL: Update lock status if owned_morty_id and is_locked are provided
-        if (owned_morty_id && typeof is_locked === 'boolean') {
-            await pool.query(
-                `UPDATE owned_morties 
-                 SET is_locked = ? 
-                 WHERE owned_morty_id = ? AND player_id = ?`,
-                [is_locked ? 1 : 0, owned_morty_id, user.player_id]
-            );
-        }
-
-        // 3) Query player deck configurations
-        const [deckRows] = await pool.query(
-            `SELECT deck_id, owned_morty_ids 
-             FROM decks 
-             WHERE player_id = ?`,
-            [user.player_id]
-        );
-
-        // Format decks list
-        const formattedDecks = deckRows.map(d => ({
-            deck_id: parseInt(d.deck_id, 10),
-            owned_morty_ids: typeof d.owned_morty_ids === 'string' 
-                ? JSON.parse(d.owned_morty_ids) 
-                : (d.owned_morty_ids || [])
-        }));
-
-        // Parse tags safely
-        let parsedTags = [];
-        try {
-            parsedTags = typeof user.tags === 'string' ? JSON.parse(user.tags) : (user.tags || []);
-        } catch (e) {
-            parsedTags = [];
-        }
-
-        // 4) XP Bracket Calculation
-        const currentLevel = parseInt(user.level, 10) || 1;
-        const xpHolder = parseInt(user.xp, 10) || 0;
-        const xpLower = Math.pow(currentLevel, 3);
-        const xpUpper = Math.pow(currentLevel + 1, 3);
-
-        // Extract active_deck_id from the user profile
-        const activeDeckId = parseInt(user.active_deck_id, 10) || 0;
-
-        // Construct final payload
-        const payload = {
-            player_id: user.player_id,
-            username: user.username,
-            player_avatar_id: user.player_avatar_id || "AvatarRickDefault",
-            level: currentLevel,
-            xp: xpHolder,
-            streak: parseInt(user.streak, 10) || 0,
-            active_deck_id: activeDeckId,
-            decks_owned: parseInt(user.decks_owned, 10) || 1,
-            decks: formattedDecks,
-            xp_lower: xpLower,
-            xp_upper: xpUpper,
-            tags: parsedTags
-        };
-
-        return res.type('json').send(JSON.stringify(payload));
-
-    } catch (err) {
-        console.error("Error retrieving locked owned morties state:", err);
-        return res.status(500).json({ error: "Internal Server Error" });
-    }
-});
-
 // -------------------- INITIATE BOT BATTLE (PvB) --------------------
 app.post('/session/battle-bot', async (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -6757,6 +6682,7 @@ app.post('/session/battle-bot', async (req, res) => {
         return res.status(400).json({ success: false, error: "Missing session_id or bot_id" });
     }
 
+    let releaseParty;
     try {
         // 1. Resolve active user session context
         const [userRows] = await pool.execute(
@@ -6768,6 +6694,8 @@ app.post('/session/battle-bot', async (req, res) => {
         }
 
         const playerId = String(userRows[0].player_id);
+        releaseParty = reserveParty(playerId);
+        if (!releaseParty) return res.status(409).json({success:false, error:'Party busy'});
         const roomId = String(userRows[0].room_id || "");
 
         if (!roomId || roomId === "0") {
@@ -6863,19 +6791,7 @@ app.post('/session/battle-bot', async (req, res) => {
         }
         const playerRow = playerRows[0];
 
-        // 5. Decode user active party structures to parse active deck configuration
-        let deckMortyIds = [];
-        const activeDeckId = String(playerRow.active_deck_id || "");
-
-        if (activeDeckId && activeDeckId !== "0") {
-            const [deckRows] = await pool.execute(
-                "SELECT owned_morty_ids FROM decks WHERE deck_id = ? LIMIT 1",
-                [activeDeckId]
-            );
-            if (deckRows.length && deckRows[0].owned_morty_ids) {
-                deckMortyIds = parseIdList(deckRows[0].owned_morty_ids);
-            }
-        }
+        let deckMortyIds = await activeParty(pool, playerId, playerRow.active_deck_id);
 
         // 6. Gather collection map arrays of owned sub-assets
         const [ownedMortiesRows] = await pool.execute(`
@@ -7090,6 +7006,8 @@ app.post('/session/battle-bot', async (req, res) => {
     } catch (err) {
         console.error(">>> [BATTLE BOT INITIATION CRITICAL ERROR]:", err);
         return res.status(500).json({ success: false, error: "Server error", detail: err.message });
+    } finally {
+        releaseParty?.();
     }
 });
 
@@ -7322,6 +7240,7 @@ app.post('/session/battle-invite/response', async (req, res) => {
   res.setHeader('Vary', 'Accept-Encoding');
   res.setHeader('X-Powered-By', 'Express');
 
+  let releaseParty;
   try {
     // Accept values from either body or headers — client sends as headers
     const session_id = req.body?.session_id || req.headers['session_id'] || req.headers['Session-Id'] || "";
@@ -7381,6 +7300,9 @@ app.post('/session/battle-invite/response', async (req, res) => {
       });
       return res.json({ success: true, accepted: false });
     }
+
+    releaseParty = reserveParty(String(sender.player_id), responderPlayerId);
+    if (!releaseParty) return res.status(409).json({success:false, error:'Party busy'});
 
     // 5. ACCEPTED — notify sender, then build and start the battle
     await sendPrivateSSE(String(from_player_id), "battle-invite:accepted", {
@@ -7563,6 +7485,8 @@ app.post('/session/battle-invite/response', async (req, res) => {
   } catch (error) {
     console.error('Error handling battle invite response:', error);
     res.status(500).json({ success: false, error: 'Internal server error' });
+  } finally {
+    releaseParty?.();
   }
 });
 
@@ -8624,6 +8548,7 @@ app.post('/session/deck/edit', async (req, res) => {
         return res.status(400).json({ success: false, error: "owned_morty_ids must be array" });
     }
 
+    let releaseParty;
     try {
         // 2. Load user by session_id
         const [userRows] = await pool.execute(`
@@ -8639,6 +8564,8 @@ app.post('/session/deck/edit', async (req, res) => {
 
         const user = userRows[0];
         const playerId = user.player_id;
+        releaseParty = reserveParty(playerId);
+        if (!releaseParty) return res.status(409).json({success:false, error:'Party busy'});
         const decksOwned = parseInt(user.decks_owned || 0, 10);
 
         if (decksOwned <= 0) {
@@ -8826,6 +8753,8 @@ app.post('/session/deck/edit', async (req, res) => {
             error: "Server error",
             detail: err.message
         });
+    } finally {
+        releaseParty?.();
     }
 });
 
@@ -8851,6 +8780,7 @@ app.post('/session/deck/set-active', async (req, res) => {
         return res.status(400).json({ success: false, error: "deck_id must be int" });
     }
 
+    let releaseParty;
     try {
         // 2. Load user by session_id
         const [userRows] = await pool.execute(`
@@ -8866,6 +8796,8 @@ app.post('/session/deck/set-active', async (req, res) => {
 
         const user = userRows[0];
         const playerId = user.player_id;
+        releaseParty = reserveParty(playerId);
+        if (!releaseParty) return res.status(409).json({success:false, error:'Party busy'});
         const decksOwned = parseInt(user.decks_owned || 0, 10);
 
         // 3. Validate deck_id bounds against decks_owned
@@ -8970,6 +8902,8 @@ app.post('/session/deck/set-active', async (req, res) => {
             error: "Server error",
             detail: err.message
         });
+    } finally {
+        releaseParty?.();
     }
 });
 

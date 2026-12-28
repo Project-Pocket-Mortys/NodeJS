@@ -28,7 +28,7 @@ async function lockAccount(db, session) {
     const [found] = await db.execute('SELECT id, player_id FROM users WHERE session_id=? LIMIT 2', [session]);
     if (found.length !== 1 || !found[0].player_id) throw new Rejection(401, 'NOT_AUTHENTICATED');
     const [locked] = await db.execute(
-        'SELECT id,player_id,session_id,room_id,level,coins,coupons,morty_slots FROM users WHERE player_id=? LIMIT 2 FOR UPDATE',
+        'SELECT id,player_id,session_id,room_id,active_deck_id,state,level,coins,coupons,morty_slots FROM users WHERE player_id=? LIMIT 2 FOR UPDATE',
         [found[0].player_id]);
     if (locked.length !== 1 || locked[0].id !== found[0].id || locked[0].session_id !== session) {
         throw new Rejection(401, 'NOT_AUTHENTICATED');

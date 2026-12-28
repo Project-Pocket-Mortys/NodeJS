@@ -45,6 +45,12 @@ function setupServer() {
             mock.method(globalThis, 'fetch', async () => ({ok:true,json:async () => ({ip:'127.0.0.1'})}));
             mock.method(globalThis, 'setInterval', () => ({}));
             mock.method(express.application, 'listen', function () { app = this; });
+            const evolution = require('../lib/evolution');
+            const install = evolution.installEvolution;
+            mock.method(evolution, 'installEvolution', (app, pool, battles, ...args) => {
+                env.battles = battles;
+                install(app, pool, battles, ...args);
+            });
             require('../official_game_server');
         } finally {
             mock.restoreAll();

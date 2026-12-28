@@ -1,0 +1,188 @@
+'use strict';
+
+const { randomUUID } = require('node:crypto');
+const { lockAccount, Rejection } = require('./shop');
+const catalog = new Map(Object.entries(require('./evolutions.json')));
+
+// Cover the interval between a battle's first party read and its insertion into Battles.
+const pending = new Set();
+function reserveParty(...players) {
+    if (players.some(id => pending.has(id))) return null;
+    for (const id of players) pending.add(id);
+    return () => { for (const id of players) pending.delete(id); };
+}
+
+function inBattle(battles, player) {
+    for (const battle of battles.values()) {
+        if (battle.state === 'ENDED') continue;
+        if ([battle.player_id, battle.player?.player_id, battle.opponent?.player_id].includes(player)) return true;
+    }
+    return false;
+}
+
+const text = value => typeof value === 'string' && value.trim() === value && value.length > 0;
+const locked = value => ![null, false, 0, '0', 'false', ''].includes(value);
+const assigned = row => !!row.fight_pit_id && row.fight_pit_id !== 'null';
+const variants = new Set(['Normal','Shiny','Pulsing']);
+
+function requireValid(condition, code = 'FAILED', status = 409) {
+    if (!condition) throw new Rejection(status, code);
+}
+
+function decodeDeck(row) {
+    let ids;
+    try { ids = JSON.parse(row.owned_morty_ids); }
+    catch { throw new Rejection(409, 'FAILED'); }
+    requireValid(Number.isInteger(row.deck_id) && Array.isArray(ids) && ids.every(text)
+        && new Set(ids).size === ids.length);
+    return ids;
+}
+
+async function markCaught(db, player, species) {
+    const [entries] = await db.execute(
+        'SELECT id,player_id,morty_id FROM mortydex WHERE player_id=? AND morty_id=? LIMIT 2 FOR UPDATE',
+        [player,species]);
+    if (!entries.length) {
+        await db.execute("INSERT INTO mortydex (player_id,morty_id,caught) VALUES (?,?,'true')",[player,species]);
+    } else {
+        requireValid(entries.length === 1 && entries[0].player_id === player && entries[0].morty_id === species);
+        await db.execute("UPDATE mortydex SET caught='true' WHERE id=?",[entries[0].id]);
+    }
+}
+
+async function absorb(db, user, targetId, donorIds, project) {
+    const player = user.player_id;
+    const [decks] = await db.execute(
+        'SELECT * FROM decks WHERE player_id=? ORDER BY id FOR UPDATE', [player]);
+    const slots = new Map();
+    for (const row of decks) {
+        requireValid(row.player_id === player && !slots.has(row.deck_id));
+        slots.set(row.deck_id,decodeDeck(row));
+    }
+    const active = slots.get(user.active_deck_id);
+    requireValid(active?.length);
+
+    const requested = [targetId,...donorIds];
+    const ids = [...new Set([...requested,...active])];
+    const [rows] = await db.query(
+        'SELECT * FROM owned_morties WHERE owned_morty_id IN (?) ORDER BY id FOR UPDATE', [ids]);
+    const party = new Map(rows.map(row => [row.owned_morty_id,row]));
+    requireValid(party.size === rows.length && rows.every(row => ids.includes(row.owned_morty_id)));
+    const target = party.get(targetId);
+    requireValid(target?.player_id === player,'OWNED_MORTY_ID_INVALID',404);
+    requireValid(!locked(target.is_trading_locked));
+    const rule = catalog.get(target.morty_id);
+    requireValid(rule,'ABSORB_NO_EVOLUTION');
+    const [limit,destination] = rule;
+    const points = target.evolution_points ?? 0;
+    requireValid(Number.isSafeInteger(points) && points >= 0);
+    const next = points + donorIds.length;
+    requireValid(next <= limit,'ABSORB_TOO_MANY');
+    const evolve = next === limit;
+    requireValid(!evolve || !assigned(target));
+    const variant = target.variant ?? 'Normal';
+    for (const id of donorIds) {
+        const donor = party.get(id);
+        requireValid(id !== targetId && donor?.player_id === player,'ABSORB_OWNED_MORTY_IDS_INVALID');
+        requireValid(!locked(donor.is_locked) && !locked(donor.is_trading_locked) && !assigned(donor));
+        const other = donor.variant ?? 'Normal';
+        requireValid(target.morty_id === donor.morty_id && variants.has(variant) && variants.has(other)
+            && (variant === 'Normal' || other === 'Normal' || variant === other),'ABSORB_INVALID_MORTY');
+    }
+    const removed = new Set(donorIds);
+    requireValid(active.some(id => !removed.has(id) && party.get(id)?.player_id === player && party.get(id).hp > 0));
+    const [listings] = await db.query('SELECT id FROM trades WHERE morty_trade_id IN (?) LIMIT 1 FOR UPDATE',[requested]);
+    const [offers] = await db.query('SELECT id FROM trade_offers WHERE morty_offer_id IN (?) LIMIT 1 FOR UPDATE',[requested]);
+    requireValid(!listings.length && !offers.length);
+
+    const newId = evolve ? randomUUID() : targetId;
+    const [deleted] = await db.query('DELETE FROM owned_morties WHERE player_id=? AND id IN (?)',
+        [player,donorIds.map(id => party.get(id).id)]);
+    requireValid(deleted.affectedRows === donorIds.length);
+    const result = {removed:[...donorIds],decks:[]};
+    for (const row of decks) {
+        const prior = slots.get(row.deck_id);
+        const ids = prior.filter(id => !removed.has(id)).map(id => id === targetId ? newId : id);
+        if (ids.length !== prior.length || (evolve && prior.includes(targetId))) {
+            await db.execute('UPDATE decks SET owned_morty_ids=? WHERE id=?',[JSON.stringify(ids),row.id]);
+        }
+        result.decks.push({deck_id:row.deck_id,owned_morty_ids:ids});
+    }
+    if (evolve) {
+        // Node saves have no per-instance IV/EV records. Keep the numeric row and attacks_array.
+        await db.execute('UPDATE owned_morties SET owned_morty_id=?,morty_id=?,evolution_points=0 WHERE id=?',
+            [newId,destination,target.id]);
+        await markCaught(db,player,destination);
+        result.created = project({...target,owned_morty_id:newId,morty_id:destination,evolution_points:0});
+        result.removed.push(targetId);
+    } else {
+        await db.execute('UPDATE owned_morties SET evolution_points=? WHERE id=?',[next,target.id]);
+        result.modified = {owned_morty_id:targetId,evolution_points:next};
+    }
+    return result;
+}
+
+function accountAction(pool, action) {
+    return async (req,res) => {
+        res.set('Access-Control-Allow-Origin','*');
+        const fields = req.body ?? {};
+        const {session_id} = fields;
+        let db, release;
+        try {
+            requireValid(text(session_id),'SESSION_ID_INVALID',401);
+            db = await pool.getConnection();
+            await db.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+            await db.beginTransaction();
+            const user = await lockAccount(db,session_id);
+            release = reserveParty(user.player_id);
+            requireValid(release);
+            const result = await action(db,user,fields);
+            await db.commit();
+            return res.json(result);
+        } catch (err) {
+            if (db) {
+                try { await db.rollback(); }
+                catch { db.destroy(); db = null; }
+            }
+            const status = err instanceof Rejection ? err.status : 500;
+            if (status === 500) console.error('Party update failed',err.code ?? err.name);
+            const code = status === 401 ? 'SESSION_ID_INVALID' : status === 500 ? 'FAILED' : err.message;
+            return res.status(status).json({error:{code}});
+        } finally {
+            release?.();
+            db?.release();
+        }
+    };
+}
+
+function installEvolution(app,pool,battles,project,projectLockProfile) {
+    app.post('/session/owned_morties/absorb', accountAction(pool, async (db,user,fields) => {
+        const {owned_morty_id,absorb_owned_morty_ids:ids} = fields;
+        requireValid(text(owned_morty_id),'OWNED_MORTY_ID_INVALID',400);
+        requireValid(Array.isArray(ids) && ids.length && ids.every(text),'ABSORB_OWNED_MORTY_IDS_INVALID',400);
+        requireValid(user.state !== 'BATTLE' && !inBattle(battles,user.player_id));
+        return absorb(db,user,owned_morty_id,[...new Set(ids)],project);
+    }));
+
+    app.post('/session/owned_morties/lock', accountAction(pool, async (db,user,fields) => {
+        const {player_id,owned_morty_id,is_locked} = fields;
+        requireValid(player_id == null || player_id === user.player_id,'SESSION_ID_INVALID',401);
+        if (owned_morty_id !== undefined || is_locked !== undefined) {
+            requireValid(text(owned_morty_id) && typeof is_locked === 'boolean','FAILED',400);
+            const [rows] = await db.execute(
+                'SELECT id,player_id,owned_morty_id FROM owned_morties WHERE owned_morty_id=? LIMIT 2 FOR UPDATE',
+                [owned_morty_id]);
+            requireValid(rows.length === 1 && rows[0].player_id === user.player_id &&
+                rows[0].owned_morty_id === owned_morty_id,'OWNED_MORTY_ID_INVALID',404);
+            await db.execute('UPDATE owned_morties SET is_locked=? WHERE id=?',[Number(is_locked),rows[0].id]);
+        }
+        const [[profile]] = await db.execute(
+            'SELECT player_id,username,player_avatar_id,level,xp,streak,active_deck_id,decks_owned,tags FROM users WHERE id=?',
+            [user.id]);
+        const [decks] = await db.execute('SELECT deck_id,owned_morty_ids FROM decks WHERE player_id=? ORDER BY id',
+            [user.player_id]);
+        return projectLockProfile(profile,decks);
+    }));
+}
+
+module.exports = {installEvolution,reserveParty};

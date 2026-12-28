@@ -1,0 +1,210 @@
+'use strict';
+
+const { test, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const { setupServer } = require('./fixture');
+
+const env = setupServer();
+const [player, session, target, donor, spare, other] = Array.from({length:6}, () => randomUUID());
+const attacks = JSON.stringify([
+    {attack_id:'AttackLick', position:0, pp:3, pp_stat:10},
+    {attack_id:'AttackFlail', position:2, pp:0, pp_stat:10}
+]);
+const tables = ['trade_offers','trades','mortydex','decks','owned_morties','users'];
+
+async function query(sql, params = []) {
+    const [rows] = await env.pool.execute(sql, params);
+    return rows;
+}
+
+beforeEach(async () => {
+    for (const table of tables) await query('DELETE FROM '+table);
+    await query("INSERT INTO users(secret,session_id,player_id,state,active_deck_id,decks_owned) VALUES ('fixture',?,?,'WORLD',0,3)",
+        [session,player]);
+    for (const [id, owner] of [[target,player],[donor,player],[spare,player],[other,randomUUID()]]) {
+        await query("INSERT INTO owned_morties (owned_morty_id,player_id,morty_id,level,xp,hp,hp_stat,attack_stat,"+
+            "defence_stat,speed_stat,variant,is_locked,is_trading_locked,evolution_points,xp_lower,xp_upper,attacks_array) "+
+            "VALUES (?,?,'MortyScruffy',12,1805,42,50,31,29,27,?,?,'false',?,1728,2197,?)",
+            [id,owner,id === target ? 'Shiny' : 'Normal',Number(id === target),id === target ? 2 : 0,attacks]);
+    }
+    const decks = [[spare,target,donor],[donor,target],[donor]];
+    for (const [index,ids] of decks.entries()) {
+        await query('INSERT INTO decks(player_id,deck_id,owned_morty_ids) VALUES (?,?,?)',
+            [player,index,JSON.stringify(ids)]);
+    }
+});
+
+async function post(path, data = {}) {
+    const response = await fetch(env.origin+'/session/'+path, {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({session_id:session,...data})
+    });
+    return {status:response.status,body:await response.json()};
+}
+
+function absorb(fields = {}) {
+    return post('owned_morties/absorb', {owned_morty_id:target,absorb_owned_morty_ids:[donor],...fields});
+}
+
+async function details() {
+    const {status,body} = await post('player-details');
+    assert.equal(status,200);
+    return body;
+}
+
+async function snapshot() {
+    return Promise.all(tables.map(t => query('SELECT * FROM '+t+' ORDER BY id')));
+}
+
+async function reject(status, fields = {}) {
+    const before = await snapshot();
+    const result = await absorb(fields);
+    assert.equal(result.status,status,JSON.stringify(result.body));
+    assert.ok(result.body.error.code);
+    assert.deepEqual(await snapshot(),before);
+}
+
+function updatedDecks(id) {
+    return [[spare,id],[id],[]].map((owned_morty_ids,deck_id) => ({deck_id,owned_morty_ids}));
+}
+
+test('below threshold a repeated donor counts once and keeps the recipient identity', async () => {
+    await query('UPDATE owned_morties SET evolution_points=0 WHERE owned_morty_id=?',[target]);
+    const result = await absorb({absorb_owned_morty_ids:[donor,donor]});
+    assert.deepEqual(result,{status:200,body:{removed:[donor],decks:updatedDecks(target),
+        modified:{owned_morty_id:target,evolution_points:1}}});
+    const data = await details();
+    assert.equal(data.owned_morties.find(m => m.owned_morty_id === target).evolution_points,1);
+    assert.deepEqual(data.mortydex,[]);
+    assert.deepEqual(data.decks,updatedDecks(target));
+});
+
+test('threshold transforms a locked recipient in every deck and persists its attack JSON', async () => {
+    await query("INSERT INTO mortydex (player_id,morty_id,caught) VALUES (?,'MortyUnkempt','false')",[player]);
+    const prior = (await details()).owned_morties.find(m => m.owned_morty_id === target);
+    const {status,body} = await absorb();
+    assert.equal(status,200);
+    assert.deepEqual(Object.keys(body).sort(),['created','decks','removed']);
+    const id = body.created.owned_morty_id;
+    assert.match(id,/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+    assert.ok(![target,donor,spare,other].includes(id));
+    assert.deepEqual(body.created,{...prior,owned_morty_id:id,morty_id:'MortyUnkempt',evolution_points:0});
+    assert.deepEqual(body.created.owned_attacks,JSON.parse(attacks));
+    assert.deepEqual(body.removed,[donor,target]);
+    assert.deepEqual(body.decks,updatedDecks(id));
+    const after = await details();
+    assert.deepEqual(after.decks,body.decks);
+    assert.deepEqual(after.owned_morties.map(m => m.owned_morty_id),[spare,id]);
+    assert.deepEqual(after.owned_morties[1],body.created);
+    assert.deepEqual(after.mortydex,[{morty_id:'MortyUnkempt',caught:true}]);
+    assert.deepEqual(await query('SELECT attacks_array FROM owned_morties WHERE owned_morty_id=?',[id]),
+        [{attacks_array:attacks}]);
+    await reject(404);
+});
+
+test('concurrent final requests create one identity and one dex entry', async () => {
+    const results = await Promise.all([absorb(),absorb(),absorb()]);
+    assert.deepEqual(results.map(r=>r.status).sort(),[200,404,404]);
+    const winner = results.find(r=>r.status === 200).body.created;
+    const data = await details();
+    assert.deepEqual(data.owned_morties.map(m=>m.owned_morty_id),[spare,winner.owned_morty_id]);
+    assert.deepEqual(data.mortydex,[{morty_id:'MortyUnkempt',caught:true}]);
+});
+
+test('invalid sessions, foreign targets and excess points do not modify either owner', async () => {
+    await reject(401,{session_id:randomUUID()});
+    await reject(404,{owned_morty_id:other});
+    await reject(409,{absorb_owned_morty_ids:[donor,spare]});
+});
+
+test('locked or pit-assigned donors and trade-locked recipients are protected', async () => {
+    await query('UPDATE owned_morties SET is_locked=1 WHERE owned_morty_id=?',[donor]);
+    await reject(409);
+    await query("UPDATE owned_morties SET is_locked=0,fight_pit_id='pit' WHERE owned_morty_id=?",[donor]);
+    await reject(409);
+    await query("UPDATE owned_morties SET fight_pit_id=NULL,is_trading_locked='true' WHERE owned_morty_id=?",[donor]);
+    await reject(409);
+    await query("UPDATE owned_morties SET is_trading_locked=IF(owned_morty_id=?,'true','false')",[target]);
+    await reject(409);
+});
+
+test('trade listing and offer references survive attempted consumption', async () => {
+    const trade = randomUUID();
+    await query('INSERT INTO trades(trade_id,player_id,morty_trade_id) VALUES (?,?,?)',[trade,player,target]);
+    await reject(409);
+    await query('UPDATE trades SET morty_trade_id=? WHERE trade_id=?',[other,trade]);
+    await query('INSERT INTO trade_offers(trade_offer_id,trade_id,player_id,morty_offer_id) VALUES (?,?,?,?)',
+        [randomUUID(),trade,player,donor]);
+    await reject(409);
+});
+
+test('incompatible species, mismatched rare variants and malformed variants fail closed', async () => {
+    for (const [species,variant] of [['MortyScruffy','Pulsing'],['MortyScruffy','Unknown'],['MortyGunk','Normal']]) {
+        await query('UPDATE owned_morties SET morty_id=?,variant=? WHERE owned_morty_id=?',[species,variant,donor]);
+        await reject(409);
+    }
+});
+
+test('a donor cannot be the last living active deck member', async () => {
+    await query('UPDATE owned_morties SET hp=0 WHERE owned_morty_id IN (?,?)',[target,spare]);
+    await reject(409);
+});
+
+test('a late dex failure rolls back donor, deck and recipient changes before retry', async () => {
+    await query("CREATE TRIGGER fail_dex BEFORE INSERT ON mortydex FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture'");
+    try {
+        await reject(500);
+    } finally {
+        await query('DROP TRIGGER fail_dex');
+    }
+    assert.equal((await absorb()).status,200);
+});
+
+test('only the owning session can change a donor lock', async () => {
+    const lock = fields => post('owned_morties/lock',{owned_morty_id:donor,is_locked:true,...fields});
+    const before = await snapshot();
+    assert.equal((await lock({session_id:randomUUID(),player_id:player})).status,401);
+    assert.equal((await lock({player_id:randomUUID()})).status,401);
+    assert.equal((await lock({owned_morty_id:other})).status,404);
+    assert.deepEqual(await snapshot(),before);
+    assert.equal((await lock()).body.player_id,player);
+    await reject(409);
+    assert.equal((await lock({is_locked:false})).status,200);
+    assert.equal((await absorb()).status,200);
+    assert.equal((await lock()).status,404);
+});
+
+test('pending and active battles protect both parties until release', async () => {
+    const release = require('../lib/evolution').reserveParty(player);
+    try { await reject(409); } finally { release(); }
+    try {
+        for (const side of ['player','opponent']) {
+            env.battles.set('fixture',{state:'ACTIVE',[side]:{player_id:player}});
+            await reject(409);
+        }
+        env.battles.get('fixture').state = 'ENDED';
+        assert.equal((await absorb()).status,200);
+    } finally { env.battles.delete('fixture'); }
+});
+
+test('terminal species, mixed ownership and corrupt decks preserve all rows', async () => {
+    await query('UPDATE owned_morties SET evolution_points=0');
+    await reject(409,{absorb_owned_morty_ids:[donor,other]});
+    await query("UPDATE owned_morties SET morty_id='MortyDefault'");
+    await reject(409);
+    await query("UPDATE owned_morties SET morty_id='MortyScruffy'");
+    await query("UPDATE decks SET owned_morty_ids='{}' WHERE deck_id=1");
+    await reject(409);
+});
+
+test('wild and bot party selection reads the evolved owner deck even at index zero', async () => {
+    const {activeParty} = require('../lib/party');
+    const second = randomUUID();
+    await query('INSERT INTO decks(player_id,deck_id,owned_morty_ids) VALUES (?,0,?)',[second,JSON.stringify([other])]);
+    const {body} = await absorb();
+    assert.deepEqual(await activeParty(env.pool,second,0),[other]);
+    assert.deepEqual(await activeParty(env.pool,player,0),[spare,body.created.owned_morty_id]);
+    assert.deepEqual(await activeParty(env.pool,player,1),[body.created.owned_morty_id]);
+    assert.deepEqual(await activeParty(env.pool,player,2),[]);
+});
