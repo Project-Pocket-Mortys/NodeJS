@@ -195,4 +195,4 @@ function installEvolution(app,pool,battles,project,projectLockProfile) {
     }));
 }
 
-module.exports = {installEvolution,reserveParty,reserveWriter,accountAction,inBattle};
+module.exports = {installEvolution,reserveParty,reserveWriter,accountAction,inBattle,markCaught};

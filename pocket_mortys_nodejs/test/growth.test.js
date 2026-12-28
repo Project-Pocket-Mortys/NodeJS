@@ -12,7 +12,7 @@ async function post(path,body) {
     const res = await fetch(env.origin+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     return {status:res.status,body:await res.json()};
 }
-const tables = ['room_ids','trainer_growth','bot_xp_awards','wild_xp_awards','morty_growth','owned_morties','users','owned_avatars','owned_items','decks','mortydex'];
+const tables = ['wild_encounters','room_ids','trainer_growth','bot_xp_awards','wild_xp_awards','morty_growth','owned_morties','users','owned_avatars','owned_items','decks','mortydex'];
 beforeEach(async () => {
     env.world.activeSseConnections.clear();
     env.world.SpawnedMorties.clear();
@@ -208,7 +208,8 @@ test('trainer levels saturate and reject inconsistent snapshots',() => {
     assert.throws(()=>trainerStep({...cap,xp_upper:0},50),/FAILED/);
 });
 
-test('real wild start and three attacks award only Morty XP',async () => {
+test('real wild start and three attacks award only Morty XP',async t => {
+    t.mock.method(require('node:crypto'),'randomInt',n => Math.floor(n/2));
     const {session_id,owned_morty_id,events,foreign} = await battleFixture();
     env.battles.clear();
     await query("INSERT INTO room_ids (room_id,world_id,zone_id) VALUES ('test','1','1')");
@@ -219,6 +220,8 @@ test('real wild start and three attacks award only Morty XP',async () => {
     const [name,{battle_id}] = events.shift();
     assert.equal(name,'battle:start');
     for (let turn=0;turn<3;turn++) {
+        assert.equal((await post('/session/battle/ready',{session_id,battle_id})).status,200);
+        assert.equal(events.pop()[0],'battle:move-timer-started');
         const result = await post('/session/battle/move',{session_id,battle_id,type:'ATTACK',owned_morty_id,move_id:'AttackOutburst'});
         assert.equal(result.status,200);
     }
@@ -232,7 +235,7 @@ test('real wild start and three attacks award only Morty XP',async () => {
     assert.equal(win.player_datas.player.player_xp_datas,undefined);
     const [saved] = await query('SELECT xp,hp FROM owned_morties');
     assert.equal(saved.xp,235);
-    assert.ok(saved.hp >= 17 && saved.hp <= 21);
+    assert.equal(saved.hp,9);
     assert.equal(saved.hp,win.player_datas.player.xp_datas[0].owned_morty_datas[0].hp);
     const profile = await post('/session/owned_morties/lock',{session_id});
     assert.deepEqual([profile.body.xp,profile.body.xp_lower,profile.body.xp_upper],[0,0,100]);

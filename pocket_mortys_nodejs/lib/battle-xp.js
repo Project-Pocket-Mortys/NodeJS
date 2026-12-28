@@ -102,4 +102,4 @@ async function awardMorty(db,row,active,inputs,enemy,wild,project) {
     return {xp_datas:[{owned_morty_id,xp_earned,owned_morty_datas}],attacks_to_learn};
 }
 
-module.exports = {resolveAttack,trainerStep};
+module.exports = {resolveAttack,trainerStep,awardMorty};

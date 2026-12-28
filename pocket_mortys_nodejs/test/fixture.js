@@ -37,7 +37,7 @@ function setupServer({growth = false} = {}) {
         for (const stmt of ddl) await pool.query(stmt);
 
         if (growth) {
-            for (const file of ['001-growth.sql','002-wild-xp.sql','003-trainer.sql','004-bot-xp.sql','005-attack-ap.sql']) {
+            for (const file of ['001-growth.sql','002-wild-xp.sql','003-trainer.sql','004-bot-xp.sql','005-attack-ap.sql','006-wild-encounters.sql']) {
                 const sql = readFileSync(require.resolve('../migrations/'+file),'utf8');
                 await pool.query(sql);
                 await pool.query(sql);
