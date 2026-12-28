@@ -10,7 +10,7 @@ const jwt = require('jsonwebtoken');
 const dgram = require('dgram');
 const udpServer = dgram.createSocket('udp4');
 const {livePlayerPositions, activeSseConnections, activeRoomSseConnections, SpawnedMorties, SpawnedItems, SpawnedBots, Battles} = require('./lib/world');
-const {wildXp} = require('./lib/wild-xp');
+const {battleXp} = require('./lib/battle-xp');
 const growth = require('./lib/growth');
 const {installEvolution, reserveParty} = require('./lib/evolution');
 
@@ -1430,8 +1430,8 @@ function projectLockProfile(user, deckRows) {
     // 4) XP Bracket Calculation
     const currentLevel = parseInt(user.level, 10) || 1;
     const xpHolder = parseInt(user.xp, 10) || 0;
-    const xpLower = Math.pow(currentLevel, 3);
-    const xpUpper = Math.pow(currentLevel + 1, 3);
+    const xpLower = user.xp_lower ?? Math.pow(currentLevel, 3);
+    const xpUpper = user.xp_upper ?? Math.pow(currentLevel + 1, 3);
 
     // Extract active_deck_id from the user profile
     const activeDeckId = parseInt(user.active_deck_id, 10) || 0;
@@ -4092,6 +4092,128 @@ async function pvpTryResumeAfterSwitchPhase(battleId) {
     startPvpTurnTimer(battleId);
 }
 
+async function legacyBotMortyXp(ownedMortyId,playerId,botTeam,wildOwnedMortyId,playerHp) {
+    const [mortyRows] = await pool.execute(
+        `SELECT level, xp, hp_stat, attack_stat, defence_stat, speed_stat
+         FROM owned_morties WHERE owned_morty_id = ? AND player_id = ? LIMIT 1`,
+        [ownedMortyId, playerId]
+    );
+
+    const currentMortyLevel  = mortyRows.length ? parseInt(mortyRows[0].level,        10) : 1;
+    const currentMortyXp     = mortyRows.length ? parseInt(mortyRows[0].xp,           10) : 0;
+    const currentHpStat      = mortyRows.length ? parseInt(mortyRows[0].hp_stat,      10) : 20;
+    const currentAttackStat  = mortyRows.length ? parseInt(mortyRows[0].attack_stat,  10) : 11;
+    const currentDefenceStat = mortyRows.length ? parseInt(mortyRows[0].defence_stat, 10) : 10;
+    const currentSpeedStat   = mortyRows.length ? parseInt(mortyRows[0].speed_stat,   10) : 10;
+
+    const attacker = { level: currentMortyLevel };
+    const defender = {
+        level:   botTeam.find(m => String(m.owned_morty_id) === String(wildOwnedMortyId))?.level || 5,
+        base_xp: 64
+    };
+
+    const xpEarned = calculateBattleXp(attacker, defender, 'bot');
+
+    const updatedMortyProgress = calculateMortyLevelAndBounds(currentMortyLevel, currentMortyXp, xpEarned);
+
+    const levelDiff      = updatedMortyProgress.level - currentMortyLevel;
+    // Grow stats additively from current values — never reset to base
+    const newHpStat      = currentHpStat      + (levelDiff * 2);
+    const newAttackStat  = currentAttackStat  + (levelDiff * 4);
+    const newDefenceStat = currentDefenceStat + (levelDiff * 2);
+    const newSpeedStat   = currentSpeedStat   +  levelDiff;
+
+    await pool.execute(
+       `UPDATE owned_morties
+       SET level = ?, xp = ?, xp_lower = ?, xp_upper = ?, hp_stat = ?, attack_stat = ?, defence_stat = ?, speed_stat = ?
+       WHERE owned_morty_id = ? AND player_id = ?`,
+        [
+            updatedMortyProgress.level,
+            updatedMortyProgress.xp,
+            updatedMortyProgress.xp_lower,
+            updatedMortyProgress.xp_upper,
+            newHpStat,
+            newAttackStat,
+            newDefenceStat,
+            newSpeedStat,
+            ownedMortyId,
+            playerId
+        ]
+    );
+
+    // 3. Construct response `xpDatas` array matching client expectations
+    if (updatedMortyProgress.didLevelUp) {
+        //console.log(`[PvB LEVEL UP] Morty ${ownedMortyId} reached level ${updatedMortyProgress.level}`);
+    }
+
+    const mortyDataEntry = {
+        level:        updatedMortyProgress.level,
+        xp:           updatedMortyProgress.xp,
+        hp:           playerHp,
+        hp_stat:      newHpStat,
+        attack_stat:  newAttackStat,
+        defence_stat: newDefenceStat,
+        speed_stat:   newSpeedStat,
+        variant:      "Normal",
+        xp_lower:     updatedMortyProgress.xp_lower,
+        xp_upper:     updatedMortyProgress.xp_upper
+    };
+
+    return [{
+        owned_morty_id: ownedMortyId,
+        xp_earned:      xpEarned,
+        owned_morty_datas: updatedMortyProgress.didLevelUp
+            ? [
+                // First entry: snapshot at the exact level-up threshold
+                {
+                    ...mortyDataEntry,
+                    xp: updatedMortyProgress.xp_lower  // exactly level³
+                },
+                // Second entry: actual final XP after carry-over
+                mortyDataEntry
+            ]
+            : [ mortyDataEntry ]
+    }];
+}
+
+async function legacyBotTrainerXp(user,botPayload,playerId) {
+    // Calculate dynamic Trainer XP earned matching original game mechanics
+    const playerLevel = parseInt(user.level, 10);
+    const botLevel = botPayload.level;
+
+    // Trainer/bot battle formula: (Base XP * Level / 7) * LevelModifier * TrainerModifier(1.5)
+    const baseXp = 64;
+    const trainerModifier = 1.5;
+    const rawModifier = 1.0 - 0.25 * (playerLevel - botLevel);
+    const levelModifier = Math.max(0.2, Math.min(1.0, rawModifier));
+
+    const XP_EARNED_PVB = Math.floor((baseXp * botLevel / 7.0) * levelModifier * trainerModifier);
+
+    const { level: newLevel, xp: newXp, xp_lower: newXpLower, xp_upper: newXpUpper } = calculateTrainerLevelUp(
+        playerLevel,
+        parseInt(user.xp, 10),
+        XP_EARNED_PVB
+    );
+
+    // Persist new level/xp to DB
+    await pool.execute(
+        `UPDATE users SET level = ?, xp = ?, xp_lower = ?, xp_upper = ? WHERE player_id = ?`,
+        [newLevel, newXp, newXpLower, newXpUpper, playerId]
+    );
+    return {
+        streak: 0,
+        streak_old: 0,
+        xp_earned: XP_EARNED_PVB,
+        xp_multiplier: 0,
+        player_datas: [{
+            level:     newLevel,
+            xp:        newXp,
+            xp_lower:  newXpLower,
+            xp_upper:  newXpUpper
+        }]
+    };
+}
+
 app.post('/session/battle/move', async (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -4980,7 +5102,7 @@ await broadcastRoomSSE(roomId, "room:user-modified", {
                     // Enemy eliminated -> Process Victory Calculation
                     outcome = "WIN";
                     if (growth.enabled()) {
-                        reward = await wildXp(pool,battle,sessionId,active,wildMorty,projectOwnedMorty);
+                        reward = await battleXp(pool,battle,sessionId,active,wildMorty,projectOwnedMorty);
                     }
                 }
             }
@@ -5080,6 +5202,15 @@ if (battle.battle_type == "PvB") {
 
     let outcome = "CONTINUE";
     let turnDatas = [];
+    let campaignReward;
+    if (growth.enabled()) {
+        releaseMove = reserveParty(playerId);
+        if (!releaseMove || (type === 'ATTACK' && (battle.player_hp <= 0 ||
+            ownedMortyId !== battle.player_active_morty ||
+            !battle.growth_actor?.owned_attacks.some(a => a.attack_id === moveId && a.pp > 0)))) {
+            return res.status(409).json({success:false});
+        }
+    }
     let xpDatas = [];
 
     const aiMove = getAiMove();
@@ -5254,87 +5385,13 @@ if (battle.battle_type == "PvB") {
                 // No living bot Morties remain -> Process the actual victory.
                 outcome = "WIN";
 
-                const [mortyRows] = await pool.execute(
-                `SELECT level, xp, hp_stat, attack_stat, defence_stat, speed_stat
-                 FROM owned_morties WHERE owned_morty_id = ? AND player_id = ? LIMIT 1`,
-                [ownedMortyId, playerId]
-            );
-
-            const currentMortyLevel  = mortyRows.length ? parseInt(mortyRows[0].level,        10) : 1;
-            const currentMortyXp     = mortyRows.length ? parseInt(mortyRows[0].xp,           10) : 0;
-            const currentHpStat      = mortyRows.length ? parseInt(mortyRows[0].hp_stat,      10) : 20;
-            const currentAttackStat  = mortyRows.length ? parseInt(mortyRows[0].attack_stat,  10) : 11;
-            const currentDefenceStat = mortyRows.length ? parseInt(mortyRows[0].defence_stat, 10) : 10;
-            const currentSpeedStat   = mortyRows.length ? parseInt(mortyRows[0].speed_stat,   10) : 10;
-
-            const attacker = { level: currentMortyLevel };
-            const defender = {
-                level:   botTeam.find(m => String(m.owned_morty_id) === String(wildOwnedMortyId))?.level || 5,
-                base_xp: 64
-            };
-
-            const xpEarned = calculateBattleXp(attacker, defender, 'bot');
-
-            const updatedMortyProgress = calculateMortyLevelAndBounds(currentMortyLevel, currentMortyXp, xpEarned);
-
-            const levelDiff      = updatedMortyProgress.level - currentMortyLevel;
-            // Grow stats additively from current values — never reset to base
-            const newHpStat      = currentHpStat      + (levelDiff * 2);
-            const newAttackStat  = currentAttackStat  + (levelDiff * 4);
-            const newDefenceStat = currentDefenceStat + (levelDiff * 2);
-            const newSpeedStat   = currentSpeedStat   +  levelDiff;
-
-            await pool.execute(
-               `UPDATE owned_morties 
-               SET level = ?, xp = ?, xp_lower = ?, xp_upper = ?, hp_stat = ?, attack_stat = ?, defence_stat = ?, speed_stat = ? 
-               WHERE owned_morty_id = ? AND player_id = ?`,
-                [
-                    updatedMortyProgress.level,
-                    updatedMortyProgress.xp,
-                    updatedMortyProgress.xp_lower,
-                    updatedMortyProgress.xp_upper,
-                    newHpStat,
-                    newAttackStat,
-                    newDefenceStat,
-                    newSpeedStat,
-                    ownedMortyId,
-                    playerId
-                ]
-            );
-
-            // 3. Construct response `xpDatas` array matching client expectations
-            if (updatedMortyProgress.didLevelUp) {
-                //console.log(`[PvB LEVEL UP] Morty ${ownedMortyId} reached level ${updatedMortyProgress.level}`);
-            }
-
-            const mortyDataEntry = {
-                level:        updatedMortyProgress.level,
-                xp:           updatedMortyProgress.xp,
-                hp:           playerHp,
-                hp_stat:      newHpStat,
-                attack_stat:  newAttackStat,
-                defence_stat: newDefenceStat,
-                speed_stat:   newSpeedStat,
-                variant:      "Normal",
-                xp_lower:     updatedMortyProgress.xp_lower,
-                xp_upper:     updatedMortyProgress.xp_upper
-            };
-
-            xpDatas = [{
-                owned_morty_id: ownedMortyId,
-                xp_earned:      xpEarned,
-                owned_morty_datas: updatedMortyProgress.didLevelUp
-                    ? [
-                        // First entry: snapshot at the exact level-up threshold
-                        {
-                            ...mortyDataEntry,
-                            xp: updatedMortyProgress.xp_lower  // exactly level³
-                        },
-                        // Second entry: actual final XP after carry-over
-                        mortyDataEntry
-                    ]
-                    : [ mortyDataEntry ]
-            }];
+                if (growth.enabled()) {
+                    const enemy = botTeam.find(m => m.owned_morty_id === wildOwnedMortyId);
+                    campaignReward = await battleXp(pool,battle,sessionId,
+                        {...battle.growth_actor,hp:playerHp},enemy,projectOwnedMorty);
+                }
+                xpDatas = campaignReward?.xp_datas ?? await legacyBotMortyXp(
+                    ownedMortyId,playerId,botTeam,wildOwnedMortyId,playerHp);
             }
         }
     }
@@ -5387,33 +5444,9 @@ if (battle.battle_type == "PvB") {
         botPayload.state    = "WORLD";
         botPayload._updated = new Date().toISOString();
 		
-		// Calculate dynamic Trainer XP earned matching original game mechanics
-        const playerLevel = parseInt(userRows[0].level, 10);
-        const botLevel = botPayload.level;
-        
-        // Trainer/bot battle formula: (Base XP * Level / 7) * LevelModifier * TrainerModifier(1.5)
-        const baseXp = 64; 
-        const trainerModifier = 1.5;
-        const rawModifier = 1.0 - 0.25 * (playerLevel - botLevel);
-        const levelModifier = Math.max(0.2, Math.min(1.0, rawModifier));
-        
-        const XP_EARNED_PVB = Math.floor((baseXp * botLevel / 7.0) * levelModifier * trainerModifier);
-
-        const { level: newLevel, xp: newXp, xp_lower: newXpLower, xp_upper: newXpUpper, didLevelUp } = calculateTrainerLevelUp(
-            playerLevel,
-            parseInt(userRows[0].xp, 10),
-            XP_EARNED_PVB
-        );
-
-        // Persist new level/xp to DB
-        await pool.execute(
-            `UPDATE users SET level = ?, xp = ?, xp_lower = ?, xp_upper = ? WHERE player_id = ?`,
-            [newLevel, newXp, newXpLower, newXpUpper, playerId]
-        );
-
-        if (didLevelUp) {
-            //console.log(`[LEVEL UP] Player ${playerId} reached level ${newLevel} via PvB`);
-        }
+		const trainer = campaignReward ? campaignReward.player_xp_datas :
+            await legacyBotTrainerXp(userRows[0],botPayload,playerId);
+        battle.state = 'ENDED';
 
         sendPrivateSSE(playerId, "battle:turn-result", {
             battle_id: battleId,
@@ -5421,18 +5454,7 @@ if (battle.battle_type == "PvB") {
             turn_datas: turnDatas,
             player_datas: {
                 player: {
-                    player_xp_datas: {
-                        streak: 0,
-                        streak_old: 0,
-                        xp_earned: XP_EARNED_PVB,
-                        xp_multiplier: 0,
-                        player_datas: [{
-                            level:     newLevel,
-                            xp:        newXp,
-                            xp_lower:  newXpLower,
-                            xp_upper:  newXpUpper
-                        }]
-                    },
+                    ...(trainer ? {player_xp_datas:trainer} : {}),
                     xp_datas: xpDatas,
                     rewards: [{
                         type: "ITEM",
@@ -5441,7 +5463,7 @@ if (battle.battle_type == "PvB") {
                         amount_received: 0,
                         amount: 1
                     }],
-                    attacks_to_learn: [],
+                    attacks_to_learn: campaignReward?.attacks_to_learn ?? [],
                     move_log: {
                         cooldown: { ATTACK: 0 },
                         count: { ATTACK: turnDatas.length },
@@ -5968,10 +5990,14 @@ app.post('/user/register', async (req, res) => {
                 await connection.beginTransaction();
 
                 // stmt_1: Insert user account baseline profile
-                await connection.execute(`
+                const [registered] = await connection.execute(`
                     INSERT INTO users (secret, player_id, username, player_avatar_id, level, xp, streak, active_deck_id, decks_owned, tags, xp_lower, xp_upper, created_with_ip)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                `, [secret, player_id, username, avatar, '1', '0', '0', '0', '3', '[]', '0', '1', ip]);
+                `, [secret, player_id, username, avatar, '1', '0', '0', '0', '3', '[]', '0', growth.enabled() ? 100 : 1, ip]);
+                if (growth.enabled()) {
+                    await connection.execute('INSERT INTO trainer_growth (user_id,player_id) VALUES (?,?)',
+                        [registered.insertId,player_id]);
+                }
 
                 // stmt_2: Map starting deck index structure
                 await connection.execute(`
@@ -6976,6 +7002,8 @@ app.post('/session/battle-bot', async (req, res) => {
             opponent_morties: opponentOwnedMorties.map(m => ({ ...m })),
 
             player_active_morty: playerActiveMortyId,
+            growth_actor: matchedActiveMorty,
+            room_id: roomId,
             player_hp: playerHpValue,
 
             state: "ACTIVE",

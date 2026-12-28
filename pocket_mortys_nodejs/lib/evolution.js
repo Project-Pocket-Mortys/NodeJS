@@ -177,7 +177,7 @@ function installEvolution(app,pool,battles,project,projectLockProfile) {
             await db.execute('UPDATE owned_morties SET is_locked=? WHERE id=?',[Number(is_locked),rows[0].id]);
         }
         const [[profile]] = await db.execute(
-            'SELECT player_id,username,player_avatar_id,level,xp,streak,active_deck_id,decks_owned,tags FROM users WHERE id=?',
+            'SELECT player_id,username,player_avatar_id,level,xp,xp_lower,xp_upper,streak,active_deck_id,decks_owned,tags FROM users WHERE id=?',
             [user.id]);
         const [decks] = await db.execute('SELECT deck_id,owned_morty_ids FROM decks WHERE player_id=? ORDER BY id',
             [user.player_id]);

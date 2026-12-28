@@ -12,7 +12,7 @@ async function post(path,body) {
     const res = await fetch(env.origin+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     return {status:res.status,body:await res.json()};
 }
-const tables = ['wild_xp_awards','morty_growth','owned_morties','users','owned_avatars','owned_items','decks','mortydex'];
+const tables = ['room_ids','trainer_growth','bot_xp_awards','wild_xp_awards','morty_growth','owned_morties','users','owned_avatars','owned_items','decks','mortydex'];
 beforeEach(async () => {
     env.world.activeSseConnections.clear();
     env.world.SpawnedMorties.clear();
@@ -147,4 +147,101 @@ test('verified evolution changes bases, keeps the damage deficit and never reviv
         assert.equal((await query('SELECT * FROM morty_growth')).length,hp?2:3);
         assert.notEqual(owned_morty_id,body.created.owned_morty_id);
     }
+});
+
+async function botFixture() {
+    const {session_id,owned_morty_id,events,foreign} = await battleFixture();
+    env.battles.clear();
+    const [{player_id}] = await query('SELECT player_id FROM users');
+    await query("INSERT INTO room_ids (room_id,world_id,zone_id) VALUES ('test','1','1')");
+    await query("UPDATE users SET xp=80,streak=3");
+    const bot_id = randomUUID();
+    env.world.livePlayerPositions.set(player_id,{x:2,y:2});
+    env.world.SpawnedBots.set('test',[{bot_id,level:5,placement:[2,2],owned_morties:[
+        {owned_morty_id:randomUUID(),morty_id:'MortyDefault',level:5,hp:20}
+    ]}]);
+    const start = await post('/session/battle-bot',{session_id,bot_id});
+    assert.equal(start.status,200,JSON.stringify(start));
+    const [name,{battle_id}] = events.shift();
+    assert.equal(name,'battle:start');
+    const move = (type='ATTACK') => post('/session/battle/move',{session_id,battle_id,type,owned_morty_id,move_id:'AttackOutburst'});
+    return {move,events,foreign,session_id};
+}
+test('bot start, rollback, retry and reload keep trainer and Morty progression together',async () => {
+    const {move,events,foreign,session_id} = await botFixture();
+    await query("CREATE TRIGGER no_bot BEFORE INSERT ON bot_xp_awards FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try {
+        assert.equal((await move()).status,500);
+        assert.equal((await query('SELECT xp FROM users'))[0].xp,80);
+        assert.equal((await query('SELECT xp FROM owned_morties'))[0].xp,200);
+        assert.deepEqual(events,[]);
+    } finally { await query('DROP TRIGGER no_bot'); }
+    assert.equal((await move()).status,200);
+    assert.equal((await move()).status,404);
+    assert.deepEqual(foreign,[]);
+    assert.equal(events.length,1);
+    const reward = events[0][1].player_datas.player;
+    assert.deepEqual(reward.player_xp_datas,{streak:3,streak_old:3,xp_earned:53,
+        player_datas:[{level:2,xp:133,xp_lower:100,xp_upper:300}]});
+    const {body} = await post('/session/player-details',{session_id});
+    assert.deepEqual([body.level,body.xp,body.xp_lower,body.xp_upper],[2,133,100,300]);
+    assert.equal(body.owned_morties[0].xp,253);
+    assert.deepEqual(body.owned_morties,reward.xp_datas[0].owned_morty_datas);
+    assert.equal((await query('SELECT * FROM bot_xp_awards')).length,1);
+});
+test('bot retreats award neither trainer nor Morty XP',async () => {
+    const {move} = await botFixture();
+    assert.equal((await move('RUN')).status,200);
+    assert.equal((await query('SELECT xp FROM users'))[0].xp,80);
+    assert.equal((await query('SELECT xp FROM owned_morties'))[0].xp,200);
+    assert.deepEqual(await query('SELECT * FROM bot_xp_awards'),[]);
+});
+test('trainer levels saturate and reject inconsistent snapshots',() => {
+    const {trainerStep} = require('../lib/battle-xp');
+    const cap = {level:100,xp:495000,xp_lower:495000,xp_upper:505000};
+    assert.deepEqual(trainerStep({level:1,xp:0,xp_lower:0,xp_upper:100},500000),cap);
+    assert.equal(trainerStep(cap,50),null);
+    assert.throws(()=>trainerStep({...cap,xp_upper:0},50),/FAILED/);
+});
+
+test('real wild start and three attacks award only Morty XP',async () => {
+    const {session_id,owned_morty_id,events,foreign} = await battleFixture();
+    env.battles.clear();
+    await query("INSERT INTO room_ids (room_id,world_id,zone_id) VALUES ('test','1','1')");
+    const wild_morty_id = randomUUID();
+    env.world.SpawnedMorties.set('test',[{wild_morty_id,state:'WORLD',morty_id:'MortyDefault',placement:[2,2]}]);
+    const start = await post('/session/battle-wild-morty',{session_id,wild_morty_id});
+    assert.equal(start.status,200,JSON.stringify(start));
+    const [name,{battle_id}] = events.shift();
+    assert.equal(name,'battle:start');
+    for (let turn=0;turn<3;turn++) {
+        const result = await post('/session/battle/move',{session_id,battle_id,type:'ATTACK',owned_morty_id,move_id:'AttackOutburst'});
+        assert.equal(result.status,200);
+    }
+    const win = events.at(-1)[1];
+    assert.equal(win.outcome,'WIN');
+    assert.deepEqual(foreign,[]);
+    assert.equal(win.player_datas.player.xp_datas[0].xp_earned,35);
+    assert.equal(win.player_datas.player.player_xp_datas,undefined);
+    const [saved] = await query('SELECT xp,hp FROM owned_morties');
+    assert.equal(saved.xp,235);
+    assert.ok(saved.hp >= 17 && saved.hp <= 21);
+    assert.equal(saved.hp,win.player_datas.player.xp_datas[0].owned_morty_datas[0].hp);
+    const profile = await post('/session/owned_morties/lock',{session_id});
+    assert.deepEqual([profile.body.xp,profile.body.xp_lower,profile.body.xp_upper],[0,0,100]);
+});
+test('default registration and bot victory use legacy progression without enrollment',async () => {
+    delete process.env.PM_NODE_GROWTH;
+    try {
+        const {move} = await botFixture();
+        const [starter] = await query('SELECT hp_stat,defence_stat FROM owned_morties');
+        assert.deepEqual(starter,{hp_stat:20,defence_stat:10});
+        assert.equal((await query('SELECT xp_upper FROM users'))[0].xp_upper,1);
+        await query('UPDATE users SET xp=0');
+        assert.equal((await move()).status,200);
+        assert.ok((await query('SELECT xp FROM owned_morties'))[0].xp>200);
+        assert.deepEqual(await query('SELECT * FROM trainer_growth'),[]);
+        assert.deepEqual(await query('SELECT * FROM morty_growth'),[]);
+        assert.deepEqual(await query('SELECT * FROM bot_xp_awards'),[]);
+    } finally { process.env.PM_NODE_GROWTH='campaign-v1'; }
 });
