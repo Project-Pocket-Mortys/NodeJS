@@ -175,3 +175,77 @@ test('timeout releases the real spawn and does not charge',async t => {
     assert.equal(f.turns()[0].outcome,'ABANDONED');
     assert.equal((await f.start()).status,200);
 });
+
+test('multi-hit stopping, recoil and capped absorption preserve AP and HP deltas',() => {
+    const create = () => combat.generate('MortyDefault','Normal',5,growth.initial('MortyDefault'));
+    const actor = create(), target = create();
+    const first = {attack_id:'Attack100YearsForever',pp:3};
+    const miss = combat.strike(actor,target,first,'a','b',()=>1);
+    assert.equal(first.pp,2);
+    assert.equal(miss.effect_datas.length,1);
+    assert.equal(miss.effect_datas[0].damage,0);
+    first.attack_id = 'AttackAstronomicalDeal';
+    assert.equal(combat.strike(actor,target,first,'a','b',()=>1).effect_datas.length,5);
+    assert.equal(first.pp,1);
+    actor.hp--;
+    first.attack_id = 'AttackBottomFeeder';
+    const absorb = combat.strike(actor,target,first,'a','b',()=>0.5);
+    assert.equal(absorb.effect_datas[0].amount,1);
+    assert.equal(actor.hp,actor.hp_stat);
+    assert.equal(first.pp,0);
+    assert.throws(()=>combat.select(actor,'AttackStruggle'),/FAILED/);
+    actor.owned_attacks[0].pp = 0;
+    target.hp = 1;
+    const recoil = combat.strike(actor,target,combat.choose(actor,target),'a','b',()=>0.5);
+    assert.equal(recoil.attack_id,'AttackStruggle');
+    assert.equal(recoil.effect_datas[0].damage,1);
+    assert.equal(recoil.effect_datas[1].to_self,true);
+    assert.equal(recoil.effect_datas[1].is_critical,false);
+    assert.ok(actor.hp < actor.hp_stat);
+    assert.deepEqual(recoil.attacker_morty_datas,[]);
+    assert.equal(actor.owned_attacks[0].pp,0);
+});
+test('a run after a miss leaves the original spawn in the room and permits a fresh start',async t => {
+    const f = await encounter(t);
+    await f.roll(254);
+    await f.ready();
+    assert.equal((await f.move()).status,200);
+    assert.equal((await f.move({type:'RUN'})).status,200);
+    assert.equal((await f.record()).outcome,'RUN');
+    assert.equal(f.spawn.state,'WORLD');
+    assert.equal((await f.start()).status,200);
+    assert.equal((await query('SELECT * FROM wild_encounters')).length,2);
+});
+
+test('a faster wild knockout spends no player AP and forced replacement skips retaliation',async t => {
+    const f = await encounter(t);
+    await f.roll(0);
+    await f.ready();
+    await f.move();
+    const [reserve] = await query("SELECT * FROM owned_morties WHERE morty_id='MortyScruffy'");
+    await query('UPDATE decks SET owned_morty_ids=?',[JSON.stringify([f.owned_morty_id,reserve.owned_morty_id])]);
+    await query('UPDATE owned_morties SET hp=1 WHERE owned_morty_id=?',[f.owned_morty_id]);
+    const next = {wild_morty_id:randomUUID(),state:'WORLD',morty_id:'MortyDefault',placement:[1,1]};
+    env.world.SpawnedMorties.set(room,[next]);
+    // A legacy fighter without growth provenance supplies the slow lead.
+    await query('DELETE FROM morty_growth WHERE owned_row_id<>?',[reserve.id]);
+    await query('UPDATE owned_morties SET speed_stat=5 WHERE owned_morty_id=?',[f.owned_morty_id]);
+    assert.equal((await post('/session/battle-wild-morty',{wild_morty_id:next.wild_morty_id})).status,200);
+    const [battle_id] = env.battles.keys();
+    await f.ready({battle_id});
+    assert.equal((await f.move({battle_id,type:'ATTACK',move_id:'AttackOutburst'})).status,200);
+    const first = f.turns().at(-1);
+    assert.equal(first.outcome,'FORCE_SWITCH');
+    assert.equal(first.turn_datas.length,1);
+    const [saved] = await query('SELECT * FROM owned_morties WHERE owned_morty_id=?',[f.owned_morty_id]);
+    assert.equal(JSON.parse(saved.attacks_array)[0].pp,12);
+    await f.ready({battle_id});
+    const change = move_id => f.move({battle_id,type:'SWITCH',move_id});
+    assert.equal((await change(randomUUID())).status,409);
+    assert.equal((await change(reserve.owned_morty_id)).status,200);
+    const second = f.turns().at(-1);
+    assert.equal(second.outcome,'CONTINUE');
+    assert.deepEqual(second.turn_datas.map(a=>a.type),['SWITCH']);
+    assert.equal(second.player_datas.player.active_owned_morty,reserve.owned_morty_id);
+    assert.equal((await f.move({battle_id,type:'RUN'})).status,200);
+});

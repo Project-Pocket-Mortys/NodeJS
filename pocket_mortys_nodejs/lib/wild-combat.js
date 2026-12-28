@@ -3,6 +3,7 @@ const crypto = require('node:crypto');
 const {Rejection} = require('./shop');
 const growth = require('./growth');
 const {attacks,species} = require('./single-hits.json');
+const chains = require('./hit-chains.json');
 const ap = require('./attack-ap.json');
 const catalog = require('./growth.json');
 const model = '00000000-0000-0000-0000-000000000002';
@@ -55,34 +56,81 @@ function damage(level,other,attack,defence,power,element,critical,variance) {
     return Math.max(1,Math.floor(f(element*f(f(variance)*base))));
 }
 
+function definition(id) {
+    if (Object.hasOwn(chains,id)) return chains[id];
+    if (!Object.hasOwn(attacks,id)) return null;
+    const {power,accuracy,element} = attacks[id];
+    return {element,effects:[{power,accuracy,continue_on_miss:false}]};
+}
+
+function exhausted(actor) {
+    return actor.owned_attacks.length > 0 && actor.owned_attacks.every(a => a.pp === 0);
+}
+function select(actor,id) {
+    if (id === 'AttackStruggle') {
+        check(exhausted(actor));
+        return {attack_id:id};
+    }
+    const slot = actor.owned_attacks.find(a => a.attack_id === id);
+    check(slot && slot.pp > 0 && definition(id));
+    return slot;
+}
+
 function choose(enemy,player) {
+    if (exhausted(enemy)) return select(enemy,'AttackStruggle');
     let best, score = -1;
     for (const slot of enemy.owned_attacks) {
-        const hit = attacks[slot.attack_id];
-        if (!hit || slot.pp <= 0) continue;
-        const value = hit.power * modifier(hit.element,player.morty_id);
+        const move = definition(slot.attack_id);
+        if (!move || slot.pp <= 0) continue;
+        let power = 0, reach = 1;
+        for (const effect of move.effects) {
+            const chance = Math.min(1,effect.accuracy ?? 1);
+            if (!effect.to_self) power += reach * chance * Math.max(1,effect.power);
+            if (!effect.continue_on_miss) reach *= chance;
+        }
+        const value = power * modifier(move.element,player.morty_id);
         if (value > score) { best = slot; score = value; }
     }
     check(best);
     return best;
 }
 
-// Actors are transaction-local copies. Decrement the selected slot even on a miss.
+const hpDelta = m => ({owned_morty_id:m.owned_morty_id,hp:m.hp});
+
+// Actors are transaction-local copies. A chain spends a single AP even on a miss.
 function strike(actor,target,slot,from,to,random = draw) {
-    check(slot && slot.pp > 0 && Object.hasOwn(attacks,slot.attack_id));
+    check(slot && definition(slot.attack_id));
     const {attack_id} = slot;
-    const {power,element,accuracy} = attacks[attack_id];
+    const {element,effects} = definition(attack_id);
     const element_modifier = modifier(element,target.morty_id);
-    const is_accurate = random() < f(accuracy);
-    const is_critical = is_accurate && random() < f(0.1);
-    const lost = is_accurate ? Math.min(target.hp,damage(actor.level,target.level,actor.attack_stat,
-        target.defence_stat,power,element_modifier,is_critical,f(0.85+0.15*random()))) : 0;
-    target.hp -= lost;
-    slot.pp--;
+    const attacker_morty_datas = [], effect_datas = [];
+    if (attack_id === 'AttackStruggle') {
+        check(exhausted(actor));
+    } else {
+        check(slot.pp > 0);
+        --slot.pp;
+        attacker_morty_datas.push({owned_morty_id:actor.owned_morty_id,owned_attacks:[{attack_id,pp:slot.pp}]});
+    }
+    for (const {accuracy,power,continue_on_miss,to_self=false,type='Hit',percent} of effects) {
+        if (!to_self && (!target.hp || !actor.hp)) break;
+        const recipient = to_self ? actor : target;
+        const is_accurate = accuracy === null || f(random()) < f(accuracy);
+        const is_critical = is_accurate && !to_self && f(random()) < f(0.1);
+        const lost = is_accurate ? Math.min(recipient.hp,damage(actor.level,recipient.level,actor.attack_stat,
+            recipient.defence_stat,power,modifier(element,recipient.morty_id),is_critical,f(0.85+0.15*f(random())))) : 0;
+        recipient.hp -= lost;
+        const delta = {type,is_accurate,is_critical,to_self,continue_on_miss,damage:lost,
+            attacker_morty_datas:[],defender_morty_datas:[hpDelta(recipient)]};
+        if (type === 'Absorb') {
+            delta.amount = Math.min(actor.hp_stat-actor.hp,Math.ceil(f(f(lost)*f(percent))));
+            actor.hp += delta.amount;
+            delta.attacker_morty_datas.push(hpDelta(actor));
+        }
+        effect_datas.push(delta);
+        if (!is_accurate && !continue_on_miss) break;
+    }
     return {type:'ATTACK',attacker_player_id:from,defender_player_id:to,attack_id,element_modifier,
-        attacker_morty_datas:[{owned_morty_id:actor.owned_morty_id,owned_attacks:[{attack_id,pp:slot.pp}]}],
-        defender_morty_datas:[],effect_datas:[{type:'Hit',is_accurate,is_critical,to_self:false,
-            continue_on_miss:false,damage:lost,defender_morty_datas:[{owned_morty_id:target.owned_morty_id,hp:target.hp}]}]};
+        attacker_morty_datas,defender_morty_datas:[],effect_datas};
 }
 
-module.exports = {generate,caught,damage,choose,strike,check,model};
+module.exports = {generate,caught,damage,choose,select,strike,check,model};

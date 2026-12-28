@@ -118,10 +118,15 @@ async function move(pool,session,battle,request,spawn,project) {
         const inputs = decode(entry.growth_json);
         check(equal(original,combat.generate(spawn.morty_id,original.variant,original.level,inputs)) &&
             equal(enemy,battle.opponent.owned_morties[0]) && enemy.hp > 0);
-        const row = (await party(db,user)).find(m => m.owned_morty_id === battle.player.active_owned_morty);
-        const actor = battle.player.owned_morties.find(m => m.owned_morty_id === battle.player.active_owned_morty);
-        check(row && row.hp > 0 && equal(project(row),actor));
-        const active = structuredClone(actor);
+        const team = await party(db,user);
+        const currentId = battle.player.active_owned_morty;
+        const current = team.find(m => m.owned_morty_id === currentId);
+        check(current && equal(team.map(project),battle.player.owned_morties));
+        const switching = type === 'SWITCH';
+        const forced = switching && current.hp === 0;
+        const row = switching ? team.find(m => m.owned_morty_id === move_id) : current;
+        check(row && (!switching || move_id !== currentId));
+        const active = project(row);
         const turn_datas = [];
         const player = {attacks_to_learn:[],move_log:{cooldown:{},count:{[type]:1},cooldown_next:{ITEM:1},last_move_type:type}};
         let outcome = 'CONTINUE', captured = null;
@@ -129,9 +134,19 @@ async function move(pool,session,battle,request,spawn,project) {
             outcome = 'RUN';
             turn_datas.push({type,attacker_player_id:player_id});
         } else {
-            check(owned_morty_id === row.owned_morty_id && battle.deadline > Date.now());
+            check(owned_morty_id === currentId && row.hp > 0 && battle.deadline > Date.now());
+            let countered = false;
+            const retaliate = () => {
+                turn_datas.push(combat.strike(enemy,active,combat.choose(enemy,active),other,player_id));
+                countered = true;
+            };
             const verified = await growth.read(db,row);
-            if (type === 'ITEM') {
+            if (switching) {
+                player.active_owned_morty = move_id;
+                turn_datas.push({type,attacker_player_id:player_id,defender_player_id:other,owned_morty_id:move_id,
+                    attacker_morty_datas:[{owned_morty_id:move_id,hp:active.hp,is_poisoned:false,is_paralysed:false}],
+                    defender_morty_datas:[]});
+            } else if (type === 'ITEM') {
                 check(move_id === chip);
                 combat.choose(enemy,active);
                 const result = await applyChip(db,user,enemy,inputs,entry.next_roll);
@@ -141,37 +156,43 @@ async function move(pool,session,battle,request,spawn,project) {
                 if (result.id) {
                     outcome = 'CAUGHT';
                     captured = result.id;
+                    player.xp_datas = [];
                     player.rewards = [{type:'MORTY',morty_id:enemy.morty_id,level:enemy.level,variant:enemy.variant,
                         added_to_active_deck:false,owned_morty_limit_reached:false,owned_morty:project(result.row)}];
                 }
             } else {
                 check(type === 'ATTACK');
                 if (verified) slots(row);
-                const slot = active.owned_attacks.find(a => a.attack_id === move_id);
-                turn_datas.push(combat.strike(active,enemy,slot,player_id,other));
-                row.attacks_array = JSON.stringify(active.owned_attacks);
-                await db.execute('UPDATE owned_morties SET attacks_array=? WHERE id=?',[row.attacks_array,row.id]);
-                if (!enemy.hp) {
+                const slot = combat.select(active,move_id);
+                if (enemy.speed_stat > active.speed_stat) retaliate();
+                if (active.hp && enemy.hp) {
+                    turn_datas.push(combat.strike(active,enemy,slot,player_id,other));
+                    row.attacks_array = JSON.stringify(active.owned_attacks);
+                    await db.execute('UPDATE owned_morties SET attacks_array=? WHERE id=?',[row.attacks_array,row.id]);
+                }
+            }
+            if (outcome === 'CONTINUE') {
+                if (!countered && !forced && enemy.hp && active.hp) retaliate();
+                await db.execute('UPDATE owned_morties SET hp=? WHERE id=?',[active.hp,row.id]);
+                const reserve = team.some(m => m.id !== row.id && m.hp > 0);
+                if (!enemy.hp && (active.hp || reserve)) {
                     outcome = 'WIN';
+                    player.rewards = [];
+                    player.xp_datas = [];
                     if (verified) {
                         Object.assign(player,await awardMorty(db,row,active,verified,enemy,true,project));
                         await db.execute('INSERT INTO wild_xp_awards (battle_id,owned_row_id,xp_earned) VALUES (?,?,?)',
                             [battle_id,row.id,player.xp_datas[0].xp_earned]);
                     }
-                }
-            }
-            if (outcome === 'CONTINUE') {
-                turn_datas.push(combat.strike(enemy,active,combat.choose(enemy,active),other,player_id));
-                await db.execute('UPDATE owned_morties SET hp=? WHERE id=?',[active.hp,row.id]);
-                if (!active.hp) outcome = 'LOSE';
+                } else if (!active.hp) outcome = reserve ? 'FORCE_SWITCH' : 'LOSE';
             }
         }
         const [saved] = await db.execute('UPDATE wild_encounters SET current_json=?,outcome=?,captured_row_id=?,'+
             'turn_number=turn_number+1,next_roll=? WHERE battle_id=? AND turn_number=? AND outcome=\'ACTIVE\'',
-            [JSON.stringify(enemy),outcome === 'CONTINUE' ? 'ACTIVE' : outcome,captured,crypto.randomInt(255),battle_id,turn]);
+            [JSON.stringify(enemy),['CONTINUE','FORCE_SWITCH'].includes(outcome) ? 'ACTIVE' : outcome,captured,crypto.randomInt(255),battle_id,turn]);
         check(saved.affectedRows === 1);
         return {active,enemy,event:{battle_id,outcome,turn_datas,player_datas:{player,opponent:{}},
-            battle_abandoned:outcome === 'RUN'}};
+            ...(outcome === 'RUN' ? {battle_abandoned:true} : {})}};
     });
 }
 module.exports = {start,move};

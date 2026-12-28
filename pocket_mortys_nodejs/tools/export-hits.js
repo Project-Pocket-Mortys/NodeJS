@@ -11,3 +11,17 @@ assert.equal(Object.keys(metadata.species).length,564);
 writeFileSync(__dirname+'/../lib/single-hits.json',JSON.stringify({
     attacks:metadata.attacks,species:metadata.species
 },null,2)+'\n');
+
+const chains = {};
+for (const kind of ['multi','absorb','self']) {
+    const {attacks} = JSON.parse(execFileSync('git',['-C',process.argv[2],'show',revision+':config/'+kind+'_hits.json'],
+        {encoding:'utf8'}));
+    for (const [id,move] of Object.entries(attacks)) {
+        if (!move.effects.every(e => ['Hit','Absorb'].includes(e.type ?? 'Hit'))) continue;
+        assert.ok(!chains[id] && !metadata.attacks[id]);
+        chains[id] = move;
+    }
+}
+assert.ok(chains.AttackStruggle);
+writeFileSync(__dirname+'/../lib/hit-chains.json','{\n'+Object.entries(chains)
+    .map(([name,data]) => '  '+JSON.stringify(name)+': '+JSON.stringify(data)).join(',\n')+'\n}\n');

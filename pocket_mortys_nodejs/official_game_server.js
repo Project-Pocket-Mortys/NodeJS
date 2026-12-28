@@ -4648,9 +4648,10 @@ app.post('/session/battle/move', async (req, res) => {
             battle.deadline = null;
             ++battle.turn;
             Object.assign(battle.player.owned_morties.find(m => m.owned_morty_id === active.owned_morty_id),active);
+            battle.player.active_owned_morty = active.owned_morty_id;
             battle.opponent.owned_morties[0] = enemy;
             sendPrivateSSE(playerId,'battle:turn-result',event);
-            if (event.outcome !== 'CONTINUE') {
+            if (!['CONTINUE','FORCE_SWITCH'].includes(event.outcome)) {
                 finishWildBattle(battle,spawn,['WIN','CAUGHT'].includes(event.outcome));
             }
             return res.json({success:true});
