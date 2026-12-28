@@ -8,13 +8,13 @@ The [Android 2.41.0 slot trace](https://github.com/Project-Pocket-Mortys/PHP/blo
 
 * POST /session/owned_morties/learn-attacks takes session_id and owned_morties entries containing owned_morty_id and attack_ids. Retain the first four slots. Null holes keep their positions. All-null entries leave the instance untouched. Response owned_morties contains updated instances. No lab fee is charged. Missing inputs give 400 BAD_REQUEST and unknown sessions give 401 NOT_AUTHENTICATED. Rejected batches return 409 FAILED and roll back together.
 * For the [growth profile](node-growth.md), verified instances require WORLD state and distinct eligible moves from the current species and level. New moves start full. Equipped moves use attacks_array. Migration 005 stores unequipped balances against the numeric growth row. Re-equipping preserves spent AP including zero. Evolution retains this row and consuming a donor deletes its balances through cascading foreign keys.
-* POST /session/battle/move on verified wild and bot attacks checks the active identity and compares live slots with the locked database row. One AP is spent per executed attack. On victory the debit, XP and EVs commit together. The private battle:turn-result attacker_morty_datas carries the remaining pp. AttackStruggle requires all slots at zero and returns no slot change. This covers AP handling only. Damage, recoil, effects, enemy AP, PvP and other encounter modes still need separate work.
+* POST /session/battle/move on verified wild and bot attacks checks the active identity and compares live slots with the locked database row. One AP is spent per executed attack. On victory the debit, XP and EVs commit together. The private battle:turn-result attacker_morty_datas carries the remaining pp. AttackStruggle requires all slots at zero and returns no slot change. This covers AP handling only. See [wild combat](node-wild.md) for damage, recoil and enemy AP. PvP and other modes still need verification.
 * POST /session/heal restores equipped AP and HP for the active deck only. It leaves unequipped balances intact. Active battles block healing and attack edits.
 * Legacy edits keep Node's two starting AP capped at the Android maximum and now preserve sparse slots. Legacy saves without verified growth retain their earlier combat AP behavior. No old attack rows are rewritten on startup.
 
 ## Reproduction and gaps
 
-Apply migrations 001 through 005 only to an isolated schema. From the Node repository root run
+Apply migrations 001 through 006 only to an isolated schema. From the Node repository root run
 
 ```powershell
 node pocket_mortys_nodejs/tools/export-attack-ap.js ../pocket-mortys-php-server
