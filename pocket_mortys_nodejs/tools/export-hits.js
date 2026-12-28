@@ -13,15 +13,24 @@ writeFileSync(__dirname+'/../lib/single-hits.json',JSON.stringify({
 },null,2)+'\n');
 
 const chains = {};
-for (const kind of ['multi','absorb','self']) {
-    const {attacks} = JSON.parse(execFileSync('git',['-C',process.argv[2],'show',revision+':config/'+kind+'_hits.json'],
+for (const kind of ['multi','absorb','self','stat','ailment']) {
+    const {attacks,unsupported_special} = JSON.parse(execFileSync('git',['-C',process.argv[2],'show',revision+':config/'+kind+'_hits.json'],
         {encoding:'utf8'}));
+    if (kind === 'stat') {
+        assert.equal(Object.keys(unsupported_special).length,8);
+        for (const id of Object.keys(unsupported_special)) assert.ok(!attacks[id]);
+        Object.assign(attacks,unsupported_special);
+    }
     for (const [id,move] of Object.entries(attacks)) {
-        if (!move.effects.every(e => ['Hit','Absorb'].includes(e.type ?? 'Hit'))) continue;
+        assert.ok(move.effects.length && move.effects.every(e =>
+            ['Hit','Absorb','Stat','Poison','Paralyse'].includes(e.type ?? 'Hit')));
         assert.ok(!chains[id] && !metadata.attacks[id]);
         chains[id] = move;
     }
 }
 assert.ok(chains.AttackStruggle);
+const all = {...metadata.attacks,...chains};
+assert.equal(Object.keys(all).length,690);
+assert.deepEqual(Object.keys(all).sort(),Object.keys(require('../lib/attack-ap.json')).sort());
 writeFileSync(__dirname+'/../lib/hit-chains.json','{\n'+Object.entries(chains)
     .map(([name,data]) => '  '+JSON.stringify(name)+': '+JSON.stringify(data)).join(',\n')+'\n}\n');
