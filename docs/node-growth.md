@@ -1,0 +1,28 @@
+# Node growth profile
+
+Use a disposable Node database with the existing schema. Apply migrations 001 through 004 from `pocket_mortys_nodejs/migrations` in order, then set `PM_NODE_GROWTH=campaign-v1` on that server process. Keep the profile enabled for that database. Running the legacy server on enrolled saves could overwrite calculated stats. No client field enables this profile. Existing saves receive no backfill.
+
+## Evidence and choices
+
+* The [Android arithmetic analysis](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/stat-progression.md) records the REA 6.8.0 and ARM64 evidence. The pinned export contains 564 campaign stat and yield records and 5,269 multiplayer learnset entries. Multiplayer base values remain unknown.
+* The [starter rule](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/starter-growth.md) sets all IVs to 16 and EVs to zero. Registration creates a level 5 starter with 125 XP, 21 HP, 11 attack, 11 defence and 10 speed. A separate growth row follows its numeric identity. On evolution the server checks the stored stat line and recalculates with the new species, retaining damage and fainted status. Unverified instances retain the [preservation behavior](node-evolution.md).
+* The [trainer policy](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/trainer-progression.md) enrolls new users at 0 XP with a next threshold of 100. The threshold for level L is 50 times L times (L minus 1). A bot victory awards the campaign trainer yield for the active fighter against the final defeated species. Wild victories and retreats grant no trainer XP. Fight Pit integration remains open.
+* The isolated server uses campaign growth on multiplayer victories. Only the verified active fighter receives the final opponent's EVs and XP. Bot fights retain the Node convention of one award at victory. This choice and the combat damage values need further validation. EVs saturate at 65,536 and XP at 1,000,000. New moves appear in attacks_to_learn. Automatic slot replacement is disabled.
+
+## Transactions and verification
+
+Registration writes enrollment, inventory, starter, growth and deck together. Each victory locks the account and fighter, validates the active snapshot, updates verified stats and records the battle ID in one MariaDB transaction. The private battle:turn-result callback receives XP snapshots only after commit. Room replacements, in-memory encounter state and event delivery remain outside the database transaction. There is no durable SSE replay.
+
+From the Node clone with Node 24, Docker and the pinned PHP commit available locally, run
+
+```powershell
+node pocket_mortys_nodejs/tools/export-growth.js ../pocket-mortys-php-server
+git diff --exit-code -- pocket_mortys_nodejs/lib/growth.json
+Set-Location pocket_mortys_nodejs
+npm ci --ignore-scripts
+node --test test/shop.test.js test/evolution.test.js test/growth.test.js
+```
+
+The tests use the real Express routes, synthetic room entities and private SSE callbacks. They apply each migration twice to a disposable MariaDB 10.11 schema. SQL errors injected by rollback tests are expected. The legacy tests also run against a database without migrations.
+
+A level 5 starter with 200 XP defeating a level 5 MortyDefault receives 35 wild XP or 53 bot XP. The level 6 snapshot unlocks AttackCry. At 80 trainer XP the bot award reaches level 2 with 133 XP and bounds 100 and 300. Check both paths on Android after user review of the terms and isolated Node routing. Verify the level display, move prompt, reconnect and persisted HP. Remaining work includes attack eligibility and AP persistence, wild generation and capture provenance, combat rules, bot item rewards and real SSE reconnect tests.
