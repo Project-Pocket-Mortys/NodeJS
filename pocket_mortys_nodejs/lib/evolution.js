@@ -6,8 +6,19 @@ const catalog = new Map(Object.entries(require('./evolutions.json')));
 
 // Cover the interval between a battle's first party read and its insertion into Battles.
 const pending = new Set();
+const writers = new Map();
+
+// lockAccount serializes writers in MariaDB. The next writer can acquire the
+// row before the previous COMMIT acknowledgement reaches its JS callback.
+function reserveWriter(player) {
+    requireValid(!pending.has(player));
+    const token = Symbol();
+    writers.set(player,token);
+    return () => { if (writers.get(player) === token) writers.delete(player); };
+}
+
 function reserveParty(...players) {
-    if (players.some(id => pending.has(id))) return null;
+    if (players.some(id => pending.has(id) || writers.has(id))) return null;
     for (const id of players) pending.add(id);
     return () => { for (const id of players) pending.delete(id); };
 }
@@ -134,8 +145,7 @@ function accountAction(pool, action) {
             await db.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
             await db.beginTransaction();
             const user = await lockAccount(db,session_id);
-            release = reserveParty(user.player_id);
-            requireValid(release);
+            release = reserveWriter(user.player_id);
             const result = await action(db,user,fields);
             await db.commit();
             return res.json(result);
