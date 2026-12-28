@@ -14,7 +14,7 @@ The [Android 2.41.0 slot trace](https://github.com/Project-Pocket-Mortys/PHP/blo
 
 ## Reproduction and gaps
 
-Apply migrations 001 through 006 only to an isolated schema. From the Node repository root run
+Apply migrations 001 through 007 only to an isolated schema. From the Node repository root run
 
 ```powershell
 node pocket_mortys_nodejs/tools/export-attack-ap.js ../pocket-mortys-php-server

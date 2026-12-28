@@ -20,7 +20,7 @@ beforeEach(async () => {
     for (const table of tables) await query('DELETE FROM '+table);
 });
 
-async function encounter(t) {
+async function encounter(t,attack) {
     t.mock.method(require('node:crypto'),'randomInt',n => Math.floor(n/2));
     const r = await post('/user/register',{username:'Fixture',player_avatar_ids:['AvatarRickDefault']});
     assert.equal(r.status,200);
@@ -29,6 +29,11 @@ async function encounter(t) {
     await query("UPDATE users SET session_id=?,room_id=?,state='WORLD'",[session,room]);
     await query("INSERT INTO users(player_id,session_id,room_id,secret,state) VALUES (?,?,?,'fixture','WORLD')",
         [randomUUID(),other,room]);
+    if (attack) {
+        const pp = require('../lib/attack-ap.json')[attack];
+        await query('UPDATE owned_morties SET attacks_array=?',
+            [JSON.stringify([{attack_id:attack,pp,pp_stat:pp,position:0}])]);
+    }
     const spawn = {wild_morty_id:randomUUID(),state:'WORLD',morty_id:'MortyScruffy',is_shiny:'Shiny',placement:[1,2]};
     env.world.SpawnedMorties.set(room,[spawn]);
     const privateEvents = [],publicEvents = [];
@@ -232,10 +237,14 @@ test('a faster wild knockout spends no player AP and forced replacement skips re
     await query('UPDATE owned_morties SET speed_stat=5 WHERE owned_morty_id=?',[f.owned_morty_id]);
     assert.equal((await post('/session/battle-wild-morty',{wild_morty_id:next.wild_morty_id})).status,200);
     const [battle_id] = env.battles.keys();
+    const state = await effectState(battle_id);
+    state.party[reserve.owned_morty_id].is_poisoned = true;
+    await setEffects(battle_id,state);
     await f.ready({battle_id});
     assert.equal((await f.move({battle_id,type:'ATTACK',move_id:'AttackOutburst'})).status,200);
     const first = f.turns().at(-1);
     assert.equal(first.outcome,'FORCE_SWITCH');
+    assert.equal((await effectState(battle_id)).pending,true);
     assert.equal(first.turn_datas.length,1);
     const [saved] = await query('SELECT * FROM owned_morties WHERE owned_morty_id=?',[f.owned_morty_id]);
     assert.equal(JSON.parse(saved.attacks_array)[0].pp,12);
@@ -245,7 +254,10 @@ test('a faster wild knockout spends no player AP and forced replacement skips re
     assert.equal((await change(reserve.owned_morty_id)).status,200);
     const second = f.turns().at(-1);
     assert.equal(second.outcome,'CONTINUE');
-    assert.deepEqual(second.turn_datas.map(a=>a.type),['SWITCH']);
+    assert.deepEqual(second.turn_datas.map(a=>a.type),['SWITCH','POISONED']);
+    assert.equal(second.turn_datas[0].attacker_morty_datas[0].is_poisoned,true);
+    assert.equal((await effectState(battle_id)).pending,false);
+    assert.equal((await change(reserve.owned_morty_id)).status,409);
     assert.equal(second.player_datas.player.active_owned_morty,reserve.owned_morty_id);
     assert.equal((await f.move({battle_id,type:'RUN'})).status,200);
 });
@@ -314,4 +326,73 @@ test('disconnect outside a selection window abandons the persisted encounter',as
     assert.equal(env.battles.has(f.battle_id),false);
     assert.equal(f.spawn.state,'WORLD');
     assert.equal(await f.stock(),1);
+});
+
+async function effectState(id) {
+    return (await query('SELECT effects_json FROM wild_effects WHERE battle_id=?',[id]))[0].effects_json;
+}
+async function setEffects(id,state) {
+    await query('UPDATE wild_effects SET effects_json=? WHERE battle_id=?',[JSON.stringify(state),id]);
+}
+test('stat changes commit with AP, roll back on a late error and never leak into another battle',async t => {
+    const f = await encounter(t,'AttackCry');
+    const attack = () => f.move({type:'ATTACK',move_id:'AttackCry'});
+    await f.ready();
+    await query("CREATE TRIGGER fail_stage BEFORE UPDATE ON wild_encounters FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try {
+        assert.equal((await attack()).status,500);
+        assert.deepEqual((await effectState(f.battle_id)).wild,{});
+        assert.deepEqual(f.turns(),[]);
+        assert.equal(JSON.parse((await query('SELECT attacks_array FROM owned_morties'))[0].attacks_array)[0].pp,18);
+    } finally { await query('DROP TRIGGER fail_stage'); }
+    for (const level of [-1,-2]) {
+        if (level === -2) await f.ready();
+        assert.equal((await attack()).status,200);
+        assert.equal((await effectState(f.battle_id)).wild.Defence,level);
+        const delta = f.turns().at(-1).turn_datas[0].effect_datas[0];
+        assert.deepEqual([delta.type,delta.stat,delta.amount],['Stat','Defence',-1]);
+        assert.deepEqual(delta.defender_morty_datas,[]);
+    }
+    assert.equal((await f.move({type:'RUN'})).status,200);
+    assert.equal((await f.start()).status,200);
+    const [fresh] = env.battles.keys();
+    assert.deepEqual((await effectState(fresh)).wild,{});
+    assert.doesNotMatch(JSON.stringify(f.turns()),/effects_json|stages|pending/);
+});
+test('poison ticks once after retaliation and stays out of a captured save',async t => {
+    const f = await encounter(t,'AttackNoxiousFumes');
+    await f.ready();
+    const poison = () => f.move({type:'ATTACK',move_id:'AttackNoxiousFumes'});
+    assert.equal((await poison()).status,200);
+    const turn = f.turns()[0];
+    assert.deepEqual(turn.turn_datas.map(a=>a.type),['ATTACK','ATTACK','POISONED']);
+    const status = turn.turn_datas[0].effect_datas[0].defender_morty_datas[0];
+    assert.deepEqual(status,{owned_morty_id:combat.model,is_poisoned:true});
+    const enemy = (await f.record()).current_json;
+    assert.equal(enemy.is_poisoned,true);
+    assert.equal(enemy.hp,enemy.hp_stat-Math.floor(enemy.hp_stat/10));
+    assert.equal((await poison()).status,409);
+    await f.roll(0);
+    await f.ready();
+    assert.equal((await f.move()).status,200);
+    const caught = f.turns()[1].player_datas.player.rewards[0].owned_morty;
+    assert.equal(caught.hp,enemy.hp);
+    assert.ok(!caught.is_poisoned);
+    const reload = await post('/session/player-details',{});
+    assert.deepEqual(reload.body.owned_morties.find(m=>m.owned_morty_id===caught.owned_morty_id),caught);
+});
+test('foreign party effects and out-of-range stages abort before spending a chip',async t => {
+    const f = await encounter(t);
+    await f.ready();
+    const original = await effectState(f.battle_id);
+    for (const invalid of [{...original,wild:{Speed:7}},{...original,wild:{Unknown:1}},
+        {...original,pending:true},{...original,party:{foreign:original.party[f.owned_morty_id]}}]) {
+        await setEffects(f.battle_id,invalid);
+        assert.equal((await f.move()).status,409);
+    }
+    assert.equal(await f.stock(),1);
+    assert.deepEqual(f.turns(),[]);
+    await setEffects(f.battle_id,original);
+    await f.roll(0);
+    assert.equal((await f.move()).status,200);
 });

@@ -8,6 +8,7 @@ const {awardMorty} = require('./battle-xp');
 const {Battles,SpawnedMorties} = require('./world');
 const growth = require('./growth');
 const combat = require('./wild-combat');
+const effects = require('./wild-effects');
 const {check} = combat;
 const chip = 'ItemMortyChip';
 const decode = value => typeof value === 'string' ? JSON.parse(value) : value;
@@ -58,6 +59,8 @@ async function start(pool,session,player,room,spawn,project) {
             await db.execute('INSERT INTO wild_encounters '+
                 '(battle_id,player_id,room_id,spawn_id,opponent_json,growth_json,current_json,next_roll) VALUES (?,?,?,?,?,?,?,?)',
                 [battle_id,player,room,spawn.wild_morty_id,snapshot,JSON.stringify(inputs),snapshot,crypto.randomInt(255)]);
+            await db.execute('INSERT INTO wild_effects (battle_id,effects_json) VALUES (?,?)',
+                [battle_id,JSON.stringify(effects.fresh(team))]);
             const [dex] = await db.execute('SELECT id FROM mortydex WHERE player_id=? AND morty_id=? FOR UPDATE',
                 [player,enemy.morty_id]);
             check(dex.length <= 1);
@@ -135,16 +138,18 @@ async function move(pool,session,battle,request,spawn,project) {
             turn_datas.push({type,attacker_player_id:player_id});
         } else {
             check(owned_morty_id === currentId && row.hp > 0 && battle.deadline > Date.now());
+            const state = await effects.load(db,battle_id,team,active,forced);
+            const stages = state.party[active.owned_morty_id].stages;
             let countered = false;
             const retaliate = () => {
-                turn_datas.push(combat.strike(enemy,active,combat.choose(enemy,active),other,player_id));
+                turn_datas.push(combat.strike(enemy,active,combat.choose(enemy,active),other,player_id,undefined,state.wild,stages));
                 countered = true;
             };
             const verified = await growth.read(db,row);
             if (switching) {
                 player.active_owned_morty = move_id;
                 turn_datas.push({type,attacker_player_id:player_id,defender_player_id:other,owned_morty_id:move_id,
-                    attacker_morty_datas:[{owned_morty_id:move_id,hp:active.hp,is_poisoned:false,is_paralysed:false}],
+                    attacker_morty_datas:[{owned_morty_id:move_id,hp:active.hp,...effects.flags(active)}],
                     defender_morty_datas:[]});
             } else if (type === 'ITEM') {
                 check(move_id === chip);
@@ -164,15 +169,22 @@ async function move(pool,session,battle,request,spawn,project) {
                 check(type === 'ATTACK');
                 if (verified) slots(row);
                 const slot = combat.select(active,move_id);
-                if (enemy.speed_stat > active.speed_stat) retaliate();
+                if (effects.speed(enemy,state.wild) > effects.speed(active,stages)) retaliate();
                 if (active.hp && enemy.hp) {
-                    turn_datas.push(combat.strike(active,enemy,slot,player_id,other));
+                    turn_datas.push(combat.strike(active,enemy,slot,player_id,other,undefined,stages,state.wild));
                     row.attacks_array = JSON.stringify(active.owned_attacks);
                     await db.execute('UPDATE owned_morties SET attacks_array=? WHERE id=?',[row.attacks_array,row.id]);
                 }
             }
             if (outcome === 'CONTINUE') {
                 if (!countered && !forced && enemy.hp && active.hp) retaliate();
+                const deferred = !active.hp && !!enemy.hp;
+                if (enemy.hp && active.hp && (!forced || state.pending)) {
+                    effects.poison(enemy,player_id,other,turn_datas);
+                    if (enemy.hp) effects.poison(active,other,player_id,turn_datas);
+                }
+                state.pending = deferred;
+                await effects.save(db,battle_id,state,active);
                 await db.execute('UPDATE owned_morties SET hp=? WHERE id=?',[active.hp,row.id]);
                 const reserve = team.some(m => m.id !== row.id && m.hp > 0);
                 if (!enemy.hp && (active.hp || reserve)) {

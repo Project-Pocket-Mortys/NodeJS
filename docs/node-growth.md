@@ -1,6 +1,6 @@
 # Node growth profile
 
-Use a disposable Node database with the existing schema. Apply migrations 001 through 006 from `pocket_mortys_nodejs/migrations` in order, then set `PM_NODE_GROWTH=campaign-v1` on that server process. Keep the profile enabled for that database. Running the legacy server on enrolled saves could overwrite calculated stats. No client field enables this profile. Existing saves receive no backfill.
+Use a disposable Node database with the existing schema. Apply migrations 001 through 007 from `pocket_mortys_nodejs/migrations` in order, then set `PM_NODE_GROWTH=campaign-v1` on that server process. Keep the profile enabled for that database. Running the legacy server on enrolled saves could overwrite calculated stats. No client field enables this profile. Existing saves receive no backfill.
 
 ## Evidence and choices
 
@@ -25,4 +25,4 @@ node --test test/shop.test.js test/evolution.test.js test/growth.test.js
 
 The tests use the real Express routes, synthetic room entities and private SSE callbacks. They apply each migration twice to a disposable MariaDB 10.11 schema. SQL errors injected by rollback tests are expected. The legacy tests also run against a database without migrations.
 
-A level 5 starter with 200 XP defeating a level 5 MortyDefault receives 35 wild XP or 53 bot XP. The level 6 snapshot unlocks AttackCry. At 80 trainer XP the bot award reaches level 2 with 133 XP and bounds 100 and 300. Check both paths on Android after user review of the terms and isolated Node routing. Verify the level display, move prompt, reconnect and persisted HP. See [attack eligibility and AP persistence](node-attack-ap.md). See [wild encounter and SSE coverage](node-wild.md). Remaining work includes mixed combat effects and bot item rewards.
+A level 5 starter with 200 XP defeating a level 5 MortyDefault receives 35 wild XP or 53 bot XP. The level 6 snapshot unlocks AttackCry. At 80 trainer XP the bot award reaches level 2 with 133 XP and bounds 100 and 300. Check both paths on Android after user review of the terms and isolated Node routing. Verify the level display, move prompt, reconnect and persisted HP. See [attack eligibility and AP persistence](node-attack-ap.md). See [wild encounter and SSE coverage](node-wild.md). Remaining work includes bot combat effects and item rewards.

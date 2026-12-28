@@ -2,6 +2,7 @@
 const crypto = require('node:crypto');
 const {Rejection} = require('./shop');
 const growth = require('./growth');
+const {step,change,hpDelta} = require('./wild-effects');
 const {attacks,species} = require('./single-hits.json');
 const chains = require('./hit-chains.json');
 const ap = require('./attack-ap.json');
@@ -41,7 +42,7 @@ function modifier(element,name) {
     return {Rock:'Scissors',Scissors:'Paper',Paper:'Rock'}[element] === target ? 1.75 : 0.75;
 }
 
-function damage(level,other,attack,defence,power,element,critical,variance) {
+function damage(level,other,attack,defence,power,element,critical,variance,attackStage=0,defenceStage=0) {
     check([level,other].every(n => Number.isInteger(n) && n >= 1 && n <= 100));
     check([attack,defence].every(n => Number.isInteger(n) && n >= 1 && n <= 2147483647));
     let effective = critical ? level*1.75 : level;
@@ -51,7 +52,7 @@ function damage(level,other,attack,defence,power,element,critical,variance) {
     }
     const ratio = f(f(attack)/f(defence));
     const scale = f(ratio+f(1-ratio*0.5));
-    const factor = f(f(2*effective+10)/250);
+    const factor = f(f(f(2*effective+10)/250)*f(step(attackStage)/step(defenceStage)));
     const base = f(f(f(scale*factor)*power)+2);
     return Math.max(1,Math.floor(f(element*f(f(variance)*base))));
 }
@@ -85,7 +86,9 @@ function choose(enemy,player) {
         let power = 0, reach = 1;
         for (const effect of move.effects) {
             const chance = Math.min(1,effect.accuracy ?? 1);
-            if (!effect.to_self) power += reach * chance * Math.max(1,effect.power);
+            if (!effect.to_self && ['Hit','Absorb'].includes(effect.type ?? 'Hit')) {
+                power += reach * chance * Math.max(1,effect.power);
+            }
             if (!effect.continue_on_miss) reach *= chance;
         }
         const value = power * modifier(move.element,player.morty_id);
@@ -95,12 +98,54 @@ function choose(enemy,player) {
     return best;
 }
 
-const hpDelta = m => ({owned_morty_id:m.owned_morty_id,hp:m.hp});
+function applyEffect(effect,actor,target,actorStages,targetStages,random) {
+    const {type='Hit',stat,to_self=false,power,accuracy,continue_on_miss,percent} = effect;
+    const recipient = to_self ? actor : target;
+    const stages = to_self ? actorStages : targetStages;
+    const difference = (actorStages.Accuracy ?? 0)-(stages.Evade ?? 0);
+    const adjusted = to_self && type === 'Stat' ? f(accuracy) : f(f(accuracy)*step(difference,15));
+    const is_accurate = accuracy === null || f(random()) < adjusted;
+    const delta = {type,is_accurate,is_critical:false,to_self,continue_on_miss,damage:0,
+        attacker_morty_datas:[],defender_morty_datas:[]};
+    if (type === 'Stat') {
+        if (is_accurate) change(stages,stat,power);
+        return {...delta,stat,amount:power};
+    }
+    if (type === 'Poison' || type === 'Paralyse') {
+        if (is_accurate) {
+            const key = type === 'Poison' ? 'is_poisoned' : 'is_paralysed';
+            recipient[key] = true;
+            delta.defender_morty_datas.push({owned_morty_id:recipient.owned_morty_id,[key]:true});
+        }
+        return delta;
+    }
+
+    const threshold = f(f(f(0.1)*(actorStages.Crit ?? 1))+(actorStages.Current_move_crit ?? 0));
+    delta.is_critical = is_accurate && !to_self && f(random()) < threshold;
+    if (is_accurate) {
+        const amount = damage(actor.level,recipient.level,actor.attack_stat,recipient.defence_stat,power,
+            modifier(effect.element,recipient.morty_id),delta.is_critical,f(0.85+0.15*f(random())),
+            actorStages.Attack,stages.Defence);
+        delta.damage = Math.min(recipient.hp,amount*(actorStages.Next_attack ?? 1));
+        recipient.hp -= delta.damage;
+    }
+    delta.defender_morty_datas.push(hpDelta(recipient));
+    if (type === 'Absorb') {
+        delta.amount = Math.min(actor.hp_stat-actor.hp,Math.ceil(f(f(delta.damage)*f(percent))));
+        actor.hp += delta.amount;
+        delta.attacker_morty_datas.push(hpDelta(actor));
+    }
+    return delta;
+}
 
 // Actors are transaction-local copies. A chain spends a single AP even on a miss.
-function strike(actor,target,slot,from,to,random = draw) {
+function strike(actor,target,slot,from,to,random = draw,actorStages={},targetStages={}) {
     check(slot && definition(slot.attack_id));
     const {attack_id} = slot;
+    if (actor.is_paralysed && f(random()) < f(0.2)) {
+        return {type:'PARALYSED',attack_id,attacker_player_id:from,defender_player_id:to,
+            attacker_morty_datas:[],defender_morty_datas:[]};
+    }
     const {element,effects} = definition(attack_id);
     const element_modifier = modifier(element,target.morty_id);
     const attacker_morty_datas = [], effect_datas = [];
@@ -111,24 +156,13 @@ function strike(actor,target,slot,from,to,random = draw) {
         --slot.pp;
         attacker_morty_datas.push({owned_morty_id:actor.owned_morty_id,owned_attacks:[{attack_id,pp:slot.pp}]});
     }
-    for (const {accuracy,power,continue_on_miss,to_self=false,type='Hit',percent} of effects) {
-        if (!to_self && (!target.hp || !actor.hp)) break;
-        const recipient = to_self ? actor : target;
-        const is_accurate = accuracy === null || f(random()) < f(accuracy);
-        const is_critical = is_accurate && !to_self && f(random()) < f(0.1);
-        const lost = is_accurate ? Math.min(recipient.hp,damage(actor.level,recipient.level,actor.attack_stat,
-            recipient.defence_stat,power,modifier(element,recipient.morty_id),is_critical,f(0.85+0.15*f(random())))) : 0;
-        recipient.hp -= lost;
-        const delta = {type,is_accurate,is_critical,to_self,continue_on_miss,damage:lost,
-            attacker_morty_datas:[],defender_morty_datas:[hpDelta(recipient)]};
-        if (type === 'Absorb') {
-            delta.amount = Math.min(actor.hp_stat-actor.hp,Math.ceil(f(f(lost)*f(percent))));
-            actor.hp += delta.amount;
-            delta.attacker_morty_datas.push(hpDelta(actor));
-        }
+    for (const effect of effects) {
+        if (!effect.to_self && (!target.hp || !actor.hp)) break;
+        const delta = applyEffect({...effect,element},actor,target,actorStages,targetStages,random);
         effect_datas.push(delta);
-        if (!is_accurate && !continue_on_miss) break;
+        if (!delta.is_accurate && !delta.continue_on_miss) break;
     }
+    if (effects.some(e => ['Hit','Absorb'].includes(e.type ?? 'Hit'))) delete actorStages.Next_attack;
     return {type:'ATTACK',attacker_player_id:from,defender_player_id:to,attack_id,element_modifier,
         attacker_morty_datas,defender_morty_datas:[],effect_datas};
 }
