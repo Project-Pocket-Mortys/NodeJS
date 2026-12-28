@@ -60,7 +60,7 @@ async function battleFixture() {
     const [row] = await query('SELECT * FROM owned_morties');
     const session_id = randomUUID(), battle_id = randomUUID(), room_id = 'test';
     const {player_id,owned_morty_id} = row;
-    await query('UPDATE users SET session_id=?,room_id=?',[session_id,room_id]);
+    await query("UPDATE users SET session_id=?,room_id=?,state='WORLD'",[session_id,room_id]);
     await query('UPDATE owned_morties SET xp=200');
     const active = {...row,xp:200,hp:17,owned_attacks:JSON.parse(row.attacks_array)};
     const enemy = {owned_morty_id:randomUUID(),morty_id:'MortyDefault',level:5,hp:5,hp_stat:20};
@@ -103,6 +103,7 @@ test('late failure rolls back the award and leaves a retryable battle',async () 
     try {
         assert.equal((await move()).status,500);
         assert.deepEqual(events,[]);
+        assert.equal((await persistedAttacks())[0].pp,12);
         assert.deepEqual(await query('SELECT * FROM wild_xp_awards'),[]);
         assert.equal((await query('SELECT evs FROM morty_growth'))[0].evs.hp,0);
     } finally { await query('DROP TRIGGER no_xp'); }
@@ -175,6 +176,7 @@ test('bot start, rollback, retry and reload keep trainer and Morty progression t
         assert.equal((await query('SELECT xp FROM users'))[0].xp,80);
         assert.equal((await query('SELECT xp FROM owned_morties'))[0].xp,200);
         assert.deepEqual(events,[]);
+        assert.equal((await persistedAttacks())[0].pp,12);
     } finally { await query('DROP TRIGGER no_bot'); }
     assert.equal((await move()).status,200);
     assert.equal((await move()).status,404);
@@ -186,6 +188,8 @@ test('bot start, rollback, retry and reload keep trainer and Morty progression t
     const {body} = await post('/session/player-details',{session_id});
     assert.deepEqual([body.level,body.xp,body.xp_lower,body.xp_upper],[2,133,100,300]);
     assert.equal(body.owned_morties[0].xp,253);
+    assert.equal(body.owned_morties[0].owned_attacks[0].pp,11);
+    assert.equal(events[0][1].turn_datas[0].attacker_morty_datas[0].owned_attacks[0].pp,11);
     assert.deepEqual(body.owned_morties,reward.xp_datas[0].owned_morty_datas);
     assert.equal((await query('SELECT * FROM bot_xp_awards')).length,1);
 });
@@ -218,6 +222,9 @@ test('real wild start and three attacks award only Morty XP',async () => {
         const result = await post('/session/battle/move',{session_id,battle_id,type:'ATTACK',owned_morty_id,move_id:'AttackOutburst'});
         assert.equal(result.status,200);
     }
+    assert.deepEqual(events.map(([,turn]) => turn.turn_datas[0].attacker_morty_datas[0].owned_attacks[0].pp),
+        [11,10,9]);
+    assert.equal((await persistedAttacks())[0].pp,9);
     const win = events.at(-1)[1];
     assert.equal(win.outcome,'WIN');
     assert.deepEqual(foreign,[]);
@@ -244,4 +251,86 @@ test('default registration and bot victory use legacy progression without enroll
         assert.deepEqual(await query('SELECT * FROM morty_growth'),[]);
         assert.deepEqual(await query('SELECT * FROM bot_xp_awards'),[]);
     } finally { process.env.PM_NODE_GROWTH='campaign-v1'; }
+});
+
+async function persistedAttacks() {
+    return JSON.parse((await query('SELECT attacks_array FROM owned_morties'))[0].attacks_array);
+}
+function learn({session_id,owned_morty_id},attack_ids,others=[]) {
+    return post('/session/owned_morties/learn-attacks',{session_id,morty_labs:true,
+        owned_morties:[{owned_morty_id,attack_ids},...others]});
+}
+test('verified learning preserves sparse positions and remembers spent AP across unequip and heal',async () => {
+    const f = await battleFixture();
+    assert.equal((await learn(f,['AttackOutburst'])).status,409);
+    assert.equal((await post('/session/heal',{session_id:f.session_id})).status,409);
+    assert.equal((await f.move()).status,200);
+    const edited = await learn(f,[null,'AttackCry',null,'AttackOutburst']);
+    assert.equal(edited.status,200);
+    const sparse = [{attack_id:'AttackCry',position:1,pp:18,pp_stat:18},
+        {attack_id:'AttackOutburst',position:3,pp:11,pp_stat:12}];
+    assert.deepEqual(edited.body.owned_morties[0].owned_attacks,sparse);
+    const reload = await post('/session/player-details',{session_id:f.session_id});
+    assert.deepEqual(reload.body.owned_morties[0].owned_attacks,sparse);
+    assert.equal((await learn(f,['AttackCry'])).status,200);
+    const heal = () => post('/session/heal',{session_id:f.session_id});
+    assert.equal((await heal()).status,200);
+    assert.equal((await learn(f,[null,'AttackOutburst'])).status,200);
+    assert.deepEqual(await persistedAttacks(),[{...sparse[1],position:1}]);
+    const result = await heal();
+    assert.equal(result.status,200);
+    assert.deepEqual(result.body.owned_morties[0].owned_attacks,[{...sparse[1],position:1,pp:12}]);
+    assert.deepEqual(await persistedAttacks(),result.body.owned_morties[0].owned_attacks);
+});
+test('learn rejects ineligible and duplicate moves and rolls back a mixed-owner batch',async () => {
+    const f = await battleFixture();
+    env.battles.clear();
+    const prior = await persistedAttacks();
+    for (const ids of [['AttackCry'],['AttackLick'],['AttackOutburst','AttackOutburst'],['AttackStruggle'],
+        ['Unknown'],[''],[{}]]) {
+        assert.deepEqual(await learn(f,ids),{status:409,body:{error:{code:'FAILED'}}});
+    }
+    assert.equal((await learn({...f,session_id:randomUUID()},['AttackOutburst'])).status,401);
+    const foreign = randomUUID();
+    await query("INSERT INTO owned_morties(player_id,owned_morty_id,morty_id,attacks_array) VALUES (?,?,'MortyDefault','[]')",
+        [randomUUID(),foreign]);
+    assert.equal((await learn(f,[null,'AttackOutburst'],[{owned_morty_id:foreign,attack_ids:['AttackCry']}])).status,409);
+    const empty = await learn(f,[null,null,null,null,'AttackCry']);
+    assert.deepEqual(empty.body.owned_morties,[]);
+    assert.deepEqual(await persistedAttacks(),prior);
+    assert.deepEqual(await query('SELECT * FROM morty_attack_ap'),[]);
+});
+test('exhausted attacks stay empty and Struggle never creates a learned slot',async () => {
+    const f = await battleFixture();
+    const [battle] = env.battles.values();
+    const struggle = () => post('/session/battle/move',{battle_id:battle.battle_id,session_id:f.session_id,
+        owned_morty_id:f.owned_morty_id,type:'ATTACK',move_id:'AttackStruggle'});
+    assert.equal((await struggle()).status,409);
+    const attacks = battle.player.owned_morties[0].owned_attacks;
+    attacks[0].pp = 0;
+    await query('UPDATE owned_morties SET attacks_array=?',[JSON.stringify(attacks)]);
+    assert.equal((await f.move()).status,409);
+    assert.deepEqual(f.events,[]);
+    assert.equal((await struggle()).status,200);
+    assert.deepEqual(f.events[0][1].turn_datas[0].attacker_morty_datas,[]);
+    assert.deepEqual(await persistedAttacks(),attacks);
+    assert.equal((await learn(f,['AttackCry'])).status,200);
+    assert.equal((await learn(f,['AttackOutburst'])).status,200);
+    assert.equal((await persistedAttacks())[0].pp,0);
+});
+test('stale AP or a different active identity cannot spend a turn',async () => {
+    const f = await battleFixture();
+    const [battle] = env.battles.values();
+    const old = await persistedAttacks();
+    battle.player.owned_morties[0].owned_attacks[0].pp--;
+    assert.equal((await f.move()).status,409);
+    assert.deepEqual(await persistedAttacks(),old);
+    assert.deepEqual(f.events,[]);
+    assert.deepEqual(await query('SELECT * FROM wild_xp_awards'),[]);
+    assert.equal(battle.opponent.owned_morties[0].hp,5);
+    battle.player.owned_morties[0].owned_attacks = old;
+    const wrong = await post('/session/battle/move',{battle_id:battle.battle_id,session_id:f.session_id,
+        owned_morty_id:randomUUID(),type:'ATTACK',move_id:'AttackOutburst'});
+    assert.equal(wrong.status,409);
+    assert.deepEqual(await persistedAttacks(),old);
 });

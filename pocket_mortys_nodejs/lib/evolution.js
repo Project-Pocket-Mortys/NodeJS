@@ -133,7 +133,7 @@ async function absorb(db, user, targetId, donorIds, project) {
     return result;
 }
 
-function accountAction(pool, action) {
+function accountAction(pool, action, {unauthorized = 'SESSION_ID_INVALID',failure = 'FAILED'} = {}) {
     return async (req,res) => {
         res.set('Access-Control-Allow-Origin','*');
         const fields = req.body ?? {};
@@ -156,7 +156,7 @@ function accountAction(pool, action) {
             }
             const status = err instanceof Rejection ? err.status : 500;
             if (status === 500) console.error('Party update failed',err.code ?? err.name);
-            const code = status === 401 ? 'SESSION_ID_INVALID' : status === 500 ? 'FAILED' : err.message;
+            const code = status === 401 ? unauthorized : status === 500 ? failure : err.message;
             return res.status(status).json({error:{code}});
         } finally {
             release?.();
@@ -195,4 +195,4 @@ function installEvolution(app,pool,battles,project,projectLockProfile) {
     }));
 }
 
-module.exports = {installEvolution,reserveParty};
+module.exports = {installEvolution,reserveParty,reserveWriter,accountAction,inBattle};

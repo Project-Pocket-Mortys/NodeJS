@@ -10,9 +10,10 @@ const jwt = require('jsonwebtoken');
 const dgram = require('dgram');
 const udpServer = dgram.createSocket('udp4');
 const {livePlayerPositions, activeSseConnections, activeRoomSseConnections, SpawnedMorties, SpawnedItems, SpawnedBots, Battles} = require('./lib/world');
-const {battleXp} = require('./lib/battle-xp');
+const {resolveAttack} = require('./lib/battle-xp');
+const {installAttacks,slots} = require('./lib/attacks');
 const growth = require('./lib/growth');
-const {installEvolution, reserveParty} = require('./lib/evolution');
+const {installEvolution, reserveParty, reserveWriter, inBattle} = require('./lib/evolution');
 
 const pickupsInProgress = new Set();
 const app = express();
@@ -4214,6 +4215,14 @@ async function legacyBotTrainerXp(user,botPayload,playerId) {
     };
 }
 
+// Apply the committed balance to the live party and the private turn payload.
+function attackDelta(active,moveId,attacks,ownedId) {
+    if (attacks) active.owned_attacks = attacks;
+    if (moveId === 'AttackStruggle' && attacks) return [];
+    const pp = attacks ? attacks.find(a => a.attack_id === moveId).pp : Math.floor(Math.random()*5)+1;
+    return [{owned_morty_id:ownedId,owned_attacks:[{attack_id:moveId,pp}]}];
+}
+
 app.post('/session/battle/move', async (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -4573,8 +4582,8 @@ app.post('/session/battle/move', async (req, res) => {
             if (growth.enabled()) {
                 releaseMove = reserveParty(playerId);
                 if (!releaseMove || (type === 'ATTACK' && (active.hp <= 0 ||
-                    (ownedMortyId && active.owned_morty_id !== ownedMortyId) ||
-                    !active.owned_attacks.some(a => a.attack_id === moveId && a.pp > 0)))) {
+                    active.owned_morty_id !== ownedMortyId ||
+                    (moveId !== 'AttackStruggle' && !active.owned_attacks.some(a => a.attack_id === moveId && a.pp > 0))))) {
                     return res.status(409).json({success:false});
                 }
             }
@@ -5007,6 +5016,10 @@ await broadcastRoomSSE(roomId, "room:user-modified", {
                 const enemyHpAfter = Math.max(enemyHp - playerDamage, 0);
                 const playerHpAfter = Math.max(playerHp - aiDamage, 0);
 
+                const resolved = growth.enabled() ? await resolveAttack(pool,battle,sessionId,
+                    active,wildMorty,projectOwnedMorty,moveId,enemyHpAfter === 0) : {};
+                reward = resolved.reward;
+
                 // Step 1: Push Player Turn Event Sequence
                 turnDatas.push({
                     type: "ATTACK",
@@ -5026,13 +5039,7 @@ await broadcastRoomSSE(roomId, "room:user-modified", {
                             hp: enemyHpAfter
                         }]
                     }],
-                    attacker_morty_datas: [{
-                        owned_morty_id: ownedMortyId,
-                        owned_attacks: [{
-                            attack_id: moveId,
-                            pp: Math.floor(Math.random() * 5) + 1
-                        }]
-                    }]
+                    attacker_morty_datas: attackDelta(active,moveId,resolved.attacks,ownedMortyId)
                 });
 
                 enemyHp = enemyHpAfter;
@@ -5101,9 +5108,6 @@ await broadcastRoomSSE(roomId, "room:user-modified", {
                 } else {
                     // Enemy eliminated -> Process Victory Calculation
                     outcome = "WIN";
-                    if (growth.enabled()) {
-                        reward = await battleXp(pool,battle,sessionId,active,wildMorty,projectOwnedMorty);
-                    }
                 }
             }
 
@@ -5207,7 +5211,7 @@ if (battle.battle_type == "PvB") {
         releaseMove = reserveParty(playerId);
         if (!releaseMove || (type === 'ATTACK' && (battle.player_hp <= 0 ||
             ownedMortyId !== battle.player_active_morty ||
-            !battle.growth_actor?.owned_attacks.some(a => a.attack_id === moveId && a.pp > 0)))) {
+            (moveId !== 'AttackStruggle' && !battle.growth_actor?.owned_attacks.some(a => a.attack_id === moveId && a.pp > 0))))) {
             return res.status(409).json({success:false});
         }
     }
@@ -5240,6 +5244,15 @@ if (battle.battle_type == "PvB") {
         const enemyHpAfter  = Math.max(enemyHp - playerDamage, 0);
         const playerHpAfter = Math.max(playerHp - aiDamage, 0);
 
+        const botTeam = Array.isArray(battle.opponent_morties) ? battle.opponent_morties : [];
+        const nextBotMorty = botTeam.find(m =>
+            String(m.owned_morty_id) !== String(wildOwnedMortyId) && Number(m.hp || 0) > 0);
+        const enemy = botTeam.find(m => m.owned_morty_id === wildOwnedMortyId);
+        const resolved = growth.enabled() ? await resolveAttack(pool,battle,sessionId,
+            {...battle.growth_actor,hp:playerHp},enemy,projectOwnedMorty,moveId,
+            enemyHpAfter === 0 && !nextBotMorty) : {};
+        campaignReward = resolved.reward;
+
         // Step 1: Push Player Turn
         turnDatas.push({
             type: "ATTACK",
@@ -5259,13 +5272,7 @@ if (battle.battle_type == "PvB") {
                     hp: enemyHpAfter
                 }]
             }],
-            attacker_morty_datas: [{
-                owned_morty_id: ownedMortyId,
-                owned_attacks: [{
-                    attack_id: moveId,
-                    pp: Math.floor(Math.random() * 5) + 1
-                }]
-            }]
+            attacker_morty_datas: attackDelta(battle.growth_actor,moveId,resolved.attacks,ownedMortyId)
         });
 
         enemyHp = enemyHpAfter;
@@ -5326,14 +5333,6 @@ if (battle.battle_type == "PvB") {
         } else {
             // The active bot Morty fainted. Automatically bring in the next
             // living Morty; only award victory after the entire bot team is down.
-            const botTeam = Array.isArray(battle.opponent_morties)
-                ? battle.opponent_morties
-                : [];
-            const nextBotMorty = botTeam.find(m =>
-                String(m.owned_morty_id) !== String(wildOwnedMortyId)
-                && Number(m.hp || 0) > 0
-            );
-
             if (nextBotMorty) {
                 // Persist the defeated Morty's zero HP in the battle team.
                 const defeatedBotMorty = botTeam.find(m =>
@@ -5385,11 +5384,6 @@ if (battle.battle_type == "PvB") {
                 // No living bot Morties remain -> Process the actual victory.
                 outcome = "WIN";
 
-                if (growth.enabled()) {
-                    const enemy = botTeam.find(m => m.owned_morty_id === wildOwnedMortyId);
-                    campaignReward = await battleXp(pool,battle,sessionId,
-                        {...battle.growth_actor,hp:playerHp},enemy,projectOwnedMorty);
-                }
                 xpDatas = campaignReward?.xp_datas ?? await legacyBotMortyXp(
                     ownedMortyId,playerId,botTeam,wildOwnedMortyId,playerHp);
             }
@@ -6534,7 +6528,7 @@ app.post('/session/heal', async (req, res) => {
         });
     };
 
-    let connection;
+    let connection, release;
 
     try {
         // 1) Fetch User by session_id
@@ -6571,17 +6565,33 @@ app.post('/session/heal', async (req, res) => {
         connection = await pool.getConnection();
         await connection.beginTransaction();
 
+        const owner = await lockAccount(connection,session_id);
+        release = reserveWriter(owner.player_id);
+        if (owner.player_id !== player_id || owner.active_deck_id !== active_deck_id ||
+            owner.state === 'BATTLE' || inBattle(Battles,player_id)) throw new Rejection(409,'FAILED');
+        const [lockedDecks] = await connection.execute(
+            'SELECT owned_morty_ids FROM decks WHERE player_id=? AND deck_id=? FOR UPDATE',
+            [player_id,active_deck_id]);
+        if (lockedDecks.length !== 1 || lockedDecks[0].owned_morty_ids !== deck.owned_morty_ids) {
+            throw new Rejection(409,'FAILED');
+        }
         const placeholders = ownedIds.map(() => '?').join(',');
 
         // 3a) Fetch current morties to read their JSON attacks_array
         const [rowsToHeal] = await connection.execute(
-            `SELECT owned_morty_id, hp_stat, attacks_array FROM owned_morties WHERE player_id = ? AND owned_morty_id IN (${placeholders})`,
+            `SELECT * FROM owned_morties WHERE player_id = ? AND owned_morty_id IN (${placeholders}) FOR UPDATE`,
             [player_id, ...ownedIds]
         );
 
+        if (new Set(ownedIds).size !== ownedIds.length || rowsToHeal.length !== ownedIds.length ||
+            rowsToHeal.some(row => row.player_id !== player_id || !ownedIds.includes(row.owned_morty_id)) ||
+            new Set(rowsToHeal.map(row => row.owned_morty_id)).size !== ownedIds.length) {
+            throw new Rejection(409,'FAILED');
+        }
         // 3b) Update each Morty's HP to hp_stat and restore PP in attacks_array JSON array
         for (const row of rowsToHeal) {
-            const attacks = parseAttacksArray(row.attacks_array);
+            const verified = growth.enabled() && await growth.read(connection,row);
+            const attacks = verified ? slots(row) : parseAttacksArray(row.attacks_array);
             const healedAttacks = attacks.map(att => ({
                 attack_id: att.attack_id,
                 pp: att.pp_stat, // Restore PP to full
@@ -6592,12 +6602,11 @@ app.post('/session/heal', async (req, res) => {
             await connection.execute(
                 `UPDATE owned_morties 
                  SET hp = hp_stat, attacks_array = ? 
-                 WHERE player_id = ? AND owned_morty_id = ?`,
-                [JSON.stringify(healedAttacks), player_id, row.owned_morty_id]
+                 WHERE id = ?`,
+                [JSON.stringify(healedAttacks), row.id]
             );
         }
 
-        await connection.commit();
 
         // 4) Fetch morties ordered by deck order
         const sqlMorties = `
@@ -6606,7 +6615,8 @@ app.post('/session/heal', async (req, res) => {
             WHERE player_id = ? AND owned_morty_id IN (${placeholders})
             ORDER BY FIELD(owned_morty_id, ${placeholders})
         `;
-        const [morties] = await pool.execute(sqlMorties, [player_id, ...ownedIds, ...ownedIds]);
+        const [morties] = await connection.execute(sqlMorties, [player_id, ...ownedIds, ...ownedIds]);
+        await connection.commit();
 
         // 5) Build owned_morties array maintaining deck order
         const mortyById = {};
@@ -6665,6 +6675,7 @@ app.post('/session/heal', async (req, res) => {
         if (connection) {
             await connection.rollback();
         }
+        if (e instanceof Rejection) return res.status(e.status).json({error:{code:e.message}});
         console.error("Heal Route Error:", e);
         return res.status(500).json({
             error: {
@@ -6673,6 +6684,7 @@ app.post('/session/heal', async (req, res) => {
             }
         });
     } finally {
+        release?.();
         if (connection) {
             connection.release();
         }
@@ -8970,198 +8982,7 @@ app.post('/session/incentive/reject', async (req, res) => {
 
 });
 
-app.post('/session/owned_morties/learn-attacks', async (req, res) => {
-    // 1. Set response headers
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('X-Powered-By', 'Express');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Vary', 'Accept-Encoding');
-
-    const data = req.body;
-    if (!data || typeof data !== 'object' || Array.isArray(data)) {
-        return res.status(400).json({ error: { code: "BAD_REQUEST" } });
-    }
-
-    const sessionId = String(data.session_id || '');
-    const morties = Array.isArray(data.owned_morties) ? data.owned_morties : [];
-
-    if (sessionId === '' || morties.length === 0) {
-        return res.status(400).json({ error: { code: "BAD_REQUEST" } });
-    }
-
-    try {
-        // ============================
-        // 🔐 AUTH
-        // ============================
-        const [userRows] = await pool.execute(`
-            SELECT * FROM users WHERE session_id = ? LIMIT 1
-        `, [sessionId]);
-
-        if (!userRows.length) {
-            return res.status(401).json({ error: { code: "NOT_AUTHENTICATED" } });
-        }
-
-        const user = userRows[0];
-        const playerId = user.player_id;
-
-        // ============================
-        // 🔥 PROCESS + TRACK UPDATED
-        // ============================
-        const updatedIds = [];
-        const connection = await pool.getConnection();
-
-        try {
-            await connection.beginTransaction();
-
-            for (const m of morties) {
-                if (!m || typeof m !== 'object') continue;
-
-                const ownedMortyId = String(m.owned_morty_id || '');
-                let attackIds = Array.isArray(m.attack_ids) ? m.attack_ids : [];
-
-                if (ownedMortyId === '' || attackIds.length === 0) continue;
-
-                // Limit to 4 attacks (game behavior)
-                attackIds = attackIds.slice(0, 4);
-
-                // Verify ownership
-                const [checkRows] = await connection.execute(`
-                    SELECT owned_morty_id 
-                    FROM owned_morties 
-                    WHERE owned_morty_id = ? AND player_id = ?
-                    LIMIT 1
-                `, [ownedMortyId, playerId]);
-
-                if (!checkRows.length) continue;
-
-                // Build JSON structure filtering out null / empty attack slots
-                const attacksArray = [];
-                let slotIndex = 0;
-
-                for (const rawAttackId of attackIds) {
-                    if (rawAttackId !== null && rawAttackId !== undefined && String(rawAttackId).trim() !== '') {
-                        attacksArray.push({
-                            attack_id: String(rawAttackId),
-                            pp: 2,
-                            pp_stat: 2,
-                            position: slotIndex
-                        });
-                        slotIndex++;
-                    }
-                }
-
-                // Update attacks_array directly on owned_morties table
-                await connection.execute(`
-                    UPDATE owned_morties 
-                    SET attacks_array = ?
-                    WHERE owned_morty_id = ? AND player_id = ?
-                `, [JSON.stringify(attacksArray), ownedMortyId, playerId]);
-
-                updatedIds.push(ownedMortyId);
-            }
-
-            await connection.commit();
-            connection.release();
-        } catch (txErr) {
-            await connection.rollback();
-            connection.release();
-            throw txErr;
-        }
-
-        // ============================
-        // 🔥 FETCH ONLY UPDATED MORTIES
-        // ============================
-        if (updatedIds.length === 0) {
-            return res.status(200).json({
-                player_id: user.player_id,
-                username: user.username,
-                player_avatar_id: user.player_avatar_id || "AvatarRickDefault",
-                level: parseInt(user.level, 10),
-                xp: parseInt(user.xp, 10),
-                streak: parseInt(user.streak, 10),
-                coins: parseInt(user.coins, 10),
-                coupons: parseInt(user.coupons, 10),
-                permits: parseInt(user.permits, 10),
-                owned_morties: [],
-                xp_lower: parseInt(user.xp_lower, 10),
-                xp_upper: parseInt(user.xp_upper, 10),
-                tags: []
-            });
-        }
-
-        const placeholders = updatedIds.map(() => '?').join(',');
-        const queryParams = [playerId, ...updatedIds];
-
-        const [rows] = await pool.execute(`
-            SELECT *
-            FROM owned_morties
-            WHERE player_id = ?
-              AND owned_morty_id IN (${placeholders})
-        `, queryParams);
-
-        // ============================
-        // 🔥 BUILD RESPONSE
-        // ============================
-        const ownedMorties = rows.map(row => {
-            let attacks = [];
-            if (row.attacks_array) {
-                try {
-                    attacks = typeof row.attacks_array === 'string' 
-                        ? JSON.parse(row.attacks_array) 
-                        : row.attacks_array;
-                } catch (e) {
-                    attacks = [];
-                }
-            }
-
-            return {
-                owned_morty_id: row.owned_morty_id,
-                morty_id: row.morty_id,
-                level: parseInt(row.level, 10),
-                xp: parseInt(row.xp, 10),
-                hp: parseInt(row.hp, 10),
-                hp_stat: parseInt(row.hp_stat, 10),
-                attack_stat: parseInt(row.attack_stat, 10),
-                defence_stat: parseInt(row.defence_stat, 10),
-                variant: row.variant || "Normal",
-                speed_stat: parseInt(row.speed_stat, 10),
-                is_locked: Boolean(row.is_locked),
-                is_trading_locked: Boolean(row.is_trading_locked),
-                fight_pit_id: row.fight_pit_id ? row.fight_pit_id : null,
-                evolution_points: parseInt(row.evolution_points, 10),
-                xp_lower: parseInt(row.xp_lower, 10),
-                xp_upper: parseInt(row.xp_upper, 10),
-                owned_attacks: Array.isArray(attacks) ? attacks : []
-            };
-        });
-
-        // ============================
-        // 🔥 FINAL RESPONSE
-        // ============================
-        return res.status(200).json({
-            player_id: user.player_id,
-            username: user.username,
-            player_avatar_id: user.player_avatar_id || "AvatarRickDefault",
-            level: parseInt(user.level, 10),
-            xp: parseInt(user.xp, 10),
-            streak: parseInt(user.streak, 10),
-            coins: parseInt(user.coins, 10),
-            coupons: parseInt(user.coupons, 10),
-            permits: parseInt(user.permits, 10),
-            owned_morties: ownedMorties,
-            xp_lower: parseInt(user.xp_lower, 10),
-            xp_upper: parseInt(user.xp_upper, 10),
-            tags: []
-        });
-
-    } catch (err) {
-        console.error(">>> [LEARN ATTACKS CRITICAL ERROR]:", err);
-        return res.status(500).json({
-            error: { code: "SERVER_ERROR" }
-        });
-    }
-});
-
+installAttacks(app,pool,Battles,projectOwnedMorty);
 
 const recipes = [
     {

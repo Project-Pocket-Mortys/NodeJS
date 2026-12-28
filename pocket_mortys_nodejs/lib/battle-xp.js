@@ -1,5 +1,6 @@
 'use strict';
 const growth = require('./growth');
+const {spend} = require('./attacks');
 const {lockAccount,Rejection} = require('./shop');
 
 const threshold = level => 50 * level * (level-1);
@@ -16,7 +17,7 @@ function trainerStep(user,amount) {
     return {level,xp,xp_lower:threshold(level),xp_upper:threshold(level+1)};
 }
 
-async function battleXp(pool,battle,session,active,enemy,project) {
+async function resolveAttack(pool,battle,session,active,enemy,project,moveId,won) {
     const db = await pool.getConnection();
     try {
         await db.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
@@ -37,6 +38,12 @@ async function battleXp(pool,battle,session,active,enemy,project) {
             row.morty_id !== active.morty_id || row.level !== active.level || row.xp !== active.xp ||
             !(active.hp > 0 && active.hp <= row.hp)) throw new Rejection(409,'FAILED');
         const inputs = await growth.read(db,row);
+        const attacks = inputs ? await spend(db,row,active,moveId) : null;
+        if (!inputs && moveId === 'AttackStruggle') throw new Rejection(409,'FAILED');
+        if (!won) {
+            await db.commit();
+            return {attacks};
+        }
         const result = {xp_datas:[],attacks_to_learn:[]};
         if (!wild) {
             const [[trainer]] = await db.execute(
@@ -53,13 +60,13 @@ async function battleXp(pool,battle,session,active,enemy,project) {
                 throw new Rejection(409,'FAILED');
             } else {
                 await db.rollback();
-                return null;
+                return {};
             }
         }
         if (inputs) Object.assign(result,await awardMorty(db,row,active,inputs,enemy,wild,project));
         if (wild && !inputs) {
             await db.rollback();
-            return null;
+            return {};
         }
         const amount = result.xp_datas[0]?.xp_earned ?? 0;
         if (wild) {
@@ -70,7 +77,7 @@ async function battleXp(pool,battle,session,active,enemy,project) {
                 [battle.battle_id,row.id,amount,result.player_xp_datas?.xp_earned ?? 0]);
         }
         await db.commit();
-        return result;
+        return {reward:result,attacks};
     } catch (err) {
         try { await db.rollback(); } catch { db.destroy(); }
         if (err.code === 'ER_DUP_ENTRY') throw new Rejection(409,'FAILED');
@@ -95,4 +102,4 @@ async function awardMorty(db,row,active,inputs,enemy,wild,project) {
     return {xp_datas:[{owned_morty_id,xp_earned,owned_morty_datas}],attacks_to_learn};
 }
 
-module.exports = {battleXp,trainerStep};
+module.exports = {resolveAttack,trainerStep};

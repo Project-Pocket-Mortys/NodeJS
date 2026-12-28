@@ -208,3 +208,20 @@ test('wild and bot party selection reads the evolved owner deck even at index ze
     assert.deepEqual(await activeParty(env.pool,player,1),[body.created.owned_morty_id]);
     assert.deepEqual(await activeParty(env.pool,player,2),[]);
 });
+
+test('legacy learning needs no growth tables and caps the two-point allowance at the bundled maximum',async () => {
+    const path = 'owned_morties/learn-attacks';
+    const owned_morties = [{owned_morty_id:target,attack_ids:['AttackAntiMatterBomb',null,'AttackCry',null]}];
+    assert.deepEqual(await post(path,{session_id:'',owned_morties}),{status:400,body:{error:{code:'BAD_REQUEST'}}});
+    assert.deepEqual(await post(path,{session_id:randomUUID(),owned_morties}),
+        {status:401,body:{error:{code:'NOT_AUTHENTICATED'}}});
+    const {status,body} = await post(path,{owned_morties});
+    assert.equal(status,200);
+    const [morty] = body.owned_morties;
+    assert.deepEqual(morty.owned_attacks,[{attack_id:'AttackAntiMatterBomb',position:0,pp:1,pp_stat:1},
+        {attack_id:'AttackCry',position:2,pp:2,pp_stat:18}]);
+    assert.deepEqual((await details()).owned_morties.find(m => m.owned_morty_id===target),morty);
+    assert.equal((await post('heal')).status,200);
+    const after = (await details()).owned_morties.find(m => m.owned_morty_id===target);
+    assert.deepEqual(after.owned_attacks.map(m=>m.pp),[1,18]);
+});

@@ -1,0 +1,129 @@
+'use strict';
+const {Rejection} = require('./shop');
+const {accountAction,inBattle} = require('./evolution');
+const growth = require('./growth');
+const maxima = new Map(Object.entries(require('./attack-ap.json')));
+const species = new Map(Object.entries(require('./growth.json')));
+
+function check(ok) {
+    if (!ok) throw new Rejection(409,'FAILED');
+}
+function validate(id,pp) {
+    const max = maxima.get(id);
+    check(max > 0 && Number.isInteger(pp) && pp >= 0 && pp <= max);
+}
+function slots(row) {
+    let moves;
+    try { moves = JSON.parse(row.attacks_array); }
+    catch { throw new Rejection(409,'FAILED'); }
+    check(Array.isArray(moves) && moves.length > 0 && moves.length <= 4);
+    const ids = new Set(), positions = new Set();
+    for (const move of moves) {
+        check(move && Number.isInteger(move.position) && move.position >= 0 && move.position < 4);
+        validate(move.attack_id,move.pp);
+        check(move.pp_stat === maxima.get(move.attack_id));
+        check(!ids.has(move.attack_id) && !positions.has(move.position));
+        ids.add(move.attack_id);
+        positions.add(move.position);
+    }
+    return moves;
+}
+
+async function editVerified(db,row,ids) {
+    const eligible = new Set(species.get(row.morty_id).learnset.filter(m => m.level <= row.level)
+        .map(m => m.attack_id));
+    const selected = ids.filter(id => id !== null);
+    check(new Set(selected).size === selected.length && selected.every(id => eligible.has(id)));
+    // Equipped slots are authoritative. Only unequipped attacks need a remembered balance.
+    const [saved] = await db.execute('SELECT attack_id,pp FROM morty_attack_ap WHERE owned_row_id=? FOR UPDATE',[row.id]);
+    const balances = new Map(saved.map(m => [m.attack_id,m.pp]));
+    for (const {attack_id,pp} of slots(row)) balances.set(attack_id,pp);
+    const next = [];
+    ids.forEach((attack_id,position) => {
+        if (attack_id === null) return;
+        const pp_stat = maxima.get(attack_id);
+        const pp = balances.get(attack_id) ?? pp_stat;
+        validate(attack_id,pp);
+        next.push({attack_id,position,pp,pp_stat});
+        balances.delete(attack_id);
+    });
+    await db.execute('DELETE FROM morty_attack_ap WHERE owned_row_id=?',[row.id]);
+    for (const [id,pp] of balances) {
+        validate(id,pp);
+        await db.execute('INSERT INTO morty_attack_ap (owned_row_id,attack_id,pp) VALUES (?,?,?)',[row.id,id,pp]);
+    }
+    return next;
+}
+
+function installAttacks(app,pool,battles,project) {
+    const learn = accountAction(pool, async (db,user,body) => {
+        check(user.state !== 'BATTLE' && !inBattle(battles,user.player_id));
+        const [[profile]] = await db.execute(
+            'SELECT player_id,username,player_avatar_id,level,xp,streak,coins,coupons,permits,xp_lower,xp_upper FROM users WHERE id=?',
+            [user.id]);
+        const updated = new Map();
+        for (const entry of body.owned_morties) {
+            const id = entry?.owned_morty_id;
+            if (!id || !Array.isArray(entry.attack_ids)) continue;
+            const ids = entry.attack_ids.slice(0,4);
+            if (ids.every(m => m === null)) continue;
+            check(typeof id === 'string' && !updated.has(id));
+            const [rows] = await db.execute(
+                'SELECT * FROM owned_morties WHERE player_id=? AND owned_morty_id=? LIMIT 2 FOR UPDATE',
+                [user.player_id,id]);
+            const row = rows[0];
+            check(rows.length === 1 && row.player_id === user.player_id && row.owned_morty_id === id);
+            const verified = growth.enabled() && await growth.read(db,row);
+            let attacks;
+            if (verified) {
+                check(user.state === 'WORLD');
+                attacks = await editVerified(db,row,ids);
+            } else {
+                // Preserve Node's opening allowance for legacy saves, bounded by Android maxima.
+                attacks = [];
+                ids.forEach((attack_id,position) => {
+                    if (attack_id === null) return;
+                    const pp_stat = maxima.get(attack_id);
+                    check(pp_stat > 0);
+                    attacks.push({attack_id,position,pp:Math.min(2,pp_stat),pp_stat});
+                });
+            }
+            row.attacks_array = JSON.stringify(attacks);
+            await db.execute('UPDATE owned_morties SET attacks_array=? WHERE id=?',[row.attacks_array,row.id]);
+            updated.set(id,project(row));
+        }
+        return {...profile,player_avatar_id:profile.player_avatar_id || 'AvatarRickDefault',
+            owned_morties:[...updated.values()],tags:[]};
+    },{unauthorized:'NOT_AUTHENTICATED',failure:'SERVER_ERROR'});
+    app.post('/session/owned_morties/learn-attacks',(req,res) => {
+        res.vary('Accept-Encoding');
+        res.set('Access-Control-Allow-Origin','*');
+        const {session_id,owned_morties} = req.body ?? {};
+        if (typeof session_id !== 'string' || !session_id || !Array.isArray(owned_morties) || !owned_morties.length) {
+            return res.status(400).json({error:{code:'BAD_REQUEST'}});
+        }
+        return learn(req,res);
+    });
+}
+
+async function spend(db,row,active,moveId) {
+    const moves = slots(row);
+    const live = active.owned_attacks;
+    check(Array.isArray(live) && live.length === moves.length);
+    for (const m of moves) {
+        check(live.some(a => a.attack_id === m.attack_id && a.position === m.position &&
+            a.pp === m.pp && a.pp_stat === m.pp_stat));
+    }
+    if (moveId === 'AttackStruggle') {
+        check(moves.every(m => m.pp === 0));
+        return moves;
+    }
+    const move = moves.find(m => m.attack_id === moveId);
+    check(move && move.pp > 0);
+    --move.pp;
+    row.attacks_array = JSON.stringify(moves);
+    await db.execute('UPDATE owned_morties SET attacks_array=? WHERE id=?',[row.attacks_array,row.id]);
+    return moves;
+}
+
+module.exports = {installAttacks,slots,spend};
