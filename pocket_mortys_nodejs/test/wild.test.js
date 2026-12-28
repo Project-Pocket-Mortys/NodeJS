@@ -249,3 +249,69 @@ test('a faster wild knockout spends no player AP and forced replacement skips re
     assert.equal(second.player_datas.player.active_owned_morty,reserve.owned_morty_id);
     assert.equal((await f.move({battle_id,type:'RUN'})).status,200);
 });
+
+const delay = require('node:timers/promises').setTimeout;
+async function until(predicate) {
+    for (let i=0;i<150;i++) {
+        if (await predicate()) return;
+        await delay(20);
+    }
+    assert.fail('Timed out waiting for SSE state');
+}
+async function stream(t,id) {
+    const token = require('jsonwebtoken').sign({session_id:id},'local-fixture');
+    const controller = new AbortController();
+    const response = await fetch(env.origin+'/sse?since=1&token='+encodeURIComponent(token),
+        {signal:controller.signal});
+    assert.equal(response.status,200);
+    const messages = [];
+    const done = (async () => {
+        let pending = '';
+        try {
+            for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+                pending += chunk;
+                const frames = pending.split('\n\n');
+                pending = frames.pop();
+                for (const frame of frames) {
+                    const [name,data] = frame.split('\n');
+                    messages.push([name.slice(7),JSON.parse(data.slice(6))]);
+                }
+            }
+        } catch (err) { if (!controller.signal.aborted) throw err; }
+    })();
+    const close = async () => {controller.abort(); await done;};
+    t.after(close);
+    await until(()=>messages.some(([n])=>n==='session:start'));
+    return {messages,close};
+}
+
+test('real SSE replacement survives stale close and only the owner receives the reward',async t => {
+    const f = await encounter(t);
+    env.world.activeRoomSseConnections.clear();
+    const old = await stream(t,session);
+    const current = await stream(t,session);
+    const neighbor = await stream(t,other);
+    await until(()=>env.world.activeRoomSseConnections.get(room)?.size===3);
+    await old.close();
+    await until(()=>env.world.activeRoomSseConnections.get(room)?.size===2);
+    assert.ok(env.battles.has(f.battle_id));
+    await f.roll(0);
+    assert.equal((await f.ready()).status,200);
+    assert.equal((await f.move()).status,200);
+    await until(()=>neighbor.messages.some(([n])=>n==='room:user-state-changed') &&
+        neighbor.messages.some(([n])=>n==='room:wild-morty-removed') &&
+        current.messages.some(([n])=>n==='battle:turn-result'));
+    const turns = current.messages.filter(([name])=>name==='battle:turn-result');
+    assert.equal(turns.length,1);
+    assert.equal(turns[0][1].outcome,'CAUGHT');
+    assert.doesNotMatch(JSON.stringify(neighbor.messages),/battle:|owned_items|rewards|growth_json|next_roll/);
+});
+test('disconnect outside a selection window abandons the persisted encounter',async t => {
+    const f = await encounter(t);
+    const owner = await stream(t,session);
+    await owner.close();
+    await until(async ()=> (await f.record()).outcome==='ABANDONED');
+    assert.equal(env.battles.has(f.battle_id),false);
+    assert.equal(f.spawn.state,'WORLD');
+    assert.equal(await f.stock(),1);
+});

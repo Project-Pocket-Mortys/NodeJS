@@ -514,6 +514,10 @@ setInterval(async () => {
 
                 for (const [bid, b] of Battles.entries()) {
                     if (!b || typeof b !== "object") continue;
+                    if (b.campaign && b.player_id === player_id) {
+                        await expireWildBattle(b,'stale');
+                        continue;
+                    }
 					/*
                     // ── PvP — award the win to whoever is still connected ────
                     if (b.battle_type === "PvP") {
@@ -1154,7 +1158,7 @@ app.get('/sse', async (req, res) => {
 
     // --- 1. REGISTER CONNECTION FOR DYNAMIC PING ROUTING ---
     const sessionHex = session_id.replaceAll("-", "");
-    activeSseConnections.set(player_id, { sseSend, kick: null });
+    activeSseConnections.set(player_id, { sseSend, kick: null, sessionHex });
     sessionHexToPlayerId.set(sessionHex, player_id);
 
     const sessionPayload = {
@@ -1196,8 +1200,11 @@ app.get('/sse', async (req, res) => {
     req.on('close', () => {
         connectionActive = false;
 
-        activeSseConnections.delete(player_id);
-        sessionHexToPlayerId.delete(sessionHex);
+        const current = activeSseConnections.get(player_id);
+        if (current?.sseSend === sseSend) activeSseConnections.delete(player_id);
+        if (!current || current.sseSend === sseSend || current.sessionHex !== sessionHex) {
+            sessionHexToPlayerId.delete(sessionHex);
+        }
 
         // room_id may have changed since this handler was registered — sweep
         // every room to be certain this sseSend isn't left behind anywhere.
@@ -1210,6 +1217,7 @@ app.get('/sse', async (req, res) => {
         // ============================================================
         // IMMEDIATE BATTLE CLEANUP ON DISCONNECT
         // ============================================================
+        if (current && current.sseSend !== sseSend) return;
         if (typeof Battles !== 'undefined' && Battles instanceof Map) {
             for (const [bid, b] of Battles.entries()) {
                 if (!b || typeof b !== "object") continue;
@@ -1219,6 +1227,10 @@ app.get('/sse', async (req, res) => {
                     const bPlayerId = String(b.player_id || b.player?.player_id || "");
                     if (bPlayerId !== player_id) continue;
 
+                    if (b.campaign) {
+                        void expireWildBattle(b,'disconnect');
+                        continue;
+                    }
                     if (b.timeoutId) clearTimeout(b.timeoutId);
 
                     const bRoomId     = String(b.room_id || b.meta?.room_id || room_id);
@@ -3478,7 +3490,7 @@ app.post('/session/battle-wild-morty', async (req, res) => {
             });
         }
 		
-		if (growth.enabled()) {
+        if (growth.enabled()) {
             const payload = await wild.start(pool,sessionId,playerId,roomId,wildPayload,projectOwnedMorty);
             broadcastRoomSSE(roomId,'room:wild-morty-state-changed',{wild_morty_id:wildMortyIdInput,state:'BATTLE'});
             sendPrivateSSE(playerId,'battle:start',payload);
@@ -3777,15 +3789,20 @@ function finishWildBattle(battle,spawn,replace) {
     broadcastRoomSSE(room_id,'room:user-state-changed',{player_id,state:'WORLD'});
 }
 
-async function expireWildBattle(battle) {
+async function expireWildBattle(battle,reason='timer') {
     const {battle_id,player_id,room_id,deadline} = battle;
-    if (Battles.get(battle_id) !== battle || !deadline) return;
-    const retry = () => {
-        battle.timeoutId = setTimeout(expireWildBattle,Math.max(200,deadline-Date.now()),battle).unref();
+    if (Battles.get(battle_id) !== battle) return;
+    if (reason === 'disconnect' && activeSseConnections.has(player_id)) return;
+    const retry = delay => {
+        const timer = setTimeout(expireWildBattle,delay,battle,reason).unref();
+        if (reason === 'timer') battle.timeoutId = timer;
     };
-    if (deadline > Date.now()) return retry();
+    if (reason === 'timer') {
+        if (!deadline) return;
+        if (deadline > Date.now()) return retry(deadline-Date.now());
+    }
     const release = reserveParty(player_id);
-    if (!release) return retry();
+    if (!release) return retry(200);
     try {
         const [result] = await pool.execute(
             "UPDATE wild_encounters SET outcome='ABANDONED' WHERE battle_id=? AND turn_number=? AND outcome='ACTIVE'",
@@ -3797,7 +3814,7 @@ async function expireWildBattle(battle) {
             turn_datas:[],player_datas:{player:{},opponent:{}}});
     } catch (err) {
         console.error('Wild timeout failed',err.code);
-        if (Battles.has(battle_id)) battle.timeoutId = setTimeout(expireWildBattle,2000,battle).unref();
+        if (Battles.has(battle_id)) retry(2000);
     } finally { release(); }
 }
 
@@ -3838,7 +3855,7 @@ app.post('/session/battle/ready', async (req, res) => {
             return res.status(409).json({ success: false, error: "Room does not exist", room_id: roomId });
         }
 		
-		const battle = Battles.get(battleId);
+        const battle = Battles.get(battleId);
         if (growth.enabled() && !battle) return res.status(404).json({success:false});
         if (battle?.campaign) {
             if (battle.player_id !== playerId || battle.room_id !== roomId ||
