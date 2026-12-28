@@ -9,13 +9,9 @@ const mysql = require('mysql2/promise');
 const jwt = require('jsonwebtoken');
 const dgram = require('dgram');
 const udpServer = dgram.createSocket('udp4');
-const livePlayerPositions = new Map();
-const activeSseConnections = new Map();      // player_id -> sseSend
-const activeRoomSseConnections = new Map();  // room_id -> Set of sseSend
-const SpawnedMorties = new Map();
-const SpawnedItems = new Map();
-const SpawnedBots = new Map();
-const Battles = new Map();
+const {livePlayerPositions, activeSseConnections, activeRoomSseConnections, SpawnedMorties, SpawnedItems, SpawnedBots, Battles} = require('./lib/world');
+const {wildXp} = require('./lib/wild-xp');
+const growth = require('./lib/growth');
 const {installEvolution, reserveParty} = require('./lib/evolution');
 
 const pickupsInProgress = new Set();
@@ -4115,6 +4111,7 @@ app.post('/session/battle/move', async (req, res) => {
         });
     }
 
+    let releaseMove;
     try {
         // ========================
         // PLAYER LOOKUP
@@ -4448,14 +4445,25 @@ app.post('/session/battle/move', async (req, res) => {
             // ========================
             let outcome = "CONTINUE";
             let turnDatas = [];
-            let xpDatas = [];
+            let reward = null;
+            const active = battle.player.owned_morties.find(m => m.owned_morty_id === battle.player.active_owned_morty);
+            if (!active) return res.status(409).json({success:false});
+            if (growth.enabled()) {
+                releaseMove = reserveParty(playerId);
+                if (!releaseMove || (type === 'ATTACK' && (active.hp <= 0 ||
+                    (ownedMortyId && active.owned_morty_id !== ownedMortyId) ||
+                    !active.owned_attacks.some(a => a.attack_id === moveId && a.pp > 0)))) {
+                    return res.status(409).json({success:false});
+                }
+            }
+
 
             const opponentId = battle.opponent?.player_id;
 			const wildMorty = battle.opponent?.owned_morties?.[0];
             const wildOwnedMortyId = battle.opponent?.owned_morties?.[0]?.owned_morty_id;
             const wildMortyId = battle.opponent?.owned_morties?.[0]?.morty_id;
 
-            let playerHp = battle.player?.owned_morties?.[0]?.hp;
+            let playerHp = active.hp;
             let enemyHp = battle.opponent?.owned_morties?.[0]?.hp;
 			let maxHp = Number(wildMorty?.hp_stat);
 			
@@ -4971,26 +4979,9 @@ await broadcastRoomSSE(roomId, "room:user-modified", {
                 } else {
                     // Enemy eliminated -> Process Victory Calculation
                     outcome = "WIN";
-                    const currentXpEarned = 0;
-                    const xpEarned = 0;
-                    const updateTotalXp = currentXpEarned + xpEarned;
-
-                    xpDatas = [{
-                        owned_morty_id: ownedMortyId,
-                        xp_earned: 220,
-                        owned_morty_datas: [{
-                            level: 5,
-                            xp: 210,
-                            hp: playerHp,
-                            hp_stat: 20,
-                            attack_stat: 11,
-                            defence_stat: 10,
-                            speed_stat: 10,
-                            variant: "Normal",
-                            xp_lower: 0,
-                            xp_upper: 220
-                        }]
-                    }];
+                    if (growth.enabled()) {
+                        reward = await wildXp(pool,battle,sessionId,active,wildMorty,projectOwnedMorty);
+                    }
                 }
             }
 
@@ -4998,18 +4989,19 @@ await broadcastRoomSSE(roomId, "room:user-modified", {
             // COMMIT STATE TO STORAGE
             // ========================
             // Update in-memory map state for PvWM
-            battle.player.owned_morties[0].hp = playerHp;
+            active.hp = playerHp;
             battle.opponent.owned_morties[0].hp = enemyHp;
 
 if (outcome === "WIN") {
 
+    battle.state = "ENDED";
     await sendPrivateSSE(playerId, "battle:turn-result", {
         battle_id: battleId,
         outcome: "WIN",
         turn_datas: turnDatas,
         player_datas: {
             player: {
-                attacks_to_learn: [],
+                ...(reward ?? {attacks_to_learn:[]}),
                 move_log: {
                     cooldown: {
                         ATTACK: 0
@@ -5499,10 +5491,13 @@ if (battle.battle_type == "PvB") {
         });
 
     } catch (err) {
+        if (err instanceof Rejection) return res.status(err.status).json({success:false});
         console.error(">>> [CRITICAL REEVALUATION ROUTE FAILURE]:", err);
         return res.status(500).json({
             success: false
         });
+    } finally {
+        releaseMove?.();
     }
 });
 
@@ -5967,7 +5962,7 @@ app.post('/user/register', async (req, res) => {
 
         let success = false;
         
-        // Emulate the loop tracking transactional retries for safety collision exceptions
+        let retries = 0;
         do {
             try {
                 await connection.beginTransaction();
@@ -5995,21 +5990,18 @@ app.post('/user/register', async (req, res) => {
                 await connection.execute('INSERT INTO mortydex (player_id, morty_id, caught) VALUES (?, ?, ?)', [player_id, 'MortyDefault', 'true']);
 
                 // stmt_6: Generate first default Morty assignment context
-                await connection.execute(`
+                const inputs = growth.enabled() ? growth.initial('MortyDefault') : null;
+                const starter = inputs ? growth.stats('MortyDefault',5,inputs)
+                    : {hp_stat:20,attack_stat:11,defence_stat:10,speed_stat:10};
+                const [created] = await connection.execute(`
                     INSERT INTO owned_morties (player_id, owned_morty_id, morty_id, level, xp, hp, hp_stat, attack_stat, defence_stat, variant, speed_stat, is_locked, is_trading_locked, fight_pit_id, evolution_points, xp_lower, xp_upper, attacks_array)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 `, [
                     player_id,
                     owned_morty_id,
                     'MortyDefault',
-                    5,        // int, not '5'
-                    125,      // int, not '125'
-                    20,       // int
-                    20,       // int
-                    11,       // int
-                    10,       // int
-                    'Normal',
-                    10,       // int
+                    5, 125, starter.hp_stat, starter.hp_stat, starter.attack_stat,
+                    starter.defence_stat, 'Normal', starter.speed_stat,
                     0,        // int, not '0'
                     false,    // boolean, not 'false'
                     null,     // null, not 'null'
@@ -6019,12 +6011,14 @@ app.post('/user/register', async (req, res) => {
                     '[{"attack_id":"AttackOutburst","pp":12,"pp_stat":12,"position":0}]'
                 ]);
 
+                if (inputs) await growth.record(connection,created.insertId,player_id,'MortyDefault',inputs);
+
                 await connection.commit();
                 success = true;
             } catch (err) {
                 await connection.rollback();
                 // Check for MySQL target collision keys error code (Duplicate entry)
-                if (err.code === 'ER_DUP_ENTRY' || err.errno === 1062) {
+                if ((err.code === 'ER_DUP_ENTRY' || err.errno === 1062) && retries++ < 2) {
                     // Regenerate matching identification tracking seeds on collision
                     player_id = uuidv4();
                     success = false;

@@ -109,7 +109,7 @@ async function absorb(db, user, targetId, donorIds, project) {
         result.decks.push({deck_id:row.deck_id,owned_morty_ids:ids});
     }
     if (evolve) {
-        // Node saves have no per-instance IV/EV records. Keep the numeric row and attacks_array.
+        await require('./growth').evolve(db,target,destination);
         await db.execute('UPDATE owned_morties SET owned_morty_id=?,morty_id=?,evolution_points=0 WHERE id=?',
             [newId,destination,target.id]);
         await markCaught(db,player,destination);

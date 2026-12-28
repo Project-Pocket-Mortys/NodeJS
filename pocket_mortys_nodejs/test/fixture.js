@@ -11,7 +11,9 @@ const mysql = require('mysql2/promise');
 const { EventEmitter } = require('node:events');
 
 const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8' }).trim();
-function setupServer() {
+function setupServer({growth = false} = {}) {
+    if (growth) process.env.PM_NODE_GROWTH = 'campaign-v1';
+    else delete process.env.PM_NODE_GROWTH;
     const env = {};
     let container, pool, server, origin;
 
@@ -34,6 +36,14 @@ function setupServer() {
         const ddl = dump.match(/^(?:CREATE|ALTER) TABLE [^;]*;/gm);
         for (const stmt of ddl) await pool.query(stmt);
 
+        if (growth) {
+            for (const file of ['001-growth.sql','002-wild-xp.sql']) {
+                const sql = readFileSync(require.resolve('../migrations/'+file),'utf8');
+                await pool.query(sql);
+                await pool.query(sql);
+            }
+        }
+
         // Load the real entry point. Redirect the database and keep all external startup
         // activity (including the public IP lookup and UDP listener) out of this test.
         let app;
@@ -45,12 +55,8 @@ function setupServer() {
             mock.method(globalThis, 'fetch', async () => ({ok:true,json:async () => ({ip:'127.0.0.1'})}));
             mock.method(globalThis, 'setInterval', () => ({}));
             mock.method(express.application, 'listen', function () { app = this; });
-            const evolution = require('../lib/evolution');
-            const install = evolution.installEvolution;
-            mock.method(evolution, 'installEvolution', (app, pool, battles, ...args) => {
-                env.battles = battles;
-                install(app, pool, battles, ...args);
-            });
+            env.world = require('../lib/world');
+            env.battles = env.world.Battles;
             require('../official_game_server');
         } finally {
             mock.restoreAll();

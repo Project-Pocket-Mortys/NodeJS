@@ -1,0 +1,100 @@
+'use strict';
+const {randomInt} = require('node:crypto');
+const {Rejection} = require('./shop');
+const catalog = new Map(Object.entries(require('./growth.json')));
+const keys = ['hp','attack','defence','speed'];
+const mapStats = fn => Object.fromEntries(keys.map(key => [key,fn(key)]));
+const enabled = () => process.env.PM_NODE_GROWTH === 'campaign-v1';
+
+function check(condition) {
+    if (!condition) throw new Rejection(409,'FAILED');
+}
+function integer(value,min,max) {
+    check(Number.isInteger(value) && value >= min && value <= max);
+    return value;
+}
+function species(name) {
+    check(catalog.has(name));
+    return catalog.get(name);
+}
+function initial(name, draw = () => randomInt(17)) {
+    species(name);
+    const ivs = {};
+    for (const key of keys.slice(1)) ivs[key] = name === 'MortyDefault' ? 16 : integer(draw(),0,16);
+    ivs.hp = Math.floor((ivs.attack + ivs.defence + ivs.speed) / 3);
+    return {ivs,evs:mapStats(() => 0)};
+}
+function stats(name,level,{ivs,evs}) {
+    const {base} = species(name);
+    integer(level,1,100);
+    const result = {};
+    for (const key of keys) {
+        const effort = Math.floor(Math.fround(Math.sqrt(integer(evs[key],0,65536))) / 4);
+        const total = base[key] + integer(ivs[key],0,16) + effort + (key === 'hp' ? 50 : 0);
+        result[key+'_stat'] = Math.floor(level * total / 50) + (key === 'hp' ? 10 : 5);
+    }
+    return result;
+}
+function earned(level,enemy,wild) {
+    integer(level,1,100);
+    const other = integer(enemy.level,1,100);
+    const f = Math.fround;
+    const factor = Math.min(1,Math.max(f(0.2),1 - 0.25 * (level-other)));
+    const weight = f(species(enemy.morty_id).yield * (wild ? 1 : 1.5));
+    return Math.floor(f(f(f(weight * other) / 7) * factor));
+}
+function validate(row,inputs) {
+    const expected = stats(row.morty_id,row.level,inputs);
+    for (const [key,value] of Object.entries(expected)) check(row[key] === value);
+    check(row.xp_lower === row.level ** 3 && row.xp_upper === (row.level+1) ** 3);
+    integer(row.xp,row.xp_lower,Math.min(1000000,row.xp_upper-1));
+    integer(row.hp,0,row.hp_stat);
+}
+function rebase(row,inputs,name,level) {
+    const next = stats(name,level,inputs);
+    const hp = row.hp === 0 ? 0 : Math.max(1,next.hp_stat - (row.hp_stat-row.hp));
+    return {...next,hp};
+}
+function victory(row,inputs,enemy,wild) {
+    validate(row,inputs);
+    const xp = Math.min(1000000,row.xp+earned(row.level,enemy,wild));
+    const {base} = species(enemy.morty_id);
+    const evs = mapStats(key => Math.min(65536,inputs.evs[key]+base[key]));
+    const steps = [];
+    let level = row.level;
+    function snapshot(at,total) {
+        return {...rebase(row,{ivs:inputs.ivs,evs},row.morty_id,at),
+            level:at,xp:total,xp_lower:at**3,xp_upper:(at+1)**3};
+    }
+    while (level < 100 && xp >= (level+1)**3) {
+        ++level;
+        if (level < 100 && xp >= (level+1)**3) steps.push(snapshot(level,level**3));
+    }
+    steps.push(snapshot(level,xp));
+    const unlocks = species(row.morty_id).learnset.filter(m => m.level > row.level && m.level <= level)
+        .sort((a,b) => a.level-b.level);
+    return {steps,evs,unlocks};
+}
+async function record(db,id,player,name,{ivs,evs}) {
+    await db.execute('INSERT INTO morty_growth (owned_row_id,player_id,species,ivs,evs) VALUES (?,?,?,?,?)',
+        [id,player,name,JSON.stringify(ivs),JSON.stringify(evs)]);
+}
+async function read(db,row) {
+    const [[receipt]] = await db.execute('SELECT * FROM morty_growth WHERE owned_row_id=? FOR UPDATE',[row.id]);
+    if (!receipt) return null;
+    check(receipt.player_id === row.player_id && receipt.species === row.morty_id);
+    const decode = value => typeof value === 'string' ? JSON.parse(value) : value;
+    const inputs = {ivs:decode(receipt.ivs),evs:decode(receipt.evs)};
+    validate(row,inputs);
+    return inputs;
+}
+async function evolve(db,row,name) {
+    if (!enabled()) return;
+    const inputs = await read(db,row);
+    if (!inputs) return;
+    const next = rebase(row,inputs,name,row.level);
+    await db.query('UPDATE owned_morties SET ? WHERE id=?',[next,row.id]);
+    await db.execute('UPDATE morty_growth SET species=? WHERE owned_row_id=?',[name,row.id]);
+    Object.assign(row,next);
+}
+module.exports = {enabled,initial,stats,earned,victory,record,read,evolve};
