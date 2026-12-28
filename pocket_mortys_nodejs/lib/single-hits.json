@@ -1,0 +1,1680 @@
+{
+  "attacks": {
+    "Attack100Cotton": {
+      "power": 100,
+      "accuracy": 0.95,
+      "element": "Scissors"
+    },
+    "AttackAbduct": {
+      "power": 130,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackAnimeSword": {
+      "power": 140,
+      "accuracy": 0.9,
+      "element": "Scissors"
+    },
+    "AttackAntBite": {
+      "power": 115,
+      "accuracy": 0.95,
+      "element": "Rock"
+    },
+    "AttackArcade": {
+      "power": 111,
+      "accuracy": 0.85,
+      "element": null
+    },
+    "AttackAscend": {
+      "power": 120,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackBalloonStrike": {
+      "power": 70,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackBatteringRam": {
+      "power": 135,
+      "accuracy": 0.9,
+      "element": "Scissors"
+    },
+    "AttackBeam": {
+      "power": 100,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackBigBoom": {
+      "power": 175,
+      "accuracy": 0.9,
+      "element": null
+    },
+    "AttackBigExplosion": {
+      "power": 132,
+      "accuracy": 0.95,
+      "element": "Rock"
+    },
+    "AttackBiokinesis": {
+      "power": 122,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackBite": {
+      "power": 95,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackBlahBlah": {
+      "power": 90,
+      "accuracy": 0.9,
+      "element": null
+    },
+    "AttackBlindSwing": {
+      "power": 75,
+      "accuracy": 0.9,
+      "element": null
+    },
+    "AttackBlowDry": {
+      "power": 75,
+      "accuracy": 0.95,
+      "element": "Scissors"
+    },
+    "AttackBlueSpray": {
+      "power": 70,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackBodyCheck": {
+      "power": 110,
+      "accuracy": 0.9,
+      "element": "Rock"
+    },
+    "AttackBoilSqueeze": {
+      "power": 105,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackBoneBreaker": {
+      "power": 120,
+      "accuracy": 0.85,
+      "element": "Scissors"
+    },
+    "AttackBoneExtract": {
+      "power": 106,
+      "accuracy": 0.95,
+      "element": "Scissors"
+    },
+    "AttackBoom": {
+      "power": 95,
+      "accuracy": 0.9,
+      "element": "Rock"
+    },
+    "AttackBrainFreeze": {
+      "power": 120,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackBrand": {
+      "power": 55,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackBuckShot": {
+      "power": 110,
+      "accuracy": 0.95,
+      "element": "Scissors"
+    },
+    "AttackBunt": {
+      "power": 95,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackBurn": {
+      "power": 65,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackBurningOil": {
+      "power": 125,
+      "accuracy": 0.8,
+      "element": "Paper"
+    },
+    "AttackButterflyOnACorncob": {
+      "power": 130,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackCarSale": {
+      "power": 65,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackCaress": {
+      "power": 80,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackCellSplitter": {
+      "power": 55,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackChangeForm": {
+      "power": 80,
+      "accuracy": 0.95,
+      "element": "Rock"
+    },
+    "AttackCheekPinch": {
+      "power": 50,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackClarity": {
+      "power": 70,
+      "accuracy": 0.95,
+      "element": "Scissors"
+    },
+    "AttackClaw": {
+      "power": 106,
+      "accuracy": 0.9,
+      "element": "Rock"
+    },
+    "AttackClawsOut": {
+      "power": 100,
+      "accuracy": 0.95,
+      "element": "Scissors"
+    },
+    "AttackCollectEmAll": {
+      "power": 130,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackComb": {
+      "power": 50,
+      "accuracy": 0.95,
+      "element": "Scissors"
+    },
+    "AttackCondition": {
+      "power": 50,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackCough": {
+      "power": 60,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackCovertOps": {
+      "power": 130,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackCrease": {
+      "power": 65,
+      "accuracy": 0.9,
+      "element": "Paper"
+    },
+    "AttackCrewCut": {
+      "power": 80,
+      "accuracy": 0.95,
+      "element": "Rock"
+    },
+    "AttackCrimp": {
+      "power": 58,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackCrossGun": {
+      "power": 125,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackCrush": {
+      "power": 90,
+      "accuracy": 0.95,
+      "element": "Rock"
+    },
+    "AttackCurl": {
+      "power": 65,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackCut": {
+      "power": 50,
+      "accuracy": 0.95,
+      "element": "Scissors"
+    },
+    "AttackCuttingGaze": {
+      "power": 80,
+      "accuracy": 0.95,
+      "element": "Scissors"
+    },
+    "AttackDarkVoid": {
+      "power": 108,
+      "accuracy": 0.9,
+      "element": "Rock"
+    },
+    "AttackDeadStair": {
+      "power": 60,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackDeathStare": {
+      "power": 95,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackDefineFreedom": {
+      "power": 130,
+      "accuracy": 0.9,
+      "element": "Paper"
+    },
+    "AttackDefragment": {
+      "power": 92,
+      "accuracy": 0.95,
+      "element": "Scissors"
+    },
+    "AttackDelouse": {
+      "power": 110,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackDescale": {
+      "power": 105,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackDig": {
+      "power": 65,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackDimensionJump": {
+      "power": 115,
+      "accuracy": 1,
+      "element": null
+    },
+    "AttackDinnerTime": {
+      "power": 120,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackDisembowel": {
+      "power": 160,
+      "accuracy": 0.7,
+      "element": "Rock"
+    },
+    "AttackDropOut": {
+      "power": 65,
+      "accuracy": 0.95,
+      "element": "Rock"
+    },
+    "AttackDrowse": {
+      "power": 80,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackEatMyQuarter": {
+      "power": 85,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackEffeteCharm": {
+      "power": 110,
+      "accuracy": 0.95,
+      "element": "Scissors"
+    },
+    "AttackEncrust": {
+      "power": 60,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackEnergyBomb": {
+      "power": 150,
+      "accuracy": 0.75,
+      "element": null
+    },
+    "AttackEngulf": {
+      "power": 95,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackErase": {
+      "power": 70,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackExecution": {
+      "power": 500,
+      "accuracy": 0.5,
+      "element": "Scissors"
+    },
+    "AttackExoFragment": {
+      "power": 120,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackExtremePressure": {
+      "power": 90,
+      "accuracy": 0.9,
+      "element": "Rock"
+    },
+    "AttackFaceFisted": {
+      "power": 120,
+      "accuracy": 0.95,
+      "element": "Rock"
+    },
+    "AttackFamilyKillingTime": {
+      "power": 145,
+      "accuracy": 0.8,
+      "element": null
+    },
+    "AttackFangRage": {
+      "power": 91,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackFierceLunge": {
+      "power": 120,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackFireBall": {
+      "power": 120,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackFistsOfFury": {
+      "power": 95,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackFlail": {
+      "power": 65,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackFlair": {
+      "power": 75,
+      "accuracy": 0.9,
+      "element": null
+    },
+    "AttackFlutter": {
+      "power": 100,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackForcePush": {
+      "power": 100,
+      "accuracy": 0.95,
+      "element": "Rock"
+    },
+    "AttackFurBall": {
+      "power": 55,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackGigaphone": {
+      "power": 130,
+      "accuracy": 0.95,
+      "element": "Rock"
+    },
+    "AttackGloryOfDeath": {
+      "power": 120,
+      "accuracy": 0.9,
+      "element": "Paper"
+    },
+    "AttackGobbleTango": {
+      "power": 100,
+      "accuracy": 0.8,
+      "element": "Rock"
+    },
+    "AttackGoldenTouch": {
+      "power": 130,
+      "accuracy": 0.9,
+      "element": "Rock"
+    },
+    "AttackGooeyDischarge": {
+      "power": 78,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackGreenBlur": {
+      "power": 100,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackGuillotine": {
+      "power": 70,
+      "accuracy": 0.95,
+      "element": "Rock"
+    },
+    "AttackHeadBang": {
+      "power": 65,
+      "accuracy": 0.95,
+      "element": "Rock"
+    },
+    "AttackHeadbutt": {
+      "power": 100,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackHug": {
+      "power": 55,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackHydroBlast": {
+      "power": 115,
+      "accuracy": 0.95,
+      "element": "Rock"
+    },
+    "AttackIcyTouch": {
+      "power": 65,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackImmunisation": {
+      "power": 122,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackInfiniteUniverse": {
+      "power": 90,
+      "accuracy": 0.85,
+      "element": null
+    },
+    "AttackIntertwineDimensions": {
+      "power": 200,
+      "accuracy": 0.9,
+      "element": null
+    },
+    "AttackInvasion": {
+      "power": 100,
+      "accuracy": 0.95,
+      "element": "Scissors"
+    },
+    "AttackIronOut": {
+      "power": 120,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackJab": {
+      "power": 80,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackJumpGood": {
+      "power": 115,
+      "accuracy": 0.9,
+      "element": "Scissors"
+    },
+    "AttackKick": {
+      "power": 60,
+      "accuracy": 0.95,
+      "element": "Rock"
+    },
+    "AttackKnucklePie": {
+      "power": 65,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackLasso": {
+      "power": 90,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackLeadershipLariat": {
+      "power": 120,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackLegSweep": {
+      "power": 108,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackLegislate": {
+      "power": 107,
+      "accuracy": 0.95,
+      "element": "Scissors"
+    },
+    "AttackLetItGo": {
+      "power": 120,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackLift": {
+      "power": 55,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackLockAndLoad": {
+      "power": 100,
+      "accuracy": 0.85,
+      "element": "Paper"
+    },
+    "AttackMachineWash": {
+      "power": 65,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackMangle": {
+      "power": 130,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackMaximumVelocitree": {
+      "power": 100,
+      "accuracy": 0.85,
+      "element": null
+    },
+    "AttackMelt": {
+      "power": 50,
+      "accuracy": 0.95,
+      "element": "Scissors"
+    },
+    "AttackMetalSkull": {
+      "power": 105,
+      "accuracy": 0.8,
+      "element": null
+    },
+    "AttackMindMeld": {
+      "power": 115,
+      "accuracy": 0.95,
+      "element": "Scissors"
+    },
+    "AttackMindRage": {
+      "power": 80,
+      "accuracy": 0.95,
+      "element": "Scissors"
+    },
+    "AttackMonetize": {
+      "power": 108,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackMoodKill": {
+      "power": 113,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackMope": {
+      "power": 78,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackMutate": {
+      "power": 105,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackNail": {
+      "power": 80,
+      "accuracy": 0.95,
+      "element": "Rock"
+    },
+    "AttackNeutralise": {
+      "power": 60,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackNeutrinoCannon": {
+      "power": 80,
+      "accuracy": 0.9,
+      "element": "Rock"
+    },
+    "AttackNewWave": {
+      "power": 95,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackNibble": {
+      "power": 45,
+      "accuracy": 0.95,
+      "element": "Scissors"
+    },
+    "AttackNickelAndDime": {
+      "power": 110,
+      "accuracy": 0.9,
+      "element": "Rock"
+    },
+    "AttackNodeOff": {
+      "power": 95,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackOpenYourMind": {
+      "power": 100,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackOrangeShower": {
+      "power": 90,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackOrderUp": {
+      "power": 120,
+      "accuracy": 0.85,
+      "element": "Paper"
+    },
+    "AttackOuija": {
+      "power": 80,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackOutburst": {
+      "power": 50,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackOutpour": {
+      "power": 120,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackParty": {
+      "power": 70,
+      "accuracy": 0.95,
+      "element": "Rock"
+    },
+    "AttackPenalCodeNumber9": {
+      "power": 100,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackPhotoChop": {
+      "power": 70,
+      "accuracy": 0.95,
+      "element": "Scissors"
+    },
+    "AttackPiercingStare": {
+      "power": 108,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackPlasmaBurst": {
+      "power": 65,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackPoke": {
+      "power": 45,
+      "accuracy": 0.95,
+      "element": "Rock"
+    },
+    "AttackPortalSpillage": {
+      "power": 125,
+      "accuracy": 0.8,
+      "element": "Rock"
+    },
+    "AttackProbe": {
+      "power": 60,
+      "accuracy": 0.95,
+      "element": "Scissors"
+    },
+    "AttackPsychedelicSmash": {
+      "power": 100,
+      "accuracy": 0.9,
+      "element": "Rock"
+    },
+    "AttackPunked": {
+      "power": 95,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackPurpleSquirt": {
+      "power": 110,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackQuickDraw": {
+      "power": 110,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackRainBow": {
+      "power": 120,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackReboot": {
+      "power": 108,
+      "accuracy": 0.95,
+      "element": "Scissors"
+    },
+    "AttackRedMist": {
+      "power": 80,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackRememberThis": {
+      "power": 110,
+      "accuracy": 0.8,
+      "element": null
+    },
+    "AttackReminisce": {
+      "power": 65,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackRollingStone": {
+      "power": 112,
+      "accuracy": 0.9,
+      "element": "Rock"
+    },
+    "AttackRootDown": {
+      "power": 113,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackRush": {
+      "power": 100,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackScratchingPost": {
+      "power": 90,
+      "accuracy": 0.95,
+      "element": "Scissors"
+    },
+    "AttackScrunch": {
+      "power": 65,
+      "accuracy": 0.9,
+      "element": "Paper"
+    },
+    "AttackSelfie": {
+      "power": 100,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackServingUp": {
+      "power": 95,
+      "accuracy": 0.9,
+      "element": "Rock"
+    },
+    "AttackShadowPuppet": {
+      "power": 95,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackShatter": {
+      "power": 80,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackShave": {
+      "power": 80,
+      "accuracy": 0.95,
+      "element": "Scissors"
+    },
+    "AttackShrinkingGas": {
+      "power": 98,
+      "accuracy": 0.9,
+      "element": "Rock"
+    },
+    "AttackSignAutograph": {
+      "power": 120,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackSkullCrash": {
+      "power": 120,
+      "accuracy": 0.95,
+      "element": "Rock"
+    },
+    "AttackSlam": {
+      "power": 45,
+      "accuracy": 0.95,
+      "element": "Rock"
+    },
+    "AttackSlobber": {
+      "power": 115,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackSlumber": {
+      "power": 45,
+      "accuracy": 0.95,
+      "element": "Rock"
+    },
+    "AttackSlurp": {
+      "power": 75,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackSmooch": {
+      "power": 80,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackSneeze": {
+      "power": 45,
+      "accuracy": 0.95,
+      "element": "Rock"
+    },
+    "AttackSnippet": {
+      "power": 75,
+      "accuracy": 0.95,
+      "element": "Scissors"
+    },
+    "AttackSnooze": {
+      "power": 98,
+      "accuracy": 0.9,
+      "element": "Rock"
+    },
+    "AttackSocietalCollapse": {
+      "power": 110,
+      "accuracy": 0.9,
+      "element": null
+    },
+    "AttackSoggyKiss": {
+      "power": 65,
+      "accuracy": 0.9,
+      "element": "Paper"
+    },
+    "AttackSolidify": {
+      "power": 50,
+      "accuracy": 0.95,
+      "element": "Rock"
+    },
+    "AttackSonicSquawk": {
+      "power": 110,
+      "accuracy": 0.9,
+      "element": "Scissors"
+    },
+    "AttackSpaceRace": {
+      "power": 75,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackSpar": {
+      "power": 55,
+      "accuracy": 0.95,
+      "element": "Rock"
+    },
+    "AttackSpearAttack": {
+      "power": 70,
+      "accuracy": 0.95,
+      "element": "Rock"
+    },
+    "AttackSpecimenSecured": {
+      "power": 80,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackSquanchySquanch": {
+      "power": 120,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackStitch": {
+      "power": 90,
+      "accuracy": 0.95,
+      "element": "Scissors"
+    },
+    "AttackStockCrash": {
+      "power": 110,
+      "accuracy": 0.9,
+      "element": "Paper"
+    },
+    "AttackStone": {
+      "power": 60,
+      "accuracy": 0.95,
+      "element": "Rock"
+    },
+    "AttackStoneGaze": {
+      "power": 70,
+      "accuracy": 0.95,
+      "element": "Rock"
+    },
+    "AttackStraightEdge": {
+      "power": 115,
+      "accuracy": 0.95,
+      "element": "Rock"
+    },
+    "AttackStrikeDown": {
+      "power": 130,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackStupidSun": {
+      "power": 130,
+      "accuracy": 0.8,
+      "element": null
+    },
+    "AttackSuck": {
+      "power": 100,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackSugarHoof": {
+      "power": 110,
+      "accuracy": 0.9,
+      "element": "Paper"
+    },
+    "AttackSuitAndBoot": {
+      "power": 65,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackSuperNova": {
+      "power": 120,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackSuplex": {
+      "power": 135,
+      "accuracy": 0.95,
+      "element": "Rock"
+    },
+    "AttackSwing": {
+      "power": 90,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackTakeThat": {
+      "power": 120,
+      "accuracy": 0.85,
+      "element": "Paper"
+    },
+    "AttackTasteThis": {
+      "power": 115,
+      "accuracy": 0.9,
+      "element": "Rock"
+    },
+    "AttackThaw": {
+      "power": 95,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackTheEnd": {
+      "power": 125,
+      "accuracy": 0.9,
+      "element": "Scissors"
+    },
+    "AttackTheRealEarthWorld": {
+      "power": 90,
+      "accuracy": 0.8,
+      "element": null
+    },
+    "AttackThreeDaysOfRain": {
+      "power": 65,
+      "accuracy": 0.95,
+      "element": "Rock"
+    },
+    "AttackTicketPunch": {
+      "power": 90,
+      "accuracy": 0.95,
+      "element": "Scissors"
+    },
+    "AttackTorch": {
+      "power": 78,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackTouchANerve": {
+      "power": 55,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackTransplant": {
+      "power": 92,
+      "accuracy": 0.95,
+      "element": "Scissors"
+    },
+    "AttackTrashRebelion": {
+      "power": 85,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackTruthOfOrigin": {
+      "power": 40,
+      "accuracy": 0.95,
+      "element": "Paper"
+    },
+    "AttackUnleash": {
+      "power": 140,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackUrinalBomb": {
+      "power": 125,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackVaccinate": {
+      "power": 110,
+      "accuracy": 0.9,
+      "element": "Rock"
+    },
+    "AttackVapeFume": {
+      "power": 110,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackVaporize": {
+      "power": 78,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackVertebreaker": {
+      "power": 135,
+      "accuracy": 0.9,
+      "element": "Paper"
+    },
+    "AttackVertigo": {
+      "power": 130,
+      "accuracy": 0.9,
+      "element": "Paper"
+    },
+    "AttackVoiceOver": {
+      "power": 130,
+      "accuracy": 0.7,
+      "element": "Paper"
+    },
+    "AttackVomit": {
+      "power": 62,
+      "accuracy": 0.95,
+      "element": "Rock"
+    },
+    "AttackWedgie": {
+      "power": 100,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackWeirdPitch": {
+      "power": 100,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackWeldingTorch": {
+      "power": 120,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackWingBlast": {
+      "power": 107,
+      "accuracy": 0.95,
+      "element": "Scissors"
+    },
+    "AttackWorkforceWallop": {
+      "power": 100,
+      "accuracy": 0.95,
+      "element": null
+    },
+    "AttackZap": {
+      "power": 120,
+      "accuracy": 0.95,
+      "element": "Scissors"
+    }
+  },
+  "species": {
+    "MortyAcePilot": "Scissors",
+    "MortyAcidRain": "Rock",
+    "MortyAdSpace": "Paper",
+    "MortyAdult": "Rock",
+    "MortyAfro": "Scissors",
+    "MortyAgent": "Scissors",
+    "MortyAmoeba": "Paper",
+    "MortyAncient": "Paper",
+    "MortyAndroid": "Rock",
+    "MortyAnimatronic": "Scissors",
+    "MortyAnimePrisoner": "Scissors",
+    "MortyAnimeTammy": "Scissors",
+    "MortyAnimeVR": "Rock",
+    "MortyAntsInMyEyes": "Paper",
+    "MortyApeborg": "Paper",
+    "MortyAqua": "Paper",
+    "MortyArcade": "Scissors",
+    "MortyArchmage": "Paper",
+    "MortyArmChair": "Rock",
+    "MortyArmomaly": "Rock",
+    "MortyArtCritic": "Paper",
+    "MortyAsleep": "Rock",
+    "MortyAsstManager": "Paper",
+    "MortyAtlantis": "Rock",
+    "MortyBaby": "Rock",
+    "MortyBackpacker": "Rock",
+    "MortyBacktothePast": "Scissors",
+    "MortyBacterium": "Rock",
+    "MortyBadassSuit": "Rock",
+    "MortyBallDrop": "Scissors",
+    "MortyBanana": "Paper",
+    "MortyBandanaJerry": "Paper",
+    "MortyBartender": "Rock",
+    "MortyBeard": "Scissors",
+    "MortyBeth": "Paper",
+    "MortyBethPet": "Scissors",
+    "MortyBig": "Scissors",
+    "MortyBigBrain": "Paper",
+    "MortyBigTongue": "Paper",
+    "MortyBiker": "Rock",
+    "MortyBirdingMan": "Rock",
+    "MortyBirdosaur": "Paper",
+    "MortyBirdperson": "Scissors",
+    "MortyBlackMarket": "Paper",
+    "MortyBlackhole": "Rock",
+    "MortyBlob": "Paper",
+    "MortyBlocky": "Rock",
+    "MortyBlogger": "Paper",
+    "MortyBloodthirsty": "Scissors",
+    "MortyBlueShirt": "Paper",
+    "MortyBoobWorld": "Paper",
+    "MortyBootCamp": "Rock",
+    "MortyBossJerry": "Scissors",
+    "MortyBoulder": "Rock",
+    "MortyBox": "Paper",
+    "MortyBoyBand": "Paper",
+    "MortyBrakeFluid": "Paper",
+    "MortyBreakfast": "Paper",
+    "MortyBronzeAge": "Rock",
+    "MortyBuff": "Rock",
+    "MortyBugCostume": "Paper",
+    "MortyBunnyEars": "Scissors",
+    "MortyBusiness": "Paper",
+    "MortyBusinesswoman": "Paper",
+    "MortyButtFace": "Paper",
+    "MortyButtGuy": "Rock",
+    "MortyButterfly": "Scissors",
+    "MortyCabinBoy": "Scissors",
+    "MortyCacoon": "Scissors",
+    "MortyCampaignManager": "Rock",
+    "MortyCanOfSpaghetti": "Rock",
+    "MortyCandelabra": "Paper",
+    "MortyCaptain": "Scissors",
+    "MortyCar": "Paper",
+    "MortyCarcinogenic": "Rock",
+    "MortyCaveman": "Rock",
+    "MortyChangeformerBro": "Rock",
+    "MortyCharred": "Paper",
+    "MortyChick": "Rock",
+    "MortyChickenTrader": "Paper",
+    "MortyChildBeth": "Scissors",
+    "MortyChildOfGaia": "Rock",
+    "MortyChimneySweep": "Paper",
+    "MortyChops": "Scissors",
+    "MortyChristTrooper": "Scissors",
+    "MortyChristmasFuture": "Scissors",
+    "MortyChristmasPast": "Paper",
+    "MortyChristmasPresent": "Rock",
+    "MortyChristmasSweater": "Paper",
+    "MortyCob": "Scissors",
+    "MortyCog": "Scissors",
+    "MortyCold": "Paper",
+    "MortyCollege": "Rock",
+    "MortyConcerto": "Rock",
+    "MortyConstructionDancer": "Scissors",
+    "MortyCookieMagneto": "Scissors",
+    "MortyCookout": "Scissors",
+    "MortyCop": "Scissors",
+    "MortyCount": "Scissors",
+    "MortyCowProp": "Paper",
+    "MortyCowboy": "Paper",
+    "MortyCowboyDancer": "Scissors",
+    "MortyCrazyCat": "Scissors",
+    "MortyCrewman": "Paper",
+    "MortyCronenberg": null,
+    "MortyCrow": "Paper",
+    "MortyCrying": "Paper",
+    "MortyCubism": "Paper",
+    "MortyCucumber": "Scissors",
+    "MortyCultLeader": "Scissors",
+    "MortyCultOfMorty": "Scissors",
+    "MortyCup": "Paper",
+    "MortyCupid": "Scissors",
+    "MortyCyclops": "Scissors",
+    "MortyDad": "Rock",
+    "MortyDangerous": "Rock",
+    "MortyDapper": "Paper",
+    "MortyDealership": "Paper",
+    "MortyDeclaration": "Paper",
+    "MortyDecorativeFireplace": "Paper",
+    "MortyDefault": null,
+    "MortyDenimShorts": "Paper",
+    "MortyDetective": "Rock",
+    "MortyDethklok": "Rock",
+    "MortyDethklokFan": "Rock",
+    "MortyDetox": "Rock",
+    "MortyDiamondEyes": "Scissors",
+    "MortyDoc": "Rock",
+    "MortyDoctor": "Scissors",
+    "MortyDog": "Scissors",
+    "MortyDogBite": "Scissors",
+    "MortyDouble": "Scissors",
+    "MortyDoubleDenim": "Paper",
+    "MortyDoubleSnoozle": "Scissors",
+    "MortyDrDogballs": "Paper",
+    "MortyDragon": "Rock",
+    "MortyDragonRider": "Rock",
+    "MortyDragonsSweat": "Rock",
+    "MortyDragonsTear": "Paper",
+    "MortyDroid": "Paper",
+    "MortyDrone": "Rock",
+    "MortyEarthWorld": "Rock",
+    "MortyEasterEgg": "Rock",
+    "MortyEgg": "Rock",
+    "MortyElectrokinesis": "Scissors",
+    "MortyElf": "Paper",
+    "MortyElle": "Paper",
+    "MortyEmerald": "Rock",
+    "MortyEmployee": "Paper",
+    "MortyEnforcerLoco": "Scissors",
+    "MortyEnsign": "Paper",
+    "MortyEthicalSpaghetti": "Scissors",
+    "MortyEvil": "Paper",
+    "MortyEvilRabbit": "Scissors",
+    "MortyExoAlpha": "Scissors",
+    "MortyExoOmega": "Scissors",
+    "MortyExoPrime": "Scissors",
+    "MortyExoskeleton": "Rock",
+    "MortyExplorer": "Rock",
+    "MortyFaceHoleMorty": "Scissors",
+    "MortyFaceHoleRick": "Scissors",
+    "MortyFaceHoleSummer": "Scissors",
+    "MortyFanDancer": "Paper",
+    "MortyFawn": "Rock",
+    "MortyFearHole": "Rock",
+    "MortyFederationPrisoner": "Rock",
+    "MortyFelon": "Rock",
+    "MortyFerrisWheel": "Paper",
+    "MortyFestival": "Rock",
+    "MortyFlaming": "Paper",
+    "MortyFlannel": "Rock",
+    "MortyFledgling": "Rock",
+    "MortyFlower": "Paper",
+    "MortyFlu": "Rock",
+    "MortyForbidden": "Paper",
+    "MortyFork": "Rock",
+    "MortyForty": "Scissors",
+    "MortyFriendly": "Rock",
+    "MortyFrolf": "Paper",
+    "MortyFroopyBloop": "Paper",
+    "MortyFroopyLand": "Scissors",
+    "MortyFroopyMoop": "Paper",
+    "MortyFroopyShloop": "Paper",
+    "MortyFrozen": "Paper",
+    "MortyFunny": "Paper",
+    "MortyGangsterCob": "Scissors",
+    "MortyGardener": "Scissors",
+    "MortyGaseous": "Rock",
+    "MortyGene": "Scissors",
+    "MortyGeriatric": "Paper",
+    "MortyGhostly": "Paper",
+    "MortyGiantArm": "Paper",
+    "MortyGirl": "Scissors",
+    "MortyGlockenspiel": "Paper",
+    "MortyGlorzoDisguise": "Paper",
+    "MortyGoo": "Paper",
+    "MortyGoodBoy": "Paper",
+    "MortyGoodTime": "Scissors",
+    "MortyGoomby": "Paper",
+    "MortyGotron": "Rock",
+    "MortyGrandSage": "Scissors",
+    "MortyGreaser": "Rock",
+    "MortyGreenGuy": "Rock",
+    "MortyGreenShirt": "Paper",
+    "MortyGrinder": "Paper",
+    "MortyGromflomite": "Rock",
+    "MortyGuard": "Scissors",
+    "MortyGunk": "Scissors",
+    "MortyHammerhead": "Rock",
+    "MortyHandsOfTime": "Scissors",
+    "MortyHardboiled": "Rock",
+    "MortyHarpy": "Scissors",
+    "MortyHatchling": "Rock",
+    "MortyHawaiian": "Paper",
+    "MortyHead1": "Rock",
+    "MortyHead2": "Rock",
+    "MortyHead3": "Rock",
+    "MortyHeadChef": "Scissors",
+    "MortyHeadism": "Paper",
+    "MortyHeadless": "Rock",
+    "MortyHellDemon": "Scissors",
+    "MortyHelmet": "Rock",
+    "MortyHighIntern": "Paper",
+    "MortyHighVoltage": "Scissors",
+    "MortyHiker": "Rock",
+    "MortyHippie": "Paper",
+    "MortyHippieCultist": "Rock",
+    "MortyHipster": "Scissors",
+    "MortyHobo": "Rock",
+    "MortyHoboSanta": "Scissors",
+    "MortyHockey": "Rock",
+    "MortyHockeyStick": "Scissors",
+    "MortyHolodeck": "Rock",
+    "MortyHost": "Scissors",
+    "MortyHot": "Paper",
+    "MortyHunk": "Paper",
+    "MortyHunter": "Scissors",
+    "MortyIceCream": "Scissors",
+    "MortyInfected": "Scissors",
+    "MortyInfluencer": "Paper",
+    "MortyIngested": "Scissors",
+    "MortyInterdimensional": "Scissors",
+    "MortyIntestine": "Rock",
+    "MortyIronAge": "Rock",
+    "MortyJelly": "Paper",
+    "MortyJerry": "Paper",
+    "MortyJerryFan": "Paper",
+    "MortyJerryRick": "Paper",
+    "MortyJerrysGame": "Paper",
+    "MortyJesusChrist": "Rock",
+    "MortyJet": "Scissors",
+    "MortyJetpack": "Rock",
+    "MortyJudge": "Paper",
+    "MortyJuicedUp": "Scissors",
+    "MortyJunior": "Rock",
+    "MortyKarate": "Rock",
+    "MortyKingOfTheLand": "Scissors",
+    "MortyKingOfTheSun": null,
+    "MortyKissingCats": "Paper",
+    "MortyKitchenBoy": "Scissors",
+    "MortyKrampus": "Scissors",
+    "MortyLamp": "Paper",
+    "MortyLandFish": "Rock",
+    "MortyLarry": "Paper",
+    "MortyLasagna": "Scissors",
+    "MortyLaserSword": "Scissors",
+    "MortyLawyer": "Paper",
+    "MortyLeftHanded": "Paper",
+    "MortyLiberty": "Rock",
+    "MortyLieutenant": "Paper",
+    "MortyLilBits": "Rock",
+    "MortyLithiumP": "Paper",
+    "MortyLittle": "Scissors",
+    "MortyLogRide": "Paper",
+    "MortyLoner": "Rock",
+    "MortyLooRoll": "Rock",
+    "MortyLoveHeart": "Rock",
+    "MortyMagic": "Rock",
+    "MortyMakey": "Paper",
+    "MortyManOfLegendJerry": "Scissors",
+    "MortyManOfTime": "Scissors",
+    "MortyMapleLeaf": "Paper",
+    "MortyMapleSyrup": "Paper",
+    "MortyMarta": "Rock",
+    "MortyMascot": "Paper",
+    "MortyMaster": "Paper",
+    "MortyMechasuit": "Scissors",
+    "MortyMega": "Paper",
+    "MortyMemory": "Rock",
+    "MortyMermaid": "Rock",
+    "MortyMiami": "Rock",
+    "MortyMighty": "Paper",
+    "MortyMindbender": "Rock",
+    "MortyMini": "Rock",
+    "MortyMonster": "Paper",
+    "MortyMoon": "Rock",
+    "MortyMortaion": "Scissors",
+    "MortyMortanial": "Paper",
+    "MortyMorticia": null,
+    "MortyMortox": "Rock",
+    "MortyMotionCapture": "Rock",
+    "MortyMountainGuide": "Rock",
+    "MortyMountainSweater": "Paper",
+    "MortyMouth": "Rock",
+    "MortyMrStabby": "Scissors",
+    "MortyMullet": "Scissors",
+    "MortyMulti": "Scissors",
+    "MortyMultiverse": "Scissors",
+    "MortyMushroomPizza": "Scissors",
+    "MortyMustache": "Scissors",
+    "MortyMutagen": "Rock",
+    "MortyMutantFlu": "Rock",
+    "MortyMystic": "Rock",
+    "MortyMytholog": "Paper",
+    "MortyNargles": "Scissors",
+    "MortyNerdRobotChicken": "Paper",
+    "MortyNerveCell": "Paper",
+    "MortyNewBlood": "Scissors",
+    "MortyNewShoot": "Paper",
+    "MortyNewYears": "Scissors",
+    "MortyNightManager": "Paper",
+    "MortyNightPerson": null,
+    "MortyNightmare": null,
+    "MortyNoDinos": null,
+    "MortyNoEye": "Paper",
+    "MortyNoMercy": "Rock",
+    "MortyNoSkin": "Scissors",
+    "MortyNumbericon": "Paper",
+    "MortyOcto": "Paper",
+    "MortyOfTheValley": "Paper",
+    "MortyOffTheGrid": "Paper",
+    "MortyOld": "Paper",
+    "MortyOldManHucksbee": null,
+    "MortyOldOne": "Scissors",
+    "MortyOneEye": "Paper",
+    "MortyOperation": "Paper",
+    "MortyOrange": "Paper",
+    "MortyOrangeShirt": "Paper",
+    "MortyOriginalGrandson": "Paper",
+    "MortyPale": "Scissors",
+    "MortyPalmDOr": "Paper",
+    "MortyPancake": "Rock",
+    "MortyParade": "Rock",
+    "MortyParasitic": "Scissors",
+    "MortyPastryChef": "Scissors",
+    "MortyPeace": "Paper",
+    "MortyPepperoniPizza": "Scissors",
+    "MortyPetrified": "Rock",
+    "MortyPhantom": "Paper",
+    "MortyPhoenix": "Scissors",
+    "MortyPickle": "Scissors",
+    "MortyPickled": "Scissors",
+    "MortyPigtails": "Scissors",
+    "MortyPilgrim": "Paper",
+    "MortyPillBug": "Scissors",
+    "MortyPissmaster": "Rock",
+    "MortyPixie": "Scissors",
+    "MortyPizza": "Scissors",
+    "MortyPizzaBox": "Paper",
+    "MortyPizzaDelivery": "Scissors",
+    "MortyPlainOld": "Paper",
+    "MortyPlumbonia": "Rock",
+    "MortyPlumbusMaster": "Scissors",
+    "MortyPlumbusPrawn": "Paper",
+    "MortyPlumbusSlave": "Scissors",
+    "MortyPlumbusWorker": "Scissors",
+    "MortyPocket": null,
+    "MortyPocketMortys": "Paper",
+    "MortyPocketSized": "Paper",
+    "MortyPoorHouse": "Paper",
+    "MortyPossessed": "Scissors",
+    "MortyPostAtlantis": "Rock",
+    "MortyPrancer": "Paper",
+    "MortyPreAtlantis": "Rock",
+    "MortyPreppy": "Paper",
+    "MortyPride": "Rock",
+    "MortyPrimate": "Rock",
+    "MortyPrince": "Paper",
+    "MortyPrincess": "Paper",
+    "MortyPringles": "Rock",
+    "MortyPrisoner": "Rock",
+    "MortyProfessorShabooboo": "Paper",
+    "MortyPsychokinetic": "Scissors",
+    "MortyPterodactyl": "Rock",
+    "MortyPumpkin": "Rock",
+    "MortyPunk": "Rock",
+    "MortyPuppetMorty": "Scissors",
+    "MortyPuppetRick": "Scissors",
+    "MortyPuppetSummer": "Scissors",
+    "MortyPurge": "Paper",
+    "MortyPurgeSuit": "Paper",
+    "MortyPurpleShirt": "Paper",
+    "MortyQueen": "Paper",
+    "MortyRabbit": "Scissors",
+    "MortyRainbowShirt": "Paper",
+    "MortyRainbowSuit": "Rock",
+    "MortyRaptor": "Scissors",
+    "MortyRat": "Scissors",
+    "MortyRedShirt": "Paper",
+    "MortyRenegade": "Rock",
+    "MortyReptile": "Scissors",
+    "MortyResurrected": "Scissors",
+    "MortyReverseMermaid": "Rock",
+    "MortyRick": "Paper",
+    "MortyRickJerry": "Paper",
+    "MortyRickPet": "Scissors",
+    "MortyRobe": "Scissors",
+    "MortyRobot": "Scissors",
+    "MortyRobotChicken": "Scissors",
+    "MortyRockProp": "Paper",
+    "MortyRollerDerby": "Paper",
+    "MortyRollerDisco": "Paper",
+    "MortyRomantic": "Paper",
+    "MortyRonin": "Paper",
+    "MortyRookie": "Rock",
+    "MortyRuby": "Rock",
+    "MortySOS": "Rock",
+    "MortySailboat": "Rock",
+    "MortySamurai": "Paper",
+    "MortySandsOfTime": "Scissors",
+    "MortySanta": "Paper",
+    "MortySapphire": "Rock",
+    "MortySaurus": "Scissors",
+    "MortySausage": "Scissors",
+    "MortyScaly": "Scissors",
+    "MortyScary": "Scissors",
+    "MortyScruffy": "Rock",
+    "MortySeal": "Scissors",
+    "MortySeason3": "Paper",
+    "MortySeason4": "Scissors",
+    "MortySelfDefence": "Rock",
+    "MortySexyDevil": "Scissors",
+    "MortyShadow": "Scissors",
+    "MortyShallowClone": "Scissors",
+    "MortyShellShocked": "Rock",
+    "MortySherlock": "Paper",
+    "MortyShogun": "Paper",
+    "MortyShrimp": "Rock",
+    "MortySimulated": "Scissors",
+    "MortySingingRobot": "Paper",
+    "MortySingleSnoozle": "Scissors",
+    "MortySkeleton": "Scissors",
+    "MortySkinSuit": "Rock",
+    "MortySleepy": "Rock",
+    "MortySlick": "Paper",
+    "MortySlime": "Scissors",
+    "MortySnake": "Scissors",
+    "MortySnot": "Scissors",
+    "MortySnowman": "Rock",
+    "MortySnuffles": "Rock",
+    "MortySoccerBall": "Rock",
+    "MortySoldadoLoco": "Scissors",
+    "MortySoldier": "Paper",
+    "MortySonofThistle": "Scissors",
+    "MortySpace": "Rock",
+    "MortySpaceMortyFan": "Paper",
+    "MortySpaceSuit": null,
+    "MortySpaceTrader": "Paper",
+    "MortySpaceTrooper": "Paper",
+    "MortySpecOps": "Scissors",
+    "MortySpecs": "Paper",
+    "MortySpine": "Paper",
+    "MortySpliced": "Scissors",
+    "MortySpooky": "Paper",
+    "MortySpoon": "Rock",
+    "MortySpork": "Rock",
+    "MortySpy": "Scissors",
+    "MortySquanchy": "Rock",
+    "MortySquid": "Rock",
+    "MortySquidFace": "Paper",
+    "MortyStPatrick": "Rock",
+    "MortyStarfetus": "Scissors",
+    "MortyStatic": "Scissors",
+    "MortyStockTrader": "Paper",
+    "MortyStomach": "Rock",
+    "MortyStoneAge": "Rock",
+    "MortyStoned": "Rock",
+    "MortyStool": "Rock",
+    "MortyStoryLord": null,
+    "MortyStrawHat": "Paper",
+    "MortyStrawberry": "Paper",
+    "MortyStrayCat": "Scissors",
+    "MortyStreetLoco": "Scissors",
+    "MortyStrugglingArtist": "Paper",
+    "MortySummer": "Paper",
+    "MortySun": "Rock",
+    "MortySundayBest": "Paper",
+    "MortySuperMortyFan": "Paper",
+    "MortySuperNova": "Paper",
+    "MortySuperNovaParty": "Rock",
+    "MortySuperRickFan": "Paper",
+    "MortySuperSoldier": "Scissors",
+    "MortySuperUnicorn": "Rock",
+    "MortySurgeon": "Scissors",
+    "MortySurvivalist": "Rock",
+    "MortySurvivor": "Rock",
+    "MortySwashbuckle": "Scissors",
+    "MortySwimmer": "Rock",
+    "MortyTakey": "Scissors",
+    "MortyTammy": "Paper",
+    "MortyTangDrummer": "Rock",
+    "MortyTannenbaum": "Paper",
+    "MortyTeaCup": "Paper",
+    "MortyTelekinetic": "Scissors",
+    "MortyTelepathic": "Scissors",
+    "MortyTentacle": "Paper",
+    "MortyTestX1": "Paper",
+    "MortyTestX46": "Paper",
+    "MortyTestX72": "Paper",
+    "MortyTheDark": "Paper",
+    "MortyTheOneTrue": "Rock",
+    "MortyThreeEye": "Paper",
+    "MortyTicketsPlease": "Scissors",
+    "MortyTired": "Rock",
+    "MortyTourGuide": "Rock",
+    "MortyTourist": "Rock",
+    "MortyToxicMetal": "Rock",
+    "MortyTreeProp": "Paper",
+    "MortyTriceratops": "Paper",
+    "MortyTriple": "Scissors",
+    "MortyTripleDenim": "Paper",
+    "MortyTripleSnoozle": "Scissors",
+    "MortyTrover": "Rock",
+    "MortyTrunk": "Rock",
+    "MortyTurbulentJuice": "Rock",
+    "MortyTurkerSoldier": "Rock",
+    "MortyTurkey": "Scissors",
+    "MortyTwoCat": "Scissors",
+    "MortyTyrantLizard": "Rock",
+    "MortyUltromflomite": "Rock",
+    "MortyUncleSlow": "Paper",
+    "MortyUnicorn": "Rock",
+    "MortyUnicornChaser": "Rock",
+    "MortyUnity": "Paper",
+    "MortyUnkempt": "Rock",
+    "MortyVNeck": "Scissors",
+    "MortyVR": "Rock",
+    "MortyVainy": "Scissors",
+    "MortyValhalla": "Rock",
+    "MortyVentriloquiver": "Scissors",
+    "MortyVermigurber": "Rock",
+    "MortyVestTop": "Scissors",
+    "MortyVindicator": "Scissors",
+    "MortyViolent": "Rock",
+    "MortyVlogger": "Paper",
+    "MortyVolcan": "Paper",
+    "MortyVoltamatron": "Scissors",
+    "MortyWarPaint": "Rock",
+    "MortyWashboard": "Rock",
+    "MortyWashington": "Paper",
+    "MortyWasp": "Scissors",
+    "MortyWasteland": "Scissors",
+    "MortyWaterT": "Paper",
+    "MortyWeldingGear": "Paper",
+    "MortyWerewolf": "Scissors",
+    "MortyWildMan": "Rock",
+    "MortyWildMascot": "Paper",
+    "MortyWineBoy": "Paper",
+    "MortyWizard": "Rock",
+    "MortyWonder": "Paper",
+    "MortyWoodenChair": "Rock",
+    "MortyWrestler": "Rock",
+    "MortyYankeeDoodle": "Rock",
+    "Mortydrangea": "Paper"
+  }
+}
