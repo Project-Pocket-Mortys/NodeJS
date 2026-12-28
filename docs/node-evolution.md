@@ -1,0 +1,26 @@
+# Evolution on Node
+
+Upstream Node 3c3709c and PHP e3eb51f contain identical Android 1011 bundle blobs for appdata (59913b00) and mpdata (87c73334). The [PHP export](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/evolution-targets.md) checks the inferred multiplayer successor against each campaign link. The Node catalog stores [points, destination] for the 191 positive requirements among 564 species.
+
+## Contract and replacement policy
+
+The [Android 2.41.0 trace](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/evolution-transformation.md) records the threshold UI at ARM64 RVA 0x15eafd4 and the response handler at 0x17aa294. These establish the two response shapes. Original server inheritance and rejection behavior remain uncertain.
+
+POST `/session/owned_morties/absorb` takes session_id, owned_morty_id and an array of absorb_owned_morty_ids. Each distinct eligible donor adds one point. Below threshold, modified holds the existing ID and new evolution_points. At threshold, created holds the complete player-details projection with a fresh UUID, new species and zero points. Both return decks and removed. The latter lists donors and, on transformation, the old target ID. No separate event is emitted.
+
+The transaction preserves the numeric row, HP, stats, XP, variant, lock and attack slots including remaining and maximum AP. It removes donors from every owner deck, substitutes the new ID in place and marks the destination caught. Node lacks verified IV and EV records. Recalculate stats only once that provenance exists, preserving missing HP and fainted status. No migration runs here.
+
+A locked target can receive donors. Donor locks, trade references, incompatible variants, excess points, a missing living survivor or an active battle prevent consumption. POST `/session/owned_morties/lock` requires the owning session and a boolean is_locked for changes. Supplying a player ID cannot override the session. Battle starts and deck changes share an in-process reservation with absorption. Multiple server processes would require shared coordination. Legacy non-array deck data needs review before absorption. Battle reads retain the earlier compatibility parser.
+
+## Reproduce
+
+From the Node repository root with Node 24, Docker and a sibling PHP clone containing e3eb51f, run
+
+```powershell
+node pocket_mortys_nodejs/tools/check-evolutions.js ../pocket-mortys-php-server
+Set-Location pocket_mortys_nodejs
+npm ci --ignore-scripts
+node --test test/shop.test.js test/evolution.test.js
+```
+
+The isolated Express and MariaDB tests inject late SQL failures to exercise rollback. Expected ER_SIGNAL_EXCEPTION logs accompany these cases. The battle tests exercise the shared party reader and synthetic battle state. Full Android verification remains open. After user review of the terms and isolated Node routing, check both thresholds, reconnect, inspect the dex and start a wild encounter with the evolved lead on deck zero. Check the second account retains its own team.
