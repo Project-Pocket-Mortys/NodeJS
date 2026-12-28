@@ -1,6 +1,6 @@
 # Node growth profile
 
-Use a disposable Node database with the existing schema. Apply migrations 001 through 004 from `pocket_mortys_nodejs/migrations` in order, then set `PM_NODE_GROWTH=campaign-v1` on that server process. Keep the profile enabled for that database. Running the legacy server on enrolled saves could overwrite calculated stats. No client field enables this profile. Existing saves receive no backfill.
+Use a disposable Node database with the existing schema. Apply migrations 001 through 005 from `pocket_mortys_nodejs/migrations` in order, then set `PM_NODE_GROWTH=campaign-v1` on that server process. Keep the profile enabled for that database. Running the legacy server on enrolled saves could overwrite calculated stats. No client field enables this profile. Existing saves receive no backfill.
 
 ## Evidence and choices
 
@@ -11,7 +11,7 @@ Use a disposable Node database with the existing schema. Apply migrations 001 th
 
 ## Transactions and verification
 
-Registration writes enrollment, inventory, starter, growth and deck together. Each victory locks the account and fighter, validates the active snapshot, updates verified stats and records the battle ID in one MariaDB transaction. The private battle:turn-result callback receives XP snapshots only after commit. Room replacements, in-memory encounter state and event delivery remain outside the database transaction. There is no durable SSE replay.
+Registration writes enrollment, inventory, starter, growth and deck together. Each attack locks the account and fighter, validates the active snapshot, updates verified stats and records the battle ID in one MariaDB transaction. The private battle:turn-result callback receives XP snapshots only after commit. Room replacements, in-memory encounter state and event delivery remain outside the database transaction. There is no durable SSE replay.
 
 From the Node clone with Node 24, Docker and the pinned PHP commit available locally, run
 
@@ -25,4 +25,4 @@ node --test test/shop.test.js test/evolution.test.js test/growth.test.js
 
 The tests use the real Express routes, synthetic room entities and private SSE callbacks. They apply each migration twice to a disposable MariaDB 10.11 schema. SQL errors injected by rollback tests are expected. The legacy tests also run against a database without migrations.
 
-A level 5 starter with 200 XP defeating a level 5 MortyDefault receives 35 wild XP or 53 bot XP. The level 6 snapshot unlocks AttackCry. At 80 trainer XP the bot award reaches level 2 with 133 XP and bounds 100 and 300. Check both paths on Android after user review of the terms and isolated Node routing. Verify the level display, move prompt, reconnect and persisted HP. Remaining work includes attack eligibility and AP persistence, wild generation and capture provenance, combat rules, bot item rewards and real SSE reconnect tests.
+A level 5 starter with 200 XP defeating a level 5 MortyDefault receives 35 wild XP or 53 bot XP. The level 6 snapshot unlocks AttackCry. At 80 trainer XP the bot award reaches level 2 with 133 XP and bounds 100 and 300. Check both paths on Android after user review of the terms and isolated Node routing. Verify the level display, move prompt, reconnect and persisted HP. See [attack eligibility and AP persistence](node-attack-ap.md). Remaining work includes wild generation and capture provenance, combat rules, bot item rewards and real SSE reconnect tests.
