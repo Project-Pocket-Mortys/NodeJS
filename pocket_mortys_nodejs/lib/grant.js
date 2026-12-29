@@ -4,7 +4,17 @@ function check(ok) {
     if (!ok) throw new Rejection(409,'FAILED');
 }
 
-module.exports = async function grant(db,user,type,amount,item_id,fullCode='FAILED') {
+module.exports = function grant(db,user,type,amount,item_id,fullCode='FAILED') {
+    return applyGrant(db,user,type,amount,item_id,fullCode,false);
+};
+
+// World pickups allow a capped receipt. Event and challenge grants stay all-or-nothing.
+module.exports.grantPickup = function grantPickup(db,user,{type,amount,item_id}) {
+    check(type==='COIN' || (type==='ITEM' && typeof item_id==='string' && item_id.length>0));
+    return applyGrant(db,user,type,amount,item_id,'FAILED',true);
+};
+
+async function applyGrant(db,user,type,amount,item_id,fullCode,capPickup) {
     check(Number.isSafeInteger(amount) && amount>0);
     const result = {type,amount,amount_received:amount};
     if (type === 'ITEM') {
@@ -13,7 +23,13 @@ module.exports = async function grant(db,user,type,amount,item_id,fullCode='FAIL
         const item = stock[0];
         check(!item || (stock.length === 1 && item.player_id === user.player_id && item.item_id === item_id &&
             Number.isInteger(item.quantity) && item.quantity >= 0));
-        const quantity = (item?.quantity ?? 0)+amount;
+        const current = item?.quantity ?? 0;
+        if (capPickup) {
+            check(current<=10);
+            result.amount_received = Math.min(amount,10-current);
+            if (!result.amount_received) return {...result,item_id,quantity:current};
+        }
+        const quantity = current+result.amount_received;
         if (quantity>10) throw new Rejection(409,fullCode);
         if (item) await db.execute('UPDATE owned_items SET quantity=? WHERE id=?',[quantity,item.id]);
         else await db.execute('INSERT INTO owned_items (player_id,item_id,quantity) VALUES (?,?,?)',

@@ -137,3 +137,91 @@ test('only one concurrent upgrade can reach the final storage cap', async () => 
     assert.deepEqual(replies.map(r=>r.status).sort(),[200,400]);
     assert.deepEqual(await state(),{coins:1000,coupons:5,morty_slots:750,stock:[]});
 });
+
+async function pickupFixture() {
+    const room = 'meadow';
+    const pickup_id = require('node:crypto').randomUUID();
+    const contents = [{type:'COIN',amount:125},{type:'ITEM',item_id:'ItemSerum',amount:1}];
+    await pool.execute("UPDATE users SET room_id=? WHERE player_id='p'",[room]);
+    const events = [];
+    const roomItems = [{pickup_id,contents,placement:[27,18]}];
+    env.world.SpawnedItems.set(room,roomItems);
+    env.world.activeRoomSseConnections.set(room,new Set([(name,data)=>events.push([name,JSON.parse(data)])]));
+    env.world.livePlayerPositions.set('p',{roomId:room,x:27,y:18});
+    const collect = async (session_id='s')=>{
+        const response = await fetch(origin+'/session/collect-pickup',{method:'POST',
+            headers:{'Content-Type':'application/json'},body:JSON.stringify({session_id,pickup_id})});
+        const body = response.headers.get('content-type')?.includes('application/json') ? await response.json() : null;
+        return {status:response.status,body};
+    };
+    return {collect,events,roomItems,pickup_id};
+}
+
+test('pickup reservation is released when acquiring a database connection fails',async t=>{
+    const f = await pickupFixture();
+    const poolCall = t.mock.method(pool,'getConnection',async ()=>{throw Error('no connection');});
+    const failed = await f.collect();
+    poolCall.mock.restore();
+    assert.equal(failed.status,500);
+    assert.equal(f.events.length,0);
+    assert.equal((await f.collect()).status,200);
+    assert.deepEqual(failed.body,{error:'Server error'});
+});
+
+test('pickup rollback preserves excess or ambiguous stock and retries after repair',async ()=>{
+    const f = await pickupFixture();
+    await pool.query("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p','ItemSerum',13)");
+    for (const quantity of [13,2]) {
+        if (quantity===2) {
+            await pool.query("UPDATE owned_items SET quantity=2");
+            await pool.query("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p','ItemSerum',1)");
+        }
+        const before = await state();
+        assert.equal((await f.collect()).status,409);
+        assert.deepEqual(await state(),before);
+        assert.deepEqual(f.events,[]);
+        assert.equal(f.roomItems[0].pickup_id,f.pickup_id);
+    }
+    await pool.query('DELETE FROM owned_items');
+    assert.equal((await f.collect()).status,200);
+});
+
+test('two nearby players race for one crate and only the winner gets the contents',async ()=>{
+    const f = await pickupFixture();
+    await pool.query("INSERT INTO users(secret,session_id,player_id,room_id,coins) VALUES ('peer','s2','peer','meadow',1000)");
+    env.world.livePlayerPositions.set('peer',{x:27,y:18,roomId:'meadow'});
+    const results = await Promise.all([f.collect(),f.collect('s2')]);
+    assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
+    assert.equal((await f.collect()).status,409);
+    const winner = results[0].status===200?'p':'peer';
+    assert.deepEqual((await pool.query('SELECT player_id FROM users WHERE coins=1125'))[0],[{player_id:winner}]);
+    assert.deepEqual((await pool.query('SELECT player_id,quantity FROM owned_items'))[0],[{player_id:winner,quantity:1}]);
+    assert.deepEqual(results.find(r=>r.status===200).body.contents,[
+        {type:'COIN',amount:125,amount_received:125,quantity:1125},
+        {type:'ITEM',item_id:'ItemSerum',amount:1,amount_received:1,quantity:1}
+    ]);
+    assert.deepEqual(f.events,[['room:pickup-removed',{pickup_id:f.pickup_id}],['room:pickup-added',f.roomItems[0]]]);
+    assert.notEqual(f.roomItems[0].pickup_id,f.pickup_id);
+});
+
+test('a full stack keeps its ten items and reports zero received while coins still commit',async ()=>{
+    const f = await pickupFixture();
+    await pool.query("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p','ItemSerum',10)");
+    const result = await f.collect();
+    assert.equal(result.status,200);
+    assert.deepEqual(result.body.contents[1],{type:'ITEM',item_id:'ItemSerum',quantity:10,amount_received:0,amount:1});
+    assert.equal((await state()).coins,1125);
+});
+
+test('shop and pickup serialize on the last available stack slot',async ()=>{
+    const f = await pickupFixture();
+    await pool.query("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p','ItemSerum',9)");
+    const [purchase,crate] = await Promise.all([post('ItemSerum'),f.collect()]);
+    assert.equal(crate.status,200);
+    assert.ok([200,409].includes(purchase.status));
+    const charged = purchase.status===200;
+    if (!charged) assert.equal(purchase.body.error.code,'ITEM_LIMIT');
+    assert.equal(crate.body.contents[1].amount_received,charged?0:1);
+    assert.deepEqual(await state(),{coins:charged?875:1125,coupons:5,morty_slots:350,
+        stock:[{item_id:'ItemSerum',quantity:10}]});
+});

@@ -2872,61 +2872,8 @@ function randomPickupContents(exclude = []) {
     return items;
 }
 
-/**
- * Inventory Modification Handlers bounded inside active transactional connections
- */
-async function grantItem(connection, playerId, itemId, amount) {
-    const [rows] = await connection.execute(`
-        SELECT id, quantity FROM owned_items 
-        WHERE player_id = ? AND item_id = ? LIMIT 1
-    `, [playerId, itemId]);
+const {grantPickup} = require('./lib/grant');
 
-    const current = rows.length ? parseInt(rows[0].quantity, 10) : 0;
-    const newQty = Math.min(10, current + amount); // Max item stack limitation match
-    const added = Math.max(0, newQty - current);
-
-    if (rows.length) {
-        await connection.execute(`
-            UPDATE owned_items SET quantity = ? WHERE id = ?
-        `, [newQty, rows[0].id]);
-    } else {
-        await connection.execute(`
-            INSERT INTO owned_items (player_id, item_id, quantity) 
-            VALUES (?, ?, ?)
-        `, [playerId, itemId, newQty]);
-    }
-
-    return {
-        type: "ITEM",
-        item_id: itemId,
-        quantity: newQty,
-        amount_received: added,
-        amount: amount
-    };
-}
-
-async function grantCoins(connection, playerId, amount) {
-    await connection.execute(`
-        UPDATE users SET coins = coins + ? WHERE player_id = ?
-    `, [amount, playerId]);
-
-    const [rows] = await connection.execute(`
-        SELECT coins FROM users WHERE player_id = ? LIMIT 1
-    `, [playerId]);
-
-    const currentCoins = rows.length ? parseInt(rows[0].coins, 10) : 0;
-
-    return {
-        type: "COIN",
-        quantity: currentCoins,
-        amount_received: amount,
-        amount: amount
-    };
-}
-
-// ============================================================================
-// 📦 COLLECT PICKUP ROUTE (Removes old, generates & adds new to SpawnedItems)
-// ============================================================================
 app.post('/session/collect-pickup', async (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -2943,11 +2890,9 @@ app.post('/session/collect-pickup', async (req, res) => {
         return res.status(409).json({ error: { code: "PICKUP_IN_PROGRESS" } });
     }
     pickupsInProgress.add(pickupId);
-
-    const connection = await pool.getConnection();
-
+    let connection;
     try {
-        // 1. Resolve player and room context
+        connection = await pool.getConnection();
         const [playerRows] = await connection.execute(`
             SELECT player_id, room_id FROM users
             WHERE session_id = ? LIMIT 1
@@ -3016,11 +2961,7 @@ app.post('/session/collect-pickup', async (req, res) => {
                 }
 
                 for (const reward of contents) {
-                    if (reward.type === "ITEM") {
-                        results.push(await grantItem(connection, playerId, reward.item_id, parseInt(reward.amount, 10)));
-                    } else if (reward.type === "COIN") {
-                        results.push(await grantCoins(connection, playerId, parseInt(reward.amount, 10)));
-                    }
+                    results.push(await grantPickup(connection, owner, reward));
                 }
 
                 await connection.commit();
@@ -3109,14 +3050,16 @@ app.post('/session/collect-pickup', async (req, res) => {
         return res.json({ pickup_id: pickupId, contents: results });
 
     } catch (err) {
-        try { await connection.rollback(); } catch (_) {}
-        if (err instanceof Rejection) return res.status(err.status).json({error: 'Invalid session'});
-        console.error(">>> [COLLECT PICKUP EXCEPTION]:", err.message);
-        return res.status(500).json({ error: "Server error", detail: err.message });
-
+        try { await connection?.rollback(); } catch { connection.destroy(); }
+        if (err instanceof Rejection) {
+            if (err.status === 401) return res.status(401).json({error:'Invalid session'});
+            return res.status(err.status).json({error:{code:err.message}});
+        }
+        console.error('Pickup collection failed', err.code ?? err.name);
+        return res.status(500).json({error:'Server error'});
     } finally {
-        pickupsInProgress.delete(pickupId); // always release the lock
-        connection.release();
+        pickupsInProgress.delete(pickupId);
+        connection?.release();
     }
 });
 
