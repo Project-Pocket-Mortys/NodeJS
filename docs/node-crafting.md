@@ -9,6 +9,14 @@ POST /session/recipe/use takes session_id and a case-sensitive recipe_id. The se
 * Unknown recipes return RECIPE_ID_INVALID. Insufficient ingredients return RECIPE_ITEM_NOT_OWNED. Results above ten return RECIPE_ITEM_RESULT_LIMIT. Invalid state, malformed input and ambiguous stacks return FAILED. These enum names come from Android. Status codes and WORLD-only eligibility follow the [PHP policy](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/crafting-implementation.md).
 * The account lock serializes purchases and crafting. Lock touched inventory rows, reject duplicate or out-of-range counts and commit both changes with any Craft challenge progress. Only the owner receives challenge:complete on crossing the target. No challenge assignment is required to craft.
 
+## Default server inventory consistency
+
+The default and campaign routes now share the account lock and inventory transaction. Previously the default route looked up one session row before opening its transaction and updated every stack matching a player and item ID. The baseline schema permits duplicate rows. A single Serum craft could consume two Battery stacks or update multiple Serum stacks. Both routes now validate the locked rows before spending and update by row ID.
+
+The default route retains its ingredient-only owned_items array and separate ITEM result. Missing ingredients and full results still return HTTP 400 RECIPE_ITEM_NOT_OWNED and ITEM_LIMIT_REACHED. Duplicate or malformed inventory returns HTTP 409 FAILED. Ambiguous sessions return HTTP 401 INVALID_SESSION. The route requires string identifiers and checks the exact session ID. No migration is needed.
+
+Run `node --test --test-name-pattern="default.*crafting" test/shop.test.js` for the baseline checks. With nine Serums, a Battery and a Fleeb, simultaneous purchase and crafting must yield ten Serums. Either the wallet drops by 250 coins or both ingredients drop by one. A separate trigger failure checks rollback after spending both ingredients. The expected SQL error is ER_SIGNAL_EXCEPTION.
+
 ## Reproduce
 
 From pocket_mortys_nodejs with Docker available, use the sibling PHP checkout for the catalog and capture check. The runtime has no PHP dependency. See [data provenance](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/crafting-data.md) for the UnityPy extraction.

@@ -278,6 +278,53 @@ test('shop and pickup serialize on the last available stack slot',async ()=>{
         stock:[{item_id:'ItemSerum',quantity:10}]});
 });
 
+async function craft(extra={}) {
+    const res = await fetch(origin+'/session/recipe/use',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({session_id:'s',recipe_id:'RecipeSerum',...extra})});
+    return {status:res.status,body:await res.json()};
+}
+
+test('default crafting rejects ambiguous ingredients, results and sessions without writes',async ()=>{
+    await pool.query("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p','ItemBattery',1),('p','ItemFleeb',1)");
+    for (const [id,count] of [['ItemBattery',1],['ItemSerum',2],['ItemSerum',null],['ItemSerum',-1]]) {
+        const [row] = await pool.query("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p',?,?)",[id,count]);
+        if (count===2) await pool.query("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p','ItemSerum',1)");
+        const before = await state();
+        assert.deepEqual(await craft(),{status:409,body:{error:{code:'FAILED'}}});
+        assert.deepEqual(await state(),before);
+        await pool.query('DELETE FROM owned_items WHERE id>=?',[row.insertId]);
+    }
+    await pool.query("INSERT INTO users(secret,session_id,player_id) VALUES ('second','s','q')");
+    const before = await state();
+    assert.deepEqual(await craft(),{status:401,body:{error:{code:'INVALID_SESSION'}}});
+    assert.deepEqual(await state(),before);
+});
+
+test('default crafting and buying compete for one remaining Serum slot',async ()=>{
+    await pool.query("INSERT INTO owned_items(player_id,item_id,quantity) VALUES "+
+        "('p','ItemBattery',1),('p','ItemFleeb',1),('p','ItemSerum',9)");
+    const [made,bought] = await Promise.all([craft(),post('ItemSerum')]);
+    const spent = bought.status===200;
+    assert.equal(made.status,spent?400:200);
+    if (spent) assert.equal(made.body.error.code,'ITEM_LIMIT_REACHED');
+    else assert.equal(bought.body.error.code,'ITEM_LIMIT');
+    assert.deepEqual(await state(),{coins:spent?750:1000,coupons:5,morty_slots:350,stock:[
+        {item_id:'ItemBattery',quantity:Number(spent)},{item_id:'ItemFleeb',quantity:Number(spent)},
+        {item_id:'ItemSerum',quantity:10}]});
+});
+
+test('default crafting rolls back both ingredients if the grant fails',async ()=>{
+    assert.deepEqual(await craft(),{status:400,body:{error:{code:'RECIPE_ITEM_NOT_OWNED'}}});
+    assert.deepEqual(await craft({recipe_id:'missing'}),{status:400,body:{error:{code:'RECIPE_NOT_FOUND'}}});
+    await pool.query("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p','ItemBattery',1),('p','ItemFleeb',1)");
+    const before = await state();
+    await pool.query("CREATE TRIGGER reject_craft BEFORE INSERT ON owned_items FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try {
+        assert.deepEqual(await craft(),{status:500,body:{error:{code:'RECIPE_USE_FAILED'}}});
+        assert.deepEqual(await state(),before);
+    } finally { await pool.query('DROP TRIGGER reject_craft'); }
+});
+
 test('default Node crafting keeps its legacy response using the shared Android catalog',async ()=>{
     await pool.query("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p','ItemBattery',1),('p','ItemFleeb',2)");
     const reply = await fetch(origin+'/session/recipe/use',{method:'POST',headers:{'Content-Type':'application/json'},

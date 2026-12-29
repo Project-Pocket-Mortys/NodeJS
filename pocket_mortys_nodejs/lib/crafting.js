@@ -43,7 +43,30 @@ function install(app,pool,battles) {
         if (user.state!=='WORLD' || inBattle(battles,user.player_id)) throw new Rejection(409,'FAILED');
         return craft(db,user,recipes[recipe_id]);
     },{unauthorized:'FAILED',progress:()=>({Craft:1})});
-    app.post('/session/recipe/use',(req,res,next)=>require('./growth').enabled()?handle(req,res):next());
+    const legacy = accountAction(pool,async (db,user,{recipe_id})=>{
+        try {
+            const {owned_items,result} = await craft(db,user,recipes[recipe_id.trim()]);
+            // The default client receives the output separately from the ingredient counts.
+            return {owned_items:owned_items.slice(0,-1),result:{...result,type:'ITEM'}};
+        } catch (error) {
+            if (error instanceof Rejection) {
+                if (error.message==='RECIPE_ITEM_NOT_OWNED') throw new Rejection(400,error.message);
+                if (error.message==='RECIPE_ITEM_RESULT_LIMIT') throw new Rejection(400,'ITEM_LIMIT_REACHED');
+            }
+            throw error;
+        }
+    },{unauthorized:'INVALID_SESSION',failure:'RECIPE_USE_FAILED'});
+    app.post('/session/recipe/use',(req,res)=>{
+        if (require('./growth').enabled()) return handle(req,res);
+        res.set('Access-Control-Allow-Origin','*');
+        res.vary('Accept-Encoding');
+        const {session_id,recipe_id} = req.body ?? {};
+        if (![session_id,recipe_id].every(id=>typeof id==='string' && id.trim()))
+            return res.status(400).json({error:{code:'INVALID_REQUEST'}});
+        if (!Object.hasOwn(recipes,recipe_id.trim()))
+            return res.status(400).json({error:{code:'RECIPE_NOT_FOUND'}});
+        return legacy(req,res);
+    });
 }
 
 module.exports = {install};
