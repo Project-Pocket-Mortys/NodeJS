@@ -7,6 +7,7 @@ const raid = require('./raid');
 const boss = require('./raid-combat');
 const arena = require('./arena');
 const challenges = require('./challenges');
+const {readReceipt} = require('./encounter-commit');
 const crypto = require('node:crypto');
 const {isDeepStrictEqual:equal} = require('node:util');
 const {lockAccount,Rejection,trainerEnrolled} = require('./account');
@@ -23,8 +24,26 @@ const {check} = combat;
 const chip = 'ItemMortyChip';
 const decode = value => typeof value === 'string' ? JSON.parse(value) : value;
 
-async function transaction(pool,session,player,room,action,beforeCommit) {
-    const db = await pool.getConnection();
+// Each start creates a fresh battle UUID. Under the party reservation, only
+// this move can advance its locked row from the previous turn. A locking
+// read on another connection waits for an uncertain COMMIT to finish.
+async function committed(pool,player,room,result,previous) {
+    const id = previous?.battle_id ?? result.battle_id;
+    const turn = previous ? previous.turn + (result.abandoned ? 0 : 1) : 0;
+    const outcome = result.abandoned ? 'ABANDONED' : result.event?.outcome ?? 'ACTIVE';
+    const row = await readReceipt(pool,
+        'SELECT player_id,room_id,turn_number,outcome FROM wild_encounters WHERE battle_id=?',id,
+        ['WIN','CAUGHT'].includes(outcome));
+    return row?.player_id===player && row.room_id===room && row.turn_number===turn &&
+        row.outcome===storedOutcome(outcome);
+}
+
+function storedOutcome(outcome) {
+    return ['CONTINUE','FORCE_SWITCH'].includes(outcome) ? 'ACTIVE' : outcome;
+}
+
+async function transaction(pool,session,player,room,action,beforeCommit,previous) {
+    let db = await pool.getConnection();
     try {
         await db.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
         await db.beginTransaction();
@@ -32,12 +51,17 @@ async function transaction(pool,session,player,room,action,beforeCommit) {
         check(user.player_id === player && user.room_id === room);
         const actions = {};
         const result = await action(db,user,actions);
-        await challenges.commit(db,user,actions,()=>beforeCommit?.(result,db));
+        await challenges.commit(db,user,actions,()=>beforeCommit?.(result,db),()=>{
+            // Do not read our own uncommitted writes or occupy a pool slot.
+            db.destroy();
+            db = null;
+            return committed(pool,player,room,result,previous);
+        });
         return result;
     } catch (error) {
-        try { await db.rollback(); } catch { db.destroy(); }
+        try { await db?.rollback(); } catch { db.destroy(); }
         throw error;
-    } finally { db.release(); }
+    } finally { db?.release(); }
 }
 
 async function party(db,user) {
@@ -399,7 +423,7 @@ async function move(pool,session,battle,request,spawn,project) {
         if (pit) eventDeadline = await arena.record(db,user,battle,outcome,actions,entry,window);
         const [saved] = await db.execute('UPDATE wild_encounters SET current_json=?,outcome=?,captured_row_id=?,'+
             'turn_number=turn_number+1,next_roll=? WHERE battle_id=? AND turn_number=? AND outcome=\'ACTIVE\'',
-            [JSON.stringify(currentRoster),['CONTINUE','FORCE_SWITCH'].includes(outcome) ? 'ACTIVE' : outcome,captured,crypto.randomInt(255),battle_id,turn]);
+            [JSON.stringify(currentRoster),storedOutcome(outcome),captured,crypto.randomInt(255),battle_id,turn]);
         check(saved.affectedRows === 1);
         return {active,enemies,bench,eventDeadline,event:{battle_id,outcome,turn_datas,player_datas:{player,opponent},
             ...(outcome === 'RUN' ? {battle_abandoned:true} : {})}};
@@ -414,7 +438,7 @@ async function move(pool,session,battle,request,spawn,project) {
         if (type!=='RUN') check(canReceiveBattle(player_id,session));
         // Inventory, party and challenge locks can also outlast the turn.
         if (Date.now() >= (battle.deadline ?? battle.readyBy ?? Infinity)) throw new TurnExpired();
-    }).catch(error=>{
+    },{battle_id,turn}).catch(error=>{
         if (error instanceof TurnExpired) return {turnExpired:true};
         throw error;
     });

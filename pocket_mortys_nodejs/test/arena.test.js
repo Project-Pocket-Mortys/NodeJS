@@ -912,3 +912,22 @@ test('older trainer receives playable Pit challenges and a paid tutorial credits
     assert.deepEqual(await progress(),[1,1]);
     assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:1}]);
 });
+
+for (const persisted of [false,true]) test('uncertain Fight Pit admission commit, persisted '+persisted,async t=>{
+    require('./commit-fault')(t,persisted);
+    const response = await enter();
+    assert.equal(response.status,persisted?200:500);
+    if (!persisted) {
+        assert.equal(last('battle:start'),undefined);
+        assert.deepEqual(await sql('SELECT * FROM pit_matches'),[]);
+        assert.equal(await energy(),5);
+        assert.equal((await enter()).status,200);
+    }
+    assert.equal((await enter()).status,409);
+    assert.equal(await energy(),4);
+    const {battle_id} = last('battle:start');
+    assert.deepEqual(await sql('SELECT battle_id FROM pit_matches'),[{battle_id}]);
+    assert.equal(events.filter(([name])=>name==='battle:start').length,1);
+    assert.equal((await move()).status,200);
+    assert.deepEqual(await sql('SELECT battle_id,outcome FROM wild_encounters'),[{battle_id,outcome:'RUN'}]);
+});

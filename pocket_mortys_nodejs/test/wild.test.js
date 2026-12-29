@@ -1544,3 +1544,82 @@ test('stream loss before capture commit rolls back the chip and the same turn ca
     assert.equal(await f.stock(),0);
     assert.equal((await f.record()).turn_number,1);
 });
+
+for (const persisted of [false,true]) test('uncertain capture commit, persisted '+persisted,async t=>{
+    const f = await encounter(t);
+    await f.roll(0);
+    assert.equal((await f.ready()).status,200);
+    require('./commit-fault')(t,persisted);
+    assert.equal((await f.move()).status,persisted?200:500);
+    if (!persisted) {
+        assert.equal(await f.stock(),1);
+        assert.equal((await f.record()).turn_number,0);
+        assert.deepEqual(f.turns(),[]);
+        assert.equal((await f.move()).status,200);
+    }
+    assert.equal((await f.move()).status,404);
+    assert.equal(await f.stock(),0);
+    assert.equal(env.battles.size,0);
+    assert.deepEqual(f.turns().map(r=>r.outcome),['CAUGHT']);
+    assert.equal(f.publicEvents.filter(([name])=>name==='room:wild-morty-removed').length,1);
+    const row = await f.record();
+    assert.equal(row.turn_number,1);
+    assert.equal(row.outcome,'CAUGHT');
+    const [{owned_morty_id}] = await query('SELECT owned_morty_id FROM owned_morties WHERE id=?',[row.captured_row_id]);
+    const reload = await post('/session/player-details',{});
+    assert.deepEqual(reload.body.owned_morties.map(m=>m.owned_morty_id),[f.owned_morty_id,owned_morty_id]);
+});
+
+test('uncertain failed catch commit advances a live encounter exactly one turn',async t=>{
+    const f = await encounter(t);
+    await f.roll(254);
+    assert.equal((await f.ready()).status,200);
+    require('./commit-fault')(t,true);
+    assert.equal((await f.move()).status,200);
+    assert.deepEqual(f.turns().map(r=>r.outcome),['CONTINUE']);
+    assert.equal((await f.move()).status,409);
+    assert.equal((await f.record()).turn_number,1);
+    assert.equal(await f.stock(),0);
+    assert.equal((await f.ready()).status,200);
+    assert.equal((await f.move({type:'RUN'})).status,200);
+    assert.equal((await f.record()).turn_number,2);
+    assert.equal(env.battles.size,0);
+});
+
+test('uncertain campaign capture with unavailable receipt retires the turn and leaves the saved catch intact',async t=>{
+    const f = await encounter(t);
+    await f.roll(0);
+    await f.ready();
+    require('./commit-fault')(t,true,env.pool);
+    assert.equal((await f.move()).status,500);
+    assert.equal((await f.move()).status,404);
+    assert.equal(await f.stock(),0);
+    assert.equal(env.battles.size,0);
+    assert.equal((await f.record()).outcome,'CAUGHT');
+    assert.equal((await post('/session/player-details',{})).body.owned_morties.length,2);
+    assert.equal(f.publicEvents.filter(([name])=>name==='room:wild-morty-removed').length,1);
+    assert.deepEqual(f.turns(),[]);
+});
+
+test('a dropped capture result after commit survives reconnect and rejects the stale move',async t=>{
+    const f = await encounter(t);
+    await f.roll(0);
+    assert.equal((await f.ready()).status,200);
+    const attempts = [];
+    env.world.activeSseConnections.set(f.player_id,name=>{
+        attempts.push(name);
+        env.world.activeSseConnections.delete(f.player_id);
+        return false;
+    });
+    assert.equal((await f.move()).status,200);
+    assert.deepEqual(attempts,['battle:turn-result']);
+    assert.equal(env.battles.size,0);
+    const current = await stream(t,session);
+    assert.equal((await f.move()).status,404);
+    const row = await f.record();
+    const [{owned_morty_id}] = await query('SELECT owned_morty_id FROM owned_morties WHERE id=?',[row.captured_row_id]);
+    const profile = (await post('/session/player-details',{})).body;
+    assert.deepEqual(profile.owned_morties.map(m=>m.owned_morty_id),[f.owned_morty_id,owned_morty_id]);
+    assert.equal(await f.stock(),0);
+    assert.equal(current.messages.some(([name])=>name==='battle:turn-result'),false);
+});

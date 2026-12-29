@@ -101,10 +101,14 @@ async function advance(db,user,actions,now) {
 }
 
 // A failed write or failed commit must never notify the client.
-async function commit(db,user,actions={},beforeCommit) {
+async function commit(db,user,actions={},beforeCommit,verifyCommit) {
     const notify = await advance(db,user,actions);
     if (beforeCommit) await beforeCommit();
-    await db.commit();
+    try {
+        await db.commit();
+    } catch (error) {
+        if (!verifyCommit || !await verifyCommit()) throw error;
+    }
     if (notify) alertOwner(user);
 }
 

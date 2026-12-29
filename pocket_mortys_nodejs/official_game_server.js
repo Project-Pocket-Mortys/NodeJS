@@ -15,6 +15,7 @@ const wild = require('./lib/wild-encounter');
 const {resolveAttack,legacyBotTrainerXp} = require('./lib/battle-xp');
 const {installAttacks,slots} = require('./lib/attacks');
 const challenges = require('./lib/challenges');
+const {UnknownCommit} = require('./lib/encounter-commit');
 const moving = require('./lib/moving');
 const raid = require('./lib/raid');
 const arena = require('./lib/arena');
@@ -5236,6 +5237,13 @@ if (battle.battle_type == "PvB") {
         });
 
     } catch (err) {
+        // A second database outage leaves no trustworthy result to publish.
+        // Retire the reserved turn so a retry cannot consume another chip.
+        if (err instanceof UnknownCommit && releaseMove && Battles.get(battleId)===arrival?.battle) {
+            const battle = arrival.battle;
+            finishCampaignBattle(battle,campaignSpawn(battle) ?? {wild_morty_id:battle.meta?.wild_morty_id},err.replaceSpawn);
+            return res.status(500).json({success:false});
+        }
         if (releaseMove && ['PvWM','PvB'].includes(arrival?.battle.battle_type) && !arrival.battle.campaign &&
             arrival.battle.deadline && arrival.battle.deadline<=Date.now()) {
             await expireCampaignBattle(arrival.battle,'timer',true);

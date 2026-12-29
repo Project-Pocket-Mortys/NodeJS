@@ -565,3 +565,36 @@ test('default wild timer and capture require the private stream through commit',
     assert.equal(await stock(),1);
     assert.deepEqual(turns().map(r=>r.outcome),['CAUGHT']);
 });
+
+for (const persisted of [false,true]) test('uncertain default capture commit, persisted '+persisted,async t=>{
+    t.mock.method(Math,'random',()=>0);
+    assert.equal((await ready()).status,200);
+    require('./commit-fault')(t,persisted);
+    assert.equal((await move()).status,persisted?200:500);
+    if (!persisted) {
+        assert.equal(await stock(),2);
+        assert.deepEqual(turns(),[]);
+        assert.equal((await move()).status,200);
+    }
+    assert.equal((await move()).status,404);
+    assert.equal(await stock(),1);
+    assert.deepEqual(turns().map(r=>r.outcome),['CAUGHT']);
+    const reward = turns()[0].player_datas.player.rewards[0].owned_morty;
+    assert.deepEqual(await sql("SELECT owned_morty_id FROM owned_morties WHERE player_id='p' AND owned_morty_id<>'lead'"),
+        [{owned_morty_id:reward.owned_morty_id}]);
+    assert.deepEqual((await post('player-details')).body.owned_morties.map(m=>m.owned_morty_id),['lead',reward.owned_morty_id]);
+    assert.equal(neighbor.filter(name=>name==='room:wild-morty-removed').length,1);
+});
+
+test('uncertain default capture with unavailable receipt retires the live turn without a second debit',async t=>{
+    t.mock.method(Math,'random',()=>0);
+    assert.equal((await ready()).status,200);
+    require('./commit-fault')(t,true,env.pool);
+    assert.equal((await move()).status,500);
+    assert.equal((await move()).status,404);
+    assert.equal(await stock(),1);
+    assert.equal(env.battles.size,0);
+    assert.equal((await post('player-details')).body.owned_morties.length,2);
+    assert.equal(neighbor.filter(name=>name==='room:wild-morty-removed').length,1);
+    assert.deepEqual(turns(),[]);
+});

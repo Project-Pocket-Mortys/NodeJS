@@ -135,3 +135,11 @@ paid with coupons, a failed score write and retry, and two simultaneous
 tier claims. A level-5 trainer at 148 XP retains the original bounds of
 100 and 225 after reload. The isolated first-place award adds 12,500
 coins once. Android UI verification remains open.
+
+## Lost admission confirmation
+
+The [encounter recovery checks](node-wild.md#lost-database-acknowledgements)
+cover Fight Pit entry. A confirmed admission starts the original match
+with a single energy debit. The regression fixture also interrupts the
+transaction before COMMIT and verifies a full meter and no match before
+retrying.

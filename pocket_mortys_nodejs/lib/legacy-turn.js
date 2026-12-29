@@ -1,5 +1,6 @@
 'use strict';
 const challenges = require('./challenges');
+const {readReceipt} = require('./encounter-commit');
 const growth = require('./growth');
 const {settleBot} = require('./battle-xp');
 const {randomUUID} = require('node:crypto');
@@ -22,12 +23,12 @@ async function store(db,user,enemy,readParty) {
         ({attack_id,pp,pp_stat:pp_stat ?? pp,position}));
     const row = {player_id:user.player_id,owned_morty_id:id,morty_id,level,xp,hp,hp_stat,
         attack_stat,defence_stat,speed_stat,variant};
-    await db.query('INSERT INTO owned_morties SET ?',[{...row,attacks_array:JSON.stringify(owned_attacks)}]);
+    const [insert] = await db.query('INSERT INTO owned_morties SET ?',[{...row,attacks_array:JSON.stringify(owned_attacks)}]);
     await markCaught(db,user.player_id,morty_id);
 
     const [decks] = await db.execute('SELECT * FROM decks WHERE player_id=? AND deck_id=? LIMIT 2 FOR UPDATE',
         [user.player_id,user.active_deck_id]);
-    const result = {newMorty:{...row,owned_attacks}};
+    const result = {capturedRowId:insert.insertId,newMorty:{...row,owned_attacks}};
     // A missing, ambiguous or unreadable deck must stay intact. Keep the catch in storage.
     if (decks.length!==1 || decks[0].player_id!==user.player_id) return result;
     let ids;
@@ -56,7 +57,7 @@ async function checkParty(db,user,team) {
 }
 
 module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chip,caught,readParty,moveId,switching,item,award,enemy,project}) {
-    const db = await pool.getConnection();
+    let db = await pool.getConnection();
     try {
         await db.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
         await db.beginTransaction();
@@ -123,11 +124,20 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
             check(Battles.get(battle.battle_id)===battle && spawn.state==='BATTLE' &&
                 spawns.get(battle.room_id)?.includes(spawn) && battle.deadline>Date.now());
         };
-        await challenges.commit(db,user,actions,validate);
+        // The default schema has no turn ledger. A successful capture does
+        // have a new row with both a database key and a server-generated UUID.
+        const verifyCapture = async ()=>{
+            db.destroy();
+            db = null;
+            const saved = await readReceipt(pool,
+                'SELECT player_id,owned_morty_id FROM owned_morties WHERE id=?',result.capturedRowId,true);
+            return saved?.player_id===user.player_id && saved.owned_morty_id===result.newMorty.owned_morty_id;
+        };
+        await challenges.commit(db,user,actions,validate,result.newMorty ? verifyCapture : undefined);
         return result;
     } catch (err) {
-        try { await db.rollback(); } catch { db.destroy(); }
+        try { await db?.rollback(); } catch { db.destroy(); }
         if (err.code==='ER_DUP_ENTRY' && battle.battle_type==='PvB') throw new Rejection(409,'FAILED');
         throw err;
-    } finally { db.release(); }
+    } finally { db?.release(); }
 };

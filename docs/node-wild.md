@@ -220,3 +220,36 @@ pocket_mortys_nodejs. The fixtures inject a timer write failure and remove
 the stream after capture writes. They verify chip stock and retry the
 turn. The campaign fixture also checks session isolation, the saved
 encounter and a single capture result over a new loopback SSE stream.
+
+## Lost database acknowledgements
+
+A dropped response to COMMIT can mean the transaction succeeded. The
+Node worker retains the party reservation, discards that connection and
+checks the saved result under a lock on a fresh connection. It sends the
+staged response and private notifications only after confirmation.
+
+* Campaign starts and turns check the server-generated battle ID, owner,
+  room, expected turn number and outcome in wild_encounters. A continued
+  fight advances the turn even though its stored outcome stays ACTIVE.
+  An abandonment leaves the turn number unchanged. Paid entries share
+  the same transaction as the encounter.
+* A successful default catch has no encounter ledger. The server checks
+  the inserted row ID, owner and new Morty UUID before reporting success.
+  This check does not cover other default actions.
+* When a second outage prevents the receipt check during a move, the
+  worker returns HTTP 500 and retires the live battle. A possible wild
+  victory or catch replaces the spawn to prevent another claim. This
+  conservative local rule can retire a rolled-back encounter. Reload
+  player details to see the durable inventory and collection. An unknown
+  paid admission during a sustained outage still requires event and
+  balance reconciliation before retrying.
+* A lost private result after a confirmed capture leaves the saved catch
+  intact. Reconnecting does not replay a turn. Repeating the move for
+  that closed battle returns 404.
+
+Run `node --test --test-name-pattern="uncertain|dropped capture" test/wild.test.js test/legacy-capture.test.js test/arena.test.js`.
+The fixtures throw immediately before or after real MariaDB commits,
+simulate a failed receipt lookup and reject a private result write.
+They check single debits, reloaded collections, turn continuation and
+one Fight Pit admission. They do not simulate a network partition or
+prove how Unity responds to a lost frame.
