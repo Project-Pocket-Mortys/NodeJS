@@ -1945,3 +1945,50 @@ test('attack receipt write failure rolls back both AP histories in a mixed batch
     assert.deepEqual(await query('SELECT pp FROM legacy_attack_ap'),[{pp:0}]);
     assert.deepEqual(await query('SELECT pp FROM morty_attack_ap'),[{pp:11}]);
 });
+
+for (const [enemyLevel,startingXp,levels,prior] of [[5,125,0,19],[5,200,1,19],[100,200,5,0],[100,200,5,15]])
+test('legacy Morty level credit on a default bot win advances from '+prior+' by '+levels,async()=>{
+    const f=await botFixture([{owned_morty_id:randomUUID(),morty_id:'MortyDefault',level:enemyLevel,hp:20}],async()=>{
+        await query('DELETE FROM trainer_growth');
+        await query('DELETE FROM morty_growth');
+        await query('UPDATE owned_morties SET xp=?',[startingXp]);
+        await query("INSERT INTO owned_items(player_id,item_id,quantity) SELECT player_id,'ItemMrMeeseek',1 FROM users");
+    });
+    await assign('daily','ChallengeLevelMorty');
+    await assign('weekly','ChallengeLevelPlayer','ChallengePvPWin');
+    const complete=prior+levels===20;
+    await query("UPDATE challenge_assignments SET progress=? WHERE tag='MortyLevelUp'",[prior]);
+    const finish=()=>post('/session/battle/move',{session_id:f.session_id,battle_id:f.battle_id,
+        type:'ITEM',move_id:'ItemMrMeeseek',owned_morty_id:f.owned_morty_id});
+    if (levels===5 && complete) {
+        await query("CREATE TRIGGER reject_legacy_levels BEFORE UPDATE ON challenge_assignments FOR EACH ROW SIGNAL SQLSTATE '45000'");
+        try {
+            assert.equal((await finish()).status,500);
+            assert.deepEqual(await credits(),{MortyLevelUp:prior});
+            assert.deepEqual(await query('SELECT level,xp FROM owned_morties'),[{level:5,xp:startingXp}]);
+            assert.deepEqual(await query('SELECT * FROM bot_xp_awards'),[]);
+            assert.deepEqual(f.events,[]);
+        } finally { await query('DROP TRIGGER reject_legacy_levels'); }
+    }
+    assert.equal((await finish()).status,200);
+    assert.equal((await finish()).status,404);
+    const win=f.events.find(([name])=>name==='battle:turn-result')[1].player_datas.player;
+    const final=win.xp_datas[0].owned_morty_datas.at(-1);
+    assert.equal(final.level,5+levels);
+    assert.equal(final.xp,startingXp+(enemyLevel===5?45:914));
+    const learned=levels===5?['AttackCry','AttackFlail','AttackBelch']:levels?['AttackCry']:[];
+    assert.deepEqual(win.attacks_to_learn.flatMap(entry=>entry.attacks_available.map(move=>move.attack_id)),learned);
+    assert.deepEqual(await query('SELECT level,xp FROM owned_morties'),[{level:final.level,xp:final.xp}]);
+    assert.deepEqual(await credits(),{MortyLevelUp:prior+levels,BattleWinPvP:1});
+    assert.equal(f.events.filter(([name])=>name==='challenge:complete').length,Number(complete));
+    assert.deepEqual(f.foreign,[]);
+    assert.deepEqual(await query('SELECT xp_earned FROM bot_xp_awards'),[{xp_earned:final.xp-startingXp}]);
+    const board=await post('/session/challenge/list',{session_id:f.session_id});
+    const {challenge_id,progress}=board.body.find(row=>row.tag==='MortyLevelUp');
+    assert.equal(progress,prior+levels);
+    const claim=()=>post('/session/challenge/claim-reward',{session_id:f.session_id,challenge_id});
+    if (complete) assert.equal((await claim()).body.reward.amount_received,750);
+    assert.equal((await claim()).status,409);
+    assert.deepEqual(await query('SELECT * FROM morty_growth'),[]);
+    assert.deepEqual(await query('SELECT * FROM trainer_growth'),[]);
+});

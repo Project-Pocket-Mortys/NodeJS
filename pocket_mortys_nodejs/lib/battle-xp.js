@@ -126,7 +126,11 @@ async function settleBot(db,user,row,active,inputs,battle,enemy,project,award,ac
         [battle.battle_id,row.id,result.xp_datas[0]?.xp_earned ?? 0,result.player_xp_datas?.xp_earned ?? 0]);
     Object.assign(actions,{BattleCompletePvP:1,BattleWinPvP:1});
     if (enrolled) actions.PlayerLevelUp = (result.player_xp_datas?.player_datas[0]?.level ?? user.level)-user.level;
-    if (inputs) actions.MortyLevelUp = (result.xp_datas[0]?.owned_morty_datas.at(-1)?.level ?? row.level)-row.level;
+    // Both legacy and campaign awards can raise the fighter's level. The
+    // final carry-over snapshot can repeat a level, so count the actual gain.
+    const finalLevel = result.xp_datas[0]?.owned_morty_datas.at(-1)?.level;
+    if (Number.isInteger(row.level) && row.level>=1 && finalLevel>row.level)
+        actions.MortyLevelUp = finalLevel-row.level;
     return {reward:result,recorded:true};
 }
 

@@ -267,8 +267,9 @@ compatibility decision for existing saves.
 | Absent | Absent | Legacy | Legacy |
 
 A trainer receipt belonging to a different player rejects victory before
-commit. A missing receipt does not enroll the account. A verified fighter
-can advance a Morty level challenge on an older account. Trainer level objectives require enrollment. Both room bot resolvers
+commit. A missing receipt does not enroll the account. Either XP formula
+can advance a Morty level challenge when the fighter actually levels up.
+Trainer level objectives require enrollment. Both room bot resolvers
 credit PvP objectives on a consistent account even without enrollment.
 
 Run `node --test test/wild.test.js test/growth.test.js`. The older trainer
@@ -365,17 +366,34 @@ From pocket_mortys_nodejs with [Android bootstrap](node-android-bootstrap.md) co
 
 ```sh
 node tools/android-server.js --check --older-bot --emulator "$adb" emulator-5616
-node --test --test-name-pattern="older bot victory" test/growth.test.js
+node --test --test-name-pattern="older bot victory|legacy Morty level credit" test/growth.test.js
 ```
 
 The check uses a fresh migrated database with default room bots. It removes
 the synthetic trainer and starter growth records, stages a weekly goal at
-49 wins, places the trainer beside a generated bot and supplies one
+49 wins and a daily goal at 19 Morty levels, places the trainer beside a generated bot and supplies one
 Meeseeks Box per opponent. The starter begins at 215 XP. It verifies the private completion alert,
 one completion and one win, stale move rejection, one Speed Mega Seed
-after two claim attempts and trainer XP against the receipt after login. It also checks the Cry prompt at level
+and 750 coins after attempting each claim twice. It checks the cleared
+reward indicator and trainer XP against the receipt after login. It also checks the Cry prompt at level
 six, selects Cry in slot three and verifies two AP on Cry and twelve
 on Outburst after login.
 This checks HTTP and SSE from the emulator shell. Unity playback remains
 open. The database tests interrupt the commit reply both before and after
 persistence and race two claims. Neither path enrolls the older save.
+
+### Counting level gains on older fighters
+
+When neither participant in the XP calculation has a growth record, the
+default bot handler awards legacy XP. Previously, the level-up challenge
+ignored that fighter even though the saved level and private attack prompts
+advanced. Node now credits the difference between the final level and the
+starting level. The carry-over snapshot repeats the last level and adds no
+extra credit. This applies the existing challenge rule to older saves
+without changing their stats or enrollment.
+
+The regression starts a level-5 fighter at 125 or 200 XP. A 45 XP award
+adds zero or one level respectively. A 914 XP award from 200 reaches
+level 10 and adds five. Tests check partial progress, completion, Cry,
+Flail and Belch prompts, one payout and rollback on a failed progress
+write. The trigger intentionally raises ER_SIGNAL_EXCEPTION in that case.
