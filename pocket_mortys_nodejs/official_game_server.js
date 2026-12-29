@@ -2348,6 +2348,7 @@ app.post('/session/gacha-info', (req, res) => {
 
 
 // -------------------- 11. DIMENSIONS OWNERSHIP --------------------
+require('./lib/dimensions').install(app,pool,Battles);
 app.post('/session/dimensions/query', (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('X-Powered-By', 'Express');
