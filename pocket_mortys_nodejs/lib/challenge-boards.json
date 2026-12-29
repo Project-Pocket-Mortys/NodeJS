@@ -1,0 +1,173 @@
+{
+  "daily": {
+    "limit": 5,
+    "templates": {
+      "ChallengeWildMorty": {
+        "tag": "WildMorty",
+        "target": 5,
+        "reward_type": "ITEM",
+        "reward_id": "ItemSerum",
+        "reward_amount": 1
+      },
+      "ChallengePvWMWin10": {
+        "tag": "BattleWinPvWM",
+        "target": 10,
+        "reward_type": "COIN",
+        "reward_id": null,
+        "reward_amount": 250
+      },
+      "ChallengePvWMWin20": {
+        "tag": "BattleWinPvWM",
+        "target": 20,
+        "reward_type": "ITEM",
+        "reward_id": "ItemMrMeeseek",
+        "reward_amount": 2
+      },
+      "ChallengePvWMCatch": {
+        "tag": "BattleCatchPvWM",
+        "target": 5,
+        "reward_type": "COIN",
+        "reward_id": null,
+        "reward_amount": 750
+      },
+      "ChallengeItemUseNumber3": {
+        "tag": "UseItemNumber",
+        "target": 3,
+        "reward_type": "ITEM",
+        "reward_id": "ItemSerum",
+        "reward_amount": 1
+      },
+      "ChallengeItemUseNumber4": {
+        "tag": "UseItemNumber",
+        "target": 4,
+        "reward_type": "ITEM",
+        "reward_id": "ItemPlutonicRock",
+        "reward_amount": 1
+      },
+      "ChallengeItemPurchaseNumber": {
+        "tag": "PurchaseItemNumber",
+        "target": 3,
+        "reward_type": "COIN",
+        "reward_id": null,
+        "reward_amount": 200
+      },
+      "ChallengeEvolveMorty": {
+        "tag": "EvolveMorty",
+        "target": 1,
+        "reward_type": "COIN",
+        "reward_id": null,
+        "reward_amount": 500
+      },
+      "ChallengePvPComplete": {
+        "tag": "BattleCompletePvP",
+        "target": 3,
+        "reward_type": "COIN",
+        "reward_id": null,
+        "reward_amount": 150
+      },
+      "ChallengeLevelMorty": {
+        "tag": "MortyLevelUp",
+        "target": 20,
+        "reward_type": "COIN",
+        "reward_id": null,
+        "reward_amount": 750
+      },
+      "ChallengeFriend": {
+        "tag": "FriendAdd",
+        "target": 1,
+        "reward_type": "ITEM",
+        "reward_id": "ItemGreatSerum",
+        "reward_amount": 2
+      },
+      "ChallengeCraft": {
+        "tag": "Craft",
+        "target": 2,
+        "reward_type": "ITEM",
+        "reward_id": "ItemSerum",
+        "reward_amount": 1
+      },
+      "ChallengeFightPit": {
+        "tag": "BattleCompleteArena",
+        "target": 5,
+        "reward_type": "COUPON",
+        "reward_id": null,
+        "reward_amount": 1
+      }
+    }
+  },
+  "weekly": {
+    "limit": 4,
+    "templates": {
+      "ChallengeSpendGrind": {
+        "tag": "SpendGrind",
+        "target": 5000,
+        "reward_type": "COUPON",
+        "reward_id": null,
+        "reward_amount": 2
+      },
+      "ChallengeSpendPremium": {
+        "tag": "SpendPremium",
+        "target": 15,
+        "reward_type": "COUPON",
+        "reward_id": null,
+        "reward_amount": 3
+      },
+      "ChallengeSpendPremium40": {
+        "tag": "SpendPremium",
+        "target": 40,
+        "reward_type": "ITEM",
+        "reward_id": "ItemGreatSerum",
+        "reward_amount": 2
+      },
+      "ChallengePvWMWin40": {
+        "tag": "BattleWinPvWM",
+        "target": 40,
+        "reward_type": "ITEM",
+        "reward_id": "ItemTurbulentJuiceTube",
+        "reward_amount": 2
+      },
+      "ChallengePvPWin": {
+        "tag": "BattleWinPvP",
+        "target": 50,
+        "reward_type": "ITEM",
+        "reward_id": "ItemMegaSeedSpeed",
+        "reward_amount": 1
+      },
+      "ChallengePvPComplete50": {
+        "tag": "BattleCompletePvP",
+        "target": 50,
+        "reward_type": "ITEM",
+        "reward_id": "ItemHalzinger",
+        "reward_amount": 3
+      },
+      "ChallengeWildMorty75": {
+        "tag": "WildMorty",
+        "target": 75,
+        "reward_type": "COIN",
+        "reward_id": null,
+        "reward_amount": 1000
+      },
+      "ChallengeItemUseNumber40": {
+        "tag": "UseItemNumber",
+        "target": 40,
+        "reward_type": "ITEM",
+        "reward_id": "ItemPurePlutonicRock",
+        "reward_amount": 2
+      },
+      "ChallengeFightPitWin": {
+        "tag": "BattleWinArena",
+        "target": 10,
+        "reward_type": "ITEM",
+        "reward_id": "ItemMegaSeedLevelUp",
+        "reward_amount": 3
+      },
+      "ChallengeLevelPlayer": {
+        "tag": "PlayerLevelUp",
+        "target": 5,
+        "reward_type": "COIN",
+        "reward_id": null,
+        "reward_amount": 1000
+      }
+    }
+  }
+}
