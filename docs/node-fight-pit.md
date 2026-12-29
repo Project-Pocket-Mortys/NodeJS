@@ -32,6 +32,14 @@ A match receipt binds admission to its original opponent, room and growth data. 
 
 Ties use earliest achievement of the current score, then player ID. The first cooldown standings or payout read freezes the ranks and catalog under the event lock. Players outside the first 5,000 have no tier. Claims expire at event end.
 
+### Full bags and frozen ranks
+
+A direct claim can be the first cooldown request. Previously, hitting the item cap rolled back the rank snapshot along with the rewards. If a higher-ranked player then deleted their account, the next request could award a different tier. The isolated server now keeps the standings and catalog on a capacity failure. It rolls back every payout component to a savepoint and retains the existing HTTP 409 response with code `FAILED`. The player can retry until event end. Other failures, including wallet overflow, still roll back the entire transaction.
+
+Deleted players leave gaps in frozen standings. Promotion and relegation scores use the exact ranks immediately above and below the player's bracket. A missing boundary rank returns zero, consistent with the existing missing-score fallback. This is a local policy. Android display with a missing rank remains unverified.
+
+The direct-claim regression in `test/arena.test.js` fills the level-up seed stack, removes the leader after the rejected claim and retries twice concurrently. Second place receives 11,500 coins and three seeds once. Separate tests cover missing score boundaries and rollback after a late wallet overflow.
+
 ## Reproduction
 
 From pocket_mortys_nodejs with Docker and Node dependencies installed, regenerate using the sibling PHP clone and run the isolated fixtures.

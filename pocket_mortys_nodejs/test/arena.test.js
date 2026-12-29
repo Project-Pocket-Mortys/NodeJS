@@ -173,6 +173,60 @@ test('late score failure reverses training, stock and progress before a single c
     assert.deepEqual(await sql('SELECT progress FROM challenge_assignments'),[{progress:1},{progress:1}]);
 });
 
+async function cooldownBoard() {
+    assert.equal(await energy(),5);
+    await sql("UPDATE pit_players SET score=50,achieved_at=?,last_battle_at=?,team='[]'",[now,now]);
+    for (const [id,score] of [['leader',75],['third',25],['fourth',0]]) {
+        const user = await sql("INSERT INTO users(secret,session_id,player_id) VALUES ('fixture',?,?)",[randomUUID(),id]);
+        await sql('INSERT INTO pit_players SET ?',{user_id:user.insertId,event_id,score,achieved_at:now,last_battle_at:now,team:'[]'});
+    }
+    await sql('UPDATE pit_events SET closes_at=?,kickout_at=?,rewards_at=?',[now,now,now]);
+}
+
+test('direct full-bag Fight Pit claim freezes standings without paying a partial tier',async ()=>{
+    await cooldownBoard();
+    await sql('DELETE FROM owned_items');
+    await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemMegaSeedLevelUp',10)",[player_id]);
+    const claim = ()=>post('/arena/rewards/claim');
+    assert.deepEqual(await claim(),{status:409,body:{error:{code:'FAILED'}}});
+    assert.deepEqual(await sql('SELECT item_id,quantity FROM owned_items'),[{item_id:'ItemMegaSeedLevelUp',quantity:10}]);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users WHERE player_id=?',[player_id]),[{coins:0,coupons:3}]);
+    await sql("DELETE FROM users WHERE player_id='leader'");
+    assert.equal((await post('/arena/rewards/pending/list')).body.result[0].rank,2);
+    await sql('UPDATE owned_items SET quantity=7');
+    const responses = await Promise.all([claim(),claim()]);
+    assert.deepEqual(responses.map(r=>r.status).sort(),[200,409]);
+    assert.equal(responses.find(r=>r.status===409).body.error.code,'ALREADY_CLAIMED');
+    assert.deepEqual(await sql('SELECT coins FROM users WHERE player_id=?',[player_id]),[{coins:11500}]);
+    assert.deepEqual(await sql("SELECT quantity FROM owned_items WHERE item_id='ItemMegaSeedLevelUp'"),[{quantity:10}]);
+    assert.deepEqual((await post('/arena/rewards/pending/list')).body.result,[]);
+});
+
+test('Fight Pit wallet overflow rolls back settlement as well as earlier component writes',async ()=>{
+    await cooldownBoard();
+    await sql('DELETE FROM owned_items');
+    await sql('UPDATE users SET coins=2147483647 WHERE player_id=?',[player_id]);
+    assert.deepEqual(await post('/arena/rewards/claim'),{status:409,body:{error:{code:'FAILED'}}});
+    assert.deepEqual(await sql('SELECT item_id FROM owned_items'),[]);
+    assert.deepEqual(await sql('SELECT coins FROM users WHERE player_id=?',[player_id]),[{coins:2147483647}]);
+    assert.deepEqual(await sql('SELECT settled_rewards FROM pit_events'),[{settled_rewards:null}]);
+    assert.deepEqual(await sql('SELECT user_id FROM pit_players WHERE grants IS NOT NULL OR final_rank IS NOT NULL'),[]);
+    await sql('UPDATE users SET coins=0 WHERE player_id=?',[player_id]);
+    assert.equal((await post('/arena/rewards/claim')).status,200);
+    assert.deepEqual(await sql('SELECT coins FROM users WHERE player_id=?',[player_id]),[{coins:11500}]);
+});
+
+test('Fight Pit trophy thresholds use frozen ranks after a scoreboard gap',async ()=>{
+    await cooldownBoard();
+    const scores = async ()=>(await post('/arena/scores/list')).body;
+    const initial = await scores();
+    assert.deepEqual([initial.promotion_trophy_amount,initial.relegation_trophy_amount],[75,25]);
+    await sql("DELETE FROM users WHERE player_id='leader'");
+    const saved = await scores();
+    assert.deepEqual(saved.results.map(row=>row.rank_id),[2,3,4]);
+    assert.deepEqual([saved.promotion_trophy_amount,saved.relegation_trophy_amount],[0,25]);
+});
+
 test('rank ties use earliest score then player ID and settlement freezes places',async ()=>{
     assert.equal(await energy(),5);
     await sql('UPDATE pit_players SET score=25,achieved_at=?,last_battle_at=?,team=?',[now,now,'[]']);

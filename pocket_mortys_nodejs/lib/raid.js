@@ -187,18 +187,11 @@ async function handle(db,user,route,body,projectOwned,busy) {
     const won = wire.current_health===0;
     if (!claiming) return {result:[{event_id:eventId,scores:board,rewards:brackets,event_data:wire,did_win:{did_win:won}}]};
     check(!busy(user.player_id));
-    // A direct claim may be the first standings read. Keep those ranks when
-    // capacity blocks payment, while undoing every component of the grant.
-    await db.query('SAVEPOINT raid_payout');
-    try {
+    return grant.rankedPayout(db,async ()=>{
         const result = await claim(db,user,tier,won,rank,projectOwned);
         check(await clock(db)<row.ends_at);
         return result;
-    } catch (err) {
-        if (!(err instanceof Rejection) || err.message!=='NOT_ENOUGH_SPACE') throw err;
-        await db.query('ROLLBACK TO SAVEPOINT raid_payout');
-        return err;
-    }
+    });
 }
 
 function subscribe(pool,user,send,expire) {

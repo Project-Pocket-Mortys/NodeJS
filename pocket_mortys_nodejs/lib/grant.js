@@ -8,6 +8,19 @@ module.exports = function grant(db,user,type,amount,item_id,fullCode='FAILED') {
     return applyGrant(db,user,type,amount,item_id,fullCode,false);
 };
 
+// A first direct claim can settle standings. On a capacity error, commit
+// those places but undo every grant and return the rejection to the route.
+module.exports.rankedPayout = async function rankedPayout(db,pay) {
+    await db.query('SAVEPOINT ranked_payout');
+    try {
+        return await pay();
+    } catch (err) {
+        if (!(err instanceof Rejection) || err.message!=='NOT_ENOUGH_SPACE') throw err;
+        await db.query('ROLLBACK TO SAVEPOINT ranked_payout');
+        return err;
+    }
+};
+
 // World pickups allow a capped receipt. Event and challenge grants stay all-or-nothing.
 module.exports.grantPickup = function grantPickup(db,user,{type,amount,item_id}) {
     check(type==='COIN' || (type==='ITEM' && typeof item_id==='string' && item_id.length>0));

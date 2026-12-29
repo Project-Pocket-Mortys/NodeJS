@@ -183,8 +183,10 @@ function scores(event,now,rows,user,catalog) {
     const mine = results.find(r=>r.is_player);
     check(mine,'ARENA_UNREGISTERED_PLAYER_ERROR',404);
     const [band] = tier(catalog,mine.rank_id);
-    return {id:event.event_id,results,promotion_trophy_amount:results[(band?.bracket_start ?? 5001)-2]?.score ?? 0,
-        relegation_trophy_amount:results[band?.bracket_end ?? results.length]?.score ?? 0};
+    // Deleted accounts can leave gaps in the settled board.
+    const scoreAt = rank=>results.find(r=>r.rank_id===rank)?.score ?? 0;
+    return {id:event.event_id,results,promotion_trophy_amount:scoreAt((band?.bracket_start ?? 5001)-1),
+        relegation_trophy_amount:band ? scoreAt(band.bracket_end+1) : 0};
 }
 async function read(db,user,route,id) {
     if (route==='events/list') {
@@ -220,13 +222,16 @@ async function read(db,user,route,id) {
     check(!row.grants,'ALREADY_CLAIMED');
     const components = tier(catalog,row.final_rank);
     check(components.length,'NO_REWARDS_PENDING');
-    const result = [];
-    for (const c of components) result.push(await grant(db,user,c.base_type,c.base_quantity,c.base_parameters?.ids[0] ?? null));
-    check(await clock(db)<event.ends_at);
-    const [mark] = await db.execute('UPDATE pit_players SET grants=? WHERE event_id=? AND user_id=? AND grants IS NULL',
-        [JSON.stringify(result),id,user.id]);
-    check(mark.affectedRows===1);
-    return {result};
+    return grant.rankedPayout(db,async ()=>{
+        const result = [];
+        for (const c of components) result.push(await grant(db,user,c.base_type,c.base_quantity,
+            c.base_parameters?.ids[0] ?? null,'NOT_ENOUGH_SPACE'));
+        check(await clock(db)<event.ends_at);
+        const [mark] = await db.execute('UPDATE pit_players SET grants=? WHERE event_id=? AND user_id=? AND grants IS NULL',
+            [JSON.stringify(result),id,user.id]);
+        check(mark.affectedRows===1);
+        return {result};
+    });
 }
 
 function install(app,pool,start,busy) {
@@ -245,6 +250,8 @@ function install(app,pool,start,busy) {
                 if (route==='rewards/claim') check(!busy(user.player_id));
                 const payload = await read(db,user,route,event_id);
                 await db.commit();
+                // Keep the existing Fight Pit capacity error on the wire.
+                if (payload instanceof Rejection) return res.status(payload.status).json({error:{code:'FAILED'}});
                 return res.json(payload);
             } catch (err) {
                 if (db) {
