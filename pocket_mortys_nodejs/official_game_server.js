@@ -3012,6 +3012,8 @@ app.post('/session/battle-wild-morty', async (req, res) => {
             const owner = await lockAccount(db,sessionId);
             if (owner.player_id!==playerId || owner.room_id!==roomId || owner.active_deck_id!==playerRow.active_deck_id)
                 throw new Rejection(409,'FAILED');
+            // Default catches have no growth record and default wins grant no campaign XP.
+            await growth.requireLegacy(db,[ownedMortiesRows.find(m=>m.owned_morty_id===activeOwnedMorty)],owner.id);
             const [existingDex] = await db.execute(
                 'SELECT 1 FROM mortydex WHERE player_id=? AND morty_id=? LIMIT 1',
                 [playerId,extractedMortyTemplateId]);

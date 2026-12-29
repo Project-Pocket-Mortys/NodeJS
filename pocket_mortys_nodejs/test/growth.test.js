@@ -1722,3 +1722,94 @@ for (const record of ['trainer','fighter']) test('disabled growth protects legac
     assert.deepEqual(await query('SELECT xp FROM users'),[{xp:0}]);
     assert.equal((await post('/session/battle/move',{session_id,battle_id,type:'RUN'})).status,200);
 });
+
+for (const record of ['trainer','fighter']) test('disabled growth protects wild capture for enrolled '+record,async t=>{
+    const {session_id,owned_morty_id,events,foreign}=await battleFixture();
+    env.battles.clear();
+    const [{id,player_id}]=await query('SELECT id,player_id FROM owned_morties');
+    const [trainer]=await query('SELECT * FROM trainer_growth');
+    await query("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('test','1','1')");
+    const spawn={wild_morty_id:randomUUID(),morty_id:'MortyScruffy',is_shiny:'Normal',placement:[1,1],state:'WORLD'};
+    env.world.SpawnedMorties.set('test',[spawn]);
+    const enter=()=>post('/session/battle-wild-morty',{session_id,wild_morty_id:spawn.wild_morty_id});
+    const ready=battle_id=>post('/session/battle/ready',{session_id,battle_id});
+    const move=(battle_id,type,move_id)=>post('/session/battle/move',{session_id,battle_id,type,move_id,owned_morty_id});
+    const snapshot=()=>Promise.all(['owned_morties','owned_items','mortydex','decks','morty_growth','trainer_growth']
+        .map(table=>query('SELECT * FROM '+table+' ORDER BY 1')));
+    delete process.env.PM_NODE_GROWTH;
+    t.after(()=>{process.env.PM_NODE_GROWTH='campaign-v1';});
+    await query(record==='trainer'?'DELETE FROM morty_growth':'DELETE FROM trainer_growth');
+    const initial=await snapshot();
+    assert.equal((await enter()).status,409);
+    assert.equal(spawn.state,'WORLD');
+    assert.equal(env.battles.size,0);
+    assert.deepEqual(events,[]);
+    assert.deepEqual(await snapshot(),initial);
+
+    // Legacy players on the same schema may still enter. Recheck enrollment at spend time.
+    await query('DELETE FROM trainer_growth');
+    await query('DELETE FROM morty_growth');
+    assert.equal((await enter()).status,200);
+    const {battle_id}=events[0][1];
+    assert.equal((await ready(battle_id)).status,200);
+    if (record==='trainer') await env.pool.query('INSERT INTO trainer_growth SET ?',trainer);
+    else await growth.record(env.pool,id,player_id,'MortyDefault',growth.initial('MortyDefault'));
+    const before=await snapshot();
+    assert.equal((await move(battle_id,'ITEM','ItemMortyChip')).status,409);
+    assert.equal((await move(battle_id,'ATTACK','AttackOutburst')).status,409);
+    assert.deepEqual(await snapshot(),before);
+    assert.ok(!events.some(([name])=>name==='battle:turn-result'));
+    assert.equal((await move(battle_id,'RUN')).status,200);
+    assert.equal(spawn.state,'WORLD');
+    assert.deepEqual(foreign,[]);
+
+    process.env.PM_NODE_GROWTH='campaign-v1';
+    assert.equal((await enter()).status,200);
+    const next=events.filter(([name])=>name==='battle:start').at(-1)[1].battle_id;
+    await query('UPDATE wild_encounters SET next_roll=0 WHERE battle_id=?',[next]);
+    assert.equal((await ready(next)).status,200);
+    assert.equal((await move(next,'ITEM','ItemMortyChip')).status,200);
+    assert.deepEqual(await query("SELECT quantity FROM owned_items WHERE item_id='ItemMortyChip'"),[{quantity:0}]);
+    const [caught]=await query("SELECT * FROM owned_morties WHERE morty_id='MortyScruffy'");
+    const inputs=await growth.read(env.pool,caught);
+    assert.ok(inputs);
+    // Earn the three matching donors, evolve the recovered catch and unlock Fixer Upper.
+    const reward=()=>events.filter(([name])=>name==='battle:turn-result').at(-1)[1].player_datas.player;
+    await query("UPDATE owned_items SET quantity=3 WHERE item_id='ItemMortyChip'");
+    await query("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemMrMeeseek',3)",[player_id]);
+    async function encounter(species,actor,item) {
+        const wild_morty_id=randomUUID();
+        env.world.SpawnedMorties.set('test',[{...spawn,state:'WORLD',wild_morty_id,morty_id:species}]);
+        assert.equal((await post('/session/battle-wild-morty',{session_id,wild_morty_id})).status,200);
+        const battle_id=events.filter(([name])=>name==='battle:start').at(-1)[1].battle_id;
+        await query('UPDATE wild_encounters SET next_roll=0 WHERE battle_id=?',[battle_id]);
+        assert.equal((await ready(battle_id)).status,200);
+        assert.equal((await post('/session/battle/move',{session_id,battle_id,owned_morty_id:actor,
+            type:'ITEM',move_id:item})).status,200);
+        return reward();
+    }
+    const donors=[];
+    for (let i=0;i<3;i++) {
+        const win=await encounter('MortyScruffy',owned_morty_id,'ItemMortyChip');
+        donors.push(win.rewards[0].owned_morty.owned_morty_id);
+    }
+    const evolved=await post('/session/owned_morties/absorb',{session_id,owned_morty_id:caught.owned_morty_id,
+        absorb_owned_morty_ids:donors});
+    assert.equal(evolved.status,200);
+    const lead=evolved.body.created;
+    assert.equal(lead.morty_id,'MortyUnkempt');
+    const idAfter=lead.owned_morty_id;
+    assert.equal((await post('/session/deck/edit',{session_id,deck_id:0,owned_morty_ids:[idAfter]})).status,200);
+    let win;
+    for (const xp of [160,195,230]) {
+        win=await encounter('MortyDefault',idAfter,'ItemMrMeeseek');
+        assert.equal(win.xp_datas[0].owned_morty_datas.at(-1).xp,xp);
+    }
+    assert.deepEqual(win.attacks_to_learn,[{owned_morty_id:idAfter,attacks_available:[{attack_id:'AttackFixerUpper'}]}]);
+    assert.equal((await learn({session_id,owned_morty_id:idAfter},['AttackSlam','AttackFixerUpper'])).status,200);
+    const [saved]=await query('SELECT * FROM owned_morties WHERE id=?',[caught.id]);
+    assert.deepEqual([saved.owned_morty_id,saved.level,saved.xp],[idAfter,6,230]);
+    assert.deepEqual(JSON.parse(saved.attacks_array).map(m=>m.attack_id),['AttackSlam','AttackFixerUpper']);
+    assert.deepEqual((await growth.read(env.pool,saved)).ivs,inputs.ivs);
+    assert.deepEqual(foreign,[]);
+});

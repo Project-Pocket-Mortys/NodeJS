@@ -79,14 +79,16 @@ Keep `PM_NODE_GROWTH=campaign-v1` enabled for a database with enrolled
 saves. A process started without this flag uses a different attack history
 and different bot XP rules. Previously it could re-equip an exhausted move
 with two AP, evolve a Morty without updating its recorded species or write
-legacy XP over a campaign trainer.
+legacy XP over a campaign trainer. A default wild encounter could also
+spend a chip and save a catch without the IVs and EVs required to earn
+campaign XP.
 
 With growth disabled, the following requests now return HTTP 409 when
 they would use an enrolled save.
 
 * Attack edits check each changed member before writing legacy AP history.
 * Absorption checks the target and every donor before deleting any row.
-* Room bot entry checks the trainer and the first living fighter. The
+* Wild and room bot entry check the trainer and the first living fighter. The
   turn transaction checks the trainer and the acting fighter again,
   including an incoming replacement. Retreat remains available.
 
@@ -103,3 +105,16 @@ both history tables and the saved collection after rejected requests,
 restore campaign mode and verify zero AP or a successful evolution.
 Two bot scenarios also introduce enrollment between entry and the first
 turn and verify that the refused attack leaves HP, AP and XP unchanged.
+
+
+The two wild cases independently retain trainer or fighter enrollment.
+Each checks refusal before a private start or dex write, then simulates
+enrollment after a legacy encounter is ready. The refused chip and attack
+preserve inventory, HP, AP, party and dex. The trainer can still retreat.
+After restoring campaign mode, the tests use controlled spawns, guaranteed
+chip rolls and seeded stock. They capture four Scruffys through HTTP, evolve
+one into Unkempt with the other three, activate it through the deck editor
+and win three wild fights against level-5 MortyDefault with Meeseeks Boxes.
+Each win earns 35 XP. The last private turn reaches 230 XP at level 6 and
+offers Fixer Upper. The learn request persists the new move on the same
+physical row with the original IVs. Android UI playback remains unverified.
