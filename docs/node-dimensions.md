@@ -1,6 +1,6 @@
 # Dimension quest checkpoints
 
-For dimension quests alone, apply migrations/012-dimensions.sql to the isolated Node baseline and enable PM_NODE_DIMENSIONS=quests-v1. The migration adds an empty per-user progress table. With the switch off, dimension ownership and completion requests still reach the original handlers. The default item route uses the compatibility rules below. Existing items and avatars are never bulk converted.
+For durable quest completion, apply `migrations/012-dimensions.sql` to a disposable copy of the Node baseline. Node detects the table for item and completion requests. The migration adds an empty per-user progress table. Existing items and avatars are never bulk converted. Set PM_NODE_DIMENSIONS=quests-v1 to require the table, enforce the room entry levels and enable the profile's registration and avatar shop rules. Campaign growth is optional.
 
 The [Android callback analysis](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/dimension-progress-native.md) and [quest data](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/dimension-progress-data.md) establish the request shapes and shipped objectives. The [isolated PHP implementation](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/dimension-progress.md) supplies the inferred avatar mapping and replacement eligibility rules.
 
@@ -10,7 +10,7 @@ The [Android callback analysis](https://github.com/Project-Pocket-Mortys/PHP/blo
 | 6 Anatomy Park | 10 | None | AvatarDrXenonBloom |
 | 7 Froopyland | 15 | ItemSentientSwitchblade, ItemWristMountedMatterScanner | AvatarBethTheDestroyer |
 
-Use JSON POST with a string session_id. Dimension numbers must be integers.
+Use JSON POST with a string session_id. Android sends integer dimension numbers. Outside quests-v1 the server also accepts the original single-digit strings from "1" through "7".
 
 * /session/dimensions/query returns seven ownership flags. /session/dimensions/buy accepts dimension_to_buy_id and returns PLAYER_ALREADY_OWNS_DIMENSION without charging.
 * /session/dimensions/check-if-dimension-ftue-rewards-dispensed accepts dimension_id and returns the Boolean hasFTUERewardsBeenDispensed. Worlds 1 through 4 return false.
@@ -20,11 +20,40 @@ Use JSON POST with a string session_id. Dimension numbers must be integers.
 
 Run `node --test test/dimensions.test.js` from pocket_mortys_nodejs with Docker running. The isolated MariaDB fixtures exercise all worlds, duplicate requests, wrong levels and rooms, saves, concurrent completion, foreign accounts and rollback. Device verification still needs the three quest dialogues, reload and avatar selection. The server has no independent evidence of Android-only dialogue or navigation steps, particularly in world 6.
 
+## Baseline rewards and migration
+
+The default server now authenticates dimension ownership and reward
+requests. Android 2.41.0 reads `hasFTUERewardsBeenDispensed` at
+`0x17aa790`. The old `dispensed` field and fixed world answers could
+not establish a trainer's reward history. The server checks completion
+separately from avatar ownership because Android can import avatars.
+
+Without migration 012, Node has no independent completion record.
+The status check returns false, so the client may start the dialogue
+again. On an explicit completion request, Node checks the room, state,
+trainer level, battle status and positive stock for the required items.
+It saves the avatar under the account lock and returns an empty rewards
+array if already owned. This is a compatibility policy. The baseline
+cannot prove item order or prior local dialogue. In particular, the
+Anatomy Park grant does not establish that any custom battle was won.
+
+With migration 012, ordered checkpoints and durable status work without
+a growth profile. Existing quest items can restore steps when the player
+makes a request. A player who previously received or imported a reward
+must still complete the quest to set its flag. Retrying a completed
+request returns an empty array and keeps the avatar selection intact.
+
+Run `node --test test/baseline-dimensions.test.js` in the server directory.
+The tests use the baseline schema, then apply migration 012 to existing
+accounts. They cover races, unauthorized requests, grants in all three
+worlds, prior avatar import, upgrade from legacy stock and a fresh login.
+Unity dialogue and the empty reward screen remain device checks.
+
 ## Quest items without migrations
 
 The default /session/dispense-item handler accepts the four quest IDs in the table. The [Android request and callback trace](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/dimension-progress-native.md) identifies the two Anime and two Froopyland calls. The success callback at 0x17aad00 needs an item_id to continue. Restricting the fallback to these IDs is a local policy. The previous handler accepted arbitrary items, including shop stock.
 
-The handler locks the account before checking inventory. It grants one copy when no row exists and echoes the same ID on retries with positive stock. A zero stack retains HTTP 409 ITEM_ALREADY_OWNED because the default schema has no independent record of consumption. Duplicate or malformed rows reject the write. A deleted row cannot be distinguished from a first request without checkpoint history. Enable quests-v1 for ordered steps, room and level checks and durable completion.
+The handler locks the account before checking inventory. It grants one copy when no row exists and echoes the same ID on retries with positive stock. A zero stack retains HTTP 409 ITEM_ALREADY_OWNED because the default schema has no independent record of consumption. Duplicate or malformed rows reject the write. A deleted row cannot be distinguished from a first request without checkpoint history. Apply migration 012 for ordered steps, room and level checks on item requests and durable completion.
 
 Run `node --test --test-name-pattern="default quest" test/shop.test.js` from pocket_mortys_nodejs against the disposable baseline schema. The tests cover simultaneous grants, two accounts, retries, invalid sessions, consumed and duplicate rows, and denied non-quest items without wallet changes.
 

@@ -20,6 +20,7 @@ function check(ok,status=409) {
     if (!ok) throw new Rejection(status,'FAILED');
 }
 function dimension(id) {
+    if (process.env.PM_NODE_DIMENSIONS!=='quests-v1' && typeof id==='string' && /^[1-7]$/.test(id)) id = Number(id);
     check(Number.isInteger(id) && id>=1 && id<=7,400);
     return id;
 }
@@ -65,14 +66,30 @@ async function legacyItem(db,user,{item_id}) {
     return {item_id};
 }
 
+// A standalone installation can add migration 012 without enabling growth.
+// An explicitly configured quest profile must never silently lose its checkpoints.
+async function checkpoints(db) {
+    if (process.env.PM_NODE_DIMENSIONS==='quests-v1') return true;
+    const [[table]] = await db.query("SELECT ENGINE FROM information_schema.TABLES "+
+        "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='dimension_progress'");
+    if (!table) return false;
+    check(table.ENGINE==='InnoDB',500);
+    return true;
+}
+
 async function advance(db,user,id,item,battles,parkEnabled) {
     const quest = quests.get(id);
     check(quest,400);
     const key = [user.id,id];
     const player = user.player_id;
-    await db.execute('INSERT INTO dimension_progress (user_id,dimension_id) VALUES (?,?) ON DUPLICATE KEY UPDATE step=step',key);
-    const [[row]] = await db.execute('SELECT * FROM dimension_progress WHERE user_id=? AND dimension_id=? FOR UPDATE',key);
-    if (row.completed_at && !item) return {rewards:[]};
+    const tracked = await checkpoints(db);
+    if (!tracked && item) return legacyItem(db,user,{item_id:item});
+    let row = {step:0};
+    if (tracked) {
+        await db.execute('INSERT INTO dimension_progress (user_id,dimension_id) VALUES (?,?) ON DUPLICATE KEY UPDATE step=step',key);
+        [[row]] = await db.execute('SELECT * FROM dimension_progress WHERE user_id=? AND dimension_id=? FOR UPDATE',key);
+        if (row.completed_at && !item) return {rewards:[]};
+    }
     check(user.state==='WORLD' && user.level>=minimumLevel(String(id)) && !inBattle(battles,player));
     const [rooms] = await db.execute('SELECT room_id,world_id FROM room_ids WHERE room_id=? LIMIT 2 FOR UPDATE',[user.room_id]);
     check(rooms.length===1 && rooms[0].room_id===user.room_id && String(rooms[0].world_id)===String(id));
@@ -96,6 +113,7 @@ async function advance(db,user,id,item,battles,parkEnabled) {
     check(!item && step===quest.items.length);
     if (id===6 && parkEnabled) check(await parkProgress(db,user)===3);
     const rewards = await avatars.award(db,player,quest.avatar);
+    if (!tracked) return {rewards};
     const [saved] = await db.execute('UPDATE dimension_progress SET step=?,completed_at=UTC_TIMESTAMP(6),avatar_id=? '+
         'WHERE user_id=? AND dimension_id=? AND completed_at IS NULL',[step,quest.avatar,...key]);
     check(saved.affectedRows===1);
@@ -106,7 +124,7 @@ function install(app,pool,battles,parkEnabled=false) {
     avatars.install(app,pool,new Set([...quests.values()].map(quest=>quest.avatar)));
     function route(path,action) {
         const handle = accountAction(pool,action,{unauthorized:'NOT_AUTHENTICATED'});
-        app.post('/session/'+path,(req,res,next)=>process.env.PM_NODE_DIMENSIONS==='quests-v1' ? handle(req,res) : next());
+        app.post('/session/'+path,handle);
     }
     route('dimensions/query',()=>flags);
     route('dimensions/buy',(db,user,body)=>{
@@ -114,17 +132,20 @@ function install(app,pool,battles,parkEnabled=false) {
         throw new Rejection(409,'PLAYER_ALREADY_OWNS_DIMENSION');
     });
     route('dimensions/check-if-dimension-ftue-rewards-dispensed',async (db,user,body)=>{
+        const id = dimension(body.dimension_id);
+        if (!quests.has(id) || !await checkpoints(db)) return {hasFTUERewardsBeenDispensed:false};
         const [rows] = await db.execute('SELECT 1 FROM dimension_progress WHERE user_id=? AND dimension_id=? '+
-            'AND completed_at IS NOT NULL',[user.id,dimension(body.dimension_id)]);
+            'AND completed_at IS NOT NULL',[user.id,id]);
         return {hasFTUERewardsBeenDispensed:rows.length===1};
     });
     route('dimensions/dispense-dimension-ftue-rewards',(db,user,body)=>
         advance(db,user,dimension(body.dimension_id),null,battles,parkEnabled));
-    route('dispense-item',(db,user,body)=>advance(db,user,owners.get(body.item_id),body.item_id,battles));
-    const legacy = accountAction(pool,legacyItem,{unauthorized:'NOT_AUTHENTICATED',failure:'SERVER_ERROR'});
+    const dispense = accountAction(pool,(db,user,body)=>advance(db,user,owners.get(body.item_id),body.item_id,battles),
+        {unauthorized:'NOT_AUTHENTICATED',failure:process.env.PM_NODE_DIMENSIONS==='quests-v1'?'FAILED':'SERVER_ERROR'});
     app.post('/session/dispense-item',(req,res)=>{
-        if (!req.body?.session_id || !req.body.item_id) return res.status(400).json({error:{code:'BAD_REQUEST'}});
-        return legacy(req,res);
+        if (process.env.PM_NODE_DIMENSIONS!=='quests-v1' && (!req.body?.session_id || !req.body.item_id))
+            return res.status(400).json({error:{code:'BAD_REQUEST'}});
+        return dispense(req,res);
     });
 }
 module.exports = {install,worlds,minimumLevel,checkParkStage,recordParkWin};
