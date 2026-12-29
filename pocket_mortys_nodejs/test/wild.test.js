@@ -322,6 +322,18 @@ test('real SSE replacement survives stale close and only the owner receives the 
     await until(()=>neighbor.messages.some(([n])=>n==='room:user-state-changed') &&
         neighbor.messages.some(([n])=>n==='room:wild-morty-removed') &&
         current.messages.some(([n])=>n==='battle:turn-result'));
+    await until(()=>neighbor.messages.some(([n])=>n==='room:wild-morty-added'));
+    const changes = neighbor.messages.filter(([n])=>['room:wild-morty-removed','room:wild-morty-added'].includes(n));
+    assert.deepEqual(changes.map(([name])=>name),['room:wild-morty-removed','room:wild-morty-added']);
+    assert.equal(changes[0][1].wild_morty_id,f.spawn.wild_morty_id);
+    const added = changes[1][1];
+    const [replacement] = env.world.SpawnedMorties.get(room);
+    assert.equal(added.wild_morty_id,replacement.wild_morty_id);
+    assert.equal(added.morty_id,replacement.morty_id);
+    assert.deepEqual(added.placement,replacement.placement);
+    assert.equal(added.state,'WORLD');
+    assert.equal(added.shiny_if_potion,false);
+    assert.doesNotMatch(JSON.stringify(added),/"wild_morty"|is_shiny|owned_attacks/);
     const turns = current.messages.filter(([name])=>name==='battle:turn-result');
     assert.equal(turns.length,1);
     assert.equal(turns[0][1].outcome,'CAUGHT');

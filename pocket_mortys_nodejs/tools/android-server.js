@@ -189,6 +189,7 @@ async function verify(content) {
         assert.ok(room.wild_morties.length && room.bots.length);
         await post('/session/ping-dynamic',auth);
         const peer = await movement(session,content,post,openSession);
+        await require('./room-encounters').checkRoom(database.pool,session,room,post,streams.get(session));
         if (events) await events.verifyEvents(session,post,streams.get(session));
         if (preview) {
             const path = new URL(manifest.mpdata.url).pathname;

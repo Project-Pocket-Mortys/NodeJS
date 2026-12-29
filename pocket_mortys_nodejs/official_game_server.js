@@ -194,6 +194,21 @@ function vacantPlacements(pool, occupants) {
     return shuffleArray(pool).filter(tile => !taken.has(JSON.stringify(tile)));
 }
 
+// Android NetworkRoomAPI reads wild_morty_id on the event dictionary itself.
+function wildRoomEvent(morty) {
+    return {
+        morty_id: morty.morty_id,
+        placement: morty.placement,
+        state: morty.state || "WORLD",
+        division: morty.division || 1,
+        variant: morty.variant || "Normal",
+        shiny_if_potion: Boolean(morty.shiny_if_potion),
+        _created: morty._created || new Date().toISOString(),
+        _updated: morty._updated || new Date().toISOString(),
+        wild_morty_id: morty.wild_morty_id
+    };
+}
+
 function spawnWildMorty(roomId, placement = null) {
     const key = String(roomId);
     const roomMorties = SpawnedMorties.get(key) || [];
@@ -1378,17 +1393,7 @@ app.get('/sse', async (req, res) => {
         const roomMorties = getOrPopulateRoomMorties(room_id);
         
         roomMorties.forEach((morty) => {
-            sseSend("room:wild-morty-added", JSON.stringify({
-                morty_id: morty.morty_id,
-                placement: morty.placement,
-                state: morty.state || "WORLD",
-                division: morty.division || 1,
-                variant: morty.variant || "Normal",
-                shiny_if_potion: Boolean(morty.shiny_if_potion),
-                _created: morty._created || new Date().toISOString(),
-                _updated: morty._updated || new Date().toISOString(),
-                wild_morty_id: morty.wild_morty_id
-            }));
+            sseSend("room:wild-morty-added", JSON.stringify(wildRoomEvent(morty)));
         });
 
         // -----------------------------------------------------------
@@ -3769,7 +3774,7 @@ function finishCampaignBattle(battle,spawn,replace) {
     if (replace) {
         const replacement = replaceWildMorty(room_id,wild_morty_id);
         broadcastRoomSSE(room_id,'room:wild-morty-removed',{wild_morty_id});
-        if (replacement) broadcastRoomSSE(room_id,'room:wild-morty-added',{wild_morty:replacement.spawned});
+        if (replacement) broadcastRoomSSE(room_id,'room:wild-morty-added',wildRoomEvent(replacement.spawned));
     } else {
         spawn.state = 'WORLD';
         broadcastRoomSSE(room_id,'room:wild-morty-state-changed',{wild_morty_id,state:'WORLD'});
@@ -4883,9 +4888,7 @@ await broadcastRoomSSE(roomId, "room:wild-morty-removed", {
     wild_morty_id: wildOwnedMortyId
 });
 
-await broadcastRoomSSE(roomId, "room:wild-morty-added", {
-    wild_morty: newWildMorty
-});
+await broadcastRoomSSE(roomId, "room:wild-morty-added", wildRoomEvent(newWildMorty));
 
                     const newOwnedMortyId = crypto.randomUUID();
 
@@ -5284,9 +5287,7 @@ if (outcome === "WIN") {
         wild_morty_id: oldMorty.wild_morty_id
     });
 
-    await broadcastRoomSSE(roomId, "room:wild-morty-added", {
-        wild_morty: newWildMorty
-    });
+    await broadcastRoomSSE(roomId, "room:wild-morty-added", wildRoomEvent(newWildMorty));
 
     // Return player to the world.
     await broadcastRoomSSE(roomId, "room:user-state-changed", {
