@@ -150,7 +150,7 @@ async function verifyBot(pool,player_id,room,lead,call,read) {
         if (round) {
             const pp = require('../lib/attack-ap.json').AttackCry;
             const moves = [{attack_id:'AttackCry',position:0,pp,pp_stat:pp}];
-            await pool.execute('UPDATE owned_morties SET hp=hp_stat,speed_stat=100,attacks_array=? WHERE player_id=? AND owned_morty_id=?',
+            await pool.execute('UPDATE owned_morties SET hp=hp_stat,speed_stat=100,attack_stat=NULL,attacks_array=? WHERE player_id=? AND owned_morty_id=?',
                 [JSON.stringify(moves),player_id,lead.owned_morty_id]);
         }
         await call('battle-bot',{bot_id:bot.bot_id});
@@ -191,6 +191,8 @@ async function verifyBot(pool,player_id,room,lead,call,read) {
         await call('battle/move',{...fields,type:'RUN'});
         assert.equal((await read('battle:turn-result')).outcome,'RUN');
     }
+    await pool.execute('UPDATE owned_morties SET attack_stat=? WHERE player_id=? AND owned_morty_id=?',
+        [lead.attack_stat,player_id,lead.owned_morty_id]);
     livePlayerPositions.delete(player_id);
-    console.log('Verified original schema bot preview, learned counter, spent AP and fresh rematch');
+    console.log('Verified original schema bot preview, learned counter, spent AP and Cry with missing attack stat');
 }

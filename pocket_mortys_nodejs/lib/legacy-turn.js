@@ -56,7 +56,7 @@ async function checkParty(db,user,team) {
     return rows;
 }
 
-module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chip,caught,readParty,moveId,interrupted,switching,item,award,enemy,project,modeled}) {
+module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chip,caught,readParty,moveId,interrupted,switching,item,award,enemy,project}) {
     let db = await pool.getConnection();
     try {
         await db.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
@@ -68,7 +68,7 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
         const row = rows[0];
         check(rows.length===1 && row.player_id===user.player_id && row.owned_morty_id===active.owned_morty_id &&
             row.morty_id===active.morty_id && row.hp===active.hp && row.hp>0 && row.hp<=row.hp_stat);
-        if (modeled || (battle.battle_type==='PvWM' && !growth.enabled())) {
+        if (battle.battle_type==='PvB' || (battle.battle_type==='PvWM' && !growth.enabled())) {
             check(Object.is(parseInt(row.level,10),active.level) &&
                 row.hp_stat===active.hp_stat && row.speed_stat===active.speed_stat &&
                 row.attack_stat===active.attack_stat && row.defence_stat===active.defence_stat);

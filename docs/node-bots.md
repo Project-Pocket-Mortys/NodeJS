@@ -81,12 +81,19 @@ recreates the full roster from the unchanged preview.
 
 ### Default room combat
 
-When both rosters have complete combat stats, default trainers use
-the [campaign combat rules](node-wild.md) for speed, accuracy, damage,
-elements, recoil, drain, stat changes and ailments. The player acts
-first on a speed tie. These are replacement rules. The original server
-formula remains unknown. Older parties or supplied rosters missing combat
-stats retain the previous 20-point hit and one to three points in reply.
+Default trainers use the [campaign combat rules](node-wild.md) for speed,
+accuracy, damage, elements, recoil, drain, stat changes and ailments.
+The player acts first on a speed tie or when either speed is unavailable.
+These are replacement rules. The original server formula remains unknown.
+
+Each move uses the same stat requirements as default wild combat. A
+reserve with incomplete stats no longer changes the lead's damage.
+For example, a fighter missing attack can still use Cry and take a
+calculated hit when its defence is known. If a hit cannot be calculated,
+only that action falls back to 20 damage from the player or one to three
+from the bot, bounded by remaining HP. The fallback checks paralysis
+and AP and preserves other ongoing effects. The fallback leaves missing
+stats untouched. The legacy XP award still uses its existing defaults.
 
 The resolver in `lib/room-bot-turn.js` stages both fighters before the
 account transaction. An interrupted or paralysed actor spends no AP.
@@ -112,7 +119,8 @@ The default emulator check sets a synthetic position at a generated bot,
 damages the starter and stages one Serum. It checks the room preview
 against the private start, uses the Serum to draw a counter, retreats
 and verifies the fresh roster on rematch. A synthetic Cry slot then
-checks that the private turn reports a defence drop. These are shell HTTP and SSE
+checks that the private turn reports a defence drop even with a missing
+attack stat. The fixture restores the stat before the wild encounter. These are shell HTTP and SSE
 checks. They do not establish Unity animation or UDP movement behavior.
 
 ## Default bot reservations

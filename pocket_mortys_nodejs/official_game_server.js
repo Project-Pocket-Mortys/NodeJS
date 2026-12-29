@@ -4451,22 +4451,8 @@ if (outcome === "WIN") {
         } // end of PvWM battle
 		
 if (battle.battle_type == "PvB") {
-    let outcome = "CONTINUE";
-    let turnDatas = [];
-    let campaignReward;
     const usingItem = type==='ITEM' && moveId!=='ItemMortyChip';
-    const knockout = usingItem && moveId==='ItemMrMeeseek';
-    let itemUpdate;
-    function moveSummary(includeRun=false) {
-        if (itemUpdate) return itemUpdate;
-        return {move_log:{
-            cooldown:includeRun ? {ATTACK:0,RUN:0} : {ATTACK:0},
-            count:includeRun ? {ATTACK:turnDatas.length,RUN:1} : {ATTACK:turnDatas.length},
-            cooldown_next:{ITEM:1},last_move_type:type
-        }};
-    }
     const switching = type==='SWITCH';
-    const team = battle.player.owned_morties;
     if (!sameCampaignWindow(arrival,battle) || battle.room_id!==roomId ||
         battle.player._meta.session_id!==sessionId || battle.state!=='ACTIVE' ||
         (!usingItem && !switching && !['ATTACK','RUN'].includes(type))) return res.status(409).json({success:false});
@@ -4480,22 +4466,6 @@ if (battle.battle_type == "PvB") {
         ownedMortyId!==battle.player_active_morty ||
         (moveId!=='AttackStruggle' && !battle.growth_actor.owned_attacks.some(a=>a.attack_id===moveId && a.pp>0))))
         return res.status(409).json({success:false});
-    let xpDatas = [];
-
-    const botTeam = battle.opponent_morties;
-    const enemy = botTeam.find(m=>m.owned_morty_id===battle.opponent_active_morty);
-    const available = enemy.owned_attacks.filter(slot=>slot.pp>0);
-    const counter = available.length ? available[Math.floor(Math.random()*available.length)] : null;
-    const aiMove = counter?.attack_id ?? 'AttackStruggle';
-
-    // PvB battle uses flat fields, not nested player/opponent objects
-    const opponentId        = battle.bot_id;
-    const wildOwnedMortyId  = battle.opponent_active_morty;
-    const wildMortyId       = battle.opponent_morty_id;
-
-    let playerHp = battle.player_hp;
-    let enemyHp  = battle.opponent_hp;
-
     // Verify the bot still exists in the room
     const roomBots = SpawnedBots.get(roomId) || [];
     const botPayload = roomBots.find(
@@ -4506,248 +4476,41 @@ if (battle.battle_type == "PvB") {
         return res.status(409).json({ success: false, error: "Bot does not exist in this room" });
     }
 
-    function retaliate(target,aiDamage,playerHpAfter) {
-        if (counter) counter.pp--;
-        turnDatas.push({
-            type: "ATTACK",
-            attacker_player_id: opponentId,
-            defender_player_id: playerId,
-            attack_id: aiMove,
-            element_modifier: 1,
-            effect_datas: [{
-                type: "Hit",
-                is_accurate: true,
-                to_self: false,
-                continue_on_miss: false,
-                is_critical: false,
-                damage: aiDamage,
-                defender_morty_datas: [{
-                    owned_morty_id: target.owned_morty_id,
-                    hp: playerHpAfter
-                }]
-            }],
-            attacker_morty_datas: counter ? [{
-                owned_morty_id: wildOwnedMortyId,
-                owned_attacks: [{attack_id:aiMove,pp:counter.pp}]
-            }] : []
+    let outcome = 'RUN';
+    if (type==='RUN') {
+        deliverCampaignFrame(battle,'battle:turn-result',{
+            battle_id:battleId,outcome,turn_datas:[],battle_abandoned:true,
+            player_datas:{player:{attacks_to_learn:[],move_log:{
+                cooldown:{ATTACK:0,RUN:0},count:{ATTACK:0,RUN:1},cooldown_next:{ITEM:1},last_move_type:type
+            }},opponent:{}}
         });
-
-        playerHp = playerHpAfter;
-        if (!playerHp) outcome = team.some(m=>m!==target && m.hp>0)
-            ? 'FORCE_SWITCH' : 'LOSE';
-    }
-
-    const modeled = team.every(roomBotTurn.modeled) && botTeam.every(roomBotTurn.modeled);
-    if (modeled && type!=='RUN') {
+    } else {
+        const botTeam = battle.opponent_morties;
+        const enemy = botTeam.find(m=>m.owned_morty_id===battle.opponent_active_morty);
+        const available = enemy.owned_attacks.filter(slot=>slot.pp>0);
+        const aiMove = available.length ? available[Math.floor(Math.random()*available.length)].attack_id : 'AttackStruggle';
         const result = await roomBotTurn.resolve(pool,sessionId,battle,botPayload,enemy,{
             type,moveId,ownedId:ownedMortyId,aiMove,random:android?.wildHitRoll ?? Math.random,
             project:projectOwnedMorty,award:(id,hp)=>({
-                morty:db=>legacyBotMortyXp(id,playerId,botTeam,wildOwnedMortyId,hp,db),
+                morty:db=>legacyBotMortyXp(id,playerId,botTeam,enemy.owned_morty_id,hp,db),
                 trainer:(db,user)=>legacyBotTrainerXp(db,user,Number(botPayload.level))
             })
         });
-        ({playerHp,enemyHp,outcome,actions:turnDatas,reward:campaignReward,update:itemUpdate} = result);
-        if (outcome==='WIN') xpDatas = campaignReward.xp_datas;
-        else deliverCampaignFrame(battle,'battle:turn-result',{battle_id:battleId,outcome,turn_datas:turnDatas,
-            player_datas:{player:itemUpdate,opponent:result.opponent},battle_abandoned:false});
-    } else if (switching) {
-        const incoming = team.find(m=>m.owned_morty_id===moveId);
-        if (!battle.deadline || ownedMortyId!==battle.player_active_morty ||
-            moveId===ownedMortyId || !(incoming?.hp>0)) return res.status(409).json({success:false});
-        const forced = playerHp===0;
-        const damage = forced ? 0 : Math.floor(Math.random()*3)+1;
-        const hp = Math.max(0,incoming.hp-damage);
-        await legacyTurn(pool,sessionId,battle,botPayload,incoming,{hp,switching:true});
-        battle.player.active_owned_morty = battle.player_active_morty = moveId;
-        battle.growth_actor = incoming;
-        turnDatas.push({type:'SWITCH',attacker_player_id:playerId,defender_player_id:opponentId,
-            owned_morty_id:moveId,attacker_morty_datas:[{owned_morty_id:moveId,hp:incoming.hp,
-                is_poisoned:false,is_paralysed:false}],defender_morty_datas:[]});
-        playerHp = hp;
-        if (!forced) retaliate(incoming,damage,hp);
-        deliverCampaignFrame(battle,'battle:turn-result',{battle_id:battleId,outcome,turn_datas:turnDatas,
-            player_datas:{player:{active_owned_morty:moveId,attacks_to_learn:[],
-                move_log:{cooldown:{},count:{SWITCH:1},cooldown_next:{ITEM:1},last_move_type:'SWITCH'}},opponent:{}}});
-    }
-
-    if (!modeled && (type === "ATTACK" || usingItem)) {
-        const target = usingItem && team.find(m=>m.owned_morty_id===ownedMortyId);
-        if (usingItem && (!battle.deadline || !target || !(playerHp>0) || !(enemyHp>0)))
-            return res.status(409).json({success:false});
-        const playerDamage = usingItem ? (knockout ? enemyHp : 0) : 20;
-        const aiDamage = Math.floor(Math.random() * (3 - 1 + 1)) + 1;
-
-        const enemyHpAfter  = Math.max(enemyHp - playerDamage, 0);
-        const playerHpAfter = Math.max(playerHp - aiDamage, 0);
-
-        const nextBotMorty = botTeam.find(m =>
-            String(m.owned_morty_id) !== String(wildOwnedMortyId) && Number(m.hp || 0) > 0);
-        const won = enemyHpAfter===0 && !nextBotMorty;
-        const hp = enemyHpAfter>0 ? playerHpAfter : playerHp;
-        const award = won ? {
-            morty:db=>legacyBotMortyXp(ownedMortyId,playerId,botTeam,wildOwnedMortyId,playerHp,db),
-            trainer:(db,user)=>legacyBotTrainerXp(db,user,Number(botPayload.level))
-        } : undefined;
-        const resolved = await legacyTurn(pool,sessionId,battle,botPayload,battle.growth_actor,{
-            hp,moveId,award,enemy,project:projectOwnedMorty,
-            item:usingItem ? {id:moveId,target,damage:knockout ? 0 : aiDamage} : undefined
-        });
-        campaignReward = resolved.reward;
-
-        if (usingItem) {
-            const {stock,snapshot,effect_value} = resolved;
-            const items = battle.player.owned_items;
-            const previous = items.findIndex(entry=>entry.item_id===moveId);
-            if (previous<0) items.push(stock);
-            else items[previous] = stock;
-            if (snapshot) {
-                target.hp = snapshot.hp;
-                if (snapshot.owned_attacks) target.owned_attacks = snapshot.owned_attacks;
-            }
-            turnDatas.push({type,owned_morty_id:ownedMortyId,item_id:moveId,success:true,
-                effect_value:knockout ? enemyHp : effect_value,
-                attacker_player_id:playerId,defender_player_id:opponentId,
-                attacker_morty_datas:knockout ? [] : [snapshot],
-                defender_morty_datas:knockout ? [{owned_morty_id:wildOwnedMortyId,hp:0}] : []});
-            itemUpdate = {owned_items:[stock],move_log:{cooldown:{},count:{ITEM:1},
-                cooldown_next:{ITEM:1},last_move_type:type}};
-        } else {
-            turnDatas.push({
-                type: "ATTACK",
-                attacker_player_id: playerId,
-                defender_player_id: opponentId,
-                attack_id: moveId,
-                element_modifier: 1,
-                effect_datas: [{
-                    type: "Hit",
-                    is_accurate: true,
-                    to_self: false,
-                    continue_on_miss: false,
-                    is_critical: false,
-                    damage: playerDamage,
-                    defender_morty_datas: [{
-                        owned_morty_id: wildOwnedMortyId,
-                        hp: enemyHpAfter
-                    }]
-                }],
-                attacker_morty_datas: attackDelta(battle.growth_actor,moveId,resolved.attacks,ownedMortyId)
-            });
+        outcome = result.outcome;
+        battle.player_hp = result.playerHp;
+        battle.opponent_hp = result.enemyHp;
+        const player = result.update;
+        if (outcome==='WIN') {
+            battle.state = 'ENDED';
+            const {player_xp_datas,xp_datas,attacks_to_learn=[]} = result.reward;
+            Object.assign(player,{xp_datas,attacks_to_learn,rewards:[]});
+            if (player_xp_datas) player.player_xp_datas = player_xp_datas;
         }
-
-        enemy.hp = enemyHp = enemyHpAfter;
-
-        // Step 2: AI counter if still alive
-        if (enemyHp > 0) {
-            retaliate(battle.growth_actor,aiDamage,usingItem ? resolved.hp : playerHpAfter);
-
-            deliverCampaignFrame(battle, "battle:turn-result", {
-                battle_id: battleId,
-                outcome: outcome,
-                turn_datas: turnDatas,
-                player_datas: {
-                    player: {
-                        attacks_to_learn: [],
-                        ...moveSummary(true)
-                    },
-                    opponent: {}
-                },
-                battle_abandoned: false
-            });
-
-        } else {
-            // The active bot Morty fainted. Automatically bring in the next
-            // living Morty; only award victory after the entire bot team is down.
-            if (nextBotMorty) {
-                battle.opponent_active_morty = String(nextBotMorty.owned_morty_id);
-                battle.opponent_morty_id = nextBotMorty.morty_id;
-                battle.opponent_hp = Number(nextBotMorty.hp);
-                enemyHp = Number(nextBotMorty.hp);
-
-                // Match the PvP switch-turn structure. The bot's switch consumes
-                // its action, so the newly switched-in Morty does not attack yet.
-                turnDatas.push({
-                    type: "SWITCH",
-                    attacker_player_id: String(opponentId),
-                    defender_player_id: String(playerId),
-                    owned_morty_id: String(nextBotMorty.owned_morty_id)
-                });
-                turnDatas.push({
-                    type: "NONE",
-                    attacker_player_id: String(playerId),
-                    defender_player_id: String(opponentId)
-                });
-
-                outcome = "CONTINUE";
-                deliverCampaignFrame(battle, "battle:turn-result", {
-                    battle_id: battleId,
-                    outcome,
-                    turn_datas: turnDatas,
-                    player_datas: {
-                        player: {
-                            active_owned_morty: battle.player_active_morty,
-                            ...moveSummary()
-                        },
-                        opponent: {
-                            active_owned_morty: battle.opponent_active_morty,
-                            owned_morties: botTeam
-                        }
-                    }
-                });
-            } else {
-                // No living bot Morties remain -> Process the actual victory.
-                outcome = "WIN";
-
-                xpDatas = campaignReward.xp_datas;
-            }
-        }
-    }
-
-    // ========================
-    // COMMIT STATE TO STORAGE
-    // ========================
-    battle.growth_actor.hp = playerHp;
-    battle.player_hp   = playerHp;
-    battle.opponent_hp = enemyHp;
-
-    // ========================
-    // CONDITIONAL EMISSION PIPELINE
-    // ========================
-    if (type === "RUN") {
-        deliverCampaignFrame(battle, "battle:turn-result", {
-            battle_id: battleId,
-            outcome: "RUN",
-            turn_datas: turnDatas,
-            player_datas: {
-                player: {
-                    attacks_to_learn: [],
-                    ...moveSummary(true)
-                },
-                opponent: {}
-            },
-            battle_abandoned: true
+        deliverCampaignFrame(battle,'battle:turn-result',{
+            battle_id:battleId,outcome,turn_datas:result.actions,
+            player_datas:{player,opponent:result.opponent},
+            ...(outcome==='WIN' ? {} : {battle_abandoned:false})
         });
-
-
-    } else if (outcome === "WIN") {
-        const trainer = campaignReward.player_xp_datas;
-        battle.state = 'ENDED';
-
-        deliverCampaignFrame(battle, "battle:turn-result", {
-            battle_id: battleId,
-            outcome: "WIN",
-            turn_datas: turnDatas,
-            player_datas: {
-                player: {
-                    ...(trainer ? {player_xp_datas:trainer} : {}),
-                    xp_datas: xpDatas,
-                    rewards: [],
-                    attacks_to_learn: campaignReward?.attacks_to_learn ?? [],
-                    ...moveSummary()
-                },
-                opponent: {}
-            }
-        });
-
     }
 
     if (type==='RUN' || !['CONTINUE','FORCE_SWITCH'].includes(outcome)) {

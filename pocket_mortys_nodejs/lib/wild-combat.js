@@ -183,27 +183,32 @@ function strike(actor,target,slot,from,to,random = draw,actorStages={},targetSta
         attacker_morty_datas,defender_morty_datas:[],effect_datas};
 }
 
-// HP and AP use copies. The caller supplies turn-local stage maps.
-function planWildMove(actor,target,id,from,to,random,actorStages={},targetStages={}) {
+// Old saves can supply enough stats for one direction of an exchange.
+function canResolve(actor,target,id) {
     const move = definition(id);
     const stat = n=>Number.isInteger(n) && n>0 && n<=2147483647;
-    function fallback() {
-        // Paralysis can block a move even when legacy stats are missing.
-        const action = paralysis(actor,id,from,to,random);
-        return action ? {action,hp:target.hp,actorHp:actor.hp,actorFlags:flags(actor),targetFlags:flags(target)} : null;
-    }
     if (!move || !move.effects.every(e=>['Hit','Absorb','Stat','Poison','Paralyse'].includes(e.type ?? 'Hit')) ||
-        !Object.hasOwn(species,target.morty_id)) return fallback();
+        !Object.hasOwn(species,target.morty_id)) return false;
     const damage = move.effects.filter(e=>['Hit','Absorb'].includes(e.type ?? 'Hit'));
     if (damage.length && (
         ![actor.level,target.level].every(n=>Number.isInteger(n) && n>=1 && n<=100) ||
         !stat(actor.attack_stat) || !stat(target.defence_stat) ||
         (damage.some(e=>e.to_self) && (!stat(actor.defence_stat) || !Object.hasOwn(species,actor.morty_id))) ||
-        (move.effects.some(e=>e.type==='Absorb') && (!stat(actor.hp_stat) || actor.hp>actor.hp_stat)))) return fallback();
+        (move.effects.some(e=>e.type==='Absorb') && (!stat(actor.hp_stat) || actor.hp>actor.hp_stat)))) return false;
+    return true;
+}
+
+// HP and AP use copies. The caller supplies turn-local stage maps.
+function planWildMove(actor,target,id,from,to,random,actorStages={},targetStages={}) {
+    if (!canResolve(actor,target,id)) {
+        // Paralysis can block a move even when legacy stats are missing.
+        const action = paralysis(actor,id,from,to,random);
+        return action ? {action,hp:target.hp,actorHp:actor.hp,actorFlags:flags(actor),targetFlags:flags(target)} : null;
+    }
     const copy = {...actor,owned_attacks:actor.owned_attacks.map(slot=>({...slot}))};
     const defender = {...target};
     const action = strike(copy,defender,select(copy,id),from,to,random,actorStages,targetStages);
     return {action,hp:defender.hp,actorHp:copy.hp,actorFlags:flags(copy),targetFlags:flags(defender)};
 }
 
-module.exports = {planWildMove,generate,learnedAttacks,canAttack,caught,damage,choose,select,strike,check,model,modifier};
+module.exports = {canResolve,paralysis,planWildMove,generate,learnedAttacks,canAttack,caught,damage,choose,select,strike,check,model,modifier};

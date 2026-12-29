@@ -554,8 +554,9 @@ test('bot AP only advances on committed counters, exhausts into Struggle and sta
     assert.equal(neighbor.some(([key])=>key==='battle:turn-result'),false);
 });
 
-async function generatedBattle(t,speed=9,hp=20) {
+async function generatedBattle(t,speed=9,hp=20,prepare) {
     await sql("UPDATE owned_morties SET xp=125,attack_stat=40,defence_stat=10,speed_stat=?,hp=? WHERE player_id='p'",[speed,hp]);
+    if (prepare) await prepare();
     const growth = require('../lib/growth');
     const initial = growth.initial;
     t.mock.method(growth,'initial',name=>initial(name,()=>0));
@@ -689,4 +690,34 @@ test('multi-level legacy victory reports every crossed threshold and skips equip
         [6,216,22,15],[7,343,24,19],[8,512,26,23],[9,729,28,27],[10,1000,30,31],[10,1114,30,31]]);
     assert.deepEqual(await sql("SELECT level,xp,hp_stat,attack_stat FROM owned_morties WHERE player_id='p'"),
         [{level:10,xp:1114,hp_stat:30,attack_stat:31}]);
+});
+
+test('missing reserve stats do not disable a healthy lead or its incoming counter',async t=>{
+    const enemy = await generatedBattle(t,9,20,async()=>{
+        await sql("INSERT INTO owned_morties (player_id,owned_morty_id,morty_id,level,hp,hp_stat,attacks_array) "+
+            "SELECT player_id,'bench',morty_id,level,hp,hp_stat,attacks_array FROM owned_morties WHERE player_id='p'");
+        await sql("UPDATE decks SET owned_morty_ids=? WHERE player_id='p'",[JSON.stringify(['lead','bench'])]);
+    });
+    assert.equal((await move()).status,200);
+    assert.equal(turns()[0].outcome,'CONTINUE');
+    assert.deepEqual(turns()[0].turn_datas.map(a=>a.effect_datas[0].damage),[13,6]);
+    await ready();
+    assert.equal((await swap()).status,200);
+    assert.equal((await bench()).hp,18);
+    await ready();
+    assert.equal((await swap('bench','lead')).status,200);
+    assert.equal((await saved()).hp,8);
+    assert.equal(enemy.owned_attacks[0].pp,9);
+});
+
+test('older actor with missing attack can debuff defence and take a stat-based hit',async t=>{
+    await generatedBattle(t,9,20,async()=>{
+        await sql("UPDATE owned_morties SET attack_stat=NULL,attacks_array=? WHERE player_id='p'",
+            [JSON.stringify([{attack_id:'AttackCry',pp:3,pp_stat:18,position:0}])]);
+    });
+    assert.equal((await post('battle/move',{type:'ATTACK',move_id:'AttackCry',owned_morty_id:'lead'})).status,200);
+    const [cry,slam]=turns()[0].turn_datas;
+    assert.equal(cry.effect_datas[0].type,'Stat');
+    assert.equal(slam.effect_datas[0].damage,6);
+    assert.deepEqual([(await saved()).hp,(await saved()).pp],[14,2]);
 });

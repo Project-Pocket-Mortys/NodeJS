@@ -3,9 +3,25 @@ const combat = require('./wild-combat');
 const effects = require('./wild-effects');
 const legacyTurn = require('./legacy-turn');
 
-function modeled(m) {
-    return [m.level,m.attack_stat,m.defence_stat,m.speed_stat,m.hp_stat].every(n=>Number.isInteger(n) && n>0)
-        && m.level<=100;
+function strike(actor,target,slot,from,to,random,stages,defending,bot) {
+    const {attack_id} = slot;
+    if (combat.canResolve(actor,target,attack_id))
+        return combat.strike(actor,target,slot,from,to,random,stages,defending);
+
+    // Keep the original damage allowance only for uncomputable legacy hits.
+    const blocked = combat.paralysis(actor,attack_id,from,to,random);
+    if (blocked) return blocked;
+    const damage = Math.min(target.hp,bot ? Math.floor(random()*3)+1 : 20);
+    target.hp -= damage;
+    const attacker_morty_datas = [];
+    if (attack_id!=='AttackStruggle') attacker_morty_datas.push({
+        owned_morty_id:actor.owned_morty_id,owned_attacks:[{attack_id,pp:--slot.pp}]
+    });
+    delete stages.Next_attack;
+    return {type:'ATTACK',attacker_player_id:from,defender_player_id:to,attack_id,element_modifier:1,
+        attacker_morty_datas,defender_morty_datas:[],
+        effect_datas:[{type:'Hit',is_accurate:true,to_self:false,continue_on_miss:false,is_critical:false,
+            damage,defender_morty_datas:[effects.hpDelta(target)]}]};
 }
 
 // Plan against detached fighters. No room, party or status mutation before commit.
@@ -28,7 +44,7 @@ async function resolve(pool,session,battle,spawn,enemy,{type,moveId,ownedId,aiMo
     const next = roster.find(m=>m!==enemy && m.hp>0);
     let interrupted = false, pending = false, won = false;
     function counter() {
-        actions.push(combat.strike(foe,actor,combat.select(foe,aiMove),bot,player,random,botStages,stages));
+        actions.push(strike(foe,actor,combat.select(foe,aiMove),bot,player,random,botStages,stages,true));
     }
     function finish(snapshot) {
         pending = !actor.hp && !!foe.hp;
@@ -58,11 +74,11 @@ async function resolve(pool,session,battle,spawn,enemy,{type,moveId,ownedId,aiMo
         }};
     } else {
         const slot = combat.select(actor,moveId);
-        const first = effects.speed(foe,botStages)>effects.speed(actor,stages);
+        const first = actor.speed_stat>0 && foe.speed_stat>0 && effects.speed(foe,botStages)>effects.speed(actor,stages);
         if (first) counter();
         interrupted = !actor.hp || !foe.hp;
         if (!interrupted) {
-            const action = combat.strike(actor,foe,slot,player,bot,random,stages,botStages);
+            const action = strike(actor,foe,slot,player,bot,random,stages,botStages,false);
             actions.push(action);
             interrupted = action.type==='PARALYSED';
         }
@@ -70,7 +86,7 @@ async function resolve(pool,session,battle,spawn,enemy,{type,moveId,ownedId,aiMo
         finish();
     }
     const result = await legacyTurn(pool,session,battle,spawn,active,{
-        hp:actor.hp,moveId,switching,item,interrupted,enemy,project,modeled:true,
+        hp:actor.hp,moveId,switching,item,interrupted,enemy,project,
         award:()=>won ? award(active.owned_morty_id,actor.hp) : undefined
     });
     if (item) {
@@ -107,4 +123,4 @@ async function resolve(pool,session,battle,spawn,enemy,{type,moveId,ownedId,aiMo
     return {actions,update,opponent,outcome,reward:result.reward,playerHp:actor.hp,enemyHp:foe.hp || next?.hp || 0};
 }
 
-module.exports = {modeled,resolve};
+module.exports = {resolve};
