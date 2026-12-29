@@ -45,13 +45,24 @@ at 0x1592594 assigns the returned `quantity`. For example, starting with
 one Serum, four more draws return totals 2, 3, 4 and 5. Adding those
 totals together would give the wrong inventory.
 
-The emulator check buys packs 1 and 2 from 20 synthetic coupons. It
-models these assignments, keys fighters by owned ID and compares both
-reloads with the model. This exercises Android shell HTTP transport.
-The separate database test substitutes four Agent draws in the division
-2 slots of pack 3 and puts the selected fighter in a test deck. Evolving
-to Spy preserves XP, IVs and EVs and replaces the deck entry. A second
-absorb cannot reuse the old IDs.
+The emulator check starts with 60 synthetic coupons. Packs 1 and 2 leave
+40 coupons and add five Pure Serums. Pack 3 then fails because ten more
+would overflow the stack. The check reloads the earlier grants, stages
+one-HP injuries on the disposable lead and uses each Serum through
+`/session/use-item`. Retrying the purchase now grants all ten items and
+ten Mortys. The resulting zero balance blocks another purchase.
+
+The driver tracks all 20 awarded Mortys by owned ID across reloads. It
+puts one of pack 3's four Agents in the active deck and absorbs the other
+three. It checks the new Spy, retained XP, removal of the old IDs, deck
+replacement and rejection of a replay, then restores the original deck.
+The database test also compares the selected Agent's IVs and EVs before
+and after evolution.
+
+The weekly spend test attempts the third pack at each remaining Serum
+count from five down to one. It verifies two purchase receipts and 20
+points after each rejection. Only a successful retry creates receipt
+three and reaches the 40-point cap. One claim grants two Great Serums.
 
 The [PHP reference](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/session/gacha/index.php)
 returns items first and may append Mortys to a deck. The [peer server](https://github.com/molnarnoah/Pocket-Mortys-RE-Online/blob/f7b2a96aaaa134555790ff053660d2599c624de4/src/routes/pm.ts#L1203-L1246)
@@ -60,7 +71,7 @@ uses storage and a different pool. Neither establishes the original allocation p
 ## Synthetic verification
 
 Only the automated launcher accepts --gacha-fixture. It supplies fixed
-draws and five synthetic coupons after the ordinary login checks. No real
+draws and 60 synthetic coupons after the ordinary login checks. No real
 purchase service is involved. The HTTP tests exercise all three packs.
 
 | Product | Coupon cost | Items | Mortys |
@@ -70,10 +81,11 @@ purchase service is involved. The HTTP tests exercise all three packs.
 | GachaMPProduct3 | 40 | 10 | 10 |
 
 The fixture selects Pure Serum and level-32 Normal Mortys. Guaranteed
-divisions 2, 3 and 4 use Birding Man, Chick and Robot Chicken respectively.
+division 2 uses Birding Man in packs 1 and 2 and Agent in pack 3.
+Divisions 3 and 4 use Chick and Robot Chicken respectively.
 Unrestricted slots use Drone. Each stored fighter gets an independent
 identity, campaign stats, zero EVs, learned attacks and dex ownership.
-No deck is edited. The transaction locks the account, rejects battles,
+A purchase leaves the deck unchanged. The transaction locks the account, rejects battles,
 checks storage, debits coupons, grants every slot and advances SpendPremium.
 Full stacks or a failed write roll everything back. The HTTP status choices
 and fixed results are test policies. Random selection, promo odds, eligibility,

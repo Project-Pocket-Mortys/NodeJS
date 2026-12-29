@@ -130,8 +130,6 @@ test('receipt upgrade retains crafting history and a late challenge failure roll
 });
 
 test('four equal pack rewards can evolve once while retaining the selected growth values',async ()=>{
-    draw = (product,slot)=>slot.parameters.division_guarantee===2
-        ? {morty_id:'MortyAgent',level:32} : fixture.draw(product,slot);
     const {result} = await pull(3);
     const agents = result.filter(r=>r.morty_id==='MortyAgent').map(r=>r.owned_morty.owned_morty_id);
     assert.equal(new Set(agents).size,4);
@@ -155,4 +153,46 @@ test('four equal pack rewards can evolve once while retaining the selected growt
     assert.deepEqual(saved.owned_morties.find(m=>m.owned_morty_id===created.owned_morty_id),created);
     assert.deepEqual(await read(created.owned_morty_id),inputs);
     assert.equal((await sql('SELECT * FROM morty_growth')).length,7);
+});
+
+test('failed third pack preserves earlier awards and weekly spend until all Serum slots fit',async ()=>{
+    await sql('UPDATE users SET coupons=60');
+    const [{challenge_id}]=await sql("SELECT challenge_id FROM challenge_assignments WHERE tag='SpendPremium'");
+    const progress=async ()=>(await sql('SELECT progress FROM challenge_assignments WHERE challenge_id=?',[challenge_id]))[0].progress;
+    const receipts=async ()=>(await sql("SELECT COUNT(*) AS n FROM collection_receipts WHERE operation='gacha'"))[0].n;
+    await pull(1);
+    await pull(2);
+    const prior=await profile();
+    assert.equal(prior.coupons,40);
+    assert.equal(prior.owned_morties.length,10);
+    assert.equal(await progress(),20);
+    const claim=async status=>post('challenge/claim-reward',{challenge_id},status);
+    const serum='ItemPureSerum';
+    for (let remaining=5;remaining>0;remaining--) {
+        const before=await profile();
+        assert.equal(before.owned_items.find(item=>item.item_id===serum).quantity,remaining);
+        await pull(3,409);
+        const after=await profile();
+        assert.equal(after.coupons,40);
+        assert.deepEqual(after.owned_items,before.owned_items);
+        assert.deepEqual(after.owned_morties,before.owned_morties);
+        assert.equal(await receipts(),2);
+        assert.equal(await progress(),20);
+        await claim(409);
+        const {owned_morty_id,hp_stat}=prior.owned_morties[remaining-1];
+        await sql('UPDATE owned_morties SET hp=1 WHERE owned_morty_id=?',[owned_morty_id]);
+        const used=await post('use-item',{owned_morty_id,item_id:serum});
+        assert.equal(used.effect_value,hp_stat-1);
+        assert.equal(used.owned_items[0].quantity,remaining-1);
+    }
+    await pull(3);
+    assert.equal(await receipts(),3);
+    assert.equal(await progress(),40);
+    assert.equal((await claim(200)).reward.amount_received,2);
+    await claim(409);
+    const final=await profile();
+    assert.equal(final.coupons,0);
+    assert.equal(final.owned_morties.length,20);
+    assert.equal(final.owned_items.find(item=>item.item_id===serum).quantity,10);
+    assert.equal(final.owned_items.find(item=>item.item_id==='ItemGreatSerum').quantity,2);
 });
