@@ -6,7 +6,7 @@ Use the disposable [campaign database](node-growth.md) with migrations 001 throu
 
 [Android 2.41.0 trainer start](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/bot-start-native.md) describes the PvB parser, trainer identity, placement and owned roster. [Room state and item restrictions](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/bot-state-native.md) distinguish capture from ordinary trainer item use. These analyses establish client behavior. They do not identify the original combat AI or payouts.
 
-* POST /session/battle-bot uses session_id and bot_id. The existing room and 60-unit distance checks precede reservation. Only the owner receives battle:start. The opponent has matching bot_id and player_id, placement.coord, state BATTLE and independent owned Morty IDs. The room receives room:bot-state-changed.
+* POST /session/battle-bot uses session_id and bot_id. The existing room and 60-unit distance checks precede battle creation. Only the owner receives battle:start. The opponent has matching bot_id and player_id, placement.coord, state BATTLE and independent owned Morty IDs. The room receives room:bot-state-changed.
 * POST /session/battle/ready opens a 30-second selection. POST /session/battle/move shares the [campaign resolver](node-wild.md) for attacks, switching, items and retreat. Capture chips are rejected before any debit. A replacement bot member starts with fresh stages and takes no extra attack on the switch. The private battle:turn-result reports the new active ID and roster.
 * The wild_encounters and wild_effects tables also store PvB turns. For trainers the three JSON snapshots hold arrays in roster order. The live battle keeps the mode and active ID. No restart resume is implemented. A timeout or final stream disconnect abandons the encounter. The room bot returns to WORLD after any terminal outcome.
 
@@ -29,3 +29,12 @@ Each intermediate knockout must switch opponents without a trainer XP award or w
 This scenario exercises real HTTP, UDP, MariaDB and SSE via scripted shell transports. It stages earlier progress and does not establish how Unity renders switches or claims.
 
 See [room battle delivery](node-integration.md#room-battle-delivery) for disconnected starts, spawn release and same-session retries.
+
+## Room movement and roster recovery
+
+The UDP handler in `official_game_server.js` stores the room ID alongside each position. A database room change can become visible before movement registration finishes switching rooms. The Node consistency rule uses only finite coordinates from the requested room. This applies to both legacy and campaign trainer battles.
+
+* POST `/session/room-details` falls back to [0, 0] for a missing or mismatched position. With an empty bot cache it uses the requesting trainer's saved level to populate the roster. The previous code referenced an undefined variable and returned HTTP 500.
+* POST `/session/battle-bot` and POST `/session/collect-pickup` return their existing HTTP 403 unknown-position responses until current-room movement arrives. The 60-unit and 8-unit limits stay unchanged. The server leaves the pickup, inventory and wallet intact and emits no pickup or battle start notification for the rejected attempt.
+
+Run `node --test test/shop.test.js test/integration.test.js` for stale coordinates, recovery, roster generation and valid retries. The tests inject UDP position records into the running server and exercise HTTP against disposable MariaDB. They do not measure the timing of a live Unity transfer.

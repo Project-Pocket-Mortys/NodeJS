@@ -122,7 +122,7 @@ test('new trainer earns ten batteries from world pickups and retains the upgrade
     live.messages.length = 0;
     for (let i=0;i<500 && batteries<10;i++) {
         const [x,y] = pickup.placement;
-        env.world.livePlayerPositions.set(auth.player_id,{x,y});
+        env.world.livePlayerPositions.set(auth.player_id,{roomId:room.room_id,x,y});
         const receipt = await call('collect-pickup',{pickup_id:pickup.pickup_id});
         assert.equal(receipt.status,200);
         for (const item of receipt.body.contents) if (item.item_id==='ItemBattery') batteries+=item.amount_received;

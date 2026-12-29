@@ -157,6 +157,21 @@ async function pickupFixture() {
     return {collect,events,roomItems,pickup_id};
 }
 
+test('pickup needs valid movement in the current room before granting or broadcasting',async ()=>{
+    const f = await pickupFixture();
+    const before = await state();
+    for (const position of [{roomId:'prior',x:27,y:18},{x:27,y:18},{roomId:'meadow',x:NaN,y:18}]) {
+        env.world.livePlayerPositions.set('p',position);
+        assert.deepEqual(await f.collect(),{status:403,body:{error:{code:'POSITION_UNKNOWN'}}});
+        assert.deepEqual(await state(),before);
+        assert.equal(f.events.length,0);
+        assert.equal(f.roomItems[0].pickup_id,f.pickup_id);
+    }
+    env.world.livePlayerPositions.set('p',{roomId:'meadow',x:27,y:18});
+    assert.equal((await f.collect()).status,200);
+    assert.equal((await state()).coins,before.coins+125);
+});
+
 test('pickup reservation is released when acquiring a database connection fails',async t=>{
     const f = await pickupFixture();
     const poolCall = t.mock.method(pool,'getConnection',async ()=>{throw Error('no connection');});

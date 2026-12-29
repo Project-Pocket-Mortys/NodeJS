@@ -76,7 +76,7 @@ test('two automatic boards fund a hunt through private completion, login and sin
     for (let n=1;n<=75;n++) {
         const target = room.wild_morties[(n-1)%room.wild_morties.length];
         const [x,y] = target.placement;
-        env.world.livePlayerPositions.set(player_id,{x,y});
+        env.world.livePlayerPositions.set(player_id,{roomId:room.room_id,x,y});
         const request = {wild_morty_id:target.wild_morty_id};
         await owner.call('session/battle-wild-morty',request);
         const {battle_id,player} = await owner.read('battle:start');

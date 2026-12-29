@@ -172,7 +172,7 @@ async function botFixture(roster,prepare) {
     await query("UPDATE users SET xp=80,streak=3");
     if (prepare) await prepare(session_id);
     const bot_id = randomUUID();
-    env.world.livePlayerPositions.set(player_id,{x:2,y:2});
+    env.world.livePlayerPositions.set(player_id,{roomId:'test',x:2,y:2});
     env.world.SpawnedBots.set('test',[{bot_id,level:5,state:'WORLD',username:'Bot',player_avatar_id:'AvatarRickDefault',placement:[2,2],owned_morties:roster ?? [
         {owned_morty_id:randomUUID(),morty_id:'MortyDefault',level:5,hp:20}
     ]}]);
@@ -551,7 +551,7 @@ test('another trainer cannot ready, move or reserve a busy bot and concurrent mo
     const player_id = randomUUID(), session_id = randomUUID();
     await query("INSERT INTO users(player_id,session_id,room_id,secret,state) VALUES (?,?,'test','fixture','WORLD')",
         [player_id,session_id]);
-    env.world.livePlayerPositions.set(player_id,{x:2,y:2});
+    env.world.livePlayerPositions.set(player_id,{roomId:'test',x:2,y:2});
     const request = {session_id,battle_id:f.battle_id,bot_id:f.bot_id,owned_morty_id:f.owned_morty_id,
         type:'ATTACK',move_id:'AttackOutburst'};
     assert.equal((await post('/session/battle-bot',request)).status,409);

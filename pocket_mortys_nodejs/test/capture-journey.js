@@ -8,9 +8,10 @@ const {attacks} = require('../lib/single-hits.json');
 const env = require('./fixture').setupServer({growth:true,challenges:true});
 
 test('earned chips fund captures, partial absorption and a playable evolution after login',{timeout:360000},async t=>{
+    const roomId = randomUUID();
     await env.pool.execute(
         'INSERT INTO room_ids(room_id,room_udp_host,room_udp_port,world_id,zone_id) VALUES (?,?,?,?,?)',
-        [randomUUID(),'127.0.0.1','13001','1','1']);
+        [roomId,'127.0.0.1','13001','1','1']);
     let live,session_id;
     async function post(path,body,expected=200) {
         const res = await fetch(env.origin+'/'+path,{method:'POST',headers:{'Content-Type':'application/json'},
@@ -42,7 +43,7 @@ test('earned chips fund captures, partial absorption and a playable evolution af
     const stock = (p,id)=>p.owned_items.find(i=>i.item_id===id)?.quantity??0;
     assert.deepEqual([initial.coins,stock(initial,chip),initial.owned_morties.length],[0,1,1]);
     const join = ()=>call('join-room',{world_id:'1'});
-    const position = ([x,y])=>env.world.livePlayerPositions.set(player_id,{x,y});
+    const position = ([x,y])=>env.world.livePlayerPositions.set(player_id,{roomId,x,y});
     let coins=0,chips=1,pickups=0,purchased=0,spent=0;
     const ingredients = ['ItemBattery','ItemTurbulentJuiceTube','ItemCircuitBoard','ItemTinCan'];
     async function supplies(craft=false) {

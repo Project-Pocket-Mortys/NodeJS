@@ -61,9 +61,23 @@ test('one enrolled save crosses shop, capture, evolution, trainer, event and dim
     assert.equal((await post('session/challenge/claim-reward',{challenge_id})).reward.quantity,1500);
 
     const bot_id = randomUUID();
-    env.world.livePlayerPositions.set(player_id,{x:1,y:2});
+    env.world.livePlayerPositions.set(player_id,{roomId:'previous',x:1,y:2});
+    await sql('UPDATE users SET last_seen=NOW() WHERE player_id=?',[player_id]);
+    env.world.SpawnedBots.delete(room);
+    const cold = await post('session/room-details');
+    assert.deepEqual(cold.users.find(u=>u.player_id===player_id).placement,[0,0]);
+    assert.equal(cold.bots.length,3);
+    assert.ok(cold.bots.every(bot=>bot.level>=4 && bot.level<=7));
     env.world.SpawnedBots.set(room,[{bot_id,state:'WORLD',placement:[1,2],level:5,username:'Bot',
         player_avatar_id:'AvatarRickDefault',owned_morties:[{morty_id:'MortyDefault'}]}]);
+    const count = starts.length;
+    await post('session/battle-bot',{bot_id},403);
+    assert.equal(starts.length,count);
+    assert.equal(env.battles.size,0);
+    env.world.livePlayerPositions.set(player_id,{roomId:room,x:1,y:2});
+    const warm = await post('session/room-details');
+    assert.deepEqual(warm.users.find(u=>u.player_id===player_id).placement,[1,2]);
+    assert.equal(warm.bots[0].bot_id,bot_id);
     await post('session/battle-bot',{bot_id});
     await post('session/battle-boss',raid,409);
     await move();

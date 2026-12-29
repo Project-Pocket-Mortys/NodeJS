@@ -2421,7 +2421,7 @@ app.post('/session/join-room', async (req, res) => {
                     currentPlacement = [40, 84];
                 }
             } else {
-                const livePos = livePlayerPositions.get(u.player_id);
+                const livePos = roomPosition(u.player_id,room_id);
 
                 if (livePos) {
                     currentPlacement = [
@@ -2697,6 +2697,13 @@ app.post('/session/state', async (req, res) => {
 
 
 
+// A room change can commit before the UDP session finishes switching rooms.
+function roomPosition(playerId,roomId) {
+    const position = livePlayerPositions.get(playerId);
+    if (roomId && position?.roomId === roomId && Number.isFinite(position.x) && Number.isFinite(position.y))
+        return position;
+}
+
 // -------------------- COLLECT & RESPAWN WORLD PICKUPS --------------------
 
 /**
@@ -2857,7 +2864,7 @@ app.post('/session/collect-pickup', async (req, res) => {
 
         // 3. Proximity check
         const MAX_PICKUP_DISTANCE = 8;
-        const livePos = livePlayerPositions.get(playerId);
+        const livePos = roomPosition(playerId,roomId);
 
         if (!livePos) {
             return res.status(403).json({ error: { code: "POSITION_UNKNOWN" } });
@@ -5518,7 +5525,7 @@ app.post('/session/room-details', async (req, res) => {
         // 1. Resolve requesting player context
         // --------------------------------------------------------------------
         const [selfRows] = await pool.execute(`
-            SELECT player_id, room_id 
+            SELECT player_id, room_id, level
             FROM users 
             WHERE session_id = ? 
             LIMIT 1
@@ -5642,7 +5649,7 @@ app.post('/session/room-details', async (req, res) => {
                 }
 
                 // Look up live position for ANY user (self or other players in room) using u.player_id
-                const livePos = livePlayerPositions.get(u.player_id);
+                const livePos = roomPosition(u.player_id,roomId);
 
                 let currentPlacement;
                 if (livePos) {
@@ -5678,7 +5685,7 @@ app.post('/session/room-details', async (req, res) => {
 
         const pickups = SpawnedItems.get(roomId) || populateRoomPickups(roomId);
         const wild_morties = (SpawnedMorties.get(roomId) || populateRoomMorties(roomId)).map(({is_shiny,level,xp,hp,hp_stat,attack_stat,defence_stat,speed_stat,owned_attacks,...morty}) => morty);
-        const bots = SpawnedBots.get(roomId) || populateRoomBots(roomId, parseInt(me.level || 1, 10));
+        const bots = SpawnedBots.get(roomId) || populateRoomBots(roomId, parseInt(selfRows[0].level || 1, 10));
 
         // --------------------------------------------------------------------
         // FINAL DISPATCH PIPELINE
@@ -6747,7 +6754,7 @@ app.post('/session/battle-bot', async (req, res) => {
 		
 		// Proximity check — player must be close enough to the bot to initiate battle
         const MAX_BOT_BATTLE_DISTANCE = 60;
-        const playerPos = livePlayerPositions.get(playerId);
+        const playerPos = roomPosition(playerId,roomId);
 
         if (!playerPos) {
             return res.status(403).json({ success: false, error: "Player position unknown — move first" });

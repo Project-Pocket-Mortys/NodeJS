@@ -52,10 +52,10 @@ test('fresh trainer reaches level 15 and retains all three quest awards through 
         assert.equal(room.world_id,world_id);
         return room;
     };
-    async function fight(bot) {
+    async function fight(bot,roomId) {
         await call('heal');
         const [x,y] = bot.placement;
-        env.world.livePlayerPositions.set(player_id,{x,y});
+        env.world.livePlayerPositions.set(player_id,{roomId,x,y});
         await call('battle-bot',{bot_id:bot.bot_id});
         const {battle_id,player} = await read('battle:start');
         assert.equal(player.active_owned_morty,starter.owned_morty_id);
@@ -90,14 +90,14 @@ test('fresh trainer reaches level 15 and retains all three quest awards through 
     ];
     const complete = dimension_id=>call('dimensions/dispense-dimension-ftue-rewards',{dimension_id});
     for (const [world,target] of [[1,5],[2,10],[6,15]]) {
-        const {bots} = await join(world);
+        const {bots,room_id} = await join(world);
         bots.sort((a,b)=>b.level-a.level || a.owned_morties.length-b.owned_morties.length);
         let failures=0;
         while (level<target) {
             assert.ok(wins+losses<5000 && failures<20,'No progress in world '+world);
             if ((wins+losses)%20===0) await call('ping-dynamic');
             const before = wins;
-            await fight(bots[failures%bots.length]);
+            await fight(bots[failures%bots.length],room_id);
             failures = before===wins?failures+1:0;
             live.messages.length=0;
         }

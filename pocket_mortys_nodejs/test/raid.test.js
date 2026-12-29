@@ -92,7 +92,7 @@ test('legacy bot start uses the event wallet when raid mode alone is enabled',as
     assert.equal((await a.start()).status,200);
     assert.equal((await a.move('RUN')).status,200);
     const bot_id = randomUUID();
-    env.world.livePlayerPositions.set(a.player_id,{x:2,y:2});
+    env.world.livePlayerPositions.set(a.player_id,{roomId:'Red',x:2,y:2});
     env.world.SpawnedBots.set('Red',[{bot_id,level:5,state:'WORLD',username:'Bot',
         player_avatar_id:'AvatarRickDefault',placement:[2,2],owned_morties:[
             {owned_morty_id:randomUUID(),morty_id:'MortyDefault',level:5,hp:20}
