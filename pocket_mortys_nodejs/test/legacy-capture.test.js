@@ -870,3 +870,87 @@ for (const [species,expected] of [['MortyScruffy',[113,40,53,61]],['MortyRabbit'
         assert.equal(await stock(),1);
     });
 }
+
+async function startStatBattle(t) {
+    assert.equal((await move({type:'RUN'})).status,200);
+    await sql("UPDATE owned_morties SET attack_stat=40,defence_stat=10,speed_stat=9 WHERE owned_morty_id='lead'");
+    const growth = require('../lib/growth');
+    const initial = growth.initial;
+    t.mock.method(growth,'initial',name=>initial(name,()=>0));
+    assert.equal((await post('battle-wild-morty',{wild_morty_id:'wild'})).status,200);
+    battle_id = frames.filter(([key])=>key==='battle:start').at(-1)[1].battle_id;
+    return env.battles.get(battle_id).opponent.owned_morties[0];
+}
+
+test('default direct hits use both stat lines and publish spent AP only after commit',async t=>{
+    const enemy = await startStatBattle(t);
+    t.mock.method(Math,'random',()=>0.5);
+    await ready();
+    await sql("CREATE TRIGGER reject_hit BEFORE UPDATE ON owned_morties FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try { assert.equal((await attack()).status,500); }
+    finally { await sql('DROP TRIGGER reject_hit'); }
+    assert.deepEqual([enemy.hp,enemy.owned_attacks[0].pp],[19,12]);
+    assert.deepEqual(await savedLead(),[20,2]);
+    assert.equal((await attack()).status,200);
+    const [hit,counter] = turns().at(-1).turn_datas;
+    assert.deepEqual([hit.effect_datas[0].damage,counter.effect_datas[0].damage],[13,6]);
+    assert.deepEqual([enemy.hp,enemy.owned_attacks[0].pp],[6,11]);
+    assert.deepEqual(await savedLead(),[14,1]);
+    await ready();
+    assert.equal((await attack()).status,200);
+    const win = turns().at(-1);
+    assert.equal(win.outcome,'WIN');
+    assert.equal(win.turn_datas.length,1);
+    assert.equal(win.turn_datas[0].effect_datas[0].damage,6);
+    assert.deepEqual(await savedLead(),[14,0]);
+});
+
+test('misses cost both fighters AP, stale defence cannot resolve the next turn',async t=>{
+    const enemy = await startStatBattle(t);
+    t.mock.method(Math,'random',()=>0.99);
+    await ready();
+    assert.equal((await attack()).status,200);
+    const deltas = turns().at(-1).turn_datas.map(a=>a.effect_datas[0]);
+    assert.deepEqual(deltas.map(d=>[d.is_accurate,d.damage]),[[false,0],[false,0]]);
+    assert.deepEqual(await savedLead(),[20,1]);
+    assert.deepEqual([enemy.hp,enemy.owned_attacks[0].pp],[19,11]);
+    await ready();
+    await sql('UPDATE owned_morties SET defence_stat=11');
+    assert.equal((await attack()).status,409);
+    assert.deepEqual(await savedLead(),[20,1]);
+    assert.equal(enemy.owned_attacks[0].pp,11);
+});
+
+test('default counter uses healed HP, then the defence of a switched-in fighter',async t=>{
+    await withReserve(20,5);
+    await sql("UPDATE owned_morties SET attack_stat=11, defence_stat=IF(owned_morty_id='lead',10,40)");
+    const enemy = await startStatBattle(t);
+    t.mock.method(Math,'random',()=>0.5);
+    await give('ItemSerum');
+    await ready();
+    assert.equal((await use('ItemSerum')).status,200);
+    const [item,reply] = turns().at(-1).turn_datas;
+    assert.equal(item.attacker_morty_datas[0].hp,20);
+    assert.equal(reply.effect_datas[0].damage,6);
+    assert.equal(reply.effect_datas[0].defender_morty_datas[0].hp,14);
+    assert.deepEqual(await savedLead(),[14,2]);
+    await ready();
+    assert.equal((await swap()).status,200);
+    const counter = turns().at(-1).turn_datas[1];
+    assert.equal(counter.effect_datas[0].damage,5);
+    assert.equal(await benchHp(),15);
+    assert.equal(enemy.owned_attacks[0].pp,10);
+});
+
+test('a direct chain stops after a missed second hit and leaves live slots untouched during planning',()=>{
+    const {directHit} = require('../lib/wild-combat');
+    const attack_id = 'Attack100YearsForever';
+    const actor = {level:5,attack_stat:40,owned_morty_id:'a',owned_attacks:[{attack_id,pp:2}],hp:20};
+    const target = {level:5,morty_id:'MortyScruffy',owned_morty_id:'b',defence_stat:9,hp:19};
+    const rolls = [0,0,0.5,0.99];
+    const {action,hp} = directHit(actor,target,attack_id,'p','q',()=>rolls.shift());
+    assert.deepEqual(action.effect_datas.map(e=>[e.is_accurate,e.is_critical]),[[true,true],[false,false]]);
+    assert.equal(hp,19-action.effect_datas[0].damage);
+    assert.equal(action.attacker_morty_datas[0].owned_attacks[0].pp,1);
+    assert.deepEqual([actor.owned_attacks[0].pp,target.hp,rolls.length],[2,19,0]);
+});

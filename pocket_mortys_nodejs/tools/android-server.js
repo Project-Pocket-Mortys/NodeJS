@@ -431,6 +431,7 @@ async function main() {
         for (const key of ['GROWTH','CHALLENGES','BOTS','ARENA','RAID','MOVING','DIMENSIONS']) process.env['PM_NODE_'+key] = '';
     }
     runtime.android = {pool:database.pool,port,udpHost,udpPort,
+        wildHitRoll:defaultCapture ? ()=>0.5 : undefined,
         wildCaptureRoll:defaultCapture ? ()=>0 : undefined,
         parkTeams,install(app) {
         if (routeApp) app.use((req,res,next)=>{

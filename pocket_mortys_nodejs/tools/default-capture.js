@@ -32,7 +32,12 @@ module.exports = async function verify(pool,session,post,read,login) {
     assert.equal(turn.outcome,'CONTINUE');
     const [hit,counter] = turn.turn_datas;
     const hp = hit.effect_datas[0].defender_morty_datas[0].hp;
-    assert.ok(hp>0 && hp<enemy.hp_stat);
+    const expected = require('../lib/wild-combat').damage(lead.level,enemy.level,lead.attack_stat,
+        enemy.defence_stat,50,1,false,0.925);
+    assert.equal(hit.attack_id,'AttackOutburst');
+    assert.equal(hit.effect_datas[0].damage,expected);
+    assert.equal(hp,enemy.hp_stat-expected);
+    assert.ok(hp>0);
     const result = await move('ITEM','ItemMortyChip');
     assert.equal(result.outcome,'CAUGHT');
     const [reward] = result.player_datas.player.rewards;

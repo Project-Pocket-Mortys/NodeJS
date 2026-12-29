@@ -68,6 +68,10 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
         const row = rows[0];
         check(rows.length===1 && row.player_id===user.player_id && row.owned_morty_id===active.owned_morty_id &&
             row.morty_id===active.morty_id && row.hp===active.hp && row.hp>0 && row.hp<=row.hp_stat);
+        if (battle.battle_type==='PvWM' && !growth.enabled()) {
+            check(Object.is(parseInt(row.level,10),active.level) &&
+                row.attack_stat===active.attack_stat && row.defence_stat===active.defence_stat);
+        }
         if (switching || (hp===0 && battle.player.owned_morties.length>1))
             await checkParty(db,user,battle.player.owned_morties);
         const mixed = battle.battle_type==='PvB' && growth.enabled();
@@ -92,7 +96,7 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
                 result = await apply(db,target,item.id,{...item.target});
             }
             if (mixed) actions.UseItemNumber = 1;
-            hp = result.hp = Math.max(0,row.hp-item.damage);
+            hp = result.hp = item.counter ? item.counter(row.hp) : Math.max(0,row.hp-item.damage);
         } else if (chip) {
             await spendChip(db,user);
             result = caught ? await store(db,user,caught,readParty,project) : {};

@@ -4,7 +4,7 @@ Use a disposable Node database with migrations 001 through 007 in order and PM_N
 
 ## Default Node chip handling
 
-The default PvWM resolver now charges one ItemMortyChip on each resolved attempt, including a miss. It shares the [campaign stock and capacity rules](node-items.md) without requiring growth tables. The default HP-based catch roll and simplified damage remain legacy behavior. None of these defaults establishes original server probabilities.
+The default PvWM resolver now charges one ItemMortyChip on each resolved attempt, including a miss. It shares the [campaign stock and capacity rules](node-items.md) without requiring growth tables. The default HP-based catch roll remains unchanged. None of these defaults establishes original server probabilities.
 
 The default server uses the [campaign stat calculation](node-growth.md)
 for new wild opponents at the lowest active party level. This replaces
@@ -13,8 +13,7 @@ once for the encounter, derives HP IV from their average rounded down
 and starts EVs at zero. The private turn and profile retain actual damage
 and the same four stats on capture. The default database has no growth
 table. It persists the stats alone. Use campaign mode from encounter
-start to retain IVs and EVs for evolution and XP. Higher HP can lengthen
-default battles because the default player attack still deals seven damage.
+start to retain IVs and EVs for evolution and XP.
 
 The level-50 regressions in `test/legacy-capture.test.js` use attack,
 defence and speed IVs of 0, 8 and 16. Both opponents have 113 HP,
@@ -32,7 +31,7 @@ node tools/android-server.js --check --default-capture --emulator "$adb" emulato
 ```
 
 The launcher imports only the original schema, registers a fresh test
-account, gives it one chip and fixes the catch roll at zero. The room
+account, gives it one chip and fixes the catch roll at zero and direct hit rolls at 0.5. The room
 spawn and stat rolls are normal. It checks the stat range, attacks once,
 captures, signs in again and compares the full owned record, including
 remaining HP and AP. The emulator command uses shell HTTP and SSE
@@ -42,8 +41,8 @@ Both paths use the [multiplayer learnsets](node-growth.md) and AP maxima.
 The replacement selection rule equips the last four eligible attacks in
 level order, keeping source order for ties. Default encounters formerly
 gave every species Fan Art, Wet Tongue, Scratch and Sniff and Lick.
-Default retaliation still uses simplified hit effects regardless of the
-move. Use the campaign profile to exercise species stats and move effects.
+The default resolver supports direct damage. Use campaign mode for the
+full move effects and persistent growth inputs.
 
 Each committed counterattack spends one AP on the selected slot and
 reports its remaining balance in the private turn. With no AP left, the
@@ -80,7 +79,24 @@ The account lock covers the chip, collection, MortyDex and optional active deck 
 
 The default wild resolver now saves retaliation damage with the chip or attack cost. It locks the living lead and checks its saved HP against the battle snapshot. Attacks also check the equipped slot and AP, consume one point and send the remaining AP in the private action. Struggle requires all equipped moves to be exhausted. A winning attack receives no counterattack. A knockout leaves zero HP until revival or healing. A failed write leaves the same ready turn available and sends no result.
 
-The default damage values remain seven for a player's hit and one to three for retaliation. The baseline does not track wild opponent AP or award campaign growth. These tests establish transaction and reload behavior only.
+For opponent-directed Hit moves the default resolver uses the campaign
+damage calculation in lib/wild-combat.js. This covers 222 single hits
+and 47 chains in the current catalog. It applies accuracy, critical rolls,
+variance, level, attack, defence and elemental modifiers. A miss costs
+AP. Damage stops at remaining HP. Retaliation uses the healed HP after
+an item and the incoming fighter's defence on a voluntary switch.
+The player still acts first. The resolver plans on copies, checks the
+locked fighter's stats and applies the live turn only after commit.
+
+A level-5 Outburst with 40 attack against 9 defence deals 13 at neutral
+element and rolls of 0.5. The level-5 Slam counter with 8 attack against
+10 defence returns 6 under the same conditions. These are replacement
+server fixtures. A rollback leaves both AP balances and HP untouched.
+
+Missing combat stats and moves with self-targeted, status or other
+non-Hit effects still use the previous fallback of seven damage on
+player attacks and one to three on retaliation. This includes Struggle.
+The default resolver does not award campaign growth.
 
 Run `node --test test/legacy-capture.test.js` from pocket_mortys_nodejs. The baseline HTTP fixtures use deterministic catch rolls, private and room callbacks, database triggers that reject deck or HP updates and a simulated encounter removal before commit. Android rendering and timing on this path remain unverified.
 
