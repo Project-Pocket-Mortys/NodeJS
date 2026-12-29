@@ -12,6 +12,12 @@ The [Android 2.41.0 slot trace](https://github.com/Project-Pocket-Mortys/PHP/blo
 * POST /session/heal restores equipped AP and HP for the active deck only. It leaves unequipped balances intact. Active battles block healing and attack edits.
 * Legacy edits keep Node's two starting AP capped at the Android maximum and now preserve sparse slots. Legacy saves without verified growth retain their earlier combat AP behavior. No old attack rows are rewritten on startup.
 
+## Legacy attack edits and AP recovery
+
+The editor previously returned HTTP 200 for a legacy member with AttackCry in slots 1 and 3. Plutonic Rock validation in lib/items.js rejects repeated attacks, leaving that member unable to restore AP with a rock. Both editing paths now enforce distinct non-null moves within each member's first four slots. A duplicate returns HTTP 409 FAILED and rolls back the entire batch. This is a Node consistency rule. Existing saves stay intact and a legacy member can submit a corrected selection.
+
+Run `node --test --test-name-pattern="legacy learning" test/evolution.test.js` from pocket_mortys_nodejs with Docker running. The regression compares all fixture tables after rejection and reloads a successful edit where two members share AttackCry in different positions. A fifth slot is still ignored.
+
 ## Reproduction and gaps
 
 Apply migrations 001 through 007 only to an isolated schema. From the Node repository root run

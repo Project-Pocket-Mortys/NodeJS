@@ -209,6 +209,26 @@ test('wild and bot party selection reads the evolved owner deck even at index ze
     assert.deepEqual(await activeParty(env.pool,player,2),[]);
 });
 
+test('legacy learning rejects repeated moves per member and rolls back earlier edits',async () => {
+    const path = 'owned_morties/learn-attacks';
+    const first = {owned_morty_id:target,attack_ids:['AttackCry']};
+    const second = {owned_morty_id:spare,attack_ids:[null,'AttackCry',null,'AttackCry']};
+    const before = await snapshot();
+    assert.deepEqual(await post(path,{owned_morties:[first,second]}),
+        {status:409,body:{error:{code:'FAILED'}}});
+    assert.deepEqual(await snapshot(),before);
+
+    // Distinct members can use the same move. Slots past the fourth stay ignored.
+    second.attack_ids = [null,'AttackCry',null,null,'AttackCry'];
+    const edited = await post(path,{owned_morties:[first,second]});
+    assert.equal(edited.status,200);
+    const saved = (await details()).owned_morties;
+    for (const [id,position] of [[target,0],[spare,1]]) {
+        assert.deepEqual(saved.find(m=>m.owned_morty_id===id).owned_attacks,
+            [{attack_id:'AttackCry',position,pp:2,pp_stat:18}]);
+    }
+});
+
 test('legacy learning needs no growth tables and caps the two-point allowance at the bundled maximum',async () => {
     const path = 'owned_morties/learn-attacks';
     const owned_morties = [{owned_morty_id:target,attack_ids:['AttackAntiMatterBomb',null,'AttackCry',null]}];

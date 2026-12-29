@@ -34,8 +34,6 @@ function slots(row,{repairMaxima=false}={}) {
 async function editVerified(db,row,ids) {
     const eligible = new Set(species.get(row.morty_id).learnset.filter(m => m.level <= row.level)
         .map(m => m.attack_id));
-    const selected = ids.filter(id => id !== null);
-    check(new Set(selected).size === selected.length);
     const equipped = slots(row);
     // Android resubmits unchanged slots, including attacks inherited through evolution.
     check(ids.every((id,position) => id === null || eligible.has(id) ||
@@ -72,7 +70,9 @@ function installAttacks(app,pool,battles,project,{raid,trading}) {
             const id = entry?.owned_morty_id;
             if (!id || !Array.isArray(entry.attack_ids)) continue;
             const ids = entry.attack_ids.slice(0,4);
-            if (ids.every(m => m === null)) continue;
+            const selected = ids.filter(id => id !== null);
+            if (!selected.length) continue;
+            check(new Set(selected).size === selected.length);
             check(typeof id === 'string' && !updated.has(id));
             const [rows] = await db.execute(
                 'SELECT * FROM owned_morties WHERE player_id=? AND owned_morty_id=? LIMIT 2 FOR UPDATE',
