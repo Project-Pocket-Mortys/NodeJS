@@ -963,6 +963,9 @@ test('a lost raid worker leaves the paid hunt untouched until retry',async t=>{
     const old=a.battle().battle_id;
     clearTimeout(env.battles.get(old).timeoutId);
     env.battles.delete(old);
+    const replay=await a.call('moving-mortys/purchase-pass',{...request,mode_id:require('../lib/moving').easy.mode_id});
+    assert.equal(replay.status,200);
+    assert.deepEqual(replay.body,paid.body);
     await sql('UPDATE room_ids SET world_id=?',[String(paid.body.update_data.dimension)]);
     const enter=()=>a.call('moving-mortys/battle',request);
     assert.equal((await enter()).body.error.code,'PLAYER_ALREADY_IN_EVENT');

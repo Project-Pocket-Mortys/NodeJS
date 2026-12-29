@@ -449,6 +449,7 @@ test('an interrupted hunt protects the current battle but releases it when its e
         grace_start:now+3600,event_end:now+7200});
     await world(1);
     const second = (await buy(moving.hard.mode_id)).body;
+    assert.deepEqual(await sql('SELECT outcome FROM wild_encounters WHERE battle_id=?',[old.battle_id]),[{outcome:'ACTIVE'}]);
     await world(second.update_data.dimension);
     assert.equal((await start()).status,200);
     assert.deepEqual(await sql('SELECT outcome FROM wild_encounters WHERE battle_id=?',[old.battle_id]),[{outcome:'ABANDONED'}]);
@@ -1090,4 +1091,34 @@ test('unlocked hunt starts preserve a higher world and fail safely on exhausted 
     assert.equal(paid.status,200);
     assert.equal(paid.body.update_data.dimension,4);
     assert.equal(paid.body.coupons,0);
+});
+
+for (const mode of [moving.easy,moving.hard]) test('lost wild worker prevents an unusable new pass '+mode.mode_id,async ()=>{
+    await sql('UPDATE moving_events SET grace_start=?,event_end=?',[now+60,now+120]);
+    const wild_morty_id=randomUUID();
+    env.world.SpawnedMorties.set('hunt',[{wild_morty_id,state:'WORLD',morty_id:'MortyScruffy',placement:[1,2]}]);
+    assert.equal((await post('session/battle-wild-morty',{session_id,wild_morty_id})).status,200);
+    const old=request().battle_id;
+    clearTimeout(env.battles.get(old).timeoutId);
+    env.battles.delete(old);
+    const count=events.length;
+    const progress=()=>sql('SELECT challenge_id,progress FROM challenge_assignments ORDER BY challenge_id');
+    const before=await progress();
+    const denied=await buy(mode.mode_id);
+    assert.equal(denied.status,409);
+    assert.equal(denied.body.error.code,'PLAYER_ALREADY_IN_EVENT');
+    assert.equal(events.length,count);
+    assert.deepEqual(await progress(),before);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:1000,coupons:5}]);
+    assert.deepEqual(await sql('SELECT * FROM moving_passes'),[]);
+    assert.deepEqual(await sql('SELECT outcome FROM wild_encounters'),[{outcome:'ACTIVE'}]);
+    await sql('UPDATE wild_encounters SET updated_at=NOW()-INTERVAL 182 SECOND WHERE battle_id=?',[old]);
+    const paid=await buy(mode.mode_id);
+    assert.equal(paid.status,200);
+    assert.deepEqual((await buy(mode.mode_id)).body,paid.body);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),
+        [mode===moving.easy ? {coins:0,coupons:5} : {coins:1000,coupons:0}]);
+    await world(paid.body.update_data.dimension);
+    assert.equal((await start()).status,200);
+    assert.deepEqual(await sql('SELECT outcome FROM wild_encounters WHERE battle_id=?',[old]),[{outcome:'ABANDONED'}]);
 });

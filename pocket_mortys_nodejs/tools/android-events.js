@@ -99,6 +99,22 @@ async function verifyEvents(db,session,post,read,reconnect) {
     assert.deepEqual(restored.decks,prior.decks);
     console.log('Verified rejected Pit switch, stale party attack rejection, retreat and unchanged health and AP');
     assert.equal((await call('/arena/energy/fetch',{event_id:pit.event_id})).energy_amount,4);
+    // Copy an encounter into the disposable DB to simulate a worker that
+    // exited before it could close the battle. Keep the real retreat intact.
+    const interrupted = randomUUID();
+    const [copied] = await db.execute('INSERT INTO wild_encounters '+
+        '(battle_id,player_id,room_id,spawn_id,opponent_json,growth_json,current_json,next_roll) '+
+        'SELECT ?,player_id,room_id,spawn_id,opponent_json,growth_json,current_json,next_roll '+
+        "FROM wild_encounters WHERE player_id=? AND outcome='RUN' LIMIT 1",[interrupted,player_id]);
+    assert.equal(copied.affectedRows,1);
+    for (const mode of [hunt.easy_mode,hunt.hard_mode]) {
+        const denied = await post('/moving-mortys/purchase-pass',{session_id,...purchase,mode_id:mode.mode_id},409);
+        assert.equal(denied.error.code,'PLAYER_ALREADY_IN_EVENT');
+    }
+    const blocked = await call('/session/player-details');
+    assert.deepEqual([blocked.coins,blocked.coupons],[prior.coins,prior.coupons]);
+    assert.equal((await call('/moving-mortys/events/list',{player_id})).update_data,null);
+    await db.execute('UPDATE wild_encounters SET updated_at=NOW()-INTERVAL 182 SECOND WHERE battle_id=?',[interrupted]);
     const paid = await call('/moving-mortys/purchase-pass',purchase);
     assert.deepEqual(await call('/moving-mortys/purchase-pass',purchase),paid);
     for (const phase of ['pre-teleport','teleport','post-teleport']) {
@@ -110,6 +126,9 @@ async function verifyEvents(db,session,post,read,reconnect) {
     await post('/moving-mortys/battle',{session_id,...purchase},409);
     read = await reconnect();
     await battle('/moving-mortys/battle',purchase,'PvMM');
+    const [[old]] = await db.execute('SELECT outcome FROM wild_encounters WHERE battle_id=?',[interrupted]);
+    assert.equal(old.outcome,'ABANDONED');
+    console.log('Verified interrupted encounters protect hunt payments until a successful retry');
     console.log('Verified disconnected event starts roll back and all three retries reach the new stream');
     const profile = await call('/session/player-details');
     assert.deepEqual([profile.permits,profile.coins,profile.coupons],[49,0,5]);

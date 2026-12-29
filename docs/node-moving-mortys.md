@@ -248,3 +248,27 @@ This policy is pending review. Ordinary and interactive servers keep the
 original Node selection and can still sell an unreachable final stop.
 The tests in `test/moving.test.js` cover final stops, payment rollback,
 retries, subsequent jumps and a level-30 trainer starting in world 4.
+
+## Pass payment after a worker interruption
+
+A worker restart can leave a trainer with a recent ACTIVE encounter in
+MariaDB and no battle in memory. Previously a new easy or hardcore pass
+could debit the trainer even when the saved encounter blocked battle entry
+for longer than the remaining hunt. Under the Node recovery policy a new
+purchase now checks that trainer's saved encounters under the account lock
+before payment. A conflicting receipt returns HTTP 409 with
+PLAYER_ALREADY_IN_EVENT. It leaves the wallet, challenge progress and
+encounter unchanged. A matching paid pass can still be retrieved.
+
+Receipts aged at least 181 seconds and previous hunts past their end or
+teleport deadline do not block purchase. The next successful battle entry
+retires expired rows. Merely buying the pass leaves them intact. This
+check applies independently of the first-stop fixture.
+
+Run `node --test test/moving.test.js test/raid.test.js` from the server
+directory. The HTTP tests simulate losing a worker during a wild battle,
+verify both payment types and retry after aging the receipt. They also
+exercise pass retrieval during an interrupted raid and the transition
+between two hunts. The Android `--check --events` launcher copies one
+retreat into a temporary ACTIVE row, verifies both rejections over HTTP
+and checks retirement after reconnect and a successful hunt entry.
