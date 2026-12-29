@@ -283,6 +283,46 @@ function learn({session_id,owned_morty_id},attack_ids,others=[]) {
     return post('/session/owned_morties/learn-attacks',{session_id,morty_labs:true,
         owned_morties:[{owned_morty_id,attack_ids},...others]});
 }
+for (const [source,destination,level,points,inherited,common,remaining] of [
+    ['MortyScruffy','MortyUnkempt',8,2,'AttackFlail','AttackSlam',3],
+    ['MortyBeth','MortyRick',20,4,'AttackDenial','AttackDeadStair',0]
+]) test('evolution retains '+inherited+' and only the target AP history',async ()=>{
+    const {session_id} = await battleFixture();
+    env.battles.clear();
+    const [{player_id}] = await query('SELECT player_id FROM users');
+    const target = randomUUID(), donor = randomUUID();
+    const inputs = growth.initial(source,()=>16);
+    const maxima = require('../lib/attack-ap.json');
+    const slot = {attack_id:inherited,position:2,pp:remaining,pp_stat:maxima[inherited]};
+    let rowId;
+    for (const id of [target,donor]) {
+        const [insert] = await env.pool.query('INSERT INTO owned_morties SET ?',{
+            player_id,owned_morty_id:id,morty_id:source,variant:'Normal',level,
+            xp:level**3,xp_lower:level**3,xp_upper:(level+1)**3,
+            hp:17,...growth.stats(source,level,inputs),evolution_points:id===target?points:0,
+            attacks_array:JSON.stringify([slot,{attack_id:common,position:3,pp:id===target?2:5,pp_stat:maxima[common]}])});
+        if (id===target) rowId = insert.insertId;
+        await growth.record(env.pool,insert.insertId,player_id,source,inputs);
+        assert.equal((await learn({session_id,owned_morty_id:id},[null,null,inherited])).status,200);
+    }
+    const {status,body} = await post('/session/owned_morties/absorb',{
+        session_id,owned_morty_id:target,absorb_owned_morty_ids:[donor]});
+    assert.equal(status,200);
+    assert.equal(body.created.morty_id,destination);
+    assert.deepEqual(body.created.owned_attacks,[slot]);
+    assert.deepEqual(await query('SELECT owned_row_id,attack_id,pp FROM morty_attack_ap'),
+        [{owned_row_id:rowId,attack_id:common,pp:2}]);
+    const owner = {session_id,owned_morty_id:body.created.owned_morty_id};
+    const replaced = await learn(owner,[common]);
+    assert.equal(replaced.status,200);
+    const equipped = [{attack_id:common,position:0,pp:2,pp_stat:maxima[common]}];
+    assert.deepEqual(replaced.body.owned_morties[0].owned_attacks,equipped);
+    const profile = await post('/session/player-details',{session_id});
+    assert.deepEqual(profile.body.owned_morties.find(m=>m.owned_morty_id===owner.owned_morty_id).owned_attacks,equipped);
+    assert.deepEqual(await query('SELECT owned_row_id,attack_id,pp FROM morty_attack_ap'),
+        [{owned_row_id:rowId,attack_id:inherited,pp:remaining}]);
+});
+
 test('verified learning preserves sparse positions and remembers spent AP across unequip and heal',async () => {
     const f = await battleFixture();
     assert.equal((await learn(f,['AttackOutburst'])).status,409);

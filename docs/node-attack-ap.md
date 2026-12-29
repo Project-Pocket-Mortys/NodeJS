@@ -27,3 +27,9 @@ node --test test/shop.test.js test/evolution.test.js test/growth.test.js
 The disposable fixtures exercise database rollback, sparse edits, a three-turn wild victory, bot victory, foreign ownership, stale AP, exhaustion, healing and reload. They inspect private SSE callbacks. Android UI playback and network reconnection remain open. A repeated nonterminal request after the first commit is indistinguishable from a new attack without a verified turn identifier. The live battle is still process-local.
 
 On an isolated Android client, start at level 5, win enough XP to unlock AttackCry, then place it in slot two and AttackOutburst in slot four. Check the gaps and AP after a reload, swap Outburst out and back, then heal. Confirm an exhausted attack stays at zero until restored and a second account receives no private turn result.
+
+## Evolution and inherited slots
+
+Run `node tools/check-evolutions.js ../../pocket-mortys-php-server` from pocket_mortys_nodejs. Comparing all 191 transitions with the shipped level tables finds 72 affected source species. Of the source species and attack pairs, 150 unlock later at the destination and 20 disappear from its learnset entirely.
+
+The HTTP tests in test/growth.test.js evolve level-8 Scruffy with 3 Flail AP into Unkempt, who unlocks Flail at 9. They also evolve level-20 Beth with exhausted Denial into Rick, who lacks Denial. Both retain the slot on evolution. The target's unequipped move returns with 2 AP, the donor's 5 AP history is deleted and the replaced slot keeps its spent balance. The current strict eligibility rule also rejects keeping an out-of-list move during an unrelated edit. The original multiplayer policy for these edits is unknown.

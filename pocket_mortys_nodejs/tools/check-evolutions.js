@@ -32,3 +32,19 @@ for (const [species,points] of Object.entries(requirements)) {
 assert.deepEqual(Object.keys(rules).sort(),Object.keys(targets).sort());
 assert.deepEqual(require('../lib/evolutions.json'),rules);
 console.log('All 191 transformations agree with PHP at '+revision);
+
+// Count each source species/attack pair once, even when evolution chains overlap.
+const catalog = require('../lib/growth.json');
+const changed = new Set();
+let delayed = 0, absent = 0;
+for (const [source,[,destination]] of Object.entries(rules)) {
+    const levels = new Map(catalog[destination].learnset.map(m=>[m.attack_id,m.level]));
+    for (const {attack_id,level} of catalog[source].learnset) {
+        if (!levels.has(attack_id)) ++absent;
+        else if (levels.get(attack_id)>level) ++delayed;
+        else continue;
+        changed.add(source);
+    }
+}
+assert.deepEqual([changed.size,delayed,absent],[72,150,20]);
+console.log(changed.size+' evolution paths with inherited attack differences, '+delayed+' delayed and '+absent+' absent');
