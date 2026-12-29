@@ -8,6 +8,7 @@ const {createDatabase} = require('./isolated-db');
 const runtime = require('../lib/runtime');
 const checkOnly = process.argv.includes('--check');
 const events = process.argv.includes('--events') ? require('./android-events') : null;
+const preview = process.argv.includes('--shop-preview') ? require('./shop-preview') : null;
 const port = 8171;
 const origin = 'http://127.0.0.1:'+port;
 let database,stopping,emulator;
@@ -113,18 +114,20 @@ async function movement(session,content,post,openSession) {
         assert.ok(!positions.has(peer.player_id));
         console.log('Verified same-room UDP relay and isolation after transfer, rejoin and leave');
     } finally { sender.close(); receiver.close(); }
+    return peer;
 }
 
 async function verify(content) {
-    async function post(path,fields) {
+    async function post(path,fields,expected=200) {
         const response = await fetch(origin+path,{method:'POST',headers:{'Content-Type':'application/json'},
             body:JSON.stringify(fields),signal:AbortSignal.timeout(10000)});
-        assert.equal(response.status,200,path);
+        assert.equal(response.status,expected,path);
         return response.json();
     }
     for (const expected of [503,204]) assert.equal((await fetch(origin+'/_research/online')).status,expected);
     const manifest = await (await fetch(origin+'/'+content.manifestPath)).json();
-    assert.equal(manifest.version,'1015');
+    assert.equal(manifest.version,preview?'1016':'1015');
+    assert.equal(manifest.mpdata.version,preview?'1054':'1053');
     let count = 0;
     for (const item of Object.values(manifest)) {
         if (!item.url) continue;
@@ -177,6 +180,7 @@ async function verify(content) {
         const profile = await post('/session/player-details',auth);
         assert.equal(profile.player_id,session.player_id);
         assert.equal(profile.owned_morties[0].hp,21);
+        if (preview) await preview.verify(profile,auth,post);
         await post('/session/friend/list',auth);
         assert.equal((await post('/session/dimensions/query',auth)).dimension_1_owned,true);
         const room = await post('/session/join-room',{...auth,world_id:'1'});
@@ -184,14 +188,18 @@ async function verify(content) {
         assert.equal(room.room_udp_host,udpHost);
         assert.ok(room.wild_morties.length && room.bots.length);
         await post('/session/ping-dynamic',auth);
-        await movement(session,content,post,openSession);
+        const peer = await movement(session,content,post,openSession);
         if (events) await events.verifyEvents(session,post,streams.get(session));
+        if (preview) {
+            const path = new URL(manifest.mpdata.url).pathname;
+            await preview.compareOffers(content.files.get(path),database.pool,peer,post);
+        }
         console.log('Verified registration, login, SSE, player details, friends, dimensions, room entry and ping');
     } finally { controller.abort(); }
 }
 
 async function main() {
-    const content = assets(resolve(__dirname,'../../../pocket-mortys-php-server'));
+    const content = assets(resolve(__dirname,'../../../pocket-mortys-php-server'),!!preview);
     database = await createDatabase();
     let launching;
     for (const signal of ['SIGINT','SIGTERM']) process.once(signal,async ()=>{
@@ -199,6 +207,7 @@ async function main() {
         await stop(0);
     });
     if (events) await events.schedule(database.pool);
+    if (preview) await preview.prepare(database.pool);
     for (let world=1;world<=7;world++) {
         await database.pool.execute('INSERT INTO room_ids (room_id,room_udp_host,room_udp_port,world_id,zone_id) VALUES (?,?,?,?,?)',
             [randomUUID(),udpHost,'13001',String(world),'1']);

@@ -11,7 +11,7 @@ const manifestPath = 'Aliases/rat/Android/manifest.json';
 const git = (...args)=>execFileSync('git',args,{cwd:root,windowsHide:true,maxBuffer:64000000});
 const hash = data=>createHash('sha1').update('blob '+data.length+'\0').update(data).digest('hex');
 
-function assets(cache) {
+function assets(cache,shopPreview=false) {
     const base = 'sub-domain/assets/';
     const tree = new Map(git('ls-tree','-r',baseline,base).toString().trim().split('\n').map(line=>{
         const [details,name] = line.split('\t');
@@ -45,6 +45,12 @@ function assets(cache) {
     manifest.version = '1015';
     manifest.mpdata.version = '1053';
     manifest.spdata.version = '1047';
+    if (shopPreview) {
+        const path = new URL(manifest.mpdata.url).pathname;
+        files.set(path,require('./shop-preview').build(files.get(path)));
+        manifest.version = '1016';
+        manifest.mpdata.version = '1054';
+    }
     files.set('/'+manifestPath,Buffer.from(JSON.stringify(manifest)));
     files.set('/Status/rat.json',load('Status/rat.json'));
     for (const id of ['Cust1605801386392','Cust1605801458922']) {

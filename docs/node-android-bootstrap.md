@@ -16,7 +16,7 @@ The third command keeps the fixture alive. Append the same --emulator arguments 
 
 The launcher requires NodeJS commit 3c3709ccc1097bc4bf8d1301d201a07e59c11bb9. It checks local and sibling pocket-mortys-php-server bytes against that Git tree and reads missing blobs with git show. Partial clones may fetch objects. Of 155 Android bundles compared, 154 matched PHP. Node spdata uses 350 starting slots and a slot cost of 10 where PHP uses 750 and 0. Node bytes take precedence.
 
-Only the in-memory manifest changes URLs and cache versions. Manifest/mpdata/spdata move from 1014/1050/1046 to 1015/1053/1047 to distinguish the PHP diagnostic cache (mpdata 1052). Keep later test releases distinct. The original Node mpdata provides no verified 1,000-coin Serum display. Keep that purchase disabled.
+Only the in-memory manifest changes URLs and cache versions. Manifest/mpdata/spdata move from 1014/1050/1046 to 1015/1053/1047 to distinguish the PHP diagnostic cache (mpdata 1052). Keep later test releases distinct. The original Node mpdata provides no verified 1,000-coin Serum display. Keep that purchase disabled. The [display preview](shop-transactions.md#android-display-preview) uses separate versions 1016/1054 and disposable level-10 trainers.
 
 ## Movement regression
 

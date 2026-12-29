@@ -45,3 +45,21 @@ against a ten-unit cap and two successful charges against five coupons.
 A failed insert left 750 of 1,000 coins and no item. All ten tests passed
 after the repair on Node 24.20.0. Android UI, live pickup movement and
 competing non-shop inventory writers remain unverified.
+
+## Android display preview
+
+Use a separate test installation. From pocket_mortys_nodejs run
+
+~~~powershell
+node tools/android-server.js --check --shop-preview
+node tools/android-server.js --check --shop-preview --events --emulator ../../pocket-mortys-php-server/.research/emulator/sdk/platform-tools/adb.exe emulator-5616
+node tools/android-server.js --shop-preview
+~~~
+
+The final command leaves the local preview running. See [Android bootstrap](node-android-bootstrap.md) for connection details. The launcher leaves the game's current port mappings alone. A temporary insert trigger in the disposable database starts trainers at level 10 with 4,500 XP, 1,000 coins and five coupons. The starter stays level 5. These values are test inputs. No migration, permanent account, checked-in bundle or production shop setting changes.
+
+The launcher generates manifest 1016 and mpdata 1054 in memory. The Node baseline 87c73334 blob is identical to the input of the [reviewed PHP builder](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/tools/research/build_shop_catalog.py). The source and output SHA-256 digests are enforced in tools/shop-preview.js. A UnityPy comparison found 15 TextAssets. Only ItemInfo changed. Its uncompressed UTF-8 payload begins at byte 1228848 and spans 29995 bytes. The replacement preserves byte length and changes the level-10 ItemSensationalSerum cost from 0 to 1000. The output matches the PHP 1052 preview byte for byte. A separate version avoids collisions with earlier Node and PHP tests. Use a separate installation or a fresh cache for the older 1015/1053 baseline.
+
+The check expects ITEM_NOT_AVAILABLE on the preview trainer and verifies the wallet and inventory after reload. After movement checks, the peer trainer receives exactly the cost of one of each enabled offer. The driver reads the eight prices from the bundle and checks HTTP receipts and persisted quantities, including the starter chip. No external store is contacted. The emulator shell download verifies transport only.
+
+Before enabling sales, inspect the Sensational Serum row in the Android multiplayer shop on an eligible disposable trainer. Confirm the rendered 1,000-coin label and level gate. A later paired implementation must also verify the debit, grant and reload. A request carries no manifest version, so a server cannot infer what a particular client displayed.
