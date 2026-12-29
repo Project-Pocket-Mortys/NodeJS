@@ -799,8 +799,7 @@ function sendPrivateSSE(playerId, eventName, payload) {
         : JSON.stringify(payload);
 
     try {
-        sseSend(eventName, data);
-        return true;
+        return sseSend(eventName, data) !== false;
     } catch (err) {
         console.error(`Private SSE failed for ${playerId}:`, err);
         return false;
@@ -1168,15 +1167,17 @@ app.get('/sse', async (req, res) => {
 
     const sseSend = (event, dataJson, id = null) => {
         // Stream already closed — drop silently instead of throwing
-        if (!res.writable || res.writableEnded) return;
+        if (!res.writable || res.writableEnded || res.destroyed) return false;
         try {
             //if (id !== null) res.write(`id: ${id}\n`);
             res.write(`event: ${event}\n`);
             res.write(`data: ${dataJson}\n\n`);
+            return true;
         } catch (err) {
             if (err.code !== 'ERR_STREAM_WRITE_AFTER_END') {
                 console.error(`[SSE WRITE ERROR] ${player_id}:`, err.message);
             }
+            return false;
         }
     };
 
@@ -1207,7 +1208,8 @@ app.get('/sse', async (req, res) => {
     const sessionHex = session_id.replaceAll("-", "");
     if (req.destroyed || res.writableEnded) return;
     const previous = activeSseConnections.get(player_id);
-    const connection = {sseSend, kick:null, sessionHex, roomRevision:0, end:()=>res.end()};
+    const connection = {sseSend, kick:null, sessionHex, roomRevision:0, end:()=>res.end(),
+        writable:()=>!req.destroyed && res.writable && !res.writableEnded && !res.destroyed};
     activeSseConnections.set(player_id, connection);
     if (previous?.end) {
         setStreamRoom(previous);
@@ -3621,6 +3623,7 @@ async function expireCampaignBattle(battle,reason='timer') {
         if (!result.affectedRows) return;
         const spawn = campaignSpawn(battle);
         finishCampaignBattle(battle,spawn ?? {wild_morty_id:battle.meta.wild_morty_id},false);
+        if (reason === 'undelivered') return;
         sendPrivateSSE(player_id,'battle:turn-result',{battle_id,outcome:'ABANDONED',battle_abandoned:false,
             turn_datas:[],player_datas:{player:{},opponent:{}}});
     } catch (err) {
@@ -7503,15 +7506,31 @@ async function startEventBattle(options) {
     const {player_id,room_id} = rows[0];
     const release = reserveParty(player_id);
     if (!release) throw new Rejection(409,'SENT_INVITE_PENDING');
+    // The HTTP response has no battle ID. Only this session's live SSE can deliver it.
+    const canReceive = ()=>{
+        const stream = activeSseConnections.get(String(player_id));
+        return typeof stream==='function' || (stream?.sessionHex===session_id.replaceAll('-','') &&
+            typeof stream.sseSend==='function' && (stream.writable?.() ?? true));
+    };
+    let undelivered;
     try {
         const spawn = !options.pit ? {state:'WORLD'} : {bot_id:is_tutorial ? 'B0700000-0000-0000-0000-000000000001' : crypto.randomUUID(),
             state:'WORLD',username:'Fight Pit Trainer',player_avatar_id:'AvatarRickDefault',placement:[0,0]};
-        const {payload,response} = await wild.start(pool,session_id,player_id,room_id,spawn,projectOwnedMorty,true,options);
-        waitForEventReady(Battles.get(payload.battle_id));
-        sendPrivateSSE(player_id,'battle:start',payload);
-        broadcastRoomSSE(room_id,'room:user-state-changed',{player_id,state:'BATTLE'});
+        const {payload,response} = await wild.start(pool,session_id,player_id,room_id,spawn,projectOwnedMorty,true,
+            {...options,canReceive});
+        const battle = Battles.get(payload.battle_id);
+        waitForEventReady(battle);
+        if (!canReceive() || !sendPrivateSSE(player_id,'battle:start',payload)) {
+            // COMMIT already succeeded. Apply normal disconnect settlement.
+            undelivered = battle;
+        } else {
+            broadcastRoomSSE(room_id,'room:user-state-changed',{player_id,state:'BATTLE'});
+        }
         return response;
-    } finally { release(); }
+    } finally {
+        release();
+        if (undelivered) await expireCampaignBattle(undelivered,'undelivered');
+    }
 }
 
 app.post('/arena/events/list', (req, res) => {

@@ -263,3 +263,95 @@ test('lost worker releases a stale admission without points, refunds or duplicat
     assert.equal((await post('/arena/scores/list')).status,404);
     assert.equal((await move()).status,200);
 });
+
+test('losing the last stream during a coupon entry rolls back and allows a connected retry',async t=>{
+    const token = require('jsonwebtoken').sign({session_id},'local-fixture');
+    async function connect() {
+        const controller = new AbortController();
+        const response = await fetch(env.origin+'/sse?token='+encodeURIComponent(token),{signal:controller.signal});
+        assert.equal(response.status,200);
+        t.after(()=>controller.abort());
+        return controller;
+    }
+    const first = await connect();
+    assert.equal(await energy(),5);
+    await sql('UPDATE pit_players SET energy=0,due=?',[now+1800000]);
+    const admit = arena.admit;
+    let dropped = false;
+    t.mock.method(arena,'admit',async (...args)=>{
+        const entry = await admit(...args);
+        if (!dropped) {
+            first.abort();
+            for (let i=0;i<100 && env.world.activeSseConnections.has(player_id);i++)
+                await new Promise(resolve=>setTimeout(resolve,10));
+            dropped = !env.world.activeSseConnections.has(player_id);
+        }
+        return entry;
+    });
+    const rejected = await enter(false);
+    assert.ok(dropped);
+    assert.equal(rejected.status,409);
+    assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:3}]);
+    assert.deepEqual(await sql('SELECT * FROM pit_matches'),[]);
+    assert.deepEqual(await sql('SELECT * FROM wild_encounters'),[]);
+    assert.equal(env.battles.size,0);
+    await connect();
+    assert.equal((await enter(false)).status,200);
+    assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:1}]);
+    assert.equal(env.battles.size,1);
+});
+
+test('an old session stream cannot receive or authorize a paid start',async ()=>{
+    const send = env.world.activeSseConnections.get(player_id);
+    env.world.activeSseConnections.set(player_id,{sessionHex:'old',sseSend:send});
+    assert.equal((await enter()).status,409);
+    assert.equal(last('battle:start'),undefined);
+    assert.equal(await energy(),5);
+    env.world.activeSseConnections.set(player_id,send);
+    assert.equal((await enter()).body.energy,4);
+});
+
+test('same-session stream handoff during entry receives one start and one debit',async t=>{
+    const admit = arena.admit;
+    const received = [];
+    t.mock.method(arena,'admit',async (...args)=>{
+        const entry = await admit(...args);
+        env.world.activeSseConnections.set(player_id,{
+            sessionHex:session_id.replaceAll('-',''),sseSend:(name,json)=>received.push([name,JSON.parse(json)])
+        });
+        return entry;
+    });
+    assert.equal((await enter()).status,200);
+    assert.equal(last('battle:start'),undefined);
+    const starts = received.filter(([name])=>name==='battle:start');
+    assert.equal(starts.length,1);
+    assert.ok(env.battles.has(starts[0][1].battle_id));
+    assert.equal(await energy(),4);
+});
+
+test('stream loss at commit releases the private battle without undoing a committed payment',async t=>{
+    const admit = arena.admit;
+    t.mock.method(arena,'admit',async (db,...args)=>{
+        const entry = await admit(db,...args);
+        const commit = db.commit.bind(db);
+        t.mock.method(db,'commit',async ()=>{
+            await commit();
+            env.world.activeSseConnections.delete(player_id);
+        },{times:1});
+        return entry;
+    });
+    assert.equal((await enter()).status,200);
+    assert.equal(last('battle:start'),undefined);
+    assert.deepEqual(await sql('SELECT outcome FROM wild_encounters'),[{outcome:'ABANDONED'}]);
+    assert.equal(env.battles.size,0);
+    assert.equal(await energy(),4);
+    assert.deepEqual(await sql('SELECT score_after FROM pit_matches'),[{score_after:null}]);
+});
+
+test('a failed start write clears the committed encounter before the next request',async ()=>{
+    env.world.activeSseConnections.set(player_id,()=>false);
+    assert.equal((await enter()).body.energy,4);
+    assert.equal(env.battles.size,0);
+    assert.deepEqual(await sql('SELECT outcome FROM wild_encounters'),[{outcome:'ABANDONED'}]);
+    assert.equal(await energy(),4);
+});

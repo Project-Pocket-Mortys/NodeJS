@@ -45,3 +45,5 @@ node --test test/shop.test.js test/evolution.test.js test/growth.test.js test/wi
 ```
 
 The fixtures cover competing final hits, zero damage, late write rollback, stale payments, timeout, score ties, base and bonus claims, full inventory and real SSE across rooms. Remaining checks include emulator discovery at 37,58, the boss model and animations, permit display after reconnect and reward presentation. The shard health endpoint remains unverified. Multiple scheduled instances and other bosses remain open.
+
+See [event entry and private stream loss](node-integration.md#event-entry-and-private-stream-loss) for payment rollback, disconnects during commit and retry behavior.

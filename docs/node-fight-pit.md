@@ -43,3 +43,5 @@ node --test test/shop.test.js test/evolution.test.js test/growth.test.js test/wi
 ```
 
 The tests use a temporary MariaDB 10.11 instance with loopback HTTP, real SSE and synthetic accounts. They simulate a second worker by removing the local match from memory. Still verify the event panel, both tutorial payment paths, battle return, standings and full-bag retry in the Android emulator. The original matchmaking service and live defense teams remain outside the solo replacement.
+
+See [event entry and private stream loss](node-integration.md#event-entry-and-private-stream-loss) for payment rollback, disconnects during commit and retry behavior.

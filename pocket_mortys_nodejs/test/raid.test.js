@@ -297,3 +297,15 @@ test('readiness timeout retains the original debit and no damage receipt',async 
     assert.deepEqual(await sql('SELECT permits FROM asteroid_players'),[{permits:49}]);
     assert.deepEqual(await sql('SELECT * FROM asteroid_hits'),[]);
 });
+
+test('missing raid stream leaves permits intact until a connected entry',async ()=>{
+    const a = await trainer('Red');
+    const send = env.world.activeSseConnections.get(a.player_id);
+    env.world.activeSseConnections.delete(a.player_id);
+    assert.equal((await a.start()).status,409);
+    assert.equal((await a.call('session/player-details')).body.permits,50);
+    assert.deepEqual(await sql('SELECT * FROM asteroid_matches'),[]);
+    env.world.activeSseConnections.set(a.player_id,send);
+    assert.equal((await a.start()).status,200);
+    assert.equal(a.battle().player.permits,49);
+});

@@ -299,3 +299,17 @@ test('busy party delays teleport until abandonment without stopping subsequent s
     await sql('UPDATE moving_events SET event_end=?',[now]);
     assert.equal((await current.wait('moving-mortys:end')).phase,'END');
 });
+
+test('missing hunt stream retains pass and does not open a hidden match',async ()=>{
+    const send = env.world.activeSseConnections.get(player_id);
+    const {dimension} = (await buy()).body.update_data;
+    await world(dimension);
+    env.world.activeSseConnections.delete(player_id);
+    assert.equal((await start()).status,409);
+    assert.deepEqual(await sql('SELECT * FROM moving_matches'),[]);
+    assert.equal(env.battles.size,0);
+    env.world.activeSseConnections.set(player_id,send);
+    assert.equal((await start()).status,200);
+    assert.equal(last('battle:start').battle_type,'PvMM');
+    assert.deepEqual(await sql('SELECT coins FROM users'),[{coins:0}]);
+});

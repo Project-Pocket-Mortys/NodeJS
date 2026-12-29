@@ -19,7 +19,7 @@ const {check} = combat;
 const chip = 'ItemMortyChip';
 const decode = value => typeof value === 'string' ? JSON.parse(value) : value;
 
-async function transaction(pool,session,player,room,action) {
+async function transaction(pool,session,player,room,action,beforeCommit) {
     const db = await pool.getConnection();
     try {
         await db.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
@@ -28,7 +28,7 @@ async function transaction(pool,session,player,room,action) {
         check(user.player_id === player && user.room_id === room);
         const actions = {};
         const result = await action(db,user,actions);
-        await challenges.commit(db,user,actions);
+        await challenges.commit(db,user,actions,beforeCommit);
         return result;
     } catch (error) {
         try { await db.rollback(); } catch { db.destroy(); }
@@ -65,7 +65,7 @@ function botRoster(spawn) {
     return {enemies,inputs};
 }
 
-async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidRequest,hunt}={}) {
+async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidRequest,hunt,canReceive}={}) {
     const scheduled = pit || raidRequest || hunt;
     let admission;
     const spawns = bot ? SpawnedBots : SpawnedMorties;
@@ -153,7 +153,7 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
                         player_avatar_id:bot ? spawn.player_avatar_id : 'NOAVATAR'}),
                     owned_morties:enemies,active_owned_morty:enemy.owned_morty_id,streak:0,shiny_if_potion:!!spawn.shiny_if_potion,
                     _meta:{isPlayerInDB:false,isControlledByAI:true,isRaidBoss:!!raidRequest}}};
-        });
+        },scheduled ? ()=>check(canReceive()) : undefined);
         Battles.set(payload.battle_id,{...payload,player_id:player,room_id:room,state:'ACTIVE',
             ...(hunt ? {huntEvent:admission.update.event_id,huntUser:admission.userId,huntDimension:admission.update.dimension} : {}),
             ...(scheduled ? {eventSpawn:spawn,kickout:admission.kickout} : {}),
