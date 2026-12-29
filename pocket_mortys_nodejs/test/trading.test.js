@@ -262,3 +262,38 @@ test('attack edit snapshots retain listing and offer locks until withdrawal',asy
     await edit(b,false);
     await edit(a,true);
 });
+
+test('party item and heal responses retain open trade locks without persisting them',async ()=>{
+    await sql("UPDATE users SET state='WORLD'");
+    const submitted = await offer();
+    assert.equal(submitted.status,200);
+    const restoredMembers = new Map();
+    for (const actor of [a,b]) {
+        const {session_id,player_id,key:owned_morty_id} = actor;
+        const member = async ()=> (await actor.details()).owned_morties.find(m=>m.owned_morty_id===owned_morty_id);
+        const item_id = 'ItemPurePlutonicRock';
+        await sql('INSERT INTO owned_items (player_id,item_id,quantity) VALUES (?,?,1)',[player_id,item_id]);
+        const use = await post('session/use-item',{session_id,item_id,owned_morty_id});
+        assert.equal(use.status,200);
+        const restored = await member();
+        assert.ok(restored.is_trading_locked);
+        assert.equal(use.body.owned_morties[0].is_trading_locked,true);
+        assert.deepEqual(use.body.owned_morties[0].owned_attacks,restored.owned_attacks);
+        // A historical deck can already contain a reserved member.
+        await sql('UPDATE users SET active_deck_id=1 WHERE player_id=?',[player_id]);
+        const heal = await post('session/heal',{session_id});
+        assert.equal(heal.status,200);
+        assert.deepEqual(heal.body.owned_morties,[await member()]);
+        assert.equal(heal.body.owned_morties[0].hp,restored.hp_stat);
+        const [row] = await sql('SELECT is_trading_locked FROM owned_morties WHERE id=?',[actor.id]);
+        assert.equal(row.is_trading_locked,'false');
+        restoredMembers.set(actor,{...heal.body.owned_morties[0],is_trading_locked:false});
+        await sql('UPDATE users SET active_deck_id=0 WHERE player_id=?',[player_id]);
+    }
+    assert.equal((await decide(submitted.body.offer.trade_offer_id)).status,200);
+    for (const [from,to] of [[a,b],[b,a]]) {
+        const received = (await to.details()).owned_morties.find(m=>m.owned_morty_id===from.key);
+        assert.deepEqual(received,restoredMembers.get(from));
+        assert.ok(received.owned_attacks.every(slot=>slot.pp===slot.pp_stat));
+    }
+});

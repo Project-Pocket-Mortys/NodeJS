@@ -12,7 +12,7 @@ function validate(id,pp) {
     const max = maxima.get(id);
     check(max > 0 && Number.isInteger(pp) && pp >= 0 && pp <= max);
 }
-function slots(row) {
+function slots(row,{repairMaxima=false}={}) {
     let moves;
     try { moves = JSON.parse(row.attacks_array); }
     catch { throw new Rejection(409,'FAILED'); }
@@ -21,7 +21,9 @@ function slots(row) {
     for (const move of moves) {
         check(move && Number.isInteger(move.position) && move.position >= 0 && move.position < 4);
         validate(move.attack_id,move.pp);
-        check(move.pp_stat === maxima.get(move.attack_id));
+        // Full healing can repair the saved maximum after validating the actual balance.
+        if (repairMaxima) move.pp_stat = maxima.get(move.attack_id);
+        else check(move.pp_stat === maxima.get(move.attack_id));
         check(!ids.has(move.attack_id) && !positions.has(move.position));
         ids.add(move.attack_id);
         positions.add(move.position);

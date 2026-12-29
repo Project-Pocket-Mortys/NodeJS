@@ -712,3 +712,30 @@ test('avatar registration rejects unusable ownership before writing any starter 
     assert.deepEqual(registered.body.player_avatar_ids,player_avatar_ids);
     assert.deepEqual(await query('SELECT player_avatar_id FROM users'),[{player_avatar_id:player_avatar_ids[0]}]);
 });
+
+test('full heal repairs stale equipped AP maxima and refuses malformed verified slots',async ()=>{
+    const f = await battleFixture();
+    env.battles.clear();
+    const heal = ()=>post('/session/heal',{session_id:f.session_id});
+    const sparse = [{attack_id:'AttackOutburst',position:3,pp:1,pp_stat:2},
+        {attack_id:'AttackCry',position:1,pp:0,pp_stat:99}];
+    const stage = moves=>query('UPDATE owned_morties SET hp=2,attacks_array=?',[JSON.stringify(moves)]);
+    for (const change of [{attack_id:'AttackStruggle'},{attack_id:'Unknown'},{position:3},
+        {attack_id:'AttackOutburst'},{pp:-1},{pp:19}]) {
+        const invalid = [sparse[0],{...sparse[1],...change}];
+        await stage(invalid);
+        assert.equal((await heal()).status,409);
+        assert.deepEqual(await persistedAttacks(),invalid);
+        assert.equal((await query('SELECT hp FROM owned_morties'))[0].hp,2);
+    }
+    await stage(sparse);
+    assert.equal((await learn(f,['AttackOutburst'])).status,409);
+    const result = await heal();
+    assert.equal(result.status,200);
+    const [healed] = result.body.owned_morties;
+    assert.equal(healed.hp,healed.hp_stat);
+    assert.deepEqual(healed.owned_attacks,[{...sparse[0],pp:12,pp_stat:12},{...sparse[1],pp:18,pp_stat:18}]);
+    assert.deepEqual(await persistedAttacks(),healed.owned_attacks);
+    const profile = await post('/session/player-details',{session_id:f.session_id});
+    assert.deepEqual(profile.body.owned_morties,[healed]);
+});

@@ -100,7 +100,7 @@ async function apply(db,row,item,target) {
     return {effect_value,stock,snapshot};
 }
 
-function installItems(app,pool,battles,project) {
+function installItems(app,pool,battles,project,trading) {
     const use = accountAction(pool,async (db,user,{item_id,owned_morty_id}) => {
         requireEffect(user.state === 'WORLD' && !inBattle(battles,user.player_id));
         const [rows] = await db.execute('SELECT * FROM owned_morties WHERE owned_morty_id=? LIMIT 2 FOR UPDATE',
@@ -108,6 +108,7 @@ function installItems(app,pool,battles,project) {
         const row = rows.find(m => m.player_id === user.player_id && m.owned_morty_id === owned_morty_id);
         requireEffect(row,404);
         requireEffect(rows.length === 1);
+        await trading.projectReservations(db,user.player_id,rows);
         const target = project(row);
         const {effect_value,stock} = await apply(db,row,item_id,target);
         return {owned_morty_id,item_id,is_success:true,effect_value,owned_morties:[{...target,...flags(target)}],

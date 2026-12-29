@@ -6571,7 +6571,7 @@ app.post('/session/heal', async (req, res) => {
         // 3b) Update each Morty's HP to hp_stat and restore PP in attacks_array JSON array
         for (const row of rowsToHeal) {
             const verified = growth.enabled() && await growth.read(connection,row);
-            const attacks = verified ? slots(row) : parseAttacksArray(row.attacks_array);
+            const attacks = verified ? slots(row,{repairMaxima:true}) : parseAttacksArray(row.attacks_array);
             const healedAttacks = attacks.map(att => ({
                 attack_id: att.attack_id,
                 pp: att.pp_stat, // Restore PP to full
@@ -6596,6 +6596,7 @@ app.post('/session/heal', async (req, res) => {
             ORDER BY FIELD(owned_morty_id, ${placeholders})
         `;
         const [morties] = await connection.execute(sqlMorties, [player_id, ...ownedIds, ...ownedIds]);
+        await trading.projectReservations(connection,player_id,morties);
         await connection.commit();
 
         // 5) Build owned_morties array maintaining deck order
@@ -8647,7 +8648,7 @@ app.post('/session/incentive/reject', async (req, res) => {
 });
 
 installAttacks(app,pool,Battles,projectOwnedMorty,{raid,trading});
-require('./lib/items').installItems(app,pool,Battles,projectOwnedMorty);
+require('./lib/items').installItems(app,pool,Battles,projectOwnedMorty,trading);
 
 require('./lib/crafting').install(app,pool,Battles);
 const recipes = require('./lib/recipes.json');

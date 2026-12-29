@@ -87,6 +87,16 @@ async function verifyEvolution(db,{session_id,player_id},post,reconnect) {
     assert.deepEqual(await growth.read(db,saved),{ivs:inputs.ivs,evs:require('../lib/growth.json')[enemy.morty_id].base});
     const [rows] = await db.execute('SELECT owned_row_id,xp_earned FROM wild_xp_awards WHERE battle_id=?',[battle_id]);
     assert.deepEqual(rows,[{owned_row_id:rowId,xp_earned:award.xp_earned}]);
+    // Simulate stale saved AP caps only on the disposable evolved lead.
+    const stale = learned.owned_attacks.map(m=>({...m,pp_stat:m.pp_stat+1}));
+    const [staged] = await db.execute('UPDATE owned_morties SET attacks_array=? WHERE id=? AND player_id=?',
+        [JSON.stringify(stale),rowId,player_id]);
+    assert.equal(staged.affectedRows,1);
+    const healed = {...learned,hp:learned.hp_stat,owned_attacks:learned.owned_attacks.map(m=>({...m,pp:m.pp_stat}))};
+    assert.deepEqual((await call('heal')).owned_morties,[healed]);
+    await reconnect();
+    await checkSave(healed);
+    console.log('Verified equipped AP maximum repair and full HP after evolution and reconnect');
     console.log('Verified partial absorption, evolved lead, wild level-up, unlock, damage and XP after reconnect');
 }
 module.exports = {verifyEvolution};
