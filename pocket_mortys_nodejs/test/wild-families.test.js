@@ -57,6 +57,13 @@ test('every evolution chain retains its target growth record across HTTP absorbs
                 assert.deepEqual([result.created.morty_id,row.morty_id,row.owned_morty_id,row.xp,row.evolution_points],
                     [next,next,owned,125,0],id);
                 assert.deepEqual(await growth.read(db,row),inputs,id);
+                // Exercise the first level-up on the persisted evolution without advancing the donor fixture.
+                const win = growth.victory(row,inputs,{morty_id:'MortyDefault',level:15},true);
+                const [step] = win.steps;
+                assert.deepEqual([step.level,step.xp,step.xp_lower,step.xp_upper],[6,232,216,343],id);
+                const stats = growth.stats(next,6,{ivs:inputs.ivs,evs:win.evs});
+                for (const [key,value] of Object.entries(stats)) assert.equal(step[key],value,id);
+                assert.equal(step.hp,step.hp_stat,id);
                 tested.add(id);
             }
         }

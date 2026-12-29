@@ -33,7 +33,11 @@ The HTTP test starts each family with a level-5 generated target and creates
 matching donors directly in MariaDB for each step. It follows the new public
 ID through every transformation and checks the retained row, XP, growth inputs,
 removed IDs and final donor cleanup. This verifies all 191 transformations with
-growth enabled. Android capture, world access and the time to collect donors
+growth enabled. Each persisted result also enters the growth calculator against
+a level-15 wild MortyDefault. The fixture checks 125 to 232 XP, level 6,
+the 216–343 XP bounds, full HP and the evolved species' stats. This calculation
+leaves the database at level 5 for the next transformation.
+Android capture, world access and the time to collect donors
 remain separate checks. Before enabling dimension pools, verify world selection
 on initial spawn, replacement, reconnect and restart, plus bot independence.
 
