@@ -12,6 +12,7 @@ const dgram = require('dgram');
 const udpServer = dgram.createSocket('udp4');
 const {livePlayerPositions, activeSseConnections, activeRoomSseConnections, SpawnedMorties, SpawnedItems, SpawnedBots, Battles} = require('./lib/world');
 const wild = require('./lib/wild-encounter');
+const {eventPartyBusy} = require('./lib/encounter-windows');
 const {resolveAttack,legacyBotTrainerXp} = require('./lib/battle-xp');
 const {installAttacks,slots,positionedAttacks} = require('./lib/attacks');
 const challenges = require('./lib/challenges');
@@ -5662,6 +5663,8 @@ app.post('/session/battle-invite/create', async (req, res) => {
       battle_type: battle_type
     };
 
+    if (await eventPartyBusy(pool,playerId) || await eventPartyBusy(pool,opponent_player_id))
+        return pmError(res,409,'OPPONENT_STATE_INVALID');
     if (!wild.canReceiveBattle(playerId,session_id)) return pmError(res,409,'SESSION_ID_INVALID');
     if (!opponent.session_id || !wild.canReceiveBattle(opponent_player_id,opponent.session_id))
         return pmError(res,409,'OPPONENT_SESSION_INVALID');
@@ -5859,6 +5862,10 @@ app.post('/session/battle-invite/response', async (req, res) => {
             room_id:            player.room_id
         }
     };
+
+    // The invite can predate either participant's paid encounter.
+    if (await eventPartyBusy(pool,from_player_id) || await eventPartyBusy(pool,responderPlayerId))
+        return pmError(res,409,'FAILED');
 
     // No await between the terminal decision and publication of both views.
     if (!consumeInvite(from_player_id,token)) return pmError(res,409,'TOKEN_NOTVALID');

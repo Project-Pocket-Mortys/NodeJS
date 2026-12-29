@@ -508,3 +508,58 @@ test('friend previews reject ambiguous decks without notifying the other trainer
     assert.equal((await b.read('battle-invite:received')).token,accepted.token);
     assert.equal(b.messages.filter(([name])=>name==='battle-invite:received').length,1);
 });
+
+for (const side of ['sender','recipient'])
+for (const stage of ['create','accept',side==='sender'?'revoke':'decline'])
+test('friend invitation respects a saved Pit reservation at '+stage+' for '+side,async t=>{
+    process.env.PM_NODE_ARENA='encounter-v1';
+    t.after(()=>{ delete process.env.PM_NODE_ARENA; });
+    const a=await trainer(t,'One',123), b=await trainer(t,'Two',456);
+    const owner=side==='sender'?a:b;
+    t.after(async ()=>{
+        await until(()=>[a,b].every(player=>!env.world.activeSseConnections.has(player.player_id)));
+    });
+    await sql('DELETE FROM pit_events');
+    const event_id=randomUUID(), now=await require('../lib/arena').clock(env.pool);
+    await sql('INSERT INTO pit_events SET ?',{event_id,visible_at:now-20000,starts_at:now-10000,
+        closes_at:now+60000,kickout_at:now+90000,rewards_at:now+120000,ends_at:now+180000});
+    const invite=status=>a.call('battle-invite/create',{battle_type:'PvF',opponent_player_id:b.player_id},status);
+    let invitation=stage==='create'?null:await invite();
+    await post('arena/battle/bot',{session_id:owner.session_id,event_id,use_energy:true,is_tutorial:false});
+    const old=(await owner.read('battle:start')).battle_id;
+    clearTimeout(env.battles.get(old).timeoutId);
+    env.battles.delete(old);
+    const accept=status=>b.call('battle-invite/response',{token:invitation.token,accept:true},status);
+    if (stage==='create') assert.equal((await invite(409)).error.code,'OPPONENT_STATE_INVALID');
+    else assert.equal((await accept(409)).error.code,'FAILED');
+    assert.equal(env.battles.size,0);
+    assert.deepEqual(await sql('SELECT energy FROM pit_players WHERE event_id=?',[event_id]),[{energy:4}]);
+    if (stage==='revoke' || stage==='decline') {
+        const {token,battle_invite_id}=invitation;
+        if (stage==='revoke') {
+            await a.call('battle-invite/revoke',{token});
+            assert.deepEqual(await b.read('battle-invite:revoked'),{battle_invite_id});
+        } else {
+            await b.call('battle-invite/response',{token,accept:false});
+            assert.deepEqual(await a.read('battle-invite:declined'),{battle_invite_id});
+        }
+        assert.equal((await accept(409)).error.code,'TOKEN_NOTVALID');
+        assert.equal(env.battles.size,0);
+        return;
+    }
+    await sql('UPDATE pit_events SET closes_at=?,kickout_at=? WHERE event_id=?',[now,now,event_id]);
+    if (!invitation) invitation=await invite();
+    await accept();
+    await accept(409);
+    const [battle_id]=env.battles.keys();
+    assert.ok(battle_id && battle_id!==old);
+    for (const player of [a,b]) {
+        await until(()=>player.messages.some(([name,data])=>name==='battle:start' && data.battle_id===battle_id));
+        const starts=player.messages.filter(([name,data])=>name==='battle:start' && data.battle_type==='PvF');
+        assert.equal(starts.length,1);
+    }
+    assert.equal(a.messages.filter(([name])=>name==='battle-invite:accepted').length,1);
+    assert.equal(b.messages.filter(([name])=>name==='battle-invite:received').length,1);
+    assert.deepEqual(await sql('SELECT outcome FROM wild_encounters WHERE battle_id=?',[old]),[{outcome:'ACTIVE'}]);
+    await a.call('battle/move',{battle_id,owned_morty_id:a.id,type:'RUN'});
+});

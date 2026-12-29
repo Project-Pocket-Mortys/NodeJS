@@ -141,6 +141,21 @@ The isolated fixture tests the HTTP and SSE exchange. Android friend battle play
 
 POST `/session/battle-invite/create` returns the recipient's active deck in `to_player.owned_morties`. The recipient's private `battle-invite:received` event shows the sender's active deck in `from_player.owned_morties`. Both previews preserve slot order and expose only owned_morty_id, morty_id, hp and variant. Acceptance reads both decks again. The first living member leads. A voluntary switch changes the battle's active member without reordering the saved deck.
 
+Node checks both players' saved event reservations before publishing an
+invitation and again before accepting it. A reserved party returns HTTP 409
+with `OPPONENT_STATE_INVALID` on creation or `FAILED` on acceptance. A
+failed creation leaves no pending invitation. A failed acceptance preserves
+the original token until expiry, revocation, decline or disconnect. Neither
+check changes payment or retires the event receipt. This recovery policy
+uses the existing event deadlines. It does not provide distributed locking
+between independently running servers.
+
+Run `node --test --test-name-pattern="saved Pit reservation" test/battle-views.test.js`
+to simulate losing a Fight Pit encounter while the two private streams
+remain connected. The tests cover either player, retry at kickout, a single
+friend battle start per recipient, and cancellation while still reserved.
+A process restart would also drop the streams and invalidate the invitation.
+
 The two-stream regression in `test/battle-views.test.js` edits both trainers' second decks so each newly added Morty leads. Before the fix the invitation query returned the starter first. The test checks both previews, both `battle:start` views, the paired switch results and the order persisted in MariaDB. This establishes consistency within the replacement server. Unity display order remains unverified.
 
 The [Android invitation handlers](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/friend-battle-invite-contract.md) clear pending state on connection, match cancellation by invitation ID and treat acceptance separately from battle start. Node uses the existing 25-second signed invitation with a single pending record per sender in the battle worker. Restart or replacement of either session stream invalidates the invitation. The lifetime, same-room check and conflict responses are local server rules.

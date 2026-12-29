@@ -50,11 +50,15 @@ async function prepare(db,user,ordinary) {
     }
 }
 
+async function eventPartyBusy(db,player) {
+    const rows=await recent(db,player);
+    return rows.some(row=>row.owner!==null && !row.expired);
+}
+
 // Call after locking each account for party writes. Do not retire an
 // expired encounter here. Only a replacement battle owns that transition.
 async function checkEventParty(db,player) {
-    const rows=await recent(db,player);
-    if (rows.some(row=>row.owner!==null && !row.expired)) throw new Rejection(409,'FAILED');
+    if (await eventPartyBusy(db,player)) throw new Rejection(409,'FAILED');
 }
 
-module.exports = {recent,prepare,checkEventParty};
+module.exports = {recent,prepare,checkEventParty,eventPartyBusy};
