@@ -1,11 +1,21 @@
 # Party items and wild battle items
 
-The Node world route uses the existing tables. Isolated wild item tests use the [campaign profile](node-wild.md) with migrations 001 through 007. This work leaves the bot, PvP and event resolvers unchanged.
+The Node world route and default wild battles use the existing tables. Campaign wild item tests use the [campaign profile](node-wild.md) with migrations 001 through 007. This work leaves the bot, PvP and event resolvers unchanged.
 
 ## Android interfaces
 
 * [World item contract](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/use-item-contract.md). POST /session/use-item accepts session_id, owned_morty_id and item_id. Success supplies both IDs, is_success, effect_value, one full updated instance in owned_morties, the absolute stack in owned_items and an empty attacks_to_learn array. The last use returns quantity zero. The caller must be in WORLD and outside any live battle. This route has no battle event.
-* [Battle item contract](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/battle-item-contract.md). POST /session/battle/move takes type ITEM, move_id for the item and owned_morty_id for a party target. A living active actor can treat a reserve. The private turn result includes the target snapshot immediately after use and the remaining stack. Retaliation hits the active instance. An immediate repeat requires a new ready window. ItemMrMeeseek targets the opponent through the active actor and grants wild victory progression. ItemMortyChip follows the separate [capture path](node-wild.md).
+* [Battle item contract](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/battle-item-contract.md). POST /session/battle/move takes type ITEM, move_id for the item and owned_morty_id for a party target. A living active actor can treat a reserve. The private turn result includes the target snapshot immediately after use and the remaining stack. Retaliation hits the active instance. An immediate repeat requires a new ready window. ItemMrMeeseek targets the opponent through the active actor and grants wild victory progression in the campaign profile. ItemMortyChip follows the separate [capture path](node-wild.md).
+
+## Default wild battles
+
+Run `node --test test/legacy-capture.test.js` in pocket_mortys_nodejs with Docker running. These HTTP and private turn checks use the baseline schema. No campaign migrations or switches are required.
+
+Previously, the default wild resolver acknowledged non-chip items without applying them or sending a turn. It now uses the same restorative effects as the world route. One ready permits one item use. The saved roster and HP must agree with the battle. AP restoration also checks the target's move IDs, positions and AP. An unsupported item, missing stock, inapplicable effect or stale target returns HTTP 409 without consuming the turn.
+
+The private ITEM snapshot shows the target immediately after treatment. The subsequent ATTACK shows the active member after one to three points of legacy counterattack damage. A revived reserve can replace a lead knocked out on this turn. Inventory, treatment and damage commit together. A Meeseeks Box instead costs one box and wins without a counterattack, capture or campaign XP. The default resolver has no temporary ailment state, so condition-only cures cannot spend stock there.
+
+Tests cover concurrent Serum requests, a revived reserve replacing a fainted lead, AP restoration through switching and reload, one Meeseeks victory and rollback after a forced HP write failure. Android playback against Node remains unverified.
 
 ## Replacement rules
 

@@ -332,3 +332,128 @@ test('a fainted reserve leaves the final knockout terminal',async t=>{
     assert.deepEqual(await savedLead(),[0,2]);
     assert.equal(await stock(),1);
 });
+
+const give = (id,n=1)=>sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p',?,?)",[id,n]);
+const count = async id=>(await sql('SELECT quantity FROM owned_items WHERE item_id=?',[id]))[0].quantity;
+const use = (move_id,owned_morty_id='lead')=>move({move_id,owned_morty_id});
+
+test('default wild Serum shows the healed snapshot before retaliation and saves only one use',async t=>{
+    await withReserve(10,5);
+    t.mock.method(Math,'random',()=>0.99);
+    await give('ItemSerum',2);
+    assert.equal((await use('ItemSerum')).status,409);
+    await ready();
+    assert.equal((await use('ItemSerum','foreign')).status,409);
+    assert.equal((await use('ItemUnknown')).status,409);
+    const pair = await Promise.all([use('ItemSerum'),use('ItemSerum')]);
+    assert.deepEqual(pair.map(r=>r.status).sort(),[200,409]);
+    const [item,counter] = turns()[0].turn_datas;
+    assert.deepEqual([item.type,item.effect_value,item.attacker_morty_datas[0].hp],['ITEM',15,20]);
+    assert.equal(counter.effect_datas[0].defender_morty_datas[0].hp,17);
+    assert.deepEqual(turns()[0].player_datas.player.owned_items,[{item_id:'ItemSerum',quantity:1}]);
+    assert.deepEqual(await savedLead(),[17,2]);
+    assert.equal(await count('ItemSerum'),1);
+    await ready();
+    assert.equal((await use('ItemSerum','bench')).status,200);
+    assert.equal(await benchHp(),20);
+    assert.deepEqual(await savedLead(),[14,2]);
+    assert.equal(turns()[1].turn_datas[0].owned_morty_id,'bench');
+    assert.equal(await count('ItemSerum'),0);
+    assert.ok(!neighbor.includes('battle:turn-result'));
+});
+
+test('default wild revive saves a replacement before the lead faints',async t=>{
+    await withReserve(0,1);
+    t.mock.method(Math,'random',()=>0.5);
+    await give('ItemHalzinger');
+    await ready();
+    assert.equal((await use('ItemHalzinger')).status,409);
+    assert.equal((await use('ItemHalzinger','bench')).status,200);
+    assert.equal(turns()[0].outcome,'FORCE_SWITCH');
+    assert.equal(turns()[0].turn_datas[0].effect_value,50);
+    assert.equal(await benchHp(),10);
+    assert.equal(await count('ItemHalzinger'),0);
+    await ready();
+    assert.equal((await swap()).status,200);
+    assert.equal(turns()[1].turn_datas.length,1);
+    assert.equal(await benchHp(),10);
+    assert.deepEqual(await savedLead(),[0,2]);
+});
+
+test('default wild AP items update the live slot and no-effect or missing stock preserves the turn',async t=>{
+    t.mock.method(Math,'random',()=>0);
+    await give('ItemPlutonicRock');
+    await give('ItemSerum');
+    await ready();
+    assert.equal((await use('ItemSerum')).status,409);
+    assert.equal((await use('ItemPurePlutonicRock')).status,409);
+    assert.equal((await use('ItemPlutonicRock')).status,200);
+    const [snapshot] = turns()[0].turn_datas[0].attacker_morty_datas;
+    assert.equal(snapshot.owned_attacks[0].pp,8);
+    await ready();
+    assert.equal((await attack()).status,200);
+    assert.deepEqual(await savedLead(),[18,7]);
+    assert.equal(snapshot.owned_attacks[0].pp,8);
+    assert.equal(await count('ItemSerum'),1);
+});
+
+test('default wild Meeseeks spends one box on the opponent with no counter or capture',async ()=>{
+    await give('ItemMrMeeseek',2);
+    await ready();
+    assert.equal((await use('ItemMrMeeseek','wild')).status,409);
+    assert.equal((await use('ItemMrMeeseek')).status,200);
+    assert.equal((await use('ItemMrMeeseek')).status,404);
+    const [win] = turns();
+    assert.equal(win.outcome,'WIN');
+    assert.equal(win.turn_datas.length,1);
+    assert.equal(win.turn_datas[0].effect_value,20);
+    assert.deepEqual(win.turn_datas[0].defender_morty_datas,[{owned_morty_id:'wild',hp:0}]);
+    assert.deepEqual(win.player_datas.player.owned_items,[{item_id:'ItemMrMeeseek',quantity:1}]);
+    assert.equal(await count('ItemMrMeeseek'),1);
+    assert.deepEqual(await savedLead(),[20,2]);
+    assert.equal((await sql('SELECT id FROM owned_morties')).length,1);
+    assert.equal(neighbor.filter(n=>n==='room:wild-morty-removed').length,1);
+});
+
+test('default wild bench healing rolls back with the counterattack',async t=>{
+    await withReserve(4);
+    t.mock.method(Math,'random',()=>0);
+    await give('ItemSerum');
+    await ready();
+    await sql("CREATE TRIGGER stop_counter BEFORE UPDATE ON owned_morties FOR EACH ROW "+
+        "BEGIN IF OLD.owned_morty_id='lead' THEN SIGNAL SQLSTATE '45000'; END IF; END");
+    try { assert.equal((await use('ItemSerum','bench')).status,500); }
+    finally { await sql('DROP TRIGGER stop_counter'); }
+    assert.equal(await benchHp(),4);
+    assert.deepEqual(await savedLead(),[20,2]);
+    assert.deepEqual(turns(),[]);
+    assert.equal(await count('ItemSerum'),1);
+    assert.equal((await use('ItemSerum','bench')).status,200);
+    assert.equal(await benchHp(),20);
+    assert.deepEqual(await savedLead(),[19,2]);
+});
+
+test('default wild bench AP requires a matching save and survives switching and reload',async t=>{
+    await withReserve(20);
+    t.mock.method(Math,'random',()=>0);
+    await give('ItemPurePlutonicRock');
+    const id = 'ItemPurePlutonicRock';
+    const max = require('../lib/attack-ap.json').AttackFlail;
+    const set = pp=>sql("UPDATE owned_morties SET attacks_array=? WHERE owned_morty_id='bench'",
+        [JSON.stringify([{attack_id:'AttackFlail',position:2,pp,pp_stat:max}])]);
+    await ready();
+    await set(1);
+    assert.equal((await use(id,'bench')).status,409);
+    assert.equal(await count(id),1);
+    assert.deepEqual(turns(),[]);
+    await set(3);
+    assert.equal((await use(id,'bench')).status,200);
+    assert.equal(await count(id),0);
+    await ready();
+    assert.equal((await swap()).status,200);
+    await ready();
+    assert.equal((await attack('AttackFlail',{owned_morty_id:'bench'})).status,200);
+    assert.equal((await move({type:'RUN',owned_morty_id:'bench'})).status,200);
+    const [lead,bench] = (await post('player-details')).body.owned_morties;
+    assert.deepEqual([lead.hp,bench.hp,bench.owned_attacks[0].pp],[19,18,max-1]);
+});

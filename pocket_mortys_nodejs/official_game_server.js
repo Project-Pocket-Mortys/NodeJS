@@ -4705,6 +4705,41 @@ app.post('/session/battle/move', async (req, res) => {
                 return res.json({ success: true });
             }
 
+            if (type==='ITEM' && moveId!=='ItemMortyChip') {
+                const target = team.find(m=>m.owned_morty_id===ownedMortyId);
+                const knockout = moveId==='ItemMrMeeseek';
+                if (!battle.wildReady || !target || !(active.hp>0) || !(enemyHp>0) ||
+                    wildPayload.morty_id!==wildMortyId) return res.status(409).json({success:false});
+                const damage = knockout ? 0 : Math.floor(Math.random()*3)+1;
+                const {hp,stock,snapshot,effect_value} = await legacyWild(pool,sessionId,battle,wildPayload,active,{
+                    item:{id:moveId,target,damage}
+                });
+                battle.wildReady = false;
+                battle.turn = (battle.turn ?? 0)+1;
+                const items = battle.player.owned_items;
+                const previous = items.findIndex(entry=>entry.item_id===moveId);
+                if (previous<0) items.push(stock);
+                else items[previous] = stock;
+                turnDatas.push({type,owned_morty_id:ownedMortyId,item_id:moveId,success:true,
+                    effect_value:knockout ? enemyHp : effect_value,
+                    attacker_player_id:playerId,defender_player_id:opponentId,
+                    attacker_morty_datas:knockout ? [] : [snapshot],
+                    defender_morty_datas:knockout ? [{owned_morty_id:wildOwnedMortyId,hp:0}] : []});
+                reward = {owned_items:[stock],attacks_to_learn:[]};
+                if (knockout) {
+                    enemyHp = 0;
+                    outcome = 'WIN';
+                } else {
+                    target.hp = snapshot.hp;
+                    if (snapshot.owned_attacks) target.owned_attacks = snapshot.owned_attacks;
+                    retaliate(damage,hp);
+                    active.hp = hp;
+                    await sendPrivateSSE(playerId,'battle:turn-result',{battle_id:battleId,outcome,turn_datas:turnDatas,
+                        player_datas:{player:{...reward,move_log:{cooldown:{},count:{ITEM:1},
+                            cooldown_next:{ITEM:1},last_move_type:type}},opponent:{}}});
+                }
+            }
+
             // ------------------------
             // CASE A: ITEM (CATCH)
             // ------------------------
@@ -4927,7 +4962,7 @@ if (outcome === "WIN") {
                         ATTACK: 0
                     },
                     count: {
-                        ATTACK: turnDatas.length
+                        [type]: turnDatas.length
                     },
                     cooldown_next: {
                         ITEM: 1

@@ -2,8 +2,8 @@
 const {randomUUID} = require('node:crypto');
 const {lockAccount,Rejection} = require('./account');
 const {activeParty} = require('./party');
-const {spend} = require('./attacks');
-const {spendChip} = require('./items');
+const {slots,spend} = require('./attacks');
+const {spendChip,apply,debit} = require('./items');
 const {markCaught,decodeDeck} = require('./evolution');
 const {Battles,SpawnedMorties} = require('./world');
 
@@ -44,13 +44,14 @@ async function store(db,user,enemy,readParty) {
 async function checkParty(db,user,team) {
     const ids = await activeParty(db,user.player_id,user.active_deck_id);
     check(ids.length===team.length && new Set(ids).size===ids.length);
-    const [rows] = await db.query('SELECT player_id,owned_morty_id,morty_id,hp FROM owned_morties '+
+    const [rows] = await db.query('SELECT * FROM owned_morties '+
         'WHERE player_id=? AND owned_morty_id IN (?) FOR UPDATE',[user.player_id,ids]);
     check(rows.length===ids.length && team.every(m=>rows.some(row=>row.player_id===user.player_id &&
         row.owned_morty_id===m.owned_morty_id && row.morty_id===m.morty_id && row.hp===m.hp)));
+    return rows;
 }
 
-module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chip,caught,readParty,moveId,switching}) {
+module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chip,caught,readParty,moveId,switching,item}) {
     const db = await pool.getConnection();
     try {
         await db.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
@@ -65,7 +66,25 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
         if (switching || (hp===0 && battle.player.owned_morties.length>1))
             await checkParty(db,user,battle.player.owned_morties);
         let result = {};
-        if (chip) {
+        if (item) {
+            const team = await checkParty(db,user,battle.player.owned_morties);
+            if (item.id==='ItemMrMeeseek') {
+                check(item.target===active);
+                result.stock = await debit(db,user.player_id,item.id);
+            } else {
+                const target = item.target===active ? row : team.find(m=>m.owned_morty_id===item.target.owned_morty_id);
+                check(target && target.hp_stat===item.target.hp_stat);
+                if (item.id==='ItemPlutonicRock' || item.id==='ItemPurePlutonicRock') {
+                    const moves = slots(target,{repairMaxima:true});
+                    const live = item.target.owned_attacks;
+                    check(moves.length===live.length && moves.every(m=>live.some(a=>
+                        a.attack_id===m.attack_id && a.position===m.position && a.pp===m.pp)));
+                }
+                // Keep the live party untouched until both the item and counterattack commit.
+                result = await apply(db,target,item.id,{...item.target});
+            }
+            hp = result.hp = Math.max(0,row.hp-item.damage);
+        } else if (chip) {
             await spendChip(db,user);
             result = caught ? await store(db,user,caught,readParty) : {};
             [result.ownedItems] = await db.execute('SELECT item_id,quantity FROM owned_items WHERE player_id=? ORDER BY item_id',
