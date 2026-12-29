@@ -1,11 +1,17 @@
 'use strict';
 const assert = require('node:assert/strict');
 
-// Synthetic teams only for the disposable --check run. No client roster input.
+// Synthetic teams only for disposable Android rehearsals. No client roster input.
 const teams = new Map([1,2,3].map(n=>['AnatomyParkFTUE'+n,
     ['MortyBacterium','MortyMutantFlu'].map((morty_id,i)=>({morty_id,
         custom_morty_name_localisation_id:'DimensionFTUEQuests | label | ANATOMYPARK_DIMENSION_FTUE_DISEASEDMORTY'+(2*n-1+i)
     }))]));
+
+function launcherTeams({checkOnly,preview,requested}) {
+    if (checkOnly && requested && !preview)
+        throw new Error('The automated Park rehearsal requires --shop-preview');
+    return (checkOnly ? preview : requested) ? teams : null;
+}
 
 async function verify(pool,call,reconnect,playerId) {
     let read = await reconnect();
@@ -58,4 +64,4 @@ async function verify(pool,call,reconnect,playerId) {
     assert.equal(removed.affectedRows,1);
     console.log('Verified three synthetic PvCB encounters, custom names, six knockouts and separate first-visit reward');
 }
-module.exports = {teams,verify};
+module.exports = {teams,launcherTeams,verify};

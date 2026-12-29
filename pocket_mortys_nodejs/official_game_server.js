@@ -6284,43 +6284,16 @@ app.post('/session/battle-bot', async (req, res) => {
 
 // -------------------- Anatomy Park FTUE1 PvCB --------------------
 app.post('/session/battle-custom-battle', async (req, res) => {
-    if (parkTeams) {
-        const {session_id,battle_config_id} = req.body ?? {};
-        const team = parkTeams.get(battle_config_id);
-        if (!team || typeof session_id!=='string' || !session_id) return pmError(res,400,'BAD_REQUEST');
-        try {
-            return res.json(await startEventBattle({park:{session_id,team,stage:Number(battle_config_id.at(-1))}}));
-        } catch (error) {
-            if (error instanceof Rejection) return pmError(res,error.status,error.message);
-            return pmError(res,500,'FAILED');
-        }
-    }
-    // Match headers from your original PHP script
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-
-    const session_id = req.body.session_id ? String(req.body.session_id) : '';
-    const dimension_id = req.body.dimension_id ? String(req.body.dimension_id) : '';
-
-    // 1. Validation check
-    if (session_id === '' || dimension_id === '') {
-        return res.status(400).json({
-            error: { code: "BAD_REQUEST" }
-        });
-    }
-
+    const {session_id,battle_config_id} = req.body ?? {};
+    if (typeof session_id!=='string' || !session_id || typeof battle_config_id!=='string' ||
+        !/^AnatomyParkFTUE[1-3]$/.test(battle_config_id)) return pmError(res,400,'BAD_REQUEST');
+    const team = parkTeams?.get(battle_config_id);
+    if (!team) return pmError(res,409,'FAILED');
     try {
-        // Optional: If you need to verify the session exists in the database before processing:
-        // await requireUserBySession(session_id);
-
-        return res.json({});
-
-    } catch (err) {
-        if (err.statusCode === 401) {
-            return res.status(401).json({
-                error: { code: "NOT_AUTHENTICATED" }
-            });
-        }
+        return res.json(await startEventBattle({park:{session_id,team,stage:Number(battle_config_id.at(-1))}}));
+    } catch (error) {
+        if (error instanceof Rejection) return pmError(res,error.status,error.message);
+        return pmError(res,500,'FAILED');
     }
 });
 

@@ -364,6 +364,10 @@ async function main() {
     }
     for (const serial of serials) assert.match(serial,/^emulator-[0-9]+$/);
     if (routeApp) assert.ok(serials.length && !checkOnly,'Use --route-app with --emulator in interactive mode');
+    const parkTeams = require('./park-fixture').launcherTeams({
+        checkOnly,preview:!!preview,requested:process.argv.includes('--park-fixture')
+    });
+    if (parkTeams) console.log('Synthetic Anatomy Park teams enabled for this disposable database only.');
     const content = assets(resolve(__dirname,'../../../pocket-mortys-php-server'),!!preview);
     database = await createDatabase();
     let launching;
@@ -382,7 +386,7 @@ async function main() {
         PM_NODE_STORAGE_TUTORIAL:'',PM_NODE_SHINY_POTION:events && checkOnly?'fixtures-v1':'',
         PM_NODE_MOVING:'hunt-v1',PM_NODE_DIMENSIONS:'quests-v1',JWT_SECRET:randomUUID()});
     runtime.android = {pool:database.pool,port,udpHost,
-        parkTeams:checkOnly && preview ? require('./park-fixture').teams : null,install(app) {
+        parkTeams,install(app) {
         if (routeApp) app.use((req,res,next)=>{
             const asset = content.files.has(req.path) && req.path.split('/').pop();
             // Only log pinned filenames and server-defined route templates.

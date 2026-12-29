@@ -108,3 +108,18 @@ test('installing 012 preserves legacy stock and ownership but records only expli
     const profile = await post('player-details');
     assert.deepEqual(profile.owned_avatars.map(a=>a.player_avatar_id),['AvatarRickDefault','AvatarFrank']);
 });
+
+test('disabled custom battles reject stale dimension requests and Android stage requests without starting',async ()=>{
+    const messages = [];
+    env.world.activeSseConnections.set('p',name=>messages.push(name));
+    try {
+        for (const n of [1,2,3]) {
+            assert.deepEqual(await post('battle-custom-battle',{battle_config_id:'AnatomyParkFTUE'+n},409),
+                {error:{code:'FAILED'}});
+        }
+        for (const fields of [{dimension_id:6},{battle_config_id:'AnatomyParkFTUE4'}])
+            await post('battle-custom-battle',fields,400);
+        assert.deepEqual(messages,[]);
+        assert.equal(env.battles.size,0);
+    } finally { env.world.activeSseConnections.delete('p'); }
+});

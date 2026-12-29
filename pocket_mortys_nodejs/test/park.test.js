@@ -3,7 +3,9 @@ const {test,beforeEach} = require('node:test');
 const assert = require('node:assert/strict');
 const {randomUUID} = require('node:crypto');
 const {stream,until} = require('./stream');
-const env = require('./fixture').setupServer({growth:true,parkTeams:require('../tools/park-fixture').teams});
+const {launcherTeams,teams} = require('../tools/park-fixture');
+const parkTeams = launcherTeams({checkOnly:false,preview:false,requested:true});
+const env = require('./fixture').setupServer({growth:true,parkTeams});
 process.env.PM_NODE_DIMENSIONS='quests-v1';
 const sql = async (...args)=>(await env.pool.query(...args))[0];
 
@@ -13,6 +15,15 @@ beforeEach(async()=>{
     for (const table of ['park_wins','wild_encounters','room_ids','owned_items','owned_morties',
         'decks','mortydex','owned_avatars','users']) await sql('DELETE FROM '+table);
     await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('park','6','1')");
+});
+
+test('only explicit interactive Park rehearsals and preview checks inject synthetic teams',()=>{
+    assert.equal(parkTeams,teams);
+    assert.equal(launcherTeams({checkOnly:false,preview:true,requested:false}),null);
+    assert.equal(launcherTeams({checkOnly:false,preview:false,requested:false}),null);
+    assert.equal(launcherTeams({checkOnly:true,preview:true,requested:false}),teams);
+    assert.equal(launcherTeams({checkOnly:true,preview:false,requested:false}),null);
+    assert.throws(()=>launcherTeams({checkOnly:true,preview:false,requested:true}),/shop-preview/);
 });
 
 async function trainer(name) {
@@ -119,4 +130,75 @@ test('failed park start delivery leaves stage one retryable without reporting su
     const [,start]=frames.find(([name])=>name==='battle:start');
     assert.equal(start.battle_type,'PvCB');
     await a.call('session/battle/move',{battle_id:start.battle_id,type:'RUN'});
+});
+
+test('a starter can clear all three synthetic Park teams with Outburst and shop Serums',async t=>{
+    const a = await trainer('ParkStarter');
+    await sql('UPDATE users SET coins=6000 WHERE player_id=?',[a.player_id]);
+    const events = [];
+    env.world.activeSseConnections.set(a.player_id,(name,data)=>events.push([name,JSON.parse(data)]));
+    t.mock.method(require('node:crypto'),'randomInt',n=>Math.floor(n/2));
+    const growth = require('../lib/growth');
+    const initialStats = growth.initial;
+    t.mock.method(growth,'initial',name=>initialStats(name,()=>8));
+    const profile = ()=>a.call('session/player-details');
+    const initial = await profile();
+    const [lead] = initial.owned_morties;
+    assert.equal(lead.level,5);
+    let coins = initial.coins, serums = 1;
+    const ap = m=>m.owned_attacks.find(r=>r.attack_id==='AttackOutburst').pp;
+    // The fixed median draws knock out an unassisted starter. A lost
+    // attempt must not advance the stage or prevent healing and retry.
+    await a.start(1);
+    const lost = events.findLast(([name])=>name==='battle:start')[1].battle_id;
+    for (let turn=0;turn<ap(lead);turn++) {
+        await a.call('session/battle/ready',{battle_id:lost});
+        await a.call('session/battle/move',{battle_id:lost,owned_morty_id:lead.owned_morty_id,
+            type:'ATTACK',move_id:'AttackOutburst'});
+        if (events.findLast(([name])=>name==='battle:turn-result')[1].outcome!=='CONTINUE') break;
+    }
+    assert.equal(events.findLast(([name])=>name==='battle:turn-result')[1].outcome,'LOSE');
+    assert.deepEqual(await sql('SELECT stage FROM park_wins'),[]);
+    await a.start(2,409);
+    for (const n of [1,2,3]) {
+        await a.call('session/heal');
+        while (serums<9) {
+            const sale = await a.call('session/buy-item',{item_id:'ItemSerum'});
+            coins -= 250;
+            serums++;
+            assert.equal(sale.coins,coins);
+            assert.equal(sale.result.quantity,serums);
+        }
+        await a.start(n);
+        const {battle_id,opponent} = events.findLast(([name])=>name==='battle:start')[1];
+        assert.equal(opponent.type,8);
+        const opponents = new Set([opponent.active_owned_morty]);
+        let outcome,spent=0;
+        while (spent<ap(lead)) {
+            await a.call('session/battle/ready',{battle_id});
+            const heal = (await profile()).owned_morties[0].hp<=9;
+            await a.call('session/battle/move',{battle_id,owned_morty_id:lead.owned_morty_id,
+                type:heal?'ITEM':'ATTACK',move_id:heal?'ItemSerum':'AttackOutburst'});
+            if (heal) serums--;
+            else spent++;
+            const result = events.findLast(([name])=>name==='battle:turn-result')[1];
+            assert.equal(result.battle_id,battle_id);
+            outcome = result.outcome;
+            if (outcome!=='CONTINUE') break;
+            const next = result.player_datas.opponent.active_owned_morty;
+            if (next) opponents.add(next);
+        }
+        assert.equal(outcome,'WIN');
+        assert.deepEqual([...opponents],opponent.owned_morties.map(m=>m.owned_morty_id));
+        const after = await profile();
+        assert.equal(ap(after.owned_morties[0]),ap(lead)-spent);
+        assert.equal(after.owned_morties[0].xp,lead.xp);
+        assert.equal(after.xp,initial.xp);
+        assert.equal(after.owned_items.find(r=>r.item_id==='ItemSerum').quantity,serums);
+        assert.equal(after.coins,coins);
+        if (n<3) await a.claim(409);
+    }
+    assert.deepEqual((await a.claim()).rewards.map(r=>r.player_avatar_id),['AvatarDrXenonBloom']);
+    assert.deepEqual((await a.claim()).rewards,[]);
+    assert.equal((await profile()).owned_avatars.filter(a=>a.player_avatar_id==='AvatarDrXenonBloom').length,1);
 });

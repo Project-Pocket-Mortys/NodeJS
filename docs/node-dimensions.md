@@ -182,7 +182,7 @@ Android 2.41.0 ARM64, Unity 2022.3.62f2, metadata 31. REA 6.8.0 inspected libil2
 | Method | RVA | Observation |
 | --- | --- | --- |
 | AnatomyParkFTUEManager StartFTUEPart3, Part6 and Part8 coroutine MoveNext | 0x163237c, 0x1633498, 0x1634450 | Calls SendInviteCustomBattle with AnatomyParkFTUE1, AnatomyParkFTUE2 and AnatomyParkFTUE3 respectively |
-| NetworkBattleInviteAPI.SendInviteCustomBattle | 0x178bc48 | POST /session/battle-custom-battle uses anonymous type 8 with battle_config_id and session_id. The old Node handler requires dimension_id instead. |
+| NetworkBattleInviteAPI.SendInviteCustomBattle | 0x178bc48 | POST /session/battle-custom-battle uses anonymous type 8 with battle_config_id and session_id. The old Node handler required dimension_id. |
 | SendInviteCustomBattle callback | 0x178d17c | Parses HTTP error state. No roster parsed from HTTP success. |
 | NetworkBattleAPI.BattleStartHandler | 0x1788674 | PvCB selects MPOpponentData, ordinary metadata and opponent type 8. MPBattleOpponent.IsCustomBattle at 0x15747a0 checks 8. |
 | MPOpponentMortyData.SetFromDict | 0x158cb1c | Reads custom_morty_name_localisation_id into member offset 0x60. |
@@ -197,15 +197,48 @@ bash tools/research/rea.sh inspect-artifact .research/android/split_config.arm64
 bash tools/research/ghidra-targeted.sh /tmp/park.json '.*(SendInviteCustomBattle|IsCustomBattle|AnatomyParkFTUEManager|GetCustomMortyNameFromLocalisationId|MPOpponentMortyData.*SetFromDict|BattleStartHandler).*'
 ```
 
-From the Node server folder run `node tools/android-server.js --check --shop-preview --events --trading`. Append `--emulator $adb emulator-5616` for the disposable emulator shell transport. Only the shop preview check injects the synthetic park teams during its world 6 visit. Normal server and routed Unity launches retain the previous handler.
+From the Node server folder run `node tools/android-server.js --check --shop-preview --events --trading`. Append `--emulator $adb emulator-5616` for the disposable emulator shell transport. The automated shop preview check injects synthetic Park teams during its world 6 visit.
 
 The test pairs labels in numerical order with MortyBacterium and MortyMutantFlu at the lead's level. It spends six staged Meeseeks Boxes, rejects capture, stale results and concurrent starts, checks unchanged XP, collection and wallets, and verifies that completion still requires the separate avatar callback. The encounter ledger and regular item-use counters apply. The test supplies no trainer win credit, XP, dex progress or extra payout. These fixtures establish neither original balance nor Unity playback. Before enabling gameplay, resolve team selection, reward policy and how to reconcile an existing partial client save with an empty server history. Verify native starts, results, retry and the final avatar screen.
+
+### Interactive Park rehearsal
+
+The isolated launcher accepts `--park-fixture` for a disposable test account
+with a fresh local quest history. Use the [Android setup](node-android-bootstrap.md)
+and append the flag to the interactive launch command. For example, with
+an idle fixture port and the test emulator already configured, run
+
+```powershell
+node tools/android-server.js --emulator $adb emulator-5616 --route-app --shop-preview --park-fixture
+```
+
+The optional shop preview starts a new trainer at level 10. Without it,
+reach level 10 through normal play. The Park switch supplies no items,
+currency or client progress. Verify that the three invitations in world
+6 each open a battle, the six localized names render, a loss permits a
+retry and the separate final request awards Dr Xenon Bloom once. A
+partial client save may request a later stage before the test database
+has the earlier wins. No automatic save conversion is performed.
+
+Without teams, the server rejects a valid stage with HTTP 409 FAILED.
+A dimension ID alone or an unknown stage returns HTTP 400 BAD_REQUEST.
+These are local error choices. The Android 2.41.0 ARM64 metadata lists
+FAILED as value 11 of eSendInviteError (type 472). No private start frame
+or successful admission is generated for a disabled battle.
+
+Run `node --test test/park.test.js test/baseline-dimensions.test.js`.
+The attack test supplies a level-10 trainer, a level-5 starter and 6,000
+synthetic coins. Enemy IVs of 8 and fixed midpoint combat draws cause an initial loss.
+The test heals, buys Serums, then clears all three teams using Outburst
+and in-battle healing. It checks AP, stock, wallet, XP and one avatar
+award. This is a server rehearsal. Native dialogue, visual presentation
+and the original enemy rosters remain unverified.
 
 ### Anatomy Park recovery in the isolated checks
 
 The same Android build restores three local flags. MPAnatomyParkFTUEInfo's constructor at RVA 0x15e4198 reads MultiplayerSaveData offsets 0xe6, 0xe7 and 0xe8 for completed parts 3, 6 and 9. They populate the runtime flags at 0x14 through 0x17, 0x18 through 0x1a and 0x1b through 0x1c respectively. ResetFTUE at 0x15e4968 clears runtime state and calls ResetAnatomyParkFTUE at 0x1499510. SetUpToFTUEPart8 at 0x15e49c4 saves the first two flags and clears the third. PlayNextFTUE at 0x162fcd8 can clear paired flags after a lockout at the healing centre. To reproduce, include `MPAnatomyParkFTUEInfo|ResetAnatomyParkFTUE` in the Ghidra method alternatives above.
 
-The server has no verified way to read those local flags. In the disposable check, migration 016 creates an empty park_wins table with unique first victories per account and stage. The account lock serializes admission, victory and the separate first-visit reward request. Each victory commits with the last turn, its item debit and encounter outcome. Retreat, loss and disconnect do not advance the stage. A local reset can replay an earlier stage before the avatar claim. Replays retain the first victory and still spend any items used. The claim requires three consecutive wins. Existing completed visits return the usual empty reward on retry even without win rows. No other dimension or normal launcher uses this gate.
+The server has no verified way to read those local flags. In the disposable check, migration 016 creates an empty park_wins table with unique first victories per account and stage. The account lock serializes admission, victory and the separate first-visit reward request. Each victory commits with the last turn, its item debit and encounter outcome. Retreat, loss and disconnect do not advance the stage. A local reset can replay an earlier stage before the avatar claim. Replays retain the first victory and still spend any items used. The claim requires a win at each stage in order. Losses preserve earlier wins. Existing completed visits return the usual empty reward on retry even without win rows. This gate applies only to world 6 with synthetic teams loaded.
 
 The isolated park stages now accept older saves without trainer or
 fighter growth records. Admission still requires level 10, world 6,
