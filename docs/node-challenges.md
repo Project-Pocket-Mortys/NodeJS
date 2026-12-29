@@ -9,7 +9,7 @@ The [PHP comparison and Android evidence](https://github.com/Project-Pocket-Mort
 * A shop item purchase credits one purchase and the actual coins or coupons debited. Storage expansion is excluded.
 * Wild starts, wins and successful captures count separately. A spent chip also counts as an item use, including a failed capture. Party and battle item uses, successful crafts and completed evolutions count on commit.
 * Morty levels count by levels gained. Enrolled trainers receive bot completion credit on a win or loss with a verified actor and win credit on victory. Retreat gives no credit. The weekly trainer objective requires enrollment and level 95 or below when drawn.
-* Friend and arena assignments stay excluded pending transactional friend approval and playable arena battles. See [trainer battles](node-bots.md) for opt-in combat and victory awards.
+* Friend assignments stay excluded pending transactional friend approval. [Arena assignments](node-fight-pit.md) require a playable event at draw time. See [trainer battles](node-bots.md) for opt-in combat and victory awards.
 
 ## HTTP and events
 

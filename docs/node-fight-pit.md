@@ -1,0 +1,45 @@
+# Isolated Node Fight Pit
+
+Apply migrations 001 through 009 in order to a disposable Node schema and set PM_NODE_GROWTH=campaign-v1 and PM_NODE_ARENA=encounter-v1. Set PM_NODE_CHALLENGES=rotate-v1 to include arena objectives when a playable event exists at draw time. Enroll a new test trainer using registration. The separate bot switch is optional. The default Node handlers and existing arena tables are untouched.
+
+Migration 009 creates no schedule. For local play on the isolated database only, the following SQL creates a one-hour window with five minutes of grace, one minute before settlement and one hour for claims. All boundaries are UTC Unix milliseconds. Keep the server and database clocks aligned.
+
+```sql
+SET @t = CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000 AS UNSIGNED);
+INSERT INTO pit_events (event_id,visible_at,starts_at,closes_at,kickout_at,rewards_at,ends_at)
+VALUES (UUID(),@t,@t,@t+3600000,@t+3900000,@t+3960000,@t+7560000);
+```
+
+## Evidence and policy
+
+The pinned PHP comparison links to the Android 2.41.0 REA analysis for [event phases](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/fight-pit-events.md), [entry and turns](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/fight-pit-battles.md) and [standings and rewards](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/fight-pit-settlement.md). The schedule, costs, scoring, AI and settlement rules are replacement policies. The 48 reward components across 15 tiers come from the shipped table.
+
+Every route uses POST and session_id. All except events/list and rewards/pending/list also take event_id.
+
+| Route | Contract |
+| --- | --- |
+| /arena/events/list | events array with phase and reward countdowns in milliseconds. Each SSE connection receives arena:event-started for visible events, then arena:event-phase-change including ENDED. The server polls once per second per stream. |
+| /arena/energy/fetch | energy_amount and ISO energy_time. Start at five and regenerate one every 30 minutes up to five. |
+| /arena/battle/bot | Require boolean use_energy and is_tutorial. The first tutorial per account is free only when selecting available energy. Otherwise pay one energy or two coupons at zero energy. A coupon tutorial consumes the allowance. Respond with rank, scores, energy, shard, opponent and payment indicators. Private battle:start omits the coupon balance. |
+| /arena/scores/list | Ranked results, team previews and adjacent tier thresholds. A player without a score receives ARENA_UNREGISTERED_PLAYER_ERROR. |
+| /arena/rewards/list | All bracket components. |
+| /arena/rewards/pending/list | result array of unclaimed cooldown events with rank, event_data and rewards. |
+| /arena/rewards/claim | result array of grants for the final rank. Each grant reports the amount and absolute balance or stack. A full stack rolls back the entire tier. |
+
+The room stays free of synthetic opponents. A private PvA battle uses a normal MortyGunk at the lead's level. Use /session/battle/ready and /session/battle/move. Allow 180 seconds to ready and 30 seconds to select, capped at kickout. Closed events allow ongoing battles to finish until kickout. Party HP, AP and item debits persist. Capture is disabled. A win awards trainer XP and 25 trophies. A loss or retreat deducts ten down to zero. Wins and losses count as trainer and arena completions. Retreat and abandonment give no challenge completion. No Morty XP or immediate prize is paid.
+
+A match receipt binds admission to its original opponent, room and growth data. Normal timeouts and disconnects abandon without refunds. A match lost to a process restart cannot resume. The next successful admission can retire an orphan after the last persisted turn's 180-second readiness window plus one second of timestamp precision, or at kickout. Live turns and SSE still require the same Node worker. Once a match ends, a new identical entry request is indistinguishable from an intentional rematch.
+
+Ties use earliest achievement of the current score, then player ID. The first cooldown standings or payout read freezes the ranks and catalog under the event lock. Players outside the first 5,000 have no tier. Claims expire at event end.
+
+## Reproduction
+
+From pocket_mortys_nodejs with Docker and Node dependencies installed, regenerate using the sibling PHP clone and run the isolated fixtures.
+
+```powershell
+node tools/export-arena.js ../../pocket-mortys-php-server
+git diff --exit-code -- lib/arena-rewards.json
+node --test test/shop.test.js test/evolution.test.js test/growth.test.js test/wild.test.js test/effects.test.js test/items.test.js test/challenges.test.js test/arena.test.js
+```
+
+The tests use a temporary MariaDB 10.11 instance with loopback HTTP, real SSE and synthetic accounts. They simulate a second worker by removing the local match from memory. Still verify the event panel, both tutorial payment paths, battle return, standings and full-bag retry in the Android emulator. The original matchmaking service and live defense teams remain outside the solo replacement.
