@@ -9,6 +9,7 @@ const {Battles,SpawnedMorties} = require('./world');
 const growth = require('./growth');
 const combat = require('./wild-combat');
 const effects = require('./wild-effects');
+const items = require('./items');
 const {check} = combat;
 const chip = 'ItemMortyChip';
 const decode = value => typeof value === 'string' ? JSON.parse(value) : value;
@@ -88,15 +89,9 @@ async function start(pool,session,player,room,spawn,project) {
 }
 
 async function applyChip(db,user,enemy,inputs,roll) {
-    const [stock] = await db.execute('SELECT id,player_id,item_id,quantity FROM owned_items WHERE player_id=? AND item_id=? FOR UPDATE',
-        [user.player_id,chip]);
-    const item = stock[0];
-    check(stock.length === 1 && item.player_id === user.player_id && item.item_id === chip &&
-        Number.isInteger(item.quantity) && item.quantity > 0 && item.quantity <= 32767);
     const [[{total}]] = await db.execute('SELECT COUNT(*) AS total FROM owned_morties WHERE player_id=?',[user.player_id]);
     check(total < user.morty_slots);
-    await db.execute('UPDATE owned_items SET quantity=quantity-1 WHERE id=?',[item.id]);
-    const result = {quantity:item.quantity-1};
+    const result = await items.debit(db,user.player_id,chip,32767);
     if (!combat.caught(enemy.hp_stat,enemy.hp,roll)) return result;
     const {owned_attacks,is_poisoned,is_paralysed,...fields} = enemy;
     const row = {...fields,owned_morty_id:crypto.randomUUID(),player_id:user.player_id,is_locked:0,
@@ -132,12 +127,13 @@ async function move(pool,session,battle,request,spawn,project) {
         const active = project(row);
         const turn_datas = [];
         const player = {attacks_to_learn:[],move_log:{cooldown:{},count:{[type]:1},cooldown_next:{ITEM:1},last_move_type:type}};
-        let outcome = 'CONTINUE', captured = null;
+        let outcome = 'CONTINUE', captured = null, bench;
         if (type === 'RUN') {
             outcome = 'RUN';
             turn_datas.push({type,attacker_player_id:player_id});
         } else {
-            check(owned_morty_id === currentId && row.hp > 0 && battle.deadline > Date.now());
+            const restorative = type === 'ITEM' && move_id !== chip && move_id !== 'ItemMrMeeseek';
+            check((restorative || owned_morty_id === currentId) && row.hp > 0 && battle.deadline > Date.now());
             const state = await effects.load(db,battle_id,team,active,forced);
             const stages = state.party[active.owned_morty_id].stages;
             let countered = false;
@@ -151,6 +147,26 @@ async function move(pool,session,battle,request,spawn,project) {
                 turn_datas.push({type,attacker_player_id:player_id,defender_player_id:other,owned_morty_id:move_id,
                     attacker_morty_datas:[{owned_morty_id:move_id,hp:active.hp,...effects.flags(active)}],
                     defender_morty_datas:[]});
+            } else if (restorative) {
+                const targetRow = team.find(m => m.owned_morty_id === owned_morty_id);
+                check(targetRow);
+                const target = targetRow === row ? active : project(targetRow);
+                Object.assign(target,effects.flags(state.party[owned_morty_id]));
+                const {effect_value,stock,snapshot} = await items.apply(db,targetRow,move_id,target);
+                if (targetRow !== row) {
+                    Object.assign(state.party[owned_morty_id],effects.flags(target));
+                    bench = project(targetRow);
+                }
+                player.owned_items = [stock];
+                turn_datas.push({type,owned_morty_id,item_id:move_id,success:true,effect_value,
+                    attacker_player_id:player_id,defender_player_id:other,
+                    attacker_morty_datas:[snapshot],defender_morty_datas:[]});
+            } else if (type === 'ITEM' && move_id === 'ItemMrMeeseek') {
+                player.owned_items = [await items.debit(db,player_id,move_id)];
+                turn_datas.push({type,owned_morty_id,item_id:move_id,success:true,effect_value:enemy.hp,
+                    attacker_player_id:player_id,defender_player_id:other,attacker_morty_datas:[],
+                    defender_morty_datas:[{owned_morty_id:enemy.owned_morty_id,hp:0}]});
+                enemy.hp = 0;
             } else if (type === 'ITEM') {
                 check(move_id === chip);
                 combat.choose(enemy,active);
@@ -203,7 +219,7 @@ async function move(pool,session,battle,request,spawn,project) {
             'turn_number=turn_number+1,next_roll=? WHERE battle_id=? AND turn_number=? AND outcome=\'ACTIVE\'',
             [JSON.stringify(enemy),['CONTINUE','FORCE_SWITCH'].includes(outcome) ? 'ACTIVE' : outcome,captured,crypto.randomInt(255),battle_id,turn]);
         check(saved.affectedRows === 1);
-        return {active,enemy,event:{battle_id,outcome,turn_datas,player_datas:{player,opponent:{}},
+        return {active,enemy,bench,event:{battle_id,outcome,turn_datas,player_datas:{player,opponent:{}},
             ...(outcome === 'RUN' ? {battle_abandoned:true} : {})}};
     });
 }

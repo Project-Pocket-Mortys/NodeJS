@@ -1,0 +1,120 @@
+'use strict';
+const {test,beforeEach} = require('node:test');
+const assert = require('node:assert/strict');
+const {randomUUID} = require('node:crypto');
+const {setupServer} = require('./fixture');
+const {restore} = require('../lib/items');
+const env = setupServer();
+const owner = randomUUID(), session = randomUUID(), target = randomUUID(), foreign = randomUUID();
+const sql = async (stmt,args=[]) => (await env.pool.execute(stmt,args))[0];
+const use = async (item_id,fields={}) => {
+    const response = await fetch(env.origin+'/session/use-item',{method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({session_id:session,owned_morty_id:target,item_id,...fields})});
+    return {status:response.status,body:await response.json()};
+};
+const give = (item,amount=1) => sql('INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,?,?)',[owner,item,amount]);
+const balance = async item => (await sql('SELECT quantity FROM owned_items WHERE item_id=?',[item]))[0].quantity;
+const load = async () => (await sql('SELECT * FROM owned_morties WHERE owned_morty_id=?',[target]))[0];
+beforeEach(async () => {
+    env.battles.clear();
+    for (const table of ['owned_items','owned_morties','users']) await sql('DELETE FROM '+table);
+    await sql("INSERT INTO users(secret,session_id,player_id,state) VALUES ('fixture',?,?,'WORLD')",[session,owner]);
+    const attacks = [{attack_id:'AttackOutburst',position:2,pp:1,pp_stat:12}];
+    for (const [player,id] of [[owner,target],[randomUUID(),foreign]]) {
+        await sql('INSERT INTO owned_morties (owned_morty_id,player_id,morty_id,level,hp,hp_stat,variant,attacks_array) '+
+            "VALUES (?,?,'MortyDefault',5,3,21,'Normal',?)",[id,player,JSON.stringify(attacks)]);
+    }
+});
+
+test('world item use serializes last stock and returns the resulting stack including zero',async () => {
+    await give('ItemSerum');
+    const results = await Promise.all([use('ItemSerum'),use('ItemSerum')]);
+    assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
+    const {body} = results.find(r=>r.status===200);
+    assert.deepEqual(body.owned_items,[{item_id:'ItemSerum',quantity:0}]);
+    assert.equal(body.is_success,true);
+    assert.equal(body.effect_value,18);
+    assert.equal(body.owned_morties[0].hp,21);
+    assert.equal((await load()).hp,21);
+    assert.equal(await balance('ItemSerum'),0);
+    await sql('UPDATE owned_items SET quantity=2');
+    assert.equal((await use('ItemSerum')).status,409);
+    assert.equal(await balance('ItemSerum'),2);
+});
+
+test('world items reject invalid sessions, foreign ownership, battles and duplicate stacks',async () => {
+    await give('ItemSerum');
+    assert.equal((await use('ItemSerum',{session_id:randomUUID()})).status,401);
+    assert.equal((await use('ItemSerum',{owned_morty_id:foreign})).status,404);
+    assert.equal((await use('ItemMrMeeseek')).status,400);
+    env.battles.set('shared',{opponent:{player_id:owner},state:'ACTIVE'});
+    assert.equal((await use('ItemSerum')).status,409);
+    env.battles.clear();
+    assert.equal(await balance('ItemSerum'),1);
+    await give('ItemSerum');
+    assert.equal((await use('ItemSerum')).status,409);
+    assert.equal((await load()).hp,3);
+});
+test('revive and AP rocks round down, preserve slot gaps and reject no-effect uses',async () => {
+    await give('ItemHalzinger',2);
+    await give('ItemPlutonicRock',3);
+    await sql('UPDATE owned_morties SET hp=0');
+    assert.equal((await use('ItemPlutonicRock')).status,409);
+    assert.equal((await use('ItemHalzinger')).body.effect_value,50);
+    assert.equal((await load()).hp,10);
+    assert.equal((await use('ItemHalzinger')).status,409);
+    assert.equal(await balance('ItemHalzinger'),1);
+    assert.equal((await use('ItemPlutonicRock')).body.effect_value,50);
+    assert.deepEqual(JSON.parse((await load()).attacks_array),[{attack_id:'AttackOutburst',position:2,pp:7,pp_stat:12}]);
+    assert.equal((await use('ItemPlutonicRock')).status,200);
+    assert.equal((await use('ItemPlutonicRock')).status,409);
+    assert.equal(await balance('ItemPlutonicRock'),1);
+    const single = {hp:0,hp_stat:1};
+    restore('ItemHalzinger',single);
+    assert.equal(single.hp,1);
+    assert.throws(()=>restore('ItemPlutonicRock',{...single,owned_attacks:[
+        {attack_id:'AttackAntiMatterBomb',position:1,pp:0,pp_stat:1}]}),/FAILED/);
+});
+test('late target failure rolls back item debit',async () => {
+    await give('ItemGreatSerum');
+    await sql("CREATE TRIGGER fail_heal BEFORE UPDATE ON owned_morties FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try {
+        assert.equal((await use('ItemGreatSerum')).status,500);
+        assert.equal(await balance('ItemGreatSerum'),1);
+        assert.equal((await load()).hp,3);
+    } finally { await sql('DROP TRIGGER fail_heal'); }
+    assert.equal((await use('ItemGreatSerum')).status,200);
+});
+test('fixed restoratives, full recover and single cures preserve unrelated state',() => {
+    for (const [item,amount] of Object.entries({ItemSerum:20,ItemGreatSerum:50,ItemSensationalSerum:200,
+        ItemPureSerum:299,ItemEasterEgg:30,ItemPumpkin:30,ItemSpicyBBQPizza:200,ItemBreakfastMedley:200})) {
+        const m = {hp:1,hp_stat:300};
+        assert.equal(restore(item,m),amount);
+        assert.equal(m.hp,amount+1);
+    }
+    const m = {hp:30,hp_stat:30,is_poisoned:true,is_paralysed:true};
+    restore('ItemPoisonCure',m);
+    assert.equal(m.is_paralysed,true);
+    assert.throws(()=>restore('ItemPoisonCure',m),/FAILED/);
+    restore('ItemFullRecover',m);
+    assert.deepEqual(m,{hp:30,hp_stat:30,is_poisoned:false,is_paralysed:false});
+    assert.throws(()=>restore('ItemFullRecover',m),/FAILED/);
+});
+
+test('odd AP floors per slot, stale maxima repair only with gain and malformed data cannot debit',async () => {
+    await give('ItemPlutonicRock',2);
+    const slot = {attack_id:'AttackNoEscape',position:1,pp:1,pp_stat:2};
+    const write = data => sql('UPDATE owned_morties SET attacks_array=? WHERE owned_morty_id=?',[data,target]);
+    for (const raw of ['{','[]',JSON.stringify([{...slot,pp:'1extra'}]),JSON.stringify([slot,slot]),
+        JSON.stringify([{...slot,pp:7}]),JSON.stringify([{...slot,pp:8}]),JSON.stringify([{...slot,attack_id:'missing'}])]) {
+        await write(raw);
+        assert.equal((await use('ItemPlutonicRock')).status,409);
+        assert.equal(await balance('ItemPlutonicRock'),2);
+        assert.equal((await load()).attacks_array,raw);
+    }
+    await write(JSON.stringify([slot]));
+    assert.equal((await use('ItemPlutonicRock')).status,200);
+    assert.deepEqual(JSON.parse((await load()).attacks_array),[{...slot,pp:4,pp_stat:7}]);
+    assert.equal(await balance('ItemPlutonicRock'),1);
+});

@@ -4660,11 +4660,12 @@ app.post('/session/battle/move', async (req, res) => {
             }
             releaseMove = reserveParty(playerId);
             if (!releaseMove) return res.status(409).json({success:false});
-            const {active,enemy,event} = await wild.move(pool,sessionId,battle,req.body,spawn,projectOwnedMorty);
+            const {active,enemy,event,bench} = await wild.move(pool,sessionId,battle,req.body,spawn,projectOwnedMorty);
             clearTimeout(battle.timeoutId);
             battle.deadline = null;
             ++battle.turn;
             Object.assign(battle.player.owned_morties.find(m => m.owned_morty_id === active.owned_morty_id),active);
+            if (bench) Object.assign(battle.player.owned_morties.find(m => m.owned_morty_id === bench.owned_morty_id),bench);
             battle.player.active_owned_morty = active.owned_morty_id;
             battle.opponent.owned_morties[0] = enemy;
             sendPrivateSSE(playerId,'battle:turn-result',event);
@@ -9087,6 +9088,7 @@ app.post('/session/incentive/reject', async (req, res) => {
 });
 
 installAttacks(app,pool,Battles,projectOwnedMorty);
+require('./lib/items').installItems(app,pool,Battles,projectOwnedMorty);
 
 const recipes = [
     {
