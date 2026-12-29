@@ -79,6 +79,43 @@ test('shop completion alerts once and simultaneous claims pay only the owner onc
     assert.equal((await post('player-details')).body.challenge_reward,false);
 });
 
+test('one storage upgrade completes weekly coupon spending without buying an item',async ()=>{
+    const weekly = await seed('ChallengeSpendPremium',10,'weekly');
+    const daily = await seed('ChallengeItemPurchaseNumber',2);
+    const upgrade = ()=>post('morty/slots/buy');
+    const attempts = await Promise.all([upgrade(),upgrade()]);
+    assert.deepEqual(attempts.map(r=>r.status).sort(),[200,400]);
+    assert.deepEqual(attempts.find(r=>r.status===200).body,{morty_slots:450,coupons:0});
+    const board = (await list()).body;
+    assert.equal(board.find(row=>row.challenge_id===weekly).progress,15);
+    assert.equal(board.find(row=>row.challenge_id===daily).progress,2);
+    assert.deepEqual(events,[['p','challenge:complete','[]']]);
+    const profile = (await post('player-details')).body;
+    assert.deepEqual([profile.morty_slots,profile.coupons,profile.challenge_reward],[450,0,true]);
+    assert.equal((await claim(weekly,'t')).status,404);
+    const claims = await Promise.all([claim(weekly),claim(weekly)]);
+    assert.deepEqual(claims.map(r=>r.status).sort(),[200,409]);
+    const saved = (await post('player-details')).body;
+    assert.deepEqual([saved.morty_slots,saved.coupons,saved.challenge_reward],[450,3,false]);
+});
+
+test('storage upgrade rolls back with progress and stops credit at the slot cap',async ()=>{
+    await seed('ChallengeSpendPremium',0,'weekly');
+    await sql("UPDATE users SET morty_slots=650,coupons=10 WHERE player_id='p'");
+    const upgrade = ()=>post('morty/slots/buy');
+    const state = ()=>sql("SELECT morty_slots,coupons,progress FROM users JOIN challenge_assignments "+
+        "ON users.id=user_id WHERE player_id='p' AND tag='SpendPremium'");
+    await sql("CREATE TRIGGER reject_storage_progress BEFORE UPDATE ON challenge_assignments FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try {
+        assert.equal((await upgrade()).status,500);
+        assert.deepEqual(await state(),[{morty_slots:650,coupons:10,progress:0}]);
+    } finally { await sql('DROP TRIGGER reject_storage_progress'); }
+    assert.equal((await upgrade()).status,200);
+    assert.equal((await upgrade()).status,400);
+    assert.deepEqual(await state(),[{morty_slots:750,coupons:5,progress:5}]);
+    assert.deepEqual(events,[]);
+});
+
 test('a full stack keeps the grant pending and a later retry credits exactly one',async ()=>{
     const id = await seed('ChallengeWildMorty',5);
     await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p','ItemSerum',10)");

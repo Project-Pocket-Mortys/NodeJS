@@ -77,9 +77,12 @@ function handler(pool, action) {
             await db.beginTransaction();
             const user = await lockAccount(db, session_id);
             const body = await action(db, user, item_id);
-            await challenges.commit(db,user,storage ? {} : {
-                PurchaseItemNumber:1,SpendGrind:user.coins-body.coins,SpendPremium:user.coupons-body.coupons
-            });
+            const actions = {SpendPremium:user.coupons-body.coupons};
+            if (!storage) {
+                actions.PurchaseItemNumber = 1;
+                actions.SpendGrind = user.coins-body.coins;
+            }
+            await challenges.commit(db,user,actions);
             return res.json(body);
         } catch (err) {
             if (db) {
