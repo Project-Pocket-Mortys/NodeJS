@@ -861,3 +861,18 @@ test('campaign room refresh and fresh SSE use the combat level cap for bot previ
         assert.doesNotMatch(JSON.stringify(visible),/ivs|evs|owned_attacks/);
     }
 });
+
+test('campaign bot late READY abandons the reservation without a turn or XP',async t=>{
+    const f = await campaignBot(t,[5]);
+    const battle = env.battles.get(f.battle_id);
+    assert.ok(battle.readyBy>Date.now());
+    battle.readyBy = Date.now()-1;
+    assert.equal((await f.ready()).status,409);
+    assert.equal(f.spawn.state,'WORLD');
+    assert.equal(env.battles.has(f.battle_id),false);
+    assert.deepEqual(f.turns().map(turn=>turn.outcome),['ABANDONED']);
+    assert.equal((await f.move()).status,404);
+    assert.deepEqual(await query('SELECT outcome,turn_number FROM wild_encounters WHERE battle_id=?',[f.battle_id]),
+        [{outcome:'ABANDONED',turn_number:0}]);
+    assert.deepEqual(await query('SELECT * FROM bot_xp_awards WHERE battle_id=?',[f.battle_id]),[]);
+});

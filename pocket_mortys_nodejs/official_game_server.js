@@ -3272,6 +3272,7 @@ app.post('/session/battle-wild-morty', async (req, res) => {
         if (growth.enabled()) {
             const payload = await wild.start(pool,sessionId,playerId,roomId,wildPayload,projectOwnedMorty);
             broadcastRoomSSE(roomId,'room:wild-morty-state-changed',{wild_morty_id:wildMortyIdInput,state:'BATTLE'});
+            waitForCampaignReady(Battles.get(payload.battle_id));
             if (!deliverCampaignFrame(payload,'battle:start',payload)) {
                 await expireCampaignBattle(Battles.get(payload.battle_id),'undelivered',true);
                 return res.status(409).json({success:false});
@@ -3554,8 +3555,8 @@ app.post('/session/battle-wild-morty', async (req, res) => {
 // ============================================================================
 // ⏱️ BATTLE READY & INITIALIZATION
 // ============================================================================
-function waitForEventReady(battle) {
-    battle.readyBy = Math.min(battle.kickout,Date.now()+180000);
+function waitForCampaignReady(battle) {
+    battle.readyBy = Math.min(battle.kickout ?? Infinity,Date.now()+180000);
     battle.timeoutId = setTimeout(expireCampaignBattle,Math.max(1,battle.readyBy-Date.now()),battle).unref();
 }
 
@@ -3716,7 +3717,10 @@ app.post('/session/battle/ready', async (req, res) => {
             if (!release) return res.status(409).json({success:false});
             try {
                 if (battle.deadline || battle.state !== 'ACTIVE') return res.status(409).json({success:false});
-                if (battle.readyBy && battle.readyBy<=Date.now()) return res.status(409).json({success:false});
+                if (battle.readyBy && battle.readyBy<=Date.now()) {
+                    await expireCampaignBattle(battle,'timer',true);
+                    return res.status(409).json({success:false});
+                }
                 clearTimeout(battle.timeoutId);
                 battle.readyBy = null;
                 battle.deadline = Math.min(battle.kickout ?? Infinity,Date.now()+30000);
@@ -4484,7 +4488,7 @@ app.post('/session/battle/move', async (req, res) => {
             }
             if (!['CONTINUE','FORCE_SWITCH'].includes(event.outcome)) {
                 finishCampaignBattle(battle,spawn,['WIN','CAUGHT'].includes(event.outcome));
-            } else if (battle.eventSpawn) waitForEventReady(battle);
+            } else waitForCampaignReady(battle);
             return res.json({success:true});
         }
 
@@ -6685,6 +6689,7 @@ app.post('/session/battle-bot', async (req, res) => {
         if (growth.enabled() && process.env.PM_NODE_BOTS === 'campaign-v1') {
             if (!Number.isFinite(botDistance)) return res.status(403).json({success:false});
             const payload = await wild.start(pool,sessionId,playerId,roomId,botPayload,projectOwnedMorty,true);
+            waitForCampaignReady(Battles.get(payload.battle_id));
             if (!deliverCampaignFrame(payload,'battle:start',payload)) {
                 await expireCampaignBattle(Battles.get(payload.battle_id),'undelivered',true);
                 return res.status(409).json({success:false});
@@ -7436,7 +7441,7 @@ async function startEventBattle(options) {
             state:'WORLD',username:'Fight Pit Trainer',player_avatar_id:'AvatarRickDefault',placement:[0,0]};
         const {payload,response} = await wild.start(pool,session_id,player_id,room_id,spawn,projectOwnedMorty,true,options);
         const battle = Battles.get(payload.battle_id);
-        waitForEventReady(battle);
+        waitForCampaignReady(battle);
         if (!deliverCampaignFrame(payload,'battle:start',payload)) {
             // COMMIT already succeeded. Apply normal disconnect settlement.
             await expireCampaignBattle(battle,'undelivered',true);

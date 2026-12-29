@@ -76,3 +76,27 @@ Node's placement pools overlap at (49,84), (24,57) and (24,76). Filter occupied 
 Run `node tools/android-server.js --check` against the disposable launcher. It uses the normal room population and host UDP position, opens and retreats from all three bots and seven wild opponents, then captures the eighth with a fixture roll of zero. It checks the replacement SSE against a fresh join and reloads the collection and chip count. The optional emulator transport check does not establish Unity rendering or tile accessibility.
 
 See [room battle delivery](node-integration.md#room-battle-delivery) for disconnected starts, spawn release and same-session retries.
+
+## Readiness and storage recovery
+
+A campaign wild or bot encounter now waits up to 180 seconds for READY
+after admission and after each CONTINUE or FORCE_SWITCH. This applies
+Node's existing event readiness limit to ordinary campaign encounters.
+It is a local timeout policy. A scheduled encounter still ends at its
+earlier event deadline. A valid READY replaces this timer with the existing
+30-second move window. Pings do not extend either timer.
+
+An overdue READY can release the reservation even if the timer callback
+has yet to run. Expiry records ABANDONED at the current turn, restores the
+opponent to WORLD and sends one private result. It never spends another
+item or awards a victory. Legacy and human battle timers are unchanged.
+
+Run `node --test test/wild.test.js test/growth.test.js` from the server
+directory. The tests exercise the scheduled callback before READY and
+after a failed chip, a late bot READY and a duplicate timer delivery.
+A separate test sets storage capacity to one for a trainer with a single
+starter. A full-storage rejection preserves the chip and the original
+move deadline. A five-coupon upgrade allows two racing capture attempts
+within that window. One capture, one chip debit and 101 slots survive
+profile reload. This sequence tests HTTP behavior. Android's ability
+to open the storage shop during a turn remains unverified.

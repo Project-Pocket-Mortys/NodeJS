@@ -1118,3 +1118,61 @@ test('a room transfer during stream authentication supersedes the old room snaps
     await until(()=>conn.roomId==='new-room');
     assert.ok(!env.world.activeRoomSseConnections.get(room)?.has(conn.sseSend));
 });
+
+test('wild readiness expires before the first turn and renews after a failed chip',async t=>{
+    const timers = [];
+    const schedule = globalThis.setTimeout;
+    t.mock.method(globalThis,'setTimeout',(callback,delay,...args)=>{
+        if (callback.name==='expireCampaignBattle' && delay>30000)
+            timers.push({delay,fire:()=>callback(...args)});
+        return schedule(callback,delay,...args);
+    });
+    const f = await encounter(t);
+    assert.equal(timers.length,1);
+    assert.ok(timers[0].delay<=180000 && timers[0].delay>179000);
+    env.battles.get(f.battle_id).readyBy = Date.now()-1;
+    await timers[0].fire();
+    assert.equal(f.spawn.state,'WORLD');
+    assert.equal((await f.record()).outcome,'ABANDONED');
+    assert.equal(await f.stock(),1);
+    assert.equal((await f.ready()).status,404);
+    assert.equal((await f.start()).status,200);
+    const [battle] = env.battles.values();
+    const battle_id = battle.battle_id;
+    await query('UPDATE wild_encounters SET next_roll=254 WHERE battle_id=?',[battle_id]);
+    assert.equal((await f.ready({battle_id})).status,200);
+    assert.equal(battle.readyBy,null);
+    assert.equal((await f.move({battle_id})).status,200);
+    assert.equal(timers.length,3);
+    assert.equal(battle.deadline,null);
+    assert.ok(battle.readyBy>Date.now());
+    battle.readyBy = Date.now()-1;
+    await timers[2].fire();
+    await timers[2].fire();
+    assert.equal(f.spawn.state,'WORLD');
+    assert.equal(await f.stock(),0);
+    assert.deepEqual(await query('SELECT outcome,turn_number FROM wild_encounters WHERE battle_id=?',[battle_id]),
+        [{outcome:'ABANDONED',turn_number:1}]);
+    assert.deepEqual(f.turns().map(frame=>frame.outcome),['ABANDONED','CONTINUE','ABANDONED']);
+});
+
+test('full storage preserves a ready capture through a paid expansion and duplicate retry',async t=>{
+    const f = await encounter(t);
+    await query('UPDATE users SET morty_slots=1,coupons=5 WHERE player_id=?',[f.player_id]);
+    await f.roll(0);
+    await f.ready();
+    const {deadline} = env.battles.get(f.battle_id);
+    assert.equal((await f.move()).status,409);
+    assert.equal(await f.stock(),1);
+    assert.equal(f.turns().length,0);
+    assert.equal((await f.record()).turn_number,0);
+    const upgrade = await post('/session/morty/slots/buy');
+    assert.deepEqual(upgrade.body,{morty_slots:101,coupons:0});
+    assert.equal(env.battles.get(f.battle_id).deadline,deadline);
+    const replies = await Promise.all([f.move(),f.move()]);
+    assert.equal(replies.filter(r=>r.status===200).length,1);
+    assert.equal(await f.stock(),0);
+    assert.deepEqual(f.turns().map(frame=>frame.outcome),['CAUGHT']);
+    const saved = (await post('/session/player-details')).body;
+    assert.deepEqual([saved.morty_slots,saved.coupons,saved.owned_morties.length],[101,0,2]);
+});
