@@ -187,20 +187,21 @@ function populateRoomPickups(roomId) {
 // WILD MORTY SPAWNER
 // ============================================
 
+// The two placement pools share tiles. Exclude occupants when either
+// roster is built first and when a captured opponent is replaced.
+function vacantPlacements(pool, occupants) {
+    const taken = new Set(occupants.map(entity => JSON.stringify(entity.placement)));
+    return shuffleArray(pool).filter(tile => !taken.has(JSON.stringify(tile)));
+}
+
 function spawnWildMorty(roomId, placement = null) {
     const key = String(roomId);
     const roomMorties = SpawnedMorties.get(key) || [];
 
     // Find an available placement if one wasn't supplied.
     if (!placement) {
-        const occupiedPlacements = new Set(
-            roomMorties.map(m => JSON.stringify(m.placement))
-        );
-
-        const availablePlacements = shuffleArray(WILD_MORTY_PLACEMENTS)
-            .filter(p => !occupiedPlacements.has(
-                JSON.stringify([Number(p[0]), Number(p[1])])
-            ));
+        const availablePlacements = vacantPlacements(WILD_MORTY_PLACEMENTS,
+            [...roomMorties, ...(SpawnedBots.get(key) || [])]);
 
         if (availablePlacements.length === 0) {
             console.warn(`[WILD SPAWNER] No available placements in room ${key}`);
@@ -299,7 +300,7 @@ function populateRoomMorties(roomId) {
     SpawnedMorties.set(key, []);
 
     // Shuffle available placements.
-    const shuffledPlacements = shuffleArray(WILD_MORTY_PLACEMENTS);
+    const shuffledPlacements = vacantPlacements(WILD_MORTY_PLACEMENTS, SpawnedBots.get(key) || []);
 
     const formattedMorties = [];
 
@@ -376,7 +377,7 @@ function populateRoomBots(roomId, playerLevel = 1) {
     const key = String(roomId);
     const bots = [];
     const botCount = 3; // Adjust how many bots you want per room
-    const shuffledPlacements = shuffleArray(BOT_PLACEMENTS);
+    const shuffledPlacements = vacantPlacements(BOT_PLACEMENTS, SpawnedMorties.get(key) || []);
 
     for (let i = 0; i < botCount; i++) {
         const placement = shuffledPlacements[i % shuffledPlacements.length];

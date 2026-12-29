@@ -544,3 +544,38 @@ test('failed room changes preserve subscriptions and send no false departure',as
     assert.equal(env.world.activeRoomSseConnections.get(room).size,2);
     assert.equal(env.world.activeRoomSseConnections.has('plaza'),false);
 });
+
+test('generated room opponents occupy separate tiles before and after a capture',async t=>{
+    const registration = await post('/user/register',{username:'RoomCheck',player_avatar_ids:['AvatarRickDefault']});
+    assert.equal(registration.status,200);
+    const [{player_id,owned_morty_id}] = await query('SELECT player_id,owned_morty_id FROM owned_morties');
+    await query("UPDATE users SET session_id=?",[session]);
+    await query("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES (?,'1','1')",[room]);
+    const events = [];
+    env.world.activeSseConnections.set(player_id,(name,data)=>events.push([name,JSON.parse(data)]));
+    let seed = 42;
+    t.mock.method(Math,'random',()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296));
+    const join = async ()=>{
+        const {body,status} = await post('/session/join-room',{world_id:'1'});
+        assert.equal(status,200);
+        assert.equal(body.bots.length,3);
+        assert.equal(body.wild_morties.length,8);
+        const tiles = [...body.bots,...body.wild_morties].map(m=>m.placement.join(','));
+        assert.equal(new Set(tiles).size,tiles.length,tiles.join(' / '));
+        return body;
+    };
+    const first = await join();
+    const {wild_morty_id} = first.wild_morties[0];
+    assert.equal((await post('/session/battle-wild-morty',{wild_morty_id})).status,200);
+    const {battle_id} = events.find(([name])=>name==='battle:start')[1];
+    await query('UPDATE wild_encounters SET next_roll=0 WHERE battle_id=?',[battle_id]);
+    assert.equal((await post('/session/battle/ready',{battle_id})).status,200);
+    assert.equal((await post('/session/battle/move',{battle_id,owned_morty_id,type:'ITEM',move_id:'ItemMortyChip'})).status,200);
+    const after = await join();
+    assert.ok(!after.wild_morties.some(m=>m.wild_morty_id===wild_morty_id));
+    for (let i=0;i<8;i++) {
+        env.world.SpawnedMorties.delete(room);
+        if (i%2===0) env.world.SpawnedBots.delete(room);
+        await join();
+    }
+});
