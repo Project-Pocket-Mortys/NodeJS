@@ -313,3 +313,58 @@ test('missing hunt stream retains pass and does not open a hidden match',async (
     assert.equal(last('battle:start').battle_type,'PvMM');
     assert.deepEqual(await sql('SELECT coins FROM users'),[{coins:0}]);
 });
+
+test('a delayed calendar poll cannot abandon a battle admitted in the next hunt',{timeout:20000},async t=>{
+    const previous = event_id;
+    const paid = (await buy()).body;
+    await world(paid.update_data.dimension);
+    assert.equal((await start()).status,200);
+    const oldBattle = request();
+    const [original] = await sql('SELECT * FROM moving_passes');
+    const current = await stream(t,session_id);
+    await current.wait('moving-mortys:post-teleport');
+    await sql('UPDATE moving_events SET grace_start=?,event_end=?',[now,now]);
+    assert.equal((await current.wait('battle:turn-result')).outcome,'ABANDONED');
+    assert.equal((await current.wait('moving-mortys:end')).event_id,previous);
+    await current.close();
+    assert.equal((await buy()).body.error.code,'EVENT_INACTIVE');
+
+    // Hold an empty calendar snapshot until the new battle has been published.
+    const subscribe = moving.subscribe;
+    const sampled = Promise.withResolvers(),resume = Promise.withResolvers(),drained = Promise.withResolvers();
+    t.after(()=>resume.resolve());
+    t.mock.method(moving,'subscribe',(pool,user,send,drain)=>subscribe(pool,user,send,async (...args)=>{
+        sampled.resolve(args[0]);
+        await resume.promise;
+        const result = await drain(...args);
+        drained.resolve(result);
+        return result;
+    }));
+    const live = await stream(t,session_id);
+    assert.equal(await sampled.promise,undefined);
+    event_id = randomUUID();
+    await sql('INSERT INTO moving_events SET ?',{event_id,reward_morty_id:'MortyBacterium',active_start:now,
+        grace_start:now+3600,event_end:now+7200});
+    assert.equal((await list({session_id})).body.update_data,null);
+    await world(1);
+    const second = (await buy(moving.hard.mode_id)).body;
+    assert.deepEqual([second.coins,second.coupons],[0,0]);
+    assert.notEqual(second.shard_id,paid.shard_id);
+    await world(second.update_data.dimension);
+    assert.equal((await start()).status,200);
+    const battle = await live.wait('battle:start');
+    assert.equal(battle.opponent.level,100);
+    assert.equal(battle.opponent.owned_morties[0].variant,'Pulsing');
+    resume.resolve();
+    assert.equal(await drained.promise,false);
+    assert.ok(env.battles.has(battle.battle_id));
+    assert.equal((await live.wait('moving-mortys:active')).event_id,event_id);
+    assert.deepEqual(await live.wait('moving-mortys:teleport'),second.update_data);
+    assert.equal((await post('session/battle/ready',oldBattle)).status,404);
+    assert.equal((await post('session/battle/ready',{session_id,battle_id:battle.battle_id})).status,200);
+    assert.equal((await post('session/battle/move',{session_id,battle_id:battle.battle_id,owned_morty_id,type:'RUN'})).status,200);
+    assert.equal((await live.wait('battle:turn-result')).battle_id,battle.battle_id);
+    await live.close();
+    assert.deepEqual(await sql('SELECT * FROM moving_passes WHERE event_id=?',[previous]),[original]);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:0}]);
+});

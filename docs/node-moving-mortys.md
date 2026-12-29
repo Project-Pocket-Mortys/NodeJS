@@ -32,4 +32,6 @@ Tests cover concurrent debits, replay, privacy, failed writes, damage across def
 
 If a party operation holds the lock at teleport time, the server defers the abandonment. The stream must poll again with fresh event state and wait for the old encounter to close before announcing the new location. The busy-party regression in test/moving.test.js holds the lock for one poll and verifies the abandonment, grace frame, teleport sequence and final end frame on one connection. See [event rehearsal](node-android-bootstrap.md#optional-event-rehearsal) for the combined launcher check.
 
+A delayed calendar poll can finish after the player buys a pass and starts a battle in the next hunt. Before abandoning a mismatched battle, the stream checks the live event, shard, dimension, claim and teleport deadline again. If the battle is current, the server discards the stale poll. The delayed calendar test exercises two separate passes and verifies that the level-100 Pulsing opponent remains playable after the old poll returns.
+
 See [event entry and private stream loss](node-integration.md#event-entry-and-private-stream-loss) for payment rollback, disconnects during commit and retry behavior.
