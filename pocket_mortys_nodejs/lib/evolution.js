@@ -151,6 +151,9 @@ async function absorb(db, user, targetId, donorIds, project) {
     requireValid(active.some(id => !removed.has(id) && party.get(id)?.player_id === player && party.get(id).hp > 0));
     await requireUnreserved(db,requested);
 
+    // Donor growth records cascade on deletion. Check them and partial
+    // targets now. A completed evolution validates its target in evolve().
+    await require('./growth').validateAbsorption(db,(evolve ? donorIds : requested).map(id=>party.get(id)));
     const newId = evolve ? randomUUID() : targetId;
     const [deleted] = await db.query('DELETE FROM owned_morties WHERE player_id=? AND id IN (?)',
         [player,donorIds.map(id => party.get(id).id)]);

@@ -113,6 +113,16 @@ async function record(db,id,player,name,{ivs,evs}) {
 }
 async function read(db,row) {
     const [[receipt]] = await db.execute('SELECT * FROM morty_growth WHERE owned_row_id=? FOR UPDATE',[row.id]);
+    return validateReceipt(row,receipt);
+}
+async function validateAbsorption(db,members) {
+    if (!enabled()) return;
+    const byId = new Map(members.map(row=>[row.id,row]));
+    const [receipts] = await db.query('SELECT * FROM morty_growth WHERE owned_row_id IN (?) ORDER BY owned_row_id FOR UPDATE',
+        [[...byId.keys()]]);
+    for (const receipt of receipts) validateReceipt(byId.get(receipt.owned_row_id),receipt);
+}
+function validateReceipt(row,receipt) {
     if (!receipt) return null;
     check(receipt.player_id === row.player_id && receipt.species === row.morty_id);
     const decode = value => typeof value === 'string' ? JSON.parse(value) : value;
@@ -130,4 +140,4 @@ async function evolve(db,row,name) {
     await db.execute('UPDATE morty_growth SET species=? WHERE owned_row_id=?',[name,row.id]);
     Object.assign(row,next);
 }
-module.exports = {enabled,startingXp,seedLevel,levelUnlocks,attacksToLearn,initial,stats,earned,victory,record,read,evolve};
+module.exports = {enabled,startingXp,seedLevel,levelUnlocks,attacksToLearn,initial,stats,earned,victory,record,read,validateAbsorption,evolve};

@@ -97,3 +97,19 @@ When MariaDB loses the COMMIT acknowledgement, Node discards the connection and 
 After a worker exit or a lost HTTP response, sign in again and read session/player-details before attempting further changes. The profile includes the saved evolution points or new identity, current decks and pending challenge indicator. A repeated request with consumed IDs can fail with 409 or 404. Receipts do not replay HTTP responses or missed SSE events.
 
 Run `node --test test/challenges.test.js test/release.test.js test/collection-restart.test.js` from pocket_mortys_nodejs. The restart test exits four workers immediately after their real commits for partial absorption, evolution, crafting and healing, reconnects over SSE and checks profile recovery after each exit.
+
+## Growth validation before donor removal
+
+In campaign growth mode, absorption checks each recorded donor against
+its owner, species, stats and level interval before deleting anything.
+Partial absorption also validates the target. At the threshold, the
+existing evolution calculation checks the target in the same transaction.
+An inconsistent record returns HTTP 409 and leaves the collection,
+evolution points, dex, decks and challenge board intact. A missing record
+still follows the older save path. This does not assign IVs to old saves.
+
+Run `node --test --test-name-pattern="absorption protects" test/growth.test.js`
+from the server directory. The Android launcher also tries to absorb a
+legacy donor and a donor with invalid XP together. It checks the deck,
+collection and legacy AP history, restores the synthetic XP and completes
+the partial and final steps through the normal routes.

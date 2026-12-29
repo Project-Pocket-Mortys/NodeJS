@@ -50,6 +50,17 @@ async function verifyEvolution(db,{session_id,player_id},post,reconnect) {
         }
     }
     const absorb = (ids,status)=>call('owned_morties/absorb',{owned_morty_id:target,absorb_owned_morty_ids:ids},status);
+    const intact = await details();
+    await db.execute('UPDATE owned_morties SET xp=xp_upper WHERE player_id=? AND owned_morty_id=?',[player_id,b]);
+    try {
+        await absorb([a,b],409);
+        assert.deepEqual(await history(),[{attack_id:'AttackCry',pp:2}]);
+        assert.deepEqual((await details()).decks,intact.decks);
+    } finally {
+        await db.execute('UPDATE owned_morties SET xp=215 WHERE player_id=? AND owned_morty_id=?',[player_id,b]);
+    }
+    assert.deepEqual((await details()).owned_morties,intact.owned_morties);
+    console.log('Verified inconsistent donor growth preserves both donors, deck and legacy AP');
     const partial = await absorb([a]);
     assert.deepEqual(partial.modified,{owned_morty_id:target,evolution_points:1});
     assert.deepEqual(partial.removed,[a]);

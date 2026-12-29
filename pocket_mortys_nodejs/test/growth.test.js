@@ -1625,3 +1625,31 @@ for (const mode of ['wild','campaign bot','older bot']) test('inconsistent lead 
     assert.equal(events[0][0],'battle:start');
     assert.equal((await templateProgress()).ChallengeWildMorty,wild?1:0);
 });
+
+for (const [subject,points] of [['target',0],['donor',0],['donor',2]])
+test('absorption protects inconsistent '+subject+' growth at '+points+' points',async ()=>{
+    const {session_id}=await battleFixture();
+    env.battles.clear();
+    const [{player_id}]=await query('SELECT player_id FROM users');
+    const name='MortyScruffy', inputs=growth.initial(name,()=>16);
+    const ids={target:randomUUID(),donor:randomUUID()};
+    for (const [kind,id] of Object.entries(ids)) {
+        const [insert]=await env.pool.query('INSERT INTO owned_morties SET ?',{
+            player_id,owned_morty_id:id,morty_id:name,variant:'Normal',level:5,...growth.startingXp(5),
+            hp:17,...growth.stats(name,5,inputs),evolution_points:kind==='target'?points:0,attacks_array:'[]'});
+        await growth.record(env.pool,insert.insertId,player_id,name,inputs);
+    }
+    await query('INSERT INTO decks(player_id,deck_id,owned_morty_ids) VALUES (?,1,?)',[player_id,JSON.stringify(Object.values(ids))]);
+    await query('UPDATE owned_morties SET xp=xp_upper WHERE owned_morty_id=?',[ids[subject]]);
+    const snapshot=()=>Promise.all(['owned_morties','decks','mortydex','morty_growth','challenge_assignments']
+        .map(table=>query('SELECT * FROM '+table+' ORDER BY 1')));
+    const before=await snapshot();
+    const absorb=()=>post('/session/owned_morties/absorb',{session_id,owned_morty_id:ids.target,absorb_owned_morty_ids:[ids.donor]});
+    assert.equal((await absorb()).status,409);
+    assert.deepEqual(await snapshot(),before);
+    await query('UPDATE owned_morties SET xp=xp_lower WHERE owned_morty_id=?',[ids[subject]]);
+    const retry=await absorb();
+    assert.equal(retry.status,200);
+    assert.deepEqual(retry.body.removed,points?[ids.donor,ids.target]:[ids.donor]);
+    assert.equal((await query('SELECT * FROM morty_growth')).length,2);
+});
