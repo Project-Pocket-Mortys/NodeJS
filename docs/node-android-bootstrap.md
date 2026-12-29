@@ -10,7 +10,27 @@ node tools/android-server.js
 
 The first command verifies all 155 bundle responses, registration, login, session:start, profile, friends, dimensions, room population, ping and loopback UDP. The second routes the first trainer's HTTP, SSE and UDP through an Android shell and downloads mpdata there. The second trainer stays on host loopback. Supply the local adb path and serial on ADB server port 5038. It temporarily reverses TCP 8171 with no rebinding and removes that mapping on completion. Neither command redirects the app.
 
-The third command keeps the fixture alive. Append the same --emulator arguments to enable the movement relay for that session. For a dedicated test installation already configured for localhost ports 8087 and 8089, both TCP ports would need to reach host 8171. Check existing mappings first. The PHP fixture uses host 8149. Leave existing installations and their saves untouched. The local connectivity probe returns 503 once then 204. ADB reverse carries TCP only. The isolated emulator had no route to the advertised UDP host 10.0.2.2. With --emulator the server advertises 127.0.0.1 instead. Unity movement, terms acceptance, cache behavior and gameplay remain unverified.
+The third command keeps the fixture alive. Append the same --emulator arguments to enable the movement relay for that session. For a dedicated test installation already configured for localhost ports 8087 and 8089, both TCP ports would need to reach host 8171. Check existing mappings first. The PHP fixture uses host 8149. Leave existing installations and their saves untouched. The local connectivity probe returns 503 once then 204. ADB reverse carries TCP only. The isolated emulator had no route to the advertised UDP host 10.0.2.2. With --emulator the server advertises 127.0.0.1 instead. Unity movement and gameplay remain unverified.
+
+## Unity startup on a dedicated test installation
+
+Use a separate API 30 x86_64 AVD with the localhost-configured Android 2.41.0 build (602). The stock APKM alone does not supply this configuration. In this run the clean PocketMortys_API30_Node AVD received only the two APKs via adb install-multiple. No saves were transferred. SHA-256 values for the test build are
+
+- base.apk `515cf2e13ea677d546533ad09dd19ceb19aa5893aa7a40c252dc8b3bf713542e`
+- split_config.armeabi_v7a.apk `7791db3aa47c5477e9693251941fb91ed71c4f9e6715968709f993ad2ece8bc8`
+
+From the server directory, check the device name and mappings before attaching. Substitute the serial of the dedicated emulator throughout.
+
+```powershell
+$adb = '../../pocket-mortys-php-server/.research/emulator/sdk/platform-tools/adb.exe'
+& $adb -P 5038 -s emulator-5620 emu avd name
+& $adb -P 5038 -s emulator-5620 reverse --list
+node tools/android-server.js --route-app --shop-preview --events --trading --emulator $adb emulator-5620
+```
+
+After the ready message, start Pocket Mortys from the Android launcher. Decline the optional Play Games install for this test. Leave the terms decision to the operator. Type `stop` in the server console to tear down the fixture. The interactive --route-app option attaches both 8087 and 8089 to 8171 with no rebinding. Shutdown checks the current targets before removing owned mappings. The [app] lines show route templates or pinned filenames, with unknown paths grouped as other.
+
+On a cold start the app requested /time and /is-gdpr/ and received 404s before the fix. The isolated launcher now mirrors the PHP time/index.php epoch in milliseconds and the is-gdpr/index.php synthetic US profile. The latter is a fixed test value only. Neither response establishes original server policy. On retest, both returned 200, as did the account storage period, active promos, preview manifest and all 155 distinct bundles including mpdata and spdata. The connectivity probe changed from 503 to 204 as configured. Unity displayed the terms screen. After force-stopping and relaunching the app against the same running server, it fetched the manifest again and reached the same screen with zero further bundle requests. No terms were accepted or shop prices verified.
 
 ## Asset provenance
 

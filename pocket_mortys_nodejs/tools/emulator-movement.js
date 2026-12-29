@@ -30,6 +30,29 @@ const assert = require('node:assert/strict');
 const exec = promisify(execFile);
 const image = 'golang@sha256:c8c5f95d64aa79b6547f3b626eb84b16a7ce18a139e3e9ca19a8c078b85ba80d';
 
+function reversePorts(run) {
+    const reverses = new Map();
+    async function map(devicePort,port) {
+        const local = 'tcp:'+devicePort;
+        const host = 'tcp:'+port;
+        await run('reverse','--no-rebind',local,host);
+        reverses.set(local,host);
+    }
+    async function routeApp(port) {
+        for (const devicePort of [8087,8089]) await map(devicePort,port);
+    }
+    async function release() {
+        if (!reverses.size) return;
+        const current = (await run('reverse','--list')).toString().trim().split(/\r?\n/);
+        await Promise.all([...reverses].map(async ([local,host])=>{
+            if (current.some(line=>line.trim().endsWith(' '+local+' '+host)))
+                await run('reverse','--remove',local);
+            reverses.delete(local);
+        }));
+    }
+    return {map,routeApp,release};
+}
+
 async function bridge(adb,serial) {
     assert.match(serial,/^emulator-[0-9]+$/);
     const args = ['-P','5038','-s',serial];
@@ -39,14 +62,13 @@ async function bridge(adb,serial) {
     const dir = await mkdtemp(join(tmpdir(),'movement-'));
     const remote = '/data/local/tmp/movement-'+randomUUID();
     const udp = createSocket('udp4');
-    let child,probe,pushed,closing,reverse,listener;
+    let child,probe,pushed,closing,listener;
+    const {map,routeApp,release} = reversePorts(run);
     const connections = new Set();
     // Each check connection travels through a device TCP socket and its own ADB reverse.
     async function http(port) {
         assert.equal(port,8171);
-        const mapping = 'tcp:'+port;
-        await run('reverse','--no-rebind',mapping,mapping);
-        reverse = mapping;
+        await map(port,port);
         listener = require('node:net').createServer(socket=>{
             const tunnel = spawn(adb,[...args,'shell','-T',remote,'http'],
                 {windowsHide:true,stdio:['pipe','pipe','inherit']});
@@ -101,9 +123,8 @@ async function bridge(adb,serial) {
         }
         try { udp.close(); } catch {}
         try {
-            const tasks = [];
+            const tasks = [release()];
             if (pushed) tasks.push(run('shell','rm','-f',remote));
-            if (reverse) tasks.push(run('reverse','--remove',reverse));
             await Promise.all(tasks);
         }
         finally { await rm(dir,{recursive:true,force:true}); }
@@ -121,7 +142,7 @@ async function bridge(adb,serial) {
         udp.on('message',packet=>{
             if (!closing && packet.length===24) child.stdin.write(packet.toString('hex'));
         });
-        return {http,close,child,serial,probe:async receive=>{
+        return {http,routeApp,close,child,serial,probe:async receive=>{
             probe = await start(['probe'],receive);
             return probe;
         }};
@@ -130,4 +151,4 @@ async function bridge(adb,serial) {
         throw error;
     }
 }
-module.exports = {bridge};
+module.exports = {bridge,reversePorts};

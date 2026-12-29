@@ -59,6 +59,9 @@ function assets(cache,shopPreview=false) {
     }
     let probe = 0;
     function install(app) {
+        app.get('/time',(req,res)=>res.set('Cache-Control','no-store').json({utc_timestamp:Date.now()}));
+        // Static PHP test profile for isolated synthetic accounts only.
+        app.get('/is-gdpr',(req,res)=>res.json({countryCode:'US',GDPR:false,CCPA:false}));
         app.get('/_research/online',(req,res)=>res.set('Cache-Control','no-store').status(probe++===0?503:204).end());
         app.use((req,res,next)=>{
             if (!['GET','HEAD'].includes(req.method) || !files.has(req.path)) return next();

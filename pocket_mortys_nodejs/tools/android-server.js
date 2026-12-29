@@ -7,6 +7,7 @@ const {assets} = require('./android-assets');
 const {createDatabase} = require('./isolated-db');
 const runtime = require('../lib/runtime');
 const checkOnly = process.argv.includes('--check');
+const routeApp = process.argv.includes('--route-app');
 const events = process.argv.includes('--events') ? require('./android-events') : null;
 const preview = process.argv.includes('--shop-preview') ? require('./shop-preview') : null;
 const trading = process.argv.includes('--trading');
@@ -139,6 +140,16 @@ async function verify(content) {
         return response.json();
     }
     for (const expected of [503,204]) assert.equal((await fetch(origin+'/_research/online')).status,expected);
+    for (const base of [origin,...endpoints]) {
+        const start = Date.now();
+        const clock = await fetch(base+'/time',{signal:AbortSignal.timeout(5000)});
+        assert.equal(clock.status,200);
+        const {utc_timestamp} = await clock.json();
+        assert.ok(Number.isSafeInteger(utc_timestamp) && utc_timestamp>=start && utc_timestamp<=Date.now());
+        const region = await fetch(base+'/is-gdpr/',{signal:AbortSignal.timeout(5000)});
+        assert.equal(region.status,200);
+        assert.deepEqual(await region.json(),{countryCode:'US',GDPR:false,CCPA:false});
+    }
     const manifest = await (await fetch(origin+'/'+content.manifestPath)).json();
     assert.equal(manifest.version,preview?'1016':'1015');
     assert.equal(manifest.mpdata.version,preview?'1054':'1053');
@@ -248,6 +259,7 @@ async function main() {
         serials.push(process.argv[peerIndex+1]);
     }
     for (const serial of serials) assert.match(serial,/^emulator-[0-9]+$/);
+    if (routeApp) assert.ok(serials.length && !checkOnly,'Use --route-app with --emulator in interactive mode');
     const content = assets(resolve(__dirname,'../../../pocket-mortys-php-server'),!!preview);
     database = await createDatabase();
     let launching;
@@ -265,6 +277,12 @@ async function main() {
         PM_NODE_BOTS:'campaign-v1',PM_NODE_ARENA:'encounter-v1',PM_NODE_RAID:'asteroid-v1',
         PM_NODE_MOVING:'hunt-v1',PM_NODE_DIMENSIONS:'quests-v1',JWT_SECRET:randomUUID()});
     runtime.android = {pool:database.pool,port,udpHost,install(app) {
+        if (routeApp) app.use((req,res,next)=>{
+            const asset = content.files.has(req.path) && req.path.split('/').pop();
+            // Only log pinned filenames and server-defined route templates.
+            res.once('finish',()=>console.log('[app]',req.method,asset || req.route?.path || 'other',res.statusCode));
+            next();
+        });
         app.get('/sse',(req,res,next)=>{
             activeStreams.add(req);
             req.once('close',()=>activeStreams.delete(req));
@@ -281,11 +299,20 @@ async function main() {
         launching = require('./emulator-movement').bridge(process.argv[index+1],serial);
         const emulator = await launching;
         devices.push(emulator);
+        if (routeApp) {
+            launching = emulator.routeApp(port);
+            await launching;
+            console.log('Attached app ports on',serial);
+        }
         emulator.child.once('exit',(code,signal)=>{
             if (stopping) return;
             console.error('Emulator movement relay exited unexpectedly',code,signal);
             void stop(1);
         });
+    }
+    if (routeApp) {
+        process.stdin.setEncoding('utf8');
+        process.stdin.on('data',data=>{if (data.trim()==='stop') void stop(0);});
     }
     if (checkOnly) {
         await verify(content);

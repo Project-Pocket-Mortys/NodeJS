@@ -27,4 +27,4 @@ See [Node Moving Mortys](node-moving-mortys.md) for passes, teleports, combat an
 See [Node dimension checkpoints](node-dimensions.md) for ordered quest items and first completion rewards.
 See [combined Node verification](node-integration.md) for the full test command, configuration and remaining acceptance checks.
 
-See [Android bootstrap](node-android-bootstrap.md) for isolated server and emulator shell checks and remaining device limits.
+See [Android bootstrap](node-android-bootstrap.md) for verified Unity cold start and cache reuse, emulator shell checks and remaining device limits.
