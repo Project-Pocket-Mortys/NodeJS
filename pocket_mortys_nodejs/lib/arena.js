@@ -168,9 +168,15 @@ async function record(db,user,battle,outcome,actions,entry) {
 const tier = (catalog,rank) => catalog.filter(t=>rank>=t.bracket_start && rank<=t.bracket_end);
 async function settle(db,event,rows) {
     if (event.settled_rewards) return decode(event.settled_rewards);
-    for (const [i,row] of rows.entries()) {
-        row.final_rank = i+1;
-        await db.execute('UPDATE pit_players SET final_rank=? WHERE event_id=? AND user_id=?',[i+1,event.event_id,row.user_id]);
+    // Keep the event locked through every batch and the reward catalog snapshot.
+    for (let i=0;i<rows.length;i+=250) {
+        const batch = rows.slice(i,i+250);
+        batch.forEach((row,j)=>{ row.final_rank = i+j+1; });
+        const cases = batch.map(()=>'WHEN ? THEN ?').join(' ');
+        const [saved] = await db.query('UPDATE pit_players SET final_rank=CASE user_id '+cases+
+            ' END WHERE event_id=? AND user_id IN (?) AND final_rank IS NULL',
+            [...batch.flatMap(row=>[row.user_id,row.final_rank]),event.event_id,batch.map(row=>row.user_id)]);
+        check(saved.affectedRows===batch.length);
     }
     await db.execute('UPDATE pit_events SET settled_rewards=? WHERE event_id=?',[JSON.stringify(rewards),event.event_id]);
     return rewards;

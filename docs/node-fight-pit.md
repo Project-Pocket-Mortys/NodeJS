@@ -32,6 +32,10 @@ A match receipt binds admission to its original opponent, room and growth data. 
 
 Ties use earliest achievement of the current score, then player ID. The first cooldown standings or payout read freezes the ranks and catalog under the event lock. Players outside the first 5,000 have no tier. Claims expire at event end.
 
+Node writes up to 250 ranks per statement inside the settlement transaction. If a player account disappears between reading standings and writing ranks, the server rolls back the snapshot and returns HTTP 409 FAILED. Retry to rank the remaining players. Account deletion after settlement leaves the original ranks intact.
+
+Run `node --test test/arena.test.js` from pocket_mortys_nodejs. The 504-player fixture checks three rank updates, including a tie spanning all three batches. A forced failure at rank 501 must leave all ranks and the catalog unset. A separate fixture deletes the leader on another connection during a claim and checks that retrying pays the new winner once.
+
 ### Full bags and frozen ranks
 
 A direct claim can be the first cooldown request. Previously, hitting the item cap rolled back the rank snapshot along with the rewards. If a higher-ranked player then deleted their account, the next request could award a different tier. The isolated server now keeps the standings and catalog on a capacity failure. It rolls back every payout component to a savepoint and retains the existing HTTP 409 response with code `FAILED`. The player can retry until event end. Other failures, including wallet overflow, still roll back the entire transaction.

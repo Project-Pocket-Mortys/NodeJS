@@ -482,3 +482,67 @@ for (const change of ['expires','reopens']) {
         assert.deepEqual((await post('/arena/rewards/pending/list')).body.result,[]);
     });
 }
+
+test('Fight Pit freezes a large tied board in batches and rolls back a late failure',async t=>{
+    await cooldownBoard();
+    const ids = Array.from({length:500},(_,i)=>'pit-'+String(i).padStart(3,'0'));
+    await sql('INSERT INTO users(secret,session_id,player_id) VALUES ?',
+        [ids.map(id=>['fixture',randomUUID(),id]).reverse()]);
+    await sql("INSERT INTO pit_players(event_id,user_id,score,achieved_at,last_battle_at,team) "+
+        "SELECT ?,id,60,?,?,'[]' FROM users WHERE player_id LIKE 'pit-%'",[event_id,now,now]);
+    const scores = ()=>post('/arena/scores/list');
+    await sql("CREATE TRIGGER fail_rank BEFORE UPDATE ON pit_players FOR EACH ROW "+
+        "BEGIN IF NEW.final_rank=501 THEN SIGNAL SQLSTATE '45000'; END IF; END");
+    try {
+        assert.equal((await scores()).status,500);
+        assert.deepEqual(await sql('SELECT final_rank FROM pit_players WHERE final_rank IS NOT NULL'),[]);
+        assert.equal((await sql('SELECT settled_rewards FROM pit_events'))[0].settled_rewards,null);
+    } finally { await sql('DROP TRIGGER fail_rank'); }
+
+    const acquire = env.pool.getConnection.bind(env.pool);
+    let writes = 0;
+    t.mock.method(env.pool,'getConnection',async ()=>{
+        const db = await acquire();
+        for (const method of ['execute','query']) {
+            const run = db[method].bind(db);
+            t.mock.method(db,method,async (statement,args)=>{
+                if (statement.startsWith('UPDATE pit_players SET final_rank')) ++writes;
+                return run(statement,args);
+            });
+        }
+        return db;
+    });
+    const {status,body} = await scores();
+    assert.equal(status,200);
+    assert.deepEqual(body.results.map(r=>r.player_id),['leader',...ids,player_id,'third','fourth']);
+    assert.deepEqual(body.results.map(r=>r.rank_id),Array.from({length:504},(_,i)=>i+1));
+    assert.equal((await post('/arena/rewards/pending/list')).body.result[0].rank,502);
+    assert.equal(writes,3);
+});
+
+test('a player leaving during Fight Pit settlement cancels the stale snapshot',async t=>{
+    await cooldownBoard();
+    const acquire = env.pool.getConnection.bind(env.pool);
+    let departed = false;
+    t.mock.method(env.pool,'getConnection',async ()=>{
+        const db = await acquire();
+        const execute = db.execute.bind(db);
+        t.mock.method(db,'execute',async (statement,args)=>{
+            const result = await execute(statement,args);
+            if (!departed && statement.includes('ORDER BY final_rank,score DESC')) {
+                departed = true;
+                await sql("DELETE FROM users WHERE player_id='leader'");
+            }
+            return result;
+        });
+        return db;
+    });
+    const claim = ()=>post('/arena/rewards/claim');
+    assert.deepEqual(await claim(),{status:409,body:{error:{code:'FAILED'}}});
+    assert.ok(departed);
+    assert.deepEqual(await sql('SELECT final_rank FROM pit_players WHERE final_rank IS NOT NULL OR grants IS NOT NULL'),[]);
+    assert.equal((await sql('SELECT settled_rewards FROM pit_events'))[0].settled_rewards,null);
+    assert.equal((await post('/arena/rewards/pending/list')).body.result[0].rank,1);
+    assert.equal((await claim()).status,200);
+    assert.equal((await claim()).body.error.code,'ALREADY_CLAIMED');
+});
