@@ -687,14 +687,16 @@ test('disconnect after the default dex insert rolls back the sighting before pub
     assert.equal(env.battles.size,0);
 });
 
-test('single saved attack survives details, wild turns, a rock and full healing',async t=>{
+for (const position of [3,undefined]) test('single saved attack survives details, wild turns, a rock and full healing at '+position,async t=>{
     await move({type:'RUN'});
     t.mock.method(Math,'random',()=>0);
-    const slot={attack_id:'AttackOutburst',position:3,pp:2,pp_stat:2};
-    const stage=()=>sql('UPDATE owned_morties SET attacks_array=?',[JSON.stringify(slot)]);
+    const slot={attack_id:'AttackOutburst',position:position??0,pp:2,pp_stat:2};
+    const raw=JSON.stringify({...slot,position});
+    const stage=()=>sql('UPDATE owned_morties SET attacks_array=?',[raw]);
     const details=async()=>(await post('player-details')).body.owned_morties[0].owned_attacks;
     await stage();
     assert.deepEqual(await details(),[slot]);
+    assert.equal((await sql('SELECT attacks_array FROM owned_morties'))[0].attacks_array,raw);
     frames.length=0;
     assert.equal((await wildStart()).status,200);
     const start=frames.find(([name])=>name==='battle:start')[1];
@@ -735,13 +737,14 @@ test('legacy healing repairs stale maxima and rolls back damaged reserve slots',
     assert.deepEqual(result.body.owned_morties.map(m=>m.owned_attacks),[[{...slot,pp:12,pp_stat:12}],[]]);
 });
 
-test('driver-decoded slots are read without mutation and only legacy healing fills missing positions',()=>{
+test('driver-decoded slots are read without mutation and missing positions require legacy opt-in',()=>{
     const {slots}=require('../lib/attacks');
     const single=Object.freeze({attack_id:'AttackOutburst',pp:1,pp_stat:4});
     const repaired={...single,position:0,pp_stat:12};
     for (const attacks_array of [single,[single]]) {
         assert.throws(()=>slots({attacks_array},{repairMaxima:true}),/FAILED/);
         assert.deepEqual(slots({attacks_array},{repairMaxima:true,legacyHeal:true}),[repaired]);
+        assert.deepEqual(slots({attacks_array},{repairMaxima:true,legacyPositions:true}),[repaired]);
     }
     assert.throws(()=>slots({attacks_array:[]},{repairMaxima:true}),/FAILED/);
 });

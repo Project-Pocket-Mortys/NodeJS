@@ -97,3 +97,11 @@ The registration response and legacy editor already accept a single attack objec
 For legacy rows, healing still accepts an empty list and uses the array index when a position is absent. Invalid JSON, duplicate slots, unknown moves and out-of-range AP fail the entire heal with HTTP 409. A missing or stale maximum is repaired from the Android catalog. This extends the existing verified-save refill policy. It cannot recover moves already erased by a previous heal.
 
 Run `node --test test/legacy-capture.test.js test/legacy-bots.test.js` on a disposable database. The single-object fixture spends an AP in each mode, checks the half-AP rock and verifies full healing at a sparse position. A damaged reserve tests rollback of the lead's HP and AP. The Android transport rehearsal reads the single-object donor through player details before swapping moves and reconnecting.
+
+## Missing attack positions in older saves
+
+Node uses the same fallback as the existing legacy heal path. A missing or null position takes the zero-based array index. A single unnumbered attack gets position zero. Explicit sparse positions remain unchanged. This is a save compatibility rule inferred from Node's healing behavior. Android expects explicit positions on the wire.
+
+Previously an omitted position could become null in player details or wild battle entry. Bot entry placed all such attacks at zero. The read paths now project the same positions without rewriting stored JSON. For legacy fighters, a successful AP debit or rock use saves the resolved positions. If the inferred position collides with an explicit one, the server rejects the AP change and leaves the inventory and move data intact. In the campaign profile, fighters with growth records still need explicit positions for spending AP or using a rock.
+
+Run `node --test test/legacy-capture.test.js test/legacy-bots.test.js test/items.test.js test/wild.test.js`. These cases cover a single object, two unnumbered attacks, mixed sparse slots, collisions, campaign capture and a damaged verified fighter. The Android shell evolution scenario starts with a single unnumbered donor move, checks the profile, swaps moves and verifies retained AP after reconnect. The shell test does not exercise Unity's attack menu.

@@ -433,3 +433,16 @@ test('single saved attack spends one AP in default bot combat',async()=>{
     const [saved]=await sql("SELECT attacks_array FROM owned_morties WHERE player_id='p'");
     assert.deepEqual(JSON.parse(saved.attacks_array),[{...slot,pp:0}]);
 });
+
+test('legacy bot combat uses distinct array positions for unnumbered attacks',async()=>{
+    const raw=[{attack_id:'AttackOutburst',pp:2,pp_stat:12},
+        {attack_id:'AttackFlail',pp:1,pp_stat:require('../lib/attack-ap.json').AttackFlail}];
+    await sql("UPDATE owned_morties SET attacks_array=? WHERE player_id='p'",[JSON.stringify(raw)]);
+    await begin();
+    const moves=raw.map((a,position)=>({...a,position}));
+    assert.deepEqual(frames[0][1].player.owned_morties[0].owned_attacks,moves);
+    await ready();
+    assert.equal((await move()).status,200);
+    const [saved]=await sql("SELECT attacks_array FROM owned_morties WHERE player_id='p'");
+    assert.deepEqual(JSON.parse(saved.attacks_array),[{...moves[0],pp:1},moves[1]]);
+});

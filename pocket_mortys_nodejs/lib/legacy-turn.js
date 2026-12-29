@@ -84,7 +84,7 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
                 const target = item.target===active ? row : team.find(m=>m.owned_morty_id===item.target.owned_morty_id);
                 check(target && target.hp_stat===item.target.hp_stat);
                 if (item.id==='ItemPlutonicRock' || item.id==='ItemPurePlutonicRock') {
-                    const moves = slots(target,{repairMaxima:true});
+                    const moves = slots(target,{repairMaxima:true,legacyPositions:true});
                     const live = item.target.owned_attacks;
                     check(moves.length===live.length && moves.every(m=>live.some(a=>
                         a.attack_id===m.attack_id && a.position===m.position && a.pp===m.pp)));
@@ -100,7 +100,7 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
             [result.ownedItems] = await db.execute('SELECT item_id,quantity FROM owned_items WHERE player_id=? ORDER BY item_id',
                 [user.player_id]);
         } else if (!switching) {
-            result = {attacks:await spend(db,row,active,moveId,{repairMaxima:!inputs})};
+            result = {attacks:await spend(db,row,active,moveId,{repairMaxima:!inputs,legacyPositions:!inputs})};
         }
         if (hp!==row.hp) {
             const [updated] = await db.execute('UPDATE owned_morties SET hp=? WHERE id=?',[hp,row.id]);

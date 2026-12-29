@@ -1388,8 +1388,8 @@ async function legacyEncounter(t,slots) {
     });
 }
 
-test('legacy wild lead spends AP and repairs only its maximum before a durable capture',async t=>{
-    const f=await legacyEncounter(t,[{attack_id:'AttackOutburst',position:2,pp:2,pp_stat:2}]);
+for (const position of [2,undefined]) test('legacy wild lead spends AP before capture with slot '+position,async t=>{
+    const f=await legacyEncounter(t,[{attack_id:'AttackOutburst',position,pp:2,pp_stat:2}]);
     const initial=f.payload.player.owned_morties[0];
     await f.ready();
     assert.equal((await f.move({type:'ATTACK',move_id:'AttackOutburst'})).status,200);
@@ -1400,7 +1400,7 @@ test('legacy wild lead spends AP and repairs only its maximum before a durable c
     assert.equal((await f.move()).status,404);
     const {body}=await post('/session/player-details',{});
     const lead=body.owned_morties.find(m=>m.owned_morty_id===f.owned_morty_id);
-    assert.deepEqual(lead.owned_attacks,[{attack_id:'AttackOutburst',position:2,pp:1,pp_stat:12}]);
+    assert.deepEqual(lead.owned_attacks,[{attack_id:'AttackOutburst',position:position??0,pp:1,pp_stat:12}]);
     assert.ok(lead.hp<initial.hp);
     assert.equal(lead.xp,initial.xp);
     assert.equal(body.owned_morties.length,2);
@@ -1622,4 +1622,21 @@ test('a dropped capture result after commit survives reconnect and rejects the s
     assert.deepEqual(profile.owned_morties.map(m=>m.owned_morty_id),[f.owned_morty_id,owned_morty_id]);
     assert.equal(await f.stock(),0);
     assert.equal(current.messages.some(([name])=>name==='battle:turn-result'),false);
+});
+
+test('verified fighter with a missing attack position cannot spend AP or a rock',async t=>{
+    const raw=JSON.stringify([{attack_id:'AttackOutburst',pp:1,pp_stat:12}]);
+    const f=await encounter(t,null,async player=>{
+        const [lead]=await query('SELECT owned_morty_id FROM owned_morties WHERE player_id=?',[player]);
+        await query('UPDATE owned_morties SET attacks_array=?',[raw]);
+        await query("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemPlutonicRock',1)",[player]);
+        return lead.owned_morty_id;
+    });
+    await f.ready();
+    assert.equal((await f.move({type:'ATTACK',move_id:'AttackOutburst'})).status,409);
+    assert.equal((await f.move({type:'ITEM',move_id:'ItemPlutonicRock'})).status,409);
+    assert.equal((await f.move({type:'RUN'})).status,200);
+    assert.equal((await post('/session/use-item',{owned_morty_id:f.owned_morty_id,item_id:'ItemPlutonicRock'})).status,409);
+    assert.deepEqual(await query("SELECT quantity FROM owned_items WHERE item_id='ItemPlutonicRock'"),[{quantity:1}]);
+    assert.deepEqual(await query('SELECT attacks_array FROM owned_morties'),[{attacks_array:raw}]);
 });

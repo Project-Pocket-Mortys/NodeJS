@@ -18,7 +18,7 @@ async function verifyEvolution(db,{session_id,player_id},post,reconnect) {
         const [insert] = await db.query('INSERT INTO owned_morties SET ?',{
             player_id,owned_morty_id,morty_id:'MortyScruffy',variant:'Normal',level:5,
             xp:215,xp_lower:125,xp_upper:216,hp:17,...growth.stats('MortyScruffy',5,inputs),
-            evolution_points:0,attacks_array:JSON.stringify(owned_morty_id===a ? attacks[0] : attacks)});
+            evolution_points:0,attacks_array:JSON.stringify(owned_morty_id===a ? {...attacks[0],position:undefined} : attacks)});
         if (owned_morty_id===target) rowId = insert.insertId;
         if (owned_morty_id===a) legacyId = insert.insertId;
         else await growth.record(db,insert.insertId,player_id,'MortyScruffy',inputs);
@@ -54,7 +54,7 @@ async function verifyEvolution(db,{session_id,player_id},post,reconnect) {
     assert.deepEqual(partial.modified,{owned_morty_id:target,evolution_points:1});
     assert.deepEqual(partial.removed,[a]);
     assert.deepEqual(await history(),[]);
-    console.log('Verified single-object legacy donor AP after reconnect and history cleanup on absorption');
+    console.log('Verified unnumbered single-object legacy donor AP after reconnect and history cleanup on absorption');
     const transformed = await absorb([b,c]);
     const {created} = transformed;
     const id = created.owned_morty_id;

@@ -353,7 +353,7 @@ async function move(pool,session,battle,request,spawn,project) {
             } else {
                 check(type === 'ATTACK');
                 // Validate raw balances before the wire projection can truncate them.
-                const moves = slots(row,{repairMaxima:!verified});
+                const moves = slots(row,{repairMaxima:!verified,legacyPositions:!verified});
                 const slot = combat.select(active,move_id);
                 if (!raiding && effects.speed(enemy,state.wild) > effects.speed(active,stages)) retaliate();
                 if (active.hp && enemy.hp) {

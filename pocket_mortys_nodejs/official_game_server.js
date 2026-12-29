@@ -13,7 +13,7 @@ const udpServer = dgram.createSocket('udp4');
 const {livePlayerPositions, activeSseConnections, activeRoomSseConnections, SpawnedMorties, SpawnedItems, SpawnedBots, Battles} = require('./lib/world');
 const wild = require('./lib/wild-encounter');
 const {resolveAttack,legacyBotTrainerXp} = require('./lib/battle-xp');
-const {installAttacks,slots,decodeAttacks} = require('./lib/attacks');
+const {installAttacks,slots,positionedAttacks} = require('./lib/attacks');
 const challenges = require('./lib/challenges');
 const {UnknownCommit} = require('./lib/commit-receipt');
 const moving = require('./lib/moving');
@@ -1376,7 +1376,7 @@ function projectOwnedMorty(row) {
     let ownedAttacks = [];
 
     try {
-        ownedAttacks = decodeAttacks(row.attacks_array).map(a => ({
+        ownedAttacks = positionedAttacks(row.attacks_array).map(a => ({
             attack_id: String(a.attack_id),
             position: parseInt(a.position),
             pp: parseInt(a.pp),
@@ -3250,7 +3250,7 @@ app.post('/session/battle-wild-morty', async (req, res) => {
             attacksByOwnedMorty[oid] = [];
 
             try {
-                const attacks = decodeAttacks(a.attacks_array);
+                const attacks = positionedAttacks(a.attacks_array);
                 for (const attack of attacks) {
                     attacksByOwnedMorty[oid].push({
                         attack_id: String(attack.attack_id),
@@ -5799,7 +5799,7 @@ app.post('/session/heal', async (req, res) => {
                 is_trading_locked: toBool(m.is_trading_locked),
                 fight_pit_id: toNull(m.fight_pit_id),
                 evolution_points: Number(m.evolution_points || 0),
-                owned_attacks: decodeAttacks(m.attacks_array).map(a => ({
+                owned_attacks: positionedAttacks(m.attacks_array).map(a => ({
                     attack_id: a.attack_id,
                     position: a.position,
                     pp: a.pp_stat, // Returns fully healed PP
@@ -5997,7 +5997,7 @@ app.post('/session/battle-bot', async (req, res) => {
             attacksByOwnedMorty[oid] = [];
 
             try {
-                const attacks = decodeAttacks(a.attacks_array);
+                const attacks = positionedAttacks(a.attacks_array);
                 attacksByOwnedMorty[oid] = attacks
                     .map(attack => ({
                         attack_id: String(attack.attack_id || ""),

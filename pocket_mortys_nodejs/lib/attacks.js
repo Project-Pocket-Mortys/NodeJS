@@ -24,12 +24,17 @@ function decodeAttacks(value) {
     return [value];
 }
 
-function slots(row,{repairMaxima=false,legacyHeal=false}={}) {
-    const moves = decodeAttacks(row.attacks_array).map((move,index)=>{
+// Older saves may contain only the move order. Never mutate driver-owned JSON.
+function positionedAttacks(value,legacyPositions=true) {
+    return decodeAttacks(value).map((move,index)=>{
         check(move && typeof move === 'object');
-        const position = legacyHeal ? move.position ?? index : move.position;
+        const position = legacyPositions ? move.position ?? index : move.position;
         return {...move,position};
     });
+}
+
+function slots(row,{repairMaxima=false,legacyHeal=false,legacyPositions=legacyHeal}={}) {
+    const moves = positionedAttacks(row.attacks_array,legacyPositions);
     check((legacyHeal || moves.length > 0) && moves.length <= 4);
     const ids = new Set(), positions = new Set();
     for (const move of moves) {
@@ -162,8 +167,8 @@ function installAttacks(app,pool,battles,project,{raid,trading}) {
     });
 }
 
-async function spend(db,row,active,moveId,{repairMaxima=false}={}) {
-    const moves = slots(row,{repairMaxima});
+async function spend(db,row,active,moveId,{repairMaxima=false,legacyPositions=false}={}) {
+    const moves = slots(row,{repairMaxima,legacyPositions});
     const live = active.owned_attacks;
     check(Array.isArray(live) && live.length === moves.length);
     for (const m of moves) {
@@ -182,4 +187,4 @@ async function spend(db,row,active,moveId,{repairMaxima=false}={}) {
     return moves;
 }
 
-module.exports = {installAttacks,slots,spend,decodeAttacks};
+module.exports = {installAttacks,slots,spend,decodeAttacks,positionedAttacks};

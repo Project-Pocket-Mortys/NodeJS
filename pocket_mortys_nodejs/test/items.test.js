@@ -118,3 +118,23 @@ test('odd AP floors per slot, stale maxima repair only with gain and malformed d
     assert.deepEqual(JSON.parse((await load()).attacks_array),[{...slot,pp:4,pp_stat:7}]);
     assert.equal(await balance('ItemPlutonicRock'),1);
 });
+
+test('legacy rock respects sparse slots and rejects collisions with inferred positions',async()=>{
+    await give('ItemPlutonicRock',2);
+    const first={attack_id:'AttackOutburst',position:3,pp:0,pp_stat:12};
+    const second={attack_id:'AttackNoEscape',pp:0,pp_stat:7};
+    const write=position=>sql('UPDATE owned_morties SET attacks_array=? WHERE owned_morty_id=?',
+        [JSON.stringify([{...first,position},second]),target]);
+    await write(1);
+    const before=await load();
+    assert.equal((await use('ItemPlutonicRock')).status,409);
+    assert.deepEqual(await load(),before);
+    assert.equal(await balance('ItemPlutonicRock'),2);
+    await write(3);
+    const response=await use('ItemPlutonicRock');
+    assert.equal(response.status,200);
+    const expected=[{...first,pp:6},{...second,position:1,pp:3}];
+    assert.deepEqual(response.body.owned_morties[0].owned_attacks,expected);
+    assert.deepEqual(JSON.parse((await load()).attacks_array),expected);
+    assert.equal(await balance('ItemPlutonicRock'),1);
+});
