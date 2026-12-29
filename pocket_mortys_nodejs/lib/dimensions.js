@@ -1,5 +1,6 @@
 'use strict';
 const {accountAction,inBattle} = require('./evolution');
+const avatars = require('./avatars');
 const {Rejection} = require('./account');
 
 const quests = new Map([
@@ -16,23 +17,6 @@ function check(ok,status=409) {
 function dimension(id) {
     check(Number.isInteger(id) && id>=1 && id<=7,400);
     return id;
-}
-
-async function award(db,player,avatar) {
-    const [rows] = await db.execute('SELECT id,player_id,player_avatar_id FROM owned_avatars WHERE player_id=? LIMIT 2 FOR UPDATE',[player]);
-    let owned = [];
-    if (rows.length) {
-        check(rows.length===1 && rows[0].player_id===player);
-        try { owned = JSON.parse(rows[0].player_avatar_id); }
-        catch { throw new Rejection(409,'FAILED'); }
-        check(Array.isArray(owned) && owned.every(id=>typeof id==='string' && id && id.trim()===id));
-        if (owned.includes(avatar)) return [];
-    }
-    owned.push(avatar);
-    const json = JSON.stringify(owned);
-    if (rows.length) await db.execute('UPDATE owned_avatars SET player_avatar_id=? WHERE id=?',[json,rows[0].id]);
-    else await db.execute('INSERT INTO owned_avatars (player_id,player_avatar_id) VALUES (?,?)',[player,json]);
-    return [{id:avatar,type:'AVATAR',amount:1,player_avatar_id:avatar}];
 }
 
 async function advance(db,user,id,item,battles) {
@@ -68,7 +52,7 @@ async function advance(db,user,id,item,battles) {
         }
     }
     check(!item && step===quest.items.length);
-    const rewards = await award(db,player,quest.avatar);
+    const rewards = await avatars.award(db,player,quest.avatar);
     const [saved] = await db.execute('UPDATE dimension_progress SET step=?,completed_at=UTC_TIMESTAMP(6),avatar_id=? '+
         'WHERE user_id=? AND dimension_id=? AND completed_at IS NULL',[step,quest.avatar,...key]);
     check(saved.affectedRows===1);
@@ -76,6 +60,7 @@ async function advance(db,user,id,item,battles) {
 }
 
 function install(app,pool,battles) {
+    avatars.install(app,pool,new Set([...quests.values()].map(quest=>quest.avatar)));
     function route(path,action) {
         const handle = accountAction(pool,action,{unauthorized:'NOT_AUTHENTICATED'});
         app.post('/session/'+path,(req,res,next)=>process.env.PM_NODE_DIMENSIONS==='quests-v1' ? handle(req,res) : next());

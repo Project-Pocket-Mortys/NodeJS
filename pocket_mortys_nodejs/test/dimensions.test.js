@@ -44,6 +44,8 @@ for (const [id,level,items,avatar] of [
     [6,10,[],'AvatarDrXenonBloom'],
     [7,15,['ItemSentientSwitchblade','ItemWristMountedMatterScanner'],'AvatarBethTheDestroyer']
 ]) test('world '+id+' checks level, order, account isolation and concurrent completion',async ()=>{
+    assert.deepEqual(await buy(avatar),{status:409,body:{error:{code:'INVALID_PLAYER_AVATAR'}}});
+    assert.equal((await select(avatar)).status,409);
     const begin = ()=>items.length?item(items[0]):complete(id);
     await world(1);
     assert.equal((await begin()).status,409);
@@ -70,13 +72,18 @@ for (const [id,level,items,avatar] of [
     const profile = (await post('player-details')).body;
     assert.equal(profile.player_avatar_id,'AvatarRickDefault');
     assert.deepEqual(profile.owned_avatars.map(r=>r.player_avatar_id),['AvatarRickDefault',avatar]);
-    assert.deepEqual(profile.owned_items.map(r=>[r.item_id,r.quantity]).sort(),items.map(name=>[name,1]).sort());
+    assert.deepEqual(await select(avatar),{status:200,body:{success:true}});
+    assert.equal((await post('player-details')).body.player_avatar_id,avatar);
     assert.deepEqual((await complete(id)).body,{rewards:[]});
+    assert.equal((await post('player-details')).body.player_avatar_id,avatar);
+    assert.deepEqual(profile.owned_items.map(r=>[r.item_id,r.quantity]).sort(),items.map(name=>[name,1]).sort());
 });
 
 test('existing items recover a prefix and prior avatar ownership still needs completion',async ()=>{
     await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p','ItemDragonsTear',3)");
     await sql('UPDATE owned_avatars SET player_avatar_id=?',[JSON.stringify(['AvatarRickDefault','AvatarFrank'])]);
+    assert.equal((await select('AvatarFrank')).status,200);
+    assert.equal((await buy('AvatarFrank')).status,200);
     assert.equal(await check(5),false);
     assert.equal((await item('ItemDragonsSweat')).status,200);
     assert.deepEqual((await complete(5)).body,{rewards:[]});
@@ -102,4 +109,59 @@ test('unreadable or duplicate save rows reject and late failures roll back inven
     await sql("INSERT INTO owned_avatars(player_id,player_avatar_id) VALUES ('p','[]')");
     assert.equal((await complete(6)).status,409);
     assert.equal(await check(6),false);
+});
+
+const select = (player_avatar_id,session)=>post('player-avatar/set-active',{player_avatar_id},session);
+const buy = (player_avatar_id,session)=>post('player-avatar/buy',{player_avatar_id,price:5000,player_id:'q'},session);
+const snapshot = ()=>Promise.all(['users','owned_avatars','dimension_progress'].map(t=>sql('SELECT * FROM '+t+' ORDER BY 1')));
+test('selection requires exact ownership and grants require a catalog ID',async ()=>{
+    const before=await snapshot();
+    assert.deepEqual(await select('AvatarRickGreaser'),{status:409,body:{error:{code:'PLAYER_AVATAR_NOT_OWNED'}}});
+    for (const call of [select,buy]) {
+        assert.equal((await call('AvatarRickDefault','invalid')).status,401);
+        for (const id of ['avatarrickdefault','AvatarMadeUp',['AvatarRickDefault'],'']) {
+            assert.deepEqual(await call(id),{status:400,body:{error:{code:'PLAYER_AVATAR_ID_INVALID'}}});
+        }
+    }
+    assert.deepEqual(await snapshot(),before);
+});
+test('free avatar receipts preserve balances, survive concurrent grants and reload once per ID',async ()=>{
+    await sql("UPDATE users SET coins=734 WHERE player_id='p'");
+    const ids=['AvatarRickGreaser','AvatarRickKarate','AvatarRickGreaser'];
+    const replies=await Promise.all(ids.map(id=>buy(id)));
+    for (const [index,response] of replies.entries()) {
+        assert.deepEqual(response,{status:200,body:{coins:734,coupons:7,coins_deducted:0,
+            result:{type:'AVATAR',player_avatar_id:ids[index]}}});
+    }
+    const profile=(await post('player-details')).body;
+    assert.deepEqual(profile.owned_avatars.map(r=>r.player_avatar_id).sort(),['AvatarRickDefault','AvatarRickGreaser','AvatarRickKarate']);
+    assert.ok(ids.includes(profile.player_avatar_id));
+    assert.deepEqual([profile.coins,profile.coupons],[734,7]);
+    assert.equal((await select('AvatarRickGreaser','t')).status,409);
+    assert.equal((await select('AvatarRickDefault')).status,200);
+    assert.equal((await post('player-details')).body.player_avatar_id,'AvatarRickDefault');
+});
+test('quest grants and avatar selections serialize without losing ownership or changing quest credit',async ()=>{
+    await world(6);
+    const [quest,grant]=await Promise.all([complete(6),buy('AvatarRickGreaser')]);
+    assert.equal(quest.status,200);
+    assert.equal(grant.status,200);
+    const profile=(await post('player-details')).body;
+    assert.equal(profile.player_avatar_id,'AvatarRickGreaser');
+    assert.deepEqual(profile.owned_avatars.map(r=>r.player_avatar_id).sort(),['AvatarDrXenonBloom','AvatarRickDefault','AvatarRickGreaser']);
+    assert.deepEqual((await complete(6)).body,{rewards:[]});
+});
+test('a late selection failure restores ownership and malformed inventories remain untouched',async ()=>{
+    const before=await snapshot();
+    await sql("CREATE TRIGGER reject_select BEFORE UPDATE ON users FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try { assert.equal((await buy('AvatarRickGreaser')).status,500); }
+    finally { await sql('DROP TRIGGER reject_select'); }
+    assert.deepEqual(await snapshot(),before);
+    for (const value of ['{}','invalid','["AvatarRickDefault","AvatarRickDefault"]']) {
+        await sql('UPDATE owned_avatars SET player_avatar_id=?',[value]);
+        const prior=await snapshot();
+        assert.equal((await buy('AvatarRickKarate')).status,409);
+        assert.equal((await select('AvatarRickDefault')).status,409);
+        assert.deepEqual(await snapshot(),prior);
+    }
 });

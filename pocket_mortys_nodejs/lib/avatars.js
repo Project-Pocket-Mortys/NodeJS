@@ -1,0 +1,57 @@
+'use strict';
+const {accountAction} = require('./evolution');
+const {Rejection} = require('./account');
+const catalog = new Set(require('./avatars.json'));
+const check = ok=>{ if (!ok) throw new Rejection(409,'FAILED'); };
+
+// Both callers hold the account lock before reading the JSON ownership list.
+async function inventory(db,player) {
+    const [rows] = await db.execute('SELECT id,player_id,player_avatar_id FROM owned_avatars WHERE player_id=? LIMIT 2 FOR UPDATE',[player]);
+    if (!rows.length) return {owned:[]};
+    const [row] = rows;
+    check(rows.length===1 && row.player_id===player);
+    let owned;
+    try { owned = JSON.parse(row.player_avatar_id); }
+    catch { throw new Rejection(409,'FAILED'); }
+    check(Array.isArray(owned) && owned.every(id=>typeof id==='string' && id && id.trim()===id));
+    check(new Set(owned).size===owned.length);
+    return {row,owned};
+}
+
+async function append(db,player,{row,owned},avatar) {
+    const json = JSON.stringify([...owned,avatar]);
+    const [write] = row
+        ? await db.execute('UPDATE owned_avatars SET player_avatar_id=? WHERE id=? AND player_id=?',[json,row.id,player])
+        : await db.execute('INSERT INTO owned_avatars (player_id,player_avatar_id) VALUES (?,?)',[player,json]);
+    check(write.affectedRows===1);
+}
+
+async function award(db,player,avatar) {
+    check(catalog.has(avatar));
+    const list = await inventory(db,player);
+    if (list.owned.includes(avatar)) return [];
+    await append(db,player,list,avatar);
+    return [{id:avatar,type:'AVATAR',amount:1,player_avatar_id:avatar}];
+}
+
+function install(app,pool,questRewards) {
+    for (const action of ['buy','set-active']) {
+        const handle = accountAction(pool,async (db,user,{player_avatar_id:avatar})=>{
+            if (!catalog.has(avatar)) throw new Rejection(400,'PLAYER_AVATAR_ID_INVALID');
+            const list = await inventory(db,user.player_id);
+            if (!list.owned.includes(avatar)) {
+                if (action==='set-active') throw new Rejection(409,'PLAYER_AVATAR_NOT_OWNED');
+                if (process.env.PM_NODE_DIMENSIONS==='quests-v1' && questRewards.has(avatar))
+                    throw new Rejection(409,'INVALID_PLAYER_AVATAR');
+                await append(db,user.player_id,list,avatar);
+            }
+            await db.execute('UPDATE users SET player_avatar_id=? WHERE id=?',[avatar,user.id]);
+            if (action==='set-active') return {success:true};
+            check([user.coins,user.coupons].every(value=>Number.isSafeInteger(value) && value>=0));
+            return {coins:user.coins,coupons:user.coupons,coins_deducted:0,result:{type:'AVATAR',player_avatar_id:avatar}};
+        },{unauthorized:'FAILED'});
+        app.post('/session/player-avatar/'+action,(req,res,next)=>
+            require('./growth').enabled()?handle(req,res):next());
+    }
+}
+module.exports = {install,award};
