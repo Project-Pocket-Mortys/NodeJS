@@ -66,7 +66,7 @@ async function battleFixture() {
     const active = {...row,xp:200,hp:17,owned_attacks:JSON.parse(row.attacks_array)};
     const enemy = {owned_morty_id:randomUUID(),morty_id:'MortyDefault',level:5,hp:5,hp_stat:20};
     const battle = {battle_id,battle_type:'PvWM',room_id,state:'ACTIVE',
-        player:{player_id,owned_morties:[active],active_owned_morty:owned_morty_id},
+        player:{player_id,_meta:{session_id},owned_morties:[active],active_owned_morty:owned_morty_id},
         opponent:{player_id:randomUUID(),owned_morties:[enemy]}};
     const events = [], foreign = [];
     env.world.activeSseConnections.set(player_id,(name,data)=>events.push([name,JSON.parse(data)]));

@@ -638,10 +638,10 @@ function inviteMorty({owned_morty_id,morty_id,hp,variant}) {
     return {owned_morty_id,morty_id,hp,variant};
 }
 
-async function getActiveDeckMorties(playerId, deckId, project = roomMorty) {
-    const ids = await activeParty(pool,playerId,deckId);
+async function getActiveDeckMorties(playerId, deckId, project = roomMorty, db = pool) {
+    const ids = await activeParty(db,playerId,deckId);
     if (!ids.length) return [];
-    const [rows] = await pool.query(
+    const [rows] = await db.query(
         'SELECT player_id,owned_morty_id,morty_id,hp,variant,is_locked,is_trading_locked,fight_pit_id '+
         'FROM owned_morties WHERE player_id=? AND owned_morty_id IN (?)',[playerId,ids]);
     const owned = new Map(rows.filter(m=>m.player_id===playerId).map(m=>[m.owned_morty_id,m]));
@@ -3299,6 +3299,7 @@ app.post('/session/battle-wild-morty', async (req, res) => {
             return res.json({success:true});
         }
 
+        if (inBattle(Battles,playerId)) return res.status(409).json({success:false});
         // Immediately lock it in memory
 		wildPayload.state = "BATTLE";
 		wildPayload._updated = new Date().toISOString();
@@ -3578,7 +3579,7 @@ app.post('/session/battle-wild-morty', async (req, res) => {
 // the first asynchronous lookup so a delayed duplicate cannot use a later turn.
 function campaignWindow(id) {
     const battle = Battles.get(id);
-    if (battle?.campaign) return {battle,turn:battle.turn,deadline:battle.deadline};
+    if (battle?.campaign || battle?.battle_type==='PvWM') return {battle,turn:battle.turn,deadline:battle.deadline};
 }
 
 function sameCampaignWindow(window,battle) {
@@ -3718,7 +3719,16 @@ app.post('/session/battle/ready', async (req, res) => {
         }
 		
         const battle = Battles.get(battleId);
-        if (growth.enabled() && !battle) return res.status(404).json({success:false});
+        if (!battle) return res.status(404).json({success:false});
+        if (battle.battle_type==='PvWM' && !battle.campaign) {
+            if (battle.player_id!==playerId || battle.room_id!==roomId || battle.player._meta?.session_id!==sessionId)
+                return res.status(403).json({success:false});
+            if (!sameCampaignWindow(arrival,battle) || battle.state!=='ACTIVE') return res.status(409).json({success:false});
+            const release = reserveParty(playerId);
+            if (!release) return res.status(409).json({success:false});
+            battle.chipReady = true;
+            release();
+        }
         if (battle?.battle_type==='PvP' && (battle.state!=='ACTIVE' || battle.room_id!==roomId ||
             ![battle.player.player_id,battle.opponent.player_id].includes(playerId)))
             return res.status(403).json({success:false});
@@ -4301,7 +4311,7 @@ app.post('/session/battle/move', async (req, res) => {
         const level = userRows[0].level;
 
         const roomId = userRows[0].room_id;
-        const activeDeckId = userRows[0].active_deck_id;
+
 
         //console.log(">>> Incoming battle_id from request:", battleId);
         //console.log(">>> Current Battles keys in memory:", Array.from(Battles.keys()));
@@ -4541,15 +4551,13 @@ app.post('/session/battle/move', async (req, res) => {
             let reward = null;
             const active = battle.player.owned_morties.find(m => m.owned_morty_id === battle.player.active_owned_morty);
             if (!active) return res.status(409).json({success:false});
-            if (growth.enabled()) {
-                releaseMove = reserveParty(playerId);
-                if (!releaseMove || (type === 'ATTACK' && (active.hp <= 0 ||
-                    active.owned_morty_id !== ownedMortyId ||
-                    (moveId !== 'AttackStruggle' && !active.owned_attacks.some(a => a.attack_id === moveId && a.pp > 0))))) {
-                    return res.status(409).json({success:false});
-                }
-            }
-
+            if (battle.room_id!==roomId || battle.player._meta?.session_id!==sessionId ||
+                !sameCampaignWindow(arrival,battle)) return res.status(409).json({success:false});
+            releaseMove = reserveParty(playerId);
+            if (!releaseMove || (growth.enabled() && type==='ATTACK' && (active.hp<=0 ||
+                active.owned_morty_id!==ownedMortyId ||
+                (moveId!=='AttackStruggle' && !active.owned_attacks.some(a=>a.attack_id===moveId && a.pp>0)))))
+                return res.status(409).json({success:false});
 
             const opponentId = battle.opponent?.player_id;
 			const wildMorty = battle.opponent?.owned_morties?.[0];
@@ -4670,22 +4678,14 @@ app.post('/session/battle/move', async (req, res) => {
                 // Roll the random chance (1 to 100)
                 const success = (Math.floor(Math.random() * 100) + 1) <= finalCatchRate;
 
-                // Retrieve updated item configuration
-                const [itemRows] = await pool.execute(
-                    "SELECT item_id, quantity FROM owned_items WHERE player_id = ?",
-                    [playerId]
-                );
-
-                const ownedItems = itemRows.map(row => {
-                    let qty = Number(row.quantity || 0);
-                    if (row.item_id === moveId) {
-                        qty = Math.max(0, qty - 1);
-                    }
-                    return {
-                        item_id: row.item_id,
-                        quantity: qty
-                    };
-                });
+                if (!battle.chipReady || active.hp<=0 || active.owned_morty_id!==ownedMortyId ||
+                    !(enemyHp>0) || wildPayload.morty_id!==wildMortyId) return res.status(409).json({success:false});
+                const {ownedItems,newMorty,party} = await require('./lib/legacy-capture')(
+                    pool,sessionId,battle,wildPayload,wildMorty,success,
+                    (db,user)=>getActiveDeckMorties(playerId,user.active_deck_id,roomMorty,db));
+                battle.chipReady = false;
+                battle.turn = (battle.turn ?? 0)+1;
+                battle.player.owned_items = ownedItems;
 
                 turnDatas.push({
                     type: "ITEM",
@@ -4697,167 +4697,13 @@ app.post('/session/battle/move', async (req, res) => {
                 });
 
                 if (success) {
-				    const key = String(roomId);
-				    let roomMorties = SpawnedMorties.get(key) || [];
-					
-					// Retrieve the actual wild Morty before removing it
-					const caughtWildMorty = roomMorties.find(
-    					m => String(m.wild_morty_id) === String(wildOwnedMortyId)
-					);
-
-					if (!caughtWildMorty) {
-    					throw new Error(`Wild Morty not found: ${wildOwnedMortyId}`);
-					}
-
-// Replace the caught Morty using the dedicated wild Morty spawner.
-const replacementResult = replaceWildMorty(
-    roomId,
-    wildOwnedMortyId
-);
-
-if (!replacementResult) {
-    throw new Error(`Failed to replace caught wild Morty: ${wildOwnedMortyId}`);
-}
-
-const newWildMorty = replacementResult.spawned;
-
-// Broadcast despawn and replacement spawn.
-await broadcastRoomSSE(roomId, "room:wild-morty-removed", {
-    wild_morty_id: wildOwnedMortyId
-});
-
-await broadcastRoomSSE(roomId, "room:wild-morty-added", wildRoomEvent(newWildMorty));
-
-                    const newOwnedMortyId = crypto.randomUUID();
-
-const newMorty = {
-    owned_morty_id: newOwnedMortyId,
-    player_id: playerId,
-	
-    morty_id: String(caughtWildMorty.morty_id),
-    level: battle.opponent?.owned_morties?.[0].level,
-    xp: battle.opponent?.owned_morties?.[0].xp,
-    hp: battle.opponent?.owned_morties?.[0].hp,
-    hp_stat: battle.opponent?.owned_morties?.[0].hp_stat,
-    attack_stat: battle.opponent?.owned_morties?.[0].attack_stat,
-    defence_stat: battle.opponent?.owned_morties?.[0].defence_stat,
-    speed_stat: battle.opponent?.owned_morties?.[0].speed_stat,
-    variant: caughtWildMorty.is_shiny,
-    owned_attacks: battle.opponent.owned_morties[0].owned_attacks.map(attack => ({
-        attack_id: attack.attack_id,
-        pp: attack.pp,
-        pp_stat: attack.pp_stat ?? attack.pp,
-        position: attack.position
-    }))
-};
-
-// Insert the caught Morty into the database
-await pool.execute(
-    `INSERT INTO owned_morties
-    (player_id, owned_morty_id, morty_id, level, xp, hp, hp_stat,
-     attack_stat, defence_stat, speed_stat, variant, attacks_array)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-        playerId,
-        newMorty.owned_morty_id,
-        newMorty.morty_id,
-        newMorty.level,
-        newMorty.xp,
-        newMorty.hp,
-        newMorty.hp_stat,
-        newMorty.attack_stat,
-        newMorty.defence_stat,
-        newMorty.speed_stat,
-        newMorty.variant,
-        JSON.stringify(newMorty.owned_attacks)
-    ]
-);
-
-// ============================================================
-// UPDATE OR INSERT MORTYDEX ENTRY TO TRUE (CAUGHT)
-// ============================================================
-await pool.execute(
-    `INSERT INTO mortydex (player_id, morty_id, caught) 
-     VALUES (?, ?, 'true') 
-     ON DUPLICATE KEY UPDATE caught = 'true'`,
-    [playerId, String(caughtWildMorty.morty_id)]
-);
-
-                    const [deckRows] = await pool.execute(`SELECT owned_morty_ids FROM decks WHERE player_id = ? AND deck_id = ?`, [playerId, activeDeckId]);
-
-                    let activeDeckArray = [];
-                    if (deckRows.length && deckRows[0].owned_morty_ids) {
-                        try {
-                            activeDeckArray = typeof deckRows[0].owned_morty_ids === 'string' ?
-                                parseDeckArray(deckRows[0].owned_morty_ids) :
-                                deckRows[0].owned_morty_ids;
-                        } catch (e) {
-                            // Preserve unreadable legacy slots. Keep the capture in storage.
-                            activeDeckArray = null;
-                        }
-                    }
-
-                    const currentOwnedCount = Array.isArray(activeDeckArray) ? activeDeckArray.length : 0;
-                    const MAX_DECK_LIMIT = 5;
-                    const isDeckFull = !activeDeckArray || currentOwnedCount >= MAX_DECK_LIMIT;
-
-                    // 1. Push the new owned morty ID into the array if the deck is not full
-                    if (!isDeckFull) {
-                        activeDeckArray.push(newOwnedMortyId);
-
-                        // 2. Update the decks table with the new JSON string array
-                        await pool.execute(`UPDATE decks SET owned_morty_ids = ? WHERE player_id = ? AND deck_id = ?`, [JSON.stringify(activeDeckArray), playerId, activeDeckId]);
-
-// Fetch the complete Morty data for the current active deck only.
-let activeDeckMortiesPayload = [];
-
-if (activeDeckArray.length > 0) {
-    const placeholders = activeDeckArray.map(() => '?').join(',');
-
-    const [deckMorties] = await pool.execute(`
-        SELECT
-            owned_morty_id,
-            morty_id,
-            hp,
-            variant,
-            is_locked,
-            is_trading_locked,
-            fight_pit_id
-        FROM owned_morties
-        WHERE player_id = ?
-        AND owned_morty_id IN (${placeholders})
-    `, [playerId, ...activeDeckArray]);
-
-    // Preserve the exact order of the active deck.
-    activeDeckMortiesPayload = activeDeckArray
-        .map(id => deckMorties.find(m =>
-            String(m.owned_morty_id) === String(id)
-        ))
-        .filter(Boolean)
-        .map(m => ({
-            owned_morty_id: String(m.owned_morty_id),
-            morty_id: m.morty_id,
-            hp: parseInt(m.hp || 0, 10),
-            variant: m.variant || "Normal",
-            is_locked: [1, '1', true, 'true'].includes(m.is_locked),
-            is_trading_locked: [1, '1', true, 'true'].includes(m.is_trading_locked),
-            fight_pit_id: (!m.fight_pit_id ||
-                String(m.fight_pit_id).toLowerCase() === "null")
-                ? null
-                : m.fight_pit_id
-        }));
-}
-
-await broadcastRoomSSE(roomId, "room:user-modified", {
-    player_id: playerId,
-    username: player_username,
-    player_avatar_id: player_avatar_id,
-    level: level,
-    owned_morties: activeDeckMortiesPayload,
-    state: "OCCUPIED"
-});
-
-                    }
+                    Battles.delete(battleId);
+                    const replacement = replaceWildMorty(roomId,wildOwnedMortyId);
+                    await broadcastRoomSSE(roomId,'room:wild-morty-removed',{wild_morty_id:wildOwnedMortyId});
+                    if (replacement) await broadcastRoomSSE(roomId,'room:wild-morty-added',wildRoomEvent(replacement.spawned));
+                    if (party) await broadcastRoomSSE(roomId,'room:user-modified',{
+                        player_id:playerId,username:player_username,player_avatar_id,level,owned_morties:party,state:'OCCUPIED'
+                    });
 
                     await sendPrivateSSE(playerId, "battle:turn-result", {
                         battle_id: battleId,
@@ -4870,7 +4716,7 @@ await broadcastRoomSSE(roomId, "room:user-modified", {
                                     type: "MORTY",
                                     morty_id: wildMortyId,
                                     level: newMorty.level,
-                                    added_to_active_deck: !isDeckFull,
+                                    added_to_active_deck: !!party,
                                     owned_morty_limit_reached: false,
                                     variant: newMorty.variant,
                                     owned_morty: newMorty
@@ -4894,16 +4740,9 @@ await broadcastRoomSSE(roomId, "room:user-modified", {
                             opponent: {}
                         }
                     }, playerId);
-					
-					Battles.delete(battleId);
-
-                    // if not caught
                 } else {
-
-                    const playerDamage = 7;
                     const aiDamage = Math.floor(Math.random() * (3 - 1 + 1)) + 1;
 
-                    const enemyHpAfter = Math.max(enemyHp - playerDamage, 0);
                     const playerHpAfter = Math.max(playerHp - aiDamage, 0);
 
                     turnDatas.push({
@@ -4971,6 +4810,8 @@ await broadcastRoomSSE(roomId, "room:user-modified", {
             // CASE B: ATTACK ACTION
             // ------------------------
             if (type === "ATTACK") {
+                battle.chipReady = false;
+                battle.turn = (battle.turn ?? 0)+1;
                 const playerDamage = 7;
                 const aiDamage = Math.floor(Math.random() * (3 - 1 + 1)) + 1;
 

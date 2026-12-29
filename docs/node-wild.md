@@ -2,6 +2,16 @@
 
 Use a disposable Node database with migrations 001 through 007 in order and PM_NODE_GROWTH=campaign-v1. Keep the default service separate. This work uses the existing Node spawn pool. Encounter generation and the capture rule are multiplayer replacement policies.
 
+## Default Node chip handling
+
+The default PvWM resolver now charges one ItemMortyChip on each resolved attempt, including a miss. It shares the [campaign stock and capacity rules](node-items.md) without requiring growth tables. The default HP-based catch roll, opponent generation and retaliation remain legacy behavior. None of these defaults establishes original server probabilities.
+
+The owner sends /session/battle/ready and then /session/battle/move with type ITEM, move_id ItemMortyChip and the living lead's owned_morty_id. One ready permits one chip attempt. A resolved attack also closes that opportunity. A missing chip, full collection or failed SQL write leaves the opportunity open. A missed catch requires another ready. Requests bind to the current encounter and turn before the session lookup. There is no client nonce to distinguish a retry sent after the next ready from a new request.
+
+The account lock covers the chip, collection, MortyDex and optional active deck update. A full, missing, ambiguous or unreadable deck leaves the new Morty in storage. A disconnect detected before commit rolls back the transaction. The room replacement and private turn frames follow commit. A disconnect during or after commit can lose the response. Reload player details to recover the durable inventory. The default battle itself is in memory and cannot resume after process loss.
+
+Run `node --test test/legacy-capture.test.js` from pocket_mortys_nodejs. The baseline HTTP fixtures use deterministic catch rolls, private and room callbacks, a database trigger that rejects the deck update and a simulated encounter removal before commit. Android rendering and timing on this path remain unverified.
+
 ## Evidence
 
 * The [Android capture trace](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/wild-capture-native.md) identifies the campaign chip routine at 0x166a0d0 and multiplayer opponent classification at 0x158cb1c. A private integer from 0 through 254 succeeds at or below floor(1020 times maximum HP divided by 12 times current HP), with binary32 rounding. No tutorial override is applied.

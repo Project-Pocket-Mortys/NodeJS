@@ -205,9 +205,7 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
 }
 
 async function applyChip(db,user,enemy,inputs,roll) {
-    const [[{total}]] = await db.execute('SELECT COUNT(*) AS total FROM owned_morties WHERE player_id=?',[user.player_id]);
-    check(total < user.morty_slots);
-    const result = await items.debit(db,user.player_id,chip,32767);
+    const result = await items.spendChip(db,user);
     if (!combat.caught(enemy.hp_stat,enemy.hp,roll)) return result;
     return {...result,...await require('./store-morty')(db,user,enemy,inputs)};
 }

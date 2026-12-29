@@ -76,6 +76,12 @@ async function debit(db,player,item,limit=2147483647) {
     return {item_id:item,quantity};
 }
 
+async function spendChip(db,user) {
+    const [[{total}]] = await db.execute('SELECT COUNT(*) AS total FROM owned_morties WHERE player_id=?',[user.player_id]);
+    requireEffect(total < user.morty_slots);
+    return debit(db,user.player_id,'ItemMortyChip',32767);
+}
+
 async function apply(db,row,item,target) {
     if (rocks.has(item)) {
         // Projection tolerates legacy formats for display. Validate raw balances before writing.
@@ -122,4 +128,4 @@ function installItems(app,pool,battles,project,trading) {
     });
 }
 
-module.exports = {installItems,apply,debit,restore};
+module.exports = {installItems,apply,debit,spendChip,restore};
