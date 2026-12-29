@@ -210,14 +210,15 @@ function accountAction(pool, action, {collectionOperation,unauthorized = 'SESSIO
             release = reserveWriter(user.player_id);
             let confirm;
             const result = await action(db,user,fields,verify=>{ confirm = verify; });
-            const receipt = collectionOperation && await recordCollectionChange(db,user,collectionOperation);
+            const operation = typeof collectionOperation==='function' ? collectionOperation(result) : collectionOperation;
+            const receipt = operation && await recordCollectionChange(db,user,operation);
             const verify = async () => {
                 db.destroy();
                 db = null;
                 if (confirm) return confirm(pool);
                 const saved = await readReceipt(pool,
                     'SELECT user_id,operation FROM collection_receipts WHERE receipt_id=?',receipt);
-                return saved?.user_id === user.id && saved.operation === collectionOperation;
+                return saved?.user_id === user.id && saved.operation === operation;
             };
             await challenges.commit(db,user,progress(result),undefined,receipt || confirm ? verify : undefined);
             return res.json(result);

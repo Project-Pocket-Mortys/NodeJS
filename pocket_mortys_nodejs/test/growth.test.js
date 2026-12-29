@@ -1877,3 +1877,71 @@ test('empty verified slots reject ineligible history and damaged AP without cons
     assert.deepEqual(await persistedAttacks(),[]);
     assert.deepEqual(await query('SELECT * FROM morty_attack_ap ORDER BY attack_id'),before);
 });
+
+for (const mode of ['commit','rollback','outage'])
+test('attack recovery after interrupted commit, outcome '+mode,async t=>{
+    const f=await battleFixture();
+    assert.equal((await f.move()).status,200);
+    assert.equal((await learn(f,['AttackCry'])).status,200);
+    await query("UPDATE owned_morties SET attacks_array='[]'");
+    const restore=()=>learn(f,[null,'AttackOutburst']);
+    require('./commit-fault')(t,mode!=='rollback',mode==='outage'?env.pool:undefined);
+    const response=await restore();
+    const slot={attack_id:'AttackOutburst',position:1,pp:11,pp_stat:12};
+    assert.equal(response.status,mode==='commit'?200:500);
+    if (mode==='commit') {
+        assert.deepEqual(response.body.owned_morties[0].owned_attacks,[slot]);
+        assert.ok(!JSON.stringify(response.body).includes('receipt'));
+    } else assert.deepEqual(response.body,{error:{code:'SERVER_ERROR'}});
+    const receipts=()=>query("SELECT receipt_id FROM collection_receipts WHERE operation='learn-attacks'");
+    const prior=await receipts();
+    assert.equal(prior.length,mode==='rollback'?1:2);
+    const reload=await post('/session/player-details',{session_id:f.session_id});
+    assert.deepEqual(reload.body.owned_morties[0].owned_attacks,mode==='rollback'?[]:[slot]);
+    assert.deepEqual(await query('SELECT attack_id,pp FROM morty_attack_ap'),
+        mode==='rollback'?[{attack_id:'AttackOutburst',pp:11}]:[]);
+    assert.equal((await restore()).status,200);
+    assert.deepEqual(await persistedAttacks(),[slot]);
+    assert.equal((await receipts()).length,prior.length+1);
+});
+
+test('attack receipts preserve earlier operations and skip empty edits',async ()=>{
+    const f=await battleFixture();
+    assert.equal((await f.move()).status,200);
+    const migrate=file=>env.pool.query(require('node:fs').readFileSync(require.resolve('../migrations/'+file),'utf8'));
+    await migrate('026-gacha-receipts.sql');
+    await query("INSERT INTO collection_receipts(receipt_id,user_id,operation) SELECT UUID(),id,'gacha' FROM users");
+    assert.equal((await learn(f,['AttackCry'])).status,200);
+    const operations=()=>query('SELECT operation FROM collection_receipts ORDER BY operation');
+    assert.deepEqual(await operations(),[{operation:'gacha'}]);
+    await migrate('028-attack-receipts.sql');
+    await migrate('028-attack-receipts.sql');
+    assert.equal((await learn(f,[null,null,null,null])).status,200);
+    assert.deepEqual(await operations(),[{operation:'gacha'}]);
+    assert.equal((await learn(f,['AttackOutburst'])).status,200);
+    assert.deepEqual(await operations(),[{operation:'gacha'},{operation:'learn-attacks'}]);
+    assert.equal((await persistedAttacks())[0].pp,11);
+});
+
+test('attack receipt write failure rolls back both AP histories in a mixed batch',async ()=>{
+    const f=await battleFixture();
+    assert.equal((await f.move()).status,200);
+    const legacy=randomUUID();
+    const [{player_id}]=await query('SELECT player_id FROM users WHERE session_id=?',[f.session_id]);
+    await query("INSERT INTO owned_morties(player_id,owned_morty_id,morty_id,attacks_array) VALUES (?,?,'MortyDefault',?)",
+        [player_id,legacy,JSON.stringify({attack_id:'AttackOutburst',pp:0})]);
+    const snapshot=()=>query('SELECT id,attacks_array FROM owned_morties ORDER BY id');
+    const before=await snapshot();
+    const edit=()=>learn(f,['AttackCry'],[{owned_morty_id:legacy,attack_ids:['AttackCry']}]);
+    await query("CREATE TRIGGER fail_edit_receipt BEFORE INSERT ON collection_receipts FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try {
+        assert.equal((await edit()).status,500);
+        assert.deepEqual(await snapshot(),before);
+        for (const table of ['legacy_attack_ap','morty_attack_ap','collection_receipts'])
+            assert.deepEqual(await query('SELECT * FROM '+table),[]);
+    } finally { await query('DROP TRIGGER fail_edit_receipt'); }
+    assert.equal((await edit()).status,200);
+    assert.deepEqual(await query('SELECT operation FROM collection_receipts'),[{operation:'learn-attacks'}]);
+    assert.deepEqual(await query('SELECT pp FROM legacy_attack_ap'),[{pp:0}]);
+    assert.deepEqual(await query('SELECT pp FROM morty_attack_ap'),[{pp:11}]);
+});

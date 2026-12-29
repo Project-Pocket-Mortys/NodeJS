@@ -124,6 +124,9 @@ async function verifyEvolution(db,{session_id,player_id},post,reconnect) {
     await checkSave(learned);
     // Save Slam's actual balance via the editor, then simulate lost equipped slots.
     const edit = attack_ids=>call('owned_morties/learn-attacks',{owned_morties:[{owned_morty_id:id,attack_ids}]});
+    const editCount = async ()=>(await db.execute('SELECT COUNT(*) AS n FROM collection_receipts c '+
+        "JOIN users u ON u.id=c.user_id WHERE u.player_id=? AND c.operation='learn-attacks'",[player_id]))[0][0].n;
+    const earlier = await editCount();
     await edit(['AttackFixerUpper']);
     await db.execute("UPDATE owned_morties SET attacks_array='[]' WHERE id=?",[rowId]);
     await learn(409); // No saved AP for the lost Fixer Upper slot.
@@ -132,6 +135,7 @@ async function verifyEvolution(db,{session_id,player_id},post,reconnect) {
     assert.deepEqual((await edit([null,null,'AttackSlam'])).owned_morties,[recovered]);
     await reconnect();
     await checkSave(recovered);
+    assert.equal(await editCount(),earlier+2);
     assert.deepEqual((await learn()).owned_morties,[learned]);
     console.log('Verified empty-slot recovery of seven recorded Slam AP after evolution and reconnect');
     const [[saved]] = await db.execute('SELECT * FROM owned_morties WHERE id=?',[rowId]);

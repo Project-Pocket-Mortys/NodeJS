@@ -141,3 +141,30 @@ disposable Android check unequips Slam after evolution and leveling,
 stages a lost list, rejects an unknown balance, restores seven AP in
 slot 2 and reloads after reconnect. Whether Unity exposes the editor for
 a damaged instance remains unverified.
+
+## Interrupted attack edits
+
+Optional migration `028-attack-receipts.sql` extends the collection receipt
+enum from migration 026. Apply pending migrations in order on a copy
+of the database. Replaying 028 preserves existing operations. Earlier
+enum definitions do not include the new operation.
+
+When the schema supports it, a successful nonempty learn-attacks batch
+writes one private receipt for the account in the same transaction as
+the equipped slots and remembered balances. This applies to verified and
+legacy fighters. An all-null request writes no receipt. On older schemas
+edits still work without confirmation after a lost commit acknowledgement.
+
+If MariaDB drops the commit reply, the worker discards the connection
+and checks this attempt's UUID, owner and operation on another connection.
+Only a matching receipt permits the staged success response. A rollback
+or unavailable confirmation returns HTTP 500 SERVER_ERROR. If the
+worker exits or the response is lost, reload player details before
+editing again. The receipt is internal and cannot deduplicate a second
+client request. It follows the existing account deletion cascade.
+
+Run `node --test test/growth.test.js test/collection-restart.test.js test/capture-upgrade.test.js`.
+The restart test interrupts one batch after commit, signs in again and
+checks the starter's new position and the evolved fighter's exhausted
+Slam. The Android transport check above counts the successful edits
+around the rejected recovery request and verifies the restored balance.

@@ -163,7 +163,8 @@ function installAttacks(app,pool,battles,project,{raid,trading}) {
         if (raid.enabled()) profile.permits = await raid.permits(db,{id:user.id,permits:profile.permits});
         return {...profile,player_avatar_id:profile.player_avatar_id || 'AvatarRickDefault',
             owned_morties:rows.map(row=>project(row)),tags:[]};
-    },{unauthorized:'NOT_AUTHENTICATED',failure:'SERVER_ERROR'});
+    },{unauthorized:'NOT_AUTHENTICATED',failure:'SERVER_ERROR',
+        collectionOperation:result=>result.owned_morties.length ? 'learn-attacks' : undefined});
     app.post('/session/owned_morties/learn-attacks',(req,res) => {
         res.vary('Accept-Encoding');
         res.set('Access-Control-Allow-Origin','*');

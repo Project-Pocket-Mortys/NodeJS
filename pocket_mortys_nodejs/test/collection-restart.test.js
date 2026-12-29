@@ -7,7 +7,7 @@ const startWorker = require('./start-worker');
 const env = require('./fixture').setupServer({growth:true});
 const sql = async (...args)=>(await env.pool.query(...args))[0];
 
-test('evolution, crafting and healing survive worker exits before each response',async t=>{
+test('evolution, crafting, healing and attack edits survive worker exits before each response',async t=>{
     let origin = env.origin, session_id = randomUUID();
     async function post(path,body={},status=200) {
         const res = await fetch(origin+'/'+path,{method:'POST',headers:{'Content-Type':'application/json'},
@@ -85,13 +85,31 @@ test('evolution, crafting and healing survive worker exits before each response'
     const use=status=>post('session/use-item',{item_id:'ItemSerum',owned_morty_id:current},status);
     await assert.rejects(use(),{name:'TypeError'});
     assert.equal((await healer.exit)[0],85);
-    await launch('reload');
+    const editor=await launch('inventory');
     await login();
     await post('session/join-room',{world_id:'1'});
     const healed=await post('session/player-details');
     assert.equal(quantity(healed,'ItemSerum'),0);
     assert.equal(healed.owned_morties.find(m=>m.owned_morty_id===current).hp,evolved[0].hp_stat);
     await use(409);
+    const starter=healed.owned_morties.find(m=>m.morty_id==='MortyDefault');
+    // The evolved fighter has only its remembered balance. Move the starter's
+    // attack in the same request, then drop the response after commit.
+    await sql("UPDATE owned_morties SET attacks_array='[]' WHERE owned_morty_id=?",[current]);
+    await sql("INSERT INTO morty_attack_ap(owned_row_id,attack_id,pp) SELECT id,'AttackSlam',0 "+
+        'FROM owned_morties WHERE owned_morty_id=?',[current]);
+    await assert.rejects(post('session/owned_morties/learn-attacks',{owned_morties:[
+        {owned_morty_id:current,attack_ids:[null,'AttackSlam']},
+        {owned_morty_id:starter.owned_morty_id,attack_ids:[null,null,'AttackOutburst']}
+    ]}),{name:'TypeError'});
+    assert.equal((await editor.exit)[0],85);
+    await launch('reload');
+    await login();
+    const reloaded=await post('session/player-details');
+    const slots=id=>reloaded.owned_morties.find(m=>m.owned_morty_id===id).owned_attacks;
+    assert.deepEqual(slots(current),[{attack_id:'AttackSlam',position:1,pp:0,pp_stat:12}]);
+    assert.deepEqual(slots(starter.owned_morty_id),[{...starter.owned_attacks[0],position:2}]);
+    assert.deepEqual(await sql('SELECT * FROM morty_attack_ap'),[]);
     assert.deepEqual(await sql('SELECT operation FROM collection_receipts ORDER BY operation'),
-        ['absorb','absorb','craft','use-item'].map(operation=>({operation})));
+        ['absorb','absorb','craft','use-item','learn-attacks'].map(operation=>({operation})));
 });

@@ -40,7 +40,7 @@ The two preassigned level challenges start at 1 of 5 and 15 of 20. Both complete
 Run `node --test test/capture-upgrade.test.js` from pocket_mortys_nodejs.
 The test registers a trainer on the unmodified dump schema, supplies
 three chips, forces a miss and a catch and retains the resulting Scruffy
-with 11 AP. It applies migrations 001 through 026 twice to that populated
+with 11 AP. It applies migrations 001 through 028 twice to that populated
 disposable database, then signs in through a separate campaign worker.
 All subsequent requests use that worker.
 
