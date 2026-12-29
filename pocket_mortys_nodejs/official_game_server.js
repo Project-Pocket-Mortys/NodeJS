@@ -3702,6 +3702,11 @@ async function expireCampaignBattle(battle,reason='timer',partyReserved=false) {
     const release = partyReserved ? null : reserveParty(player_id);
     if (!partyReserved && !release) return retry(200);
     try {
+        // A pre-start poll or a deferred cleanup can run after a paid admission.
+        if (reason==='raid') {
+            const {wire} = await raid.event(pool);
+            if (['active','grace'].includes(wire?.current_state)) return;
+        }
         const [result] = await pool.execute(
             "UPDATE wild_encounters SET outcome='ABANDONED' WHERE battle_id=? AND turn_number=? AND outcome='ACTIVE'",
             [battle_id,battle.turn]);

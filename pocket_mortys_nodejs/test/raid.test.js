@@ -358,3 +358,76 @@ test('full Morty storage keeps the raid pending through expansion and failed set
     assert.equal(row.morty_id,'MortyNoDinos');
     assert.deepEqual(await pending(),[]);
 });
+
+test('a delayed build-up poll cannot abandon an entry after the raid opens',{timeout:20000},async t=>{
+    const a = await trainer('Early');
+    await sql('UPDATE asteroid_events SET starts_at=?',[now+30000]);
+    const subscribe = raid.subscribe;
+    const resume = Promise.withResolvers(),finished = Promise.withResolvers();
+    t.after(()=>resume.resolve());
+    t.mock.method(raid,'subscribe',(pool,user,send,expire)=>subscribe(pool,user,send,async ()=>{
+        await resume.promise;
+        await expire();
+        finished.resolve();
+    }));
+    const live = await stream(t,a.session_id);
+    const name = 'shard:raid-boss-state-changed';
+    assert.equal((await live.wait(name)).current_state,'build_up');
+    await sql('UPDATE asteroid_events SET starts_at=?',[now]);
+    assert.equal((await a.start()).status,200);
+    const {battle_id} = await live.wait('battle:start');
+    resume.resolve();
+    await finished.promise;
+    assert.deepEqual(await sql('SELECT outcome FROM wild_encounters'),[{outcome:'ACTIVE'}]);
+    assert.equal((await live.wait(name,2)).current_state,'active');
+    assert.equal((await a.call('session/battle/ready',{battle_id})).status,200);
+    assert.equal((await a.call('session/battle/move',{battle_id,type:'RUN'})).status,200);
+    await live.wait('battle:turn-result');
+    assert.deepEqual(await sql('SELECT permits FROM asteroid_players'),[{permits:49}]);
+    await live.close();
+    await require('./stream').until(()=>!env.world.activeSseConnections.has(a.player_id));
+});
+
+test('shared victory preserves damage from another active fighter and grants both participants one payout',async t=>{
+    deterministic(t);
+    const a = await trainer('First'), b = await trainer('Last');
+    const live = await stream(t,a.session_id);
+    const name = 'shard:raid-boss-state-changed';
+    assert.equal((await live.wait(name)).current_state,'active');
+    assert.equal((await a.start()).status,200);
+    const {battle_id,player} = await live.wait('battle:start');
+    assert.equal((await a.call('session/battle/ready',{battle_id})).status,200);
+    const request = {battle_id,type:'ATTACK',move_id:'AttackOutburst',owned_morty_id:player.active_owned_morty};
+    assert.equal((await a.call('session/battle/move',request)).status,200);
+    assert.equal((await live.wait('battle:turn-result')).outcome,'CONTINUE');
+    const [{credited}] = await sql('SELECT credited FROM asteroid_hits');
+    assert.ok(credited>1);
+    const before = await sql('SELECT hp,attacks_array FROM owned_morties WHERE player_id=?',[a.player_id]);
+    // Stand in for damage from the rest of the shard.
+    await sql('UPDATE asteroid_events SET total_damage=?',[raid.health-1]);
+    assert.equal((await b.start()).status,200);
+    assert.equal((await b.ready()).status,200);
+    assert.equal((await b.move()).status,200);
+    assert.equal(b.last('battle:turn-result').outcome,'WIN');
+    const end = await live.wait('battle:turn-result',2);
+    assert.deepEqual([end.battle_id,end.outcome],[battle_id,'ABANDONED']);
+    const states = live.messages.filter(([key])=>key===name).map(([,value])=>value);
+    assert.equal(states.at(-1).current_state,'boss_dead');
+    assert.equal(states.at(-1).current_health,0);
+    assert.equal((await a.call('session/battle/move',request)).status,404);
+    assert.deepEqual(await sql('SELECT hp,attacks_array FROM owned_morties WHERE player_id=?',[a.player_id]),before);
+    assert.deepEqual(await sql('SELECT credited FROM asteroid_hits ORDER BY credited DESC'),[{credited},{credited:1}]);
+    await rewardPhase();
+    for (const who of [a,b]) {
+        const [pending] = (await who.call('event/pendingRewards')).body.result;
+        assert.equal(pending.did_win.did_win,true);
+        const mine = pending.scores.results.find(row=>row.is_player);
+        assert.deepEqual([mine.rank_id,mine.score],who===a?[1,credited]:[2,1]);
+        assert.equal((await who.claim()).body.result.length,12);
+        assert.equal((await who.claim()).body.error.code,'ALREADY_CLAIMED');
+    }
+    assert.deepEqual(await sql('SELECT final_rank,permits FROM asteroid_players ORDER BY final_rank'),
+        [{final_rank:1,permits:49},{final_rank:2,permits:49}]);
+    await live.close();
+    await require('./stream').until(()=>!env.world.activeSseConnections.has(a.player_id));
+});

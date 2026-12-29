@@ -53,3 +53,9 @@ See [event entry and private stream loss](node-integration.md#event-entry-and-pr
 Run `node --test test/raid.test.js` from pocket_mortys_nodejs. The storage test keeps the starter and adds 349 synthetic legacy rows without growth records. It defeats the boss at one remaining HP, attempts a full-storage claim, buys the normal 100-slot expansion and forces a database failure on the final claim receipt. The expansion remains committed. The reward transaction must roll back entirely, leaving the claim available. Two competing retries must give one success and one ALREADY_CLAIMED. Verify all prior collection entries and decks, the exact new Morty projection, zero EVs and the final wallet.
 
 The [paired launcher](node-android-bootstrap.md#event-victory-and-claim-checks) covers stack and storage failures in succession with a stream replacement after each failure. Only the isolated test database receives filler rows.
+
+### Shared defeat and delayed phase updates
+
+Run `node --test test/raid.test.js` against the disposable fixture. The delayed build-up test pauses stream cleanup across the opening boundary, then spends one permit. Cleanup rechecks the live raid phase while holding the party reservation, including on retries. An active or grace-phase battle stays playable.
+
+The shared victory test uses two accounts in different rooms. The first player deals damage and stays in battle. The fixture advances the shard to one remaining HP, then the second player lands the final hit. The first stream receives the defeated shard and an ABANDONED result for its own battle. Retrying the old turn cannot spend AP or change HP. Only the two actual hits count toward standings. Both players receive the base and bonus components once, even though only one delivered the final hit. This tests the isolated payout policy using HTTP, SSE and MariaDB. The Android presentation of the interrupted battle still needs verification.
