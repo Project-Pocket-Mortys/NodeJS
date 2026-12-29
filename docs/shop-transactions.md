@@ -25,6 +25,30 @@ before granting resources. Existing pickup position and SSE logic remain
 in place. The baseline shop requires no save conversion. The default crafting and shop tests
 also race for the last space in a Serum stack.
 
+## Purchases that finish while an earlier reply is pending
+
+The [Android item callback at 0x17a9698](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/shop-transactions.md)
+sets absolute balances and merges the item result. The [deck slot callback](node-deck-slots.md)
+also sets an absolute capacity. A second request can commit while the first
+waits for its acknowledgement, receipt verification or challenge delivery.
+
+After a confirmed purchase, Node reads the relevant totals in one statement
+for the same account and session. Item replies keep amount and amount_received
+at one even if the last unit has already been consumed and quantity is zero.
+Morty and deck capacity replies retain their existing fields. Receipts and
+challenge credit still use the original transaction's debits. A failed refresh,
+ambiguous stock or changed session leaves the original successful reply intact.
+A later network delay can still reorder replies. Check player details before
+retrying a purchase whose response was lost.
+
+Run `node --test test/deck-slots.test.js test/shop.test.js` from the server
+directory. The tests delay the first response until another purchase of
+the same product and a Shiny Potion purchase finish. Each case runs with
+normal commit and with a lost acknowledgement recovered through migration
+018. The tests compare balances, stock, both capacities and the three
+receipts. Other cases cover consuming the last Serum, a rotated session
+and a failed refresh. The refresh requires no new migration.
+
 ## Great Serum purchases during raid settlement
 
 Run `node --test --test-name-pattern=spaces test/raid.test.js` from

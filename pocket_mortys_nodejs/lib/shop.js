@@ -88,6 +88,38 @@ async function recordPurchase(db,user,product,coins,coupons) {
     };
 }
 
+// Android assigns absolute balances, capacity and stock. A second request
+// can finish while the first waits for COMMIT, receipt recovery or SSE.
+// Keep the original grant amounts and sample the totals in one statement.
+async function refreshPurchase(db,user,body) {
+    try {
+        const item = body.result?.item_id;
+        const [rows] = item
+            ? await db.execute('SELECT u.player_id,u.session_id,u.coins,u.coupons,i.player_id AS owner,i.item_id,i.quantity '+
+                'FROM users u JOIN owned_items i ON i.player_id=u.player_id AND i.item_id=? WHERE u.id=? LIMIT 2',
+                [item,user.id])
+            : await db.execute('SELECT player_id,session_id,coupons,morty_slots,decks_owned FROM users WHERE id=?',[user.id]);
+        const [row] = rows;
+        if (rows.length!==1 || row.player_id!==user.player_id || row.session_id!==user.session_id ||
+            !validInt(row.coupons)) return body;
+        if (item) {
+            if (row.owner!==user.player_id || row.item_id!==item || !validInt(row.coins) ||
+                !validInt(row.quantity) || row.quantity>10) return body;
+            return {coins:row.coins,coupons:row.coupons,result:{...body.result,quantity:row.quantity}};
+        }
+        if ('morty_slots' in body) {
+            if (validInt(row.morty_slots) && row.morty_slots>=body.morty_slots && row.morty_slots<=storageConfig.max_morty_slots)
+                return {morty_slots:row.morty_slots,coupons:row.coupons};
+        } else if (validInt(row.decks_owned) && row.decks_owned>=body.deck_slots && row.decks_owned<=deckSlotConfig.max_deck_slots) {
+            return {deck_slots:row.decks_owned,coupons:row.coupons};
+        }
+    } catch (error) {
+        // The debit already committed. Never report failure and encourage another purchase.
+        console.error('Purchase refresh failed',error.code ?? error.name);
+    }
+    return body;
+}
+
 function handler(pool, action) {
     const storage = action === buyStorage;
     return async (req, res) => {
@@ -120,7 +152,7 @@ function handler(pool, action) {
                 return confirm(pool);
             };
             await challenges.commit(db,user,actions,undefined,confirm ? verify : undefined);
-            return res.json(body);
+            return res.json(await refreshPurchase(db ?? pool,user,body));
         } catch (err) {
             if (db) {
                 try { await db.rollback(); }

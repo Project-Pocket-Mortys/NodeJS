@@ -74,3 +74,84 @@ test('a deck slot and shiny potion cannot spend the same ten coupons',async ()=>
         assert.deepEqual([saved.decks_owned,saved.coupons],[3,5]);
     }
 });
+
+function delayReply(t,afterCommit) {
+    const acquire=env.pool.getConnection.bind(env.pool);
+    t.mock.method(env.pool,'getConnection',async ()=>{
+        const db=await acquire();
+        const commit=db.commit.bind(db);
+        t.mock.method(db,'commit',async ()=>{
+            await commit();
+            await afterCommit(db);
+        },{times:1});
+        return db;
+    },{times:1});
+}
+
+for (const recovered of [false,true]) for (const product of ['ItemSerum','MORTY_SLOTS','DECK_SLOT'])
+test('delayed shop response keeps current balances and quantities '+product+(recovered?' after receipt recovery':''),async t=>{
+    await sql('UPDATE users SET coins=2000,coupons=40');
+    const purchase=()=>product==='ItemSerum' ? post('session/buy-item',{item_id:product}) :
+        product==='MORTY_SLOTS' ? post('session/morty/slots/buy') : buy();
+    const later=[];
+    delayReply(t,async ()=>{
+        later.push(await purchase());
+        later.push(await post('session/buy-item',{item_id:'ItemShinyPotion'}));
+        if (recovered) throw Object.assign(new Error('Lost payment acknowledgement'),{code:'ECONNRESET'});
+    });
+    const first=await purchase();
+    assert.deepEqual(later.map(r=>r.status),[200,200]);
+    assert.equal(first.status,200);
+    const saved=await profile();
+    const expected={
+        ItemSerum:{coins:1500,coupons:35,result:{type:'ITEM',item_id:'ItemSerum',quantity:3,amount:1,amount_received:1}},
+        MORTY_SLOTS:{morty_slots:550,coupons:25},
+        DECK_SLOT:{deck_slots:5,coupons:15}
+    }[product];
+    assert.deepEqual(first.body,expected);
+    assert.equal(saved.coupons,expected.coupons);
+    assert.equal(saved.coins,expected.coins??2000);
+    assert.equal(saved.decks_owned,expected.deck_slots??3);
+    assert.equal(saved.morty_slots,expected.morty_slots??350);
+    assert.equal(saved.owned_items.find(r=>r.item_id==='ItemSerum').quantity,expected.result?.quantity??1);
+    const [receipts]=await sql('SELECT COUNT(*) AS n,SUM(coins_spent) AS coins,SUM(coupons_spent) AS coupons FROM shop_receipts');
+    assert.deepEqual([receipts.n,Number(receipts.coins),Number(receipts.coupons)],[3,2000-saved.coins,40-saved.coupons]);
+});
+
+test('a purchase consumed before its reply reports empty stock and one successful grant',async t=>{
+    const item_id='ItemSerum';
+    await sql("UPDATE users SET state='WORLD',coins=250");
+    await sql('UPDATE owned_items SET quantity=0 WHERE item_id=?',[item_id]);
+    await sql('UPDATE owned_morties SET hp=1');
+    const [{owned_morty_id}]=await sql('SELECT owned_morty_id FROM owned_morties');
+    let used;
+    delayReply(t,async ()=>{ used=await post('session/use-item',{item_id,owned_morty_id}); });
+    const reply=await post('session/buy-item',{item_id});
+    assert.equal(used.status,200);
+    assert.deepEqual(reply,{status:200,body:{coins:0,coupons:10,
+        result:{type:'ITEM',item_id,quantity:0,amount:1,amount_received:1}}});
+    const saved=await profile();
+    assert.equal(saved.owned_items.find(r=>r.item_id===item_id).quantity,0);
+    assert.equal(saved.owned_morties[0].hp,saved.owned_morties[0].hp_stat);
+});
+
+for (const reason of ['rotation','outage'])
+test('confirmed purchase keeps its original reply on '+reason,async t=>{
+    await sql('UPDATE users SET coupons=25');
+    let checked=false;
+    delayReply(t,async db=>{
+        if (reason==='rotation') {
+            await sql('UPDATE users SET session_id=?,coupons=7',[randomUUID()]);
+            checked=true;
+        } else {
+            t.mock.method(db,'execute',async ()=>{
+                checked=true;
+                throw new Error('Synthetic wallet refresh failure');
+            },{times:1});
+        }
+    });
+    assert.deepEqual(await buy(),{status:200,body:{deck_slots:4,coupons:15}});
+    assert.ok(checked);
+    assert.deepEqual(await sql('SELECT product,coupons_spent FROM shop_receipts'),[{product:'DECK_SLOT',coupons_spent:10}]);
+    assert.deepEqual(await sql('SELECT decks_owned,coupons FROM users'),[{decks_owned:4,coupons:reason==='rotation'?7:15}]);
+});
