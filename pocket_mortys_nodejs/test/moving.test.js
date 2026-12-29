@@ -1298,3 +1298,36 @@ test('easy hunt fixes the highest party level on first encounter across deck cha
     assert.equal((await move('RUN')).status,200);
     assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
 });
+
+for (const route of ['list','repeat'])
+test('hunt victory during delayed '+route+' response keeps the claimed marker',async t=>{
+    fixed(t);
+    const paid=(await buy()).body;
+    await world(paid.update_data.dimension);
+    assert.equal((await start()).status,200);
+    assert.equal((await move('RUN')).status,200);
+    await sql('UPDATE moving_passes SET remaining_hp=1');
+    assert.equal((await start()).status,200);
+    assert.equal((await ready()).status,200);
+
+    // Hold the HTTP reply after releasing the account lock, then finish the battle.
+    const acquire=env.pool.getConnection.bind(env.pool);
+    t.mock.method(env.pool,'getConnection',async ()=>{
+        const db=await acquire();
+        const commit=db.commit.bind(db);
+        t.mock.method(db,'commit',async ()=>{
+            await commit();
+            assert.equal((await move()).status,200);
+            assert.equal(last('battle:turn-result').outcome,'WIN');
+        },{times:1});
+        return db;
+    },{times:1});
+    const delayed=await (route==='list'?list({session_id}):buy());
+    assert.equal(delayed.status,200);
+    assert.equal(events.filter(([name])=>name==='moving-mortys:claimed-reward').length,1);
+    assert.deepEqual(delayed.body.update_data,{...paid.update_data,has_claimed_reward:true});
+    assert.deepEqual((await list({session_id})).body.update_data,delayed.body.update_data);
+    assert.equal((await start()).status,409);
+    assert.equal((await sql("SELECT id FROM owned_morties WHERE morty_id='MortyBacterium'")).length,1);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
+});

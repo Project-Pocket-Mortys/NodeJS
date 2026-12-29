@@ -127,6 +127,24 @@ randomness and starts the event 90 seconds before a jump into grace.
 This tests a fresh battle after teleport. The interrupted turn does not
 resume. Unity recovery after a dropped response still needs device testing.
 
+### Victory while an HTTP reply is pending
+
+The [Android list callback and teleport handler](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/moving-list-native.md)
+at 0x17a04cc and 0x179fad0 process update_data and overwrite the local
+claim flag. The private claim event at 0x179fcb0 can arrive while an
+earlier list or pass retry is waiting for its commit acknowledgement.
+
+For an unclaimed private waypoint, Node checks the saved reward for the
+same account, event and shard in the post-commit clock query. A completed
+claim triggers a fresh projection even before the next jump. This closes
+the observed server race. A later network delay can still reorder replies.
+
+Run `node --test --test-name-pattern="hunt victory during delayed" test/moving.test.js`.
+The tests pause a calendar read and a pass retry separately after commit.
+A real attack against a one-HP fixture wins before the reply resumes.
+The tests check a single claim notification, a claimed waypoint in the
+delayed response and on reload, one stored reward and one debit.
+
 ### Victory during a location poll
 
 The [Android claim handler at RVA 0x179fcb0](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/moving-list-native.md) marks the reward claimed and removes the saved event node. A location poll can read an unclaimed pass, wait for battle cleanup and resume after the server sends the win and claim. Sending that location would advertise a defeated opponent.
