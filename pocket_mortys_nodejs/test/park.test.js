@@ -202,3 +202,29 @@ test('a starter can clear all three synthetic Park teams with Outburst and shop 
     assert.deepEqual((await a.claim()).rewards,[]);
     assert.equal((await profile()).owned_avatars.filter(a=>a.player_avatar_id==='AvatarDrXenonBloom').length,1);
 });
+
+test('reserve validation keeps Anatomy Park turn and checkpoint intact until the winning hit',async t=>{
+    t.mock.method(require('node:crypto'),'randomInt',n=>Math.floor(n/2));
+    const a=await trainer('ParkBench');
+    const [{owned_morty_id}]=await sql('SELECT owned_morty_id FROM owned_morties');
+    const {broken}=await require('./event-reserves')(sql,a.player_id,owned_morty_id);
+    await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemMrMeeseek',2)",[a.player_id]);
+    const live=await stream(env,t,a.session_id);
+    await a.start(1);
+    await until(()=>live.messages.some(([name])=>name==='battle:start'));
+    const {battle_id}=live.messages.find(([name])=>name==='battle:start')[1];
+    const turns=()=>live.messages.filter(([name])=>name==='battle:turn-result').map(([,data])=>data);
+    for (let i=0;i<2;i++) {
+        await a.call('session/battle/ready',{battle_id});
+        await a.call('session/battle/move',{battle_id,owned_morty_id,type:'SWITCH',move_id:broken},409);
+        assert.deepEqual(await sql('SELECT stage FROM park_wins'),[]);
+        assert.deepEqual(await sql("SELECT quantity FROM owned_items WHERE item_id='ItemMrMeeseek'"),[{quantity:2-i}]);
+        await a.call('session/battle/move',{battle_id,owned_morty_id,type:'ITEM',move_id:'ItemMrMeeseek'});
+        await until(()=>turns().length>=i+1);
+        assert.equal(turns()[i].outcome,i===0?'CONTINUE':'WIN');
+    }
+    assert.deepEqual(await sql('SELECT stage,battle_id FROM park_wins'),[{stage:1,battle_id}]);
+    assert.equal(turns().length,2);
+    await a.claim(409);
+    await live.close();
+});

@@ -21,7 +21,7 @@ async function party(db,user) {
 }
 
 // Entry and switches must agree on whether the locked fighter can take a turn.
-async function validateEventFighter(db,fighter) {
+async function validateFighter(db,fighter) {
     check(fighter && fighter.hp<=fighter.hp_stat && fighter.level>=1 && fighter.level<=100 &&
         fighter.attack_stat>0 && fighter.defence_stat>0);
     const inputs = await growth.read(db,fighter);
@@ -31,4 +31,4 @@ async function validateEventFighter(db,fighter) {
     return inputs;
 }
 
-module.exports = {party,validateEventFighter};
+module.exports = {party,validateFighter};

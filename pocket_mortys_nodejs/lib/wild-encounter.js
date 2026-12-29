@@ -1,5 +1,5 @@
 'use strict';
-const {party,validateEventFighter} = require('./campaign-party');
+const {party,validateFighter} = require('./campaign-party');
 const moving = require('./moving');
 const dimensions = require('./dimensions');
 const potion = require('./shiny-potion');
@@ -103,7 +103,7 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
             const team = await party(db,user);
             const lead = team.find(m => m.hp > 0);
             check(lead);
-            if (pit || raidRequest || hunt) await validateEventFighter(db,lead);
+            if (pit || raidRequest || hunt) await validateFighter(db,lead);
             if (pit) {
                 spawn.level = lead.level;
                 spawn.owned_morties = [{morty_id:'MortyGunk'}];
@@ -295,8 +295,8 @@ async function move(pool,session,battle,request,spawn,project) {
                     combat.strike(enemy,active,combat.choose(enemy,active),other,player_id,undefined,state.wild,stages));
                 countered = true;
             };
-            const verified = switching && (pit || special)
-                ? await validateEventFighter(db,row)
+            const verified = switching
+                ? await validateFighter(db,row)
                 : await growth.read(db,row);
             if (switching) {
                 player.active_owned_morty = move_id;

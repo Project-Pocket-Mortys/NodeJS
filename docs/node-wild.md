@@ -253,3 +253,13 @@ simulate a failed receipt lookup and reject a private result write.
 They check single debits, reloaded collections, turn continuation and
 one Fight Pit admission. They do not simulate a network partition or
 prove how Unity responds to a lost frame.
+
+## Rejecting unusable reserves
+
+The [Android switch request](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/battle-switch-contract.md) uses the outgoing owned_morty_id and the incoming move_id. Node checks the replacement before accepting a switch. This recovery policy extends the [event switch checks](node-integration.md#switching-during-event-battles) to campaign wild, room bot and custom battles. The selected fighter needs valid growth data if enrolled, usable combat stats and valid slots. An exhausted fighter can still use Struggle.
+
+In default wild and bot battles the locked incoming row must have a nonempty, valid move list with the same IDs, slot positions and remaining AP as the live party. This uses the same comparison as an attack debit. Older saves can still omit positions and have stale maximum AP. No balance is spent or repaired by switching.
+
+A rejected switch returns HTTP 409 without retaliation or a new private turn result. The original deadline still applies. In the campaign capture fixture the same ready window retains its capture roll and chip, and a subsequent successful capture consumes exactly one chip. In the trainer fixture a forced switch retry reaches a healthy reserve and a victory grants trainer XP once.
+
+Run `node --test --test-name-pattern=reserve.validation test/wild.test.js test/growth.test.js test/legacy-capture.test.js test/legacy-bots.test.js`. The isolated Android transport rehearsal also stages an empty reserve move list on the second deck and verifies that the captured lead can retreat after rejection. It restores the original JSON and active deck before comparing both fighters. The Android client's handling of a 409 during selection remains a UI check.

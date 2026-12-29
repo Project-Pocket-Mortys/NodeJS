@@ -7,7 +7,7 @@ const challenges = require('./challenges');
 const {readReceipt} = require('./commit-receipt');
 const {generate,check} = require('./wild-combat');
 const growth = require('./growth');
-const {party,validateEventFighter} = require('./campaign-party');
+const {party,validateFighter} = require('./campaign-party');
 const storeMorty = require('./store-morty');
 const tiles = require('./moving-tiles.json');
 const enabled = ()=>process.env.PM_NODE_GROWTH==='campaign-v1' && process.env.PM_NODE_MOVING==='hunt-v1';
@@ -77,7 +77,7 @@ async function purchase(db,user,body,busy,actions) {
         if (await room(db,user)!==1) fail('NOT_IN_CORRECT_DIMENSION');
         if (user.state!=='WORLD' || busy(user.player_id)) fail('UNKNOWN');
         const team = await party(db,user);
-        await validateEventFighter(db,team.find(m=>m.hp>0));
+        await validateFighter(db,team.find(m=>m.hp>0));
         const id = event.reward_morty_id;
         const species = require('./growth.json')[id];
         if (!species?.learnset?.some(a=>a.level<=4) || !Object.hasOwn(require('./single-hits.json').species,id) ||

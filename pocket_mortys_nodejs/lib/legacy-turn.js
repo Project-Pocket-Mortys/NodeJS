@@ -6,7 +6,7 @@ const {settleBot} = require('./battle-xp');
 const {randomUUID} = require('node:crypto');
 const {lockAccount,Rejection} = require('./account');
 const {activeParty} = require('./party');
-const {slots,spend} = require('./attacks');
+const {battleSlots,spend} = require('./attacks');
 const {spendChip,apply,debit} = require('./items');
 const {markCaught,decodeDeck} = require('./evolution');
 const {Battles,SpawnedMorties,SpawnedBots} = require('./world');
@@ -73,6 +73,8 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
         const mixed = battle.battle_type==='PvB' && growth.enabled();
         const inputs = mixed ? await growth.read(db,row) : null;
         if (mixed) check(row.level===active.level && (row.xp ?? 0)===active.xp);
+        // A switch must not spend the turn on a reserve whose saved moves no longer match.
+        if (switching) battleSlots(row,active,{repairMaxima:!inputs,legacyPositions:!inputs});
         const actions = {};
         let result = {};
         if (item) {
@@ -84,10 +86,7 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
                 const target = item.target===active ? row : team.find(m=>m.owned_morty_id===item.target.owned_morty_id);
                 check(target && target.hp_stat===item.target.hp_stat);
                 if (item.id==='ItemPlutonicRock' || item.id==='ItemPurePlutonicRock') {
-                    const moves = slots(target,{repairMaxima:true,legacyPositions:true});
-                    const live = item.target.owned_attacks;
-                    check(moves.length===live.length && moves.every(m=>live.some(a=>
-                        a.attack_id===m.attack_id && a.position===m.position && a.pp===m.pp)));
+                    battleSlots(target,item.target,{repairMaxima:true,legacyPositions:true});
                 }
                 // Keep the live party untouched until both the item and counterattack commit.
                 result = await apply(db,target,item.id,{...item.target});

@@ -101,14 +101,34 @@ async function checkRoom(pool,session,room,post,read,reconnect,neighbor) {
     assert.equal((await call('deck/edit',second)).active_deck_id,1);
     assert.equal((await call('deck/set-active',{deck_id:0})).active_deck_id,0);
     assert.equal((await call('deck/set-active',{deck_id:1})).active_deck_id,1);
-    await call('battle-wild-morty',{wild_morty_id:saved.wild_morty_id});
-    const active = await read('battle:start');
-    assert.equal(active.player.active_owned_morty,captured.owned_morty_id);
-    const rejected = await post('/session/deck/set-active',{session_id,deck_id:0},409);
-    assert.equal(rejected.error.code,'FAILED');
-    await resolve(active);
+    // The captured lead must retain its ready window if the older reserve has no moves.
+    const reserve = profile.owned_morties.find(m=>m.owned_morty_id!==captured.owned_morty_id);
+    const [[row]] = await pool.execute('SELECT id,attacks_array FROM owned_morties WHERE player_id=? AND owned_morty_id=?',
+        [player_id,reserve.owned_morty_id]);
+    await call('deck/edit',{deck_id:1,owned_morty_ids:[captured.owned_morty_id,reserve.owned_morty_id]});
+    await pool.execute("UPDATE owned_morties SET attacks_array='[]' WHERE id=?",[row.id]);
+    try {
+        await call('battle-wild-morty',{wild_morty_id:saved.wild_morty_id});
+        const active = await read('battle:start');
+        assert.equal(active.player.active_owned_morty,captured.owned_morty_id);
+        assert.deepEqual(active.player.owned_morties[1].owned_attacks,[]);
+        const rejected = await post('/session/deck/set-active',{session_id,deck_id:0},409);
+        assert.equal(rejected.error.code,'FAILED');
+        const {battle_id} = active;
+        await call('battle/ready',{battle_id});
+        await post('/session/battle/move',{session_id,battle_id,type:'SWITCH',
+            owned_morty_id:captured.owned_morty_id,move_id:reserve.owned_morty_id},409);
+        await resolve(active);
+        neighbor.assertNoBattle();
+    } finally {
+        await pool.execute('UPDATE owned_morties SET attacks_array=? WHERE id=?',[row.attacks_array,row.id]);
+    }
+    await call('deck/edit',second);
     assert.equal((await call('deck/set-active',{deck_id:0})).active_deck_id,0);
-    assert.deepEqual((await call('player-details')).decks.find(d=>d.deck_id===1),second);
+    const after = await call('player-details');
+    assert.deepEqual(after.decks.find(d=>d.deck_id===1),second);
+    assert.deepEqual(after.owned_morties,profile.owned_morties);
+    console.log('Verified private wild reserve rejection, retreat and unchanged saved fighters');
     console.log('Verified captured lead on a second deck, in-battle rejection and restored starter deck');
     assert.equal(profile.owned_items.find(m=>m.item_id==='ItemMortyChip')?.quantity??0,0);
     console.log('Verified all three room bots, eight wild encounters, one forced capture and the replacement spawn');

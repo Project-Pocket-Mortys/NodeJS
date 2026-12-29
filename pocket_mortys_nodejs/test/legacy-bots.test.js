@@ -446,3 +446,17 @@ test('legacy bot combat uses distinct array positions for unnumbered attacks',as
     const [saved]=await sql("SELECT attacks_array FROM owned_morties WHERE player_id='p'");
     assert.deepEqual(JSON.parse(saved.attacks_array),[{...moves[0],pp:1},moves[1]]);
 });
+
+test('reserve validation rejects an empty bot reserve without consuming the move',async()=>{
+    await withBench();
+    await ready();
+    const before=await bench();
+    await sql("UPDATE owned_morties SET attacks_array='[]' WHERE owned_morty_id='bench'");
+    assert.equal((await swap()).status,409);
+    assert.deepEqual(await bench(),before);
+    assert.deepEqual(turns(),[]);
+    assert.equal((await move()).status,200);
+    assert.equal(turns().length,1);
+    assert.equal(turns()[0].turn_datas[0].attack_id,'AttackOutburst');
+    assert.deepEqual(neighbor,[]);
+});

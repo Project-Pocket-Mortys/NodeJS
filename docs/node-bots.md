@@ -235,3 +235,5 @@ inject a failed award insert, retry, reload and check the private result,
 challenge counters, single award row and one Speed Mega Seed from the
 weekly claim at 50 wins. A duplicate claim fails. These are replacement-server
 checks. Android playback remains outstanding.
+
+See [rejecting unusable reserves](node-wild.md#rejecting-unusable-reserves) for switch validation and forced replacement tests.

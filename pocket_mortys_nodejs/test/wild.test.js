@@ -1640,3 +1640,24 @@ test('verified fighter with a missing attack position cannot spend AP or a rock'
     assert.deepEqual(await query("SELECT quantity FROM owned_items WHERE item_id='ItemPlutonicRock'"),[{quantity:1}]);
     assert.deepEqual(await query('SELECT attacks_array FROM owned_morties'),[{attacks_array:raw}]);
 });
+
+test('reserve validation preserves the wild capture roll, chip and current ready window',async t=>{
+    let broken;
+    const f=await encounter(t,null,async player=>{
+        const [{owned_morty_id}]=await query('SELECT owned_morty_id FROM owned_morties');
+        ({broken}=await require('./event-reserves')(query,player,owned_morty_id));
+        return owned_morty_id;
+    });
+    await f.roll(0);
+    await f.ready();
+    const before=await f.record(), stock=await f.stock();
+    assert.equal((await f.move({type:'SWITCH',move_id:broken})).status,409);
+    assert.deepEqual(await f.record(),before);
+    assert.equal(await f.stock(),stock);
+    assert.deepEqual(f.turns(),[]);
+    assert.equal((await f.move()).status,200);
+    assert.equal(f.turns()[0].outcome,'CAUGHT');
+    assert.equal(await f.stock(),stock-1);
+    assert.equal((await f.move()).status,404);
+    assert.equal((await query('SELECT * FROM morty_growth')).length,2);
+});

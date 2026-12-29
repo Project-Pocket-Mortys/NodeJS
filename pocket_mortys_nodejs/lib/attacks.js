@@ -167,7 +167,7 @@ function installAttacks(app,pool,battles,project,{raid,trading}) {
     });
 }
 
-async function spend(db,row,active,moveId,{repairMaxima=false,legacyPositions=false}={}) {
+function battleSlots(row,active,{repairMaxima=false,legacyPositions=false}={}) {
     const moves = slots(row,{repairMaxima,legacyPositions});
     const live = active.owned_attacks;
     check(Array.isArray(live) && live.length === moves.length);
@@ -175,6 +175,11 @@ async function spend(db,row,active,moveId,{repairMaxima=false,legacyPositions=fa
         check(live.some(a => a.attack_id === m.attack_id && a.position === m.position &&
             a.pp === m.pp && (repairMaxima || a.pp_stat === m.pp_stat)));
     }
+    return moves;
+}
+
+async function spend(db,row,active,moveId,options) {
+    const moves = battleSlots(row,active,options);
     if (moveId === 'AttackStruggle') {
         check(moves.every(m => m.pp === 0));
         return moves;
@@ -187,4 +192,4 @@ async function spend(db,row,active,moveId,{repairMaxima=false,legacyPositions=fa
     return moves;
 }
 
-module.exports = {installAttacks,slots,spend,decodeAttacks,positionedAttacks};
+module.exports = {installAttacks,slots,battleSlots,spend,decodeAttacks,positionedAttacks};

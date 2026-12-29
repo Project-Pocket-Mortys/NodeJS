@@ -1391,3 +1391,31 @@ test('stat seed rehearsal cannot spend on a failed bonus write, damaged receipt 
     assert.deepEqual(await query('SELECT attack_stat FROM owned_morties'),[{attack_stat:11}]);
     assert.deepEqual(await credits(),{});
 });
+
+test('reserve validation preserves a trainer knockout window and credits the valid replacement',async t=>{
+    let broken,valid;
+    const f=await campaignBot(t,[5],async()=>{
+        const [{player_id,owned_morty_id}]=await query('SELECT player_id,owned_morty_id FROM owned_morties');
+        await query('UPDATE owned_morties SET hp=1');
+        ({broken,valid}=await require('./event-reserves')(query,player_id,owned_morty_id));
+        await query("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemMrMeeseek',1)",[player_id]);
+    });
+    const {battle_id,session_id,owned_morty_id}=f;
+    await f.ready();
+    assert.equal((await f.move()).status,200);
+    assert.equal(f.turns()[0].outcome,'FORCE_SWITCH');
+    await f.ready();
+    const swap=move_id=>post('/session/battle/move',{session_id,battle_id,owned_morty_id,type:'SWITCH',move_id});
+    assert.equal((await swap(broken)).status,409);
+    assert.equal(f.turns().length,1);
+    assert.equal((await swap(valid)).status,200);
+    assert.deepEqual(f.turns()[1].turn_datas.map(d=>d.type),['SWITCH']);
+    await f.ready();
+    assert.equal((await post('/session/battle/move',{session_id,battle_id,owned_morty_id:valid,
+        type:'ITEM',move_id:'ItemMrMeeseek'})).status,200);
+    assert.equal(f.turns()[2].outcome,'WIN');
+    const [award]=await query('SELECT m.owned_morty_id,a.trainer_xp FROM bot_xp_awards a JOIN owned_morties m ON m.id=a.owned_row_id');
+    assert.equal(award.owned_morty_id,valid);
+    assert.ok(award.trainer_xp>0);
+    assert.equal(f.foreign.length,0);
+});

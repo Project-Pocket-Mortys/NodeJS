@@ -748,3 +748,20 @@ test('driver-decoded slots are read without mutation and missing positions requi
     }
     assert.throws(()=>slots({attacks_array:[]},{repairMaxima:true}),/FAILED/);
 });
+
+test('reserve validation rejects an AP edit before a wild counterattack and allows capture',async t=>{
+    await withReserve(20);
+    t.mock.method(Math,'random',()=>0);
+    await ready();
+    const [{attacks_array}]=await sql("SELECT attacks_array FROM owned_morties WHERE owned_morty_id='bench'");
+    const [moveSlot]=JSON.parse(attacks_array);
+    await sql("UPDATE owned_morties SET attacks_array=? WHERE owned_morty_id='bench'",
+        [JSON.stringify([{...moveSlot,pp:moveSlot.pp-1}])]);
+    assert.equal((await swap()).status,409);
+    assert.equal(await benchHp(),20);
+    assert.deepEqual(turns(),[]);
+    assert.equal(await stock(),2);
+    assert.equal((await move()).status,200);
+    assert.equal(turns()[0].outcome,'CAUGHT');
+    assert.equal(await stock(),1);
+});
