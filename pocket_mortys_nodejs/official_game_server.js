@@ -993,6 +993,7 @@ async function rotateCampaignSession(user,sessionId,ip) {
     }
     const stream = activeSseConnections.get(player);
     if (stream?.sessionHex===hex) {
+        retireHumanBattles(player);
         activeSseConnections.delete(player);
         setStreamRoom(stream);
         stream.end?.();
@@ -1193,6 +1194,7 @@ app.get('/sse', async (req, res) => {
         writable:()=>!req.destroyed && res.writable && !res.writableEnded && !res.destroyed};
     activeSseConnections.set(player_id, connection);
     if (previous?.end) {
+        retireHumanBattles(player_id);
         setStreamRoom(previous);
         previous.end();
     }
@@ -1261,6 +1263,7 @@ app.get('/sse', async (req, res) => {
         // IMMEDIATE BATTLE CLEANUP ON DISCONNECT
         // ============================================================
         if (current !== connection) return;
+        retireHumanBattles(player_id);
         if (typeof Battles !== 'undefined' && Battles instanceof Map) {
             for (const [bid, b] of Battles.entries()) {
                 if (!b || typeof b !== "object") continue;
@@ -2299,6 +2302,7 @@ app.post('/session/dimensions/query', (req, res) => {
 function reserveRoomChange(player) {
     for (const battle of Battles.values()) {
         if (battle.campaign && battle.player_id === player && battle.state !== 'ENDED') return null;
+        if (battle.battle_type==='PvP' && [battle.player.player_id,battle.opponent.player_id].includes(player)) return null;
     }
     return reserveParty(player);
 }
@@ -3815,6 +3819,50 @@ app.post('/session/battle/ready', async (req, res) => {
 // ============================================================================
 const PVP_MOVE_TIMEOUT_MS = 30000;
 
+// The Android session handler leaves a human match on stream loss.
+function retireHumanBattles(player) {
+    for (const battle of Battles.values()) {
+        if (battle.battle_type==='PvP' && [battle.player.player_id,battle.opponent.player_id].includes(player))
+            finishHumanBattle(battle);
+    }
+}
+
+// Bound a missing READY or switch decision without synthesizing an action.
+function waitForHumanReady(battle) {
+    clearTimeout(battle.readyTimeout);
+    const timer = setTimeout(()=>{
+        if (battle.readyTimeout===timer) finishHumanBattle(battle);
+    },180000);
+    battle.readyTimeout = timer;
+    timer.unref();
+}
+
+function finishHumanBattle(battle,runner) {
+    const {battle_id,room_id,player,opponent} = battle;
+    if (Battles.get(battle_id)!==battle) return;
+    Battles.delete(battle_id);
+    clearTimeout(battle.readyTimeout);
+    battle.readyTimeout = null;
+    clearTimeout(battle.turnTimeout);
+    battle.turnTimeout = null;
+    battle.state = 'ENDED';
+    battle.readyPlayers?.clear();
+    battle.pendingMoves = {};
+    battle.deferredNotifies = {};
+    const participants = [player.player_id,opponent.player_id];
+    if (runner) {
+        for (const id of participants) {
+            const left = id===runner;
+            sendPrivateSSE(id,'battle:turn-result',{
+                battle_id,outcome:left?'RUN':'WIN',battle_abandoned:!left,turn_datas:[],
+                player_datas:{player:{},opponent:{}}
+            });
+        }
+    }
+    if (room_id) for (const player_id of participants)
+        broadcastRoomSSE(room_id,'room:user-state-changed',{player_id,state:'WORLD'});
+}
+
 function opponentMember(member) {
     const {owned_morty_id,morty_id,variant,level,hp,hp_stat,attack_stat,defence_stat,speed_stat,
         owned_attacks} = member;
@@ -3890,6 +3938,8 @@ function startPvpTurnTimer(battleId) {
     const p2 = String(battle.opponent.player_id);
 
     if (battle.turnTimeout) return;
+    clearTimeout(battle.readyTimeout);
+    battle.readyTimeout = null;
     battle.pendingMoves ??= {};
     for (const id of [p1,p2]) {
         if (!battle.pendingMoves[id]) sendPrivateSSE(id,'battle:move-timer-started',{battle_id:battleId,timeout:30});
@@ -4061,14 +4111,8 @@ async function resolvePvpTurn(battleId) {
     battle.readyPlayers?.clear();
     battle.turnNumber   = (battle.turnNumber || 0) + 1;
 
-    if (winnerId) {
-        battle.state = "ENDED";
-        if (battle.room_id) {
-            await broadcastRoomSSE(battle.room_id, "room:user-state-changed", { player_id: p1Id, state: "WORLD" });
-            await broadcastRoomSSE(battle.room_id, "room:user-state-changed", { player_id: p2Id, state: "WORLD" });
-        }
-        Battles.delete(battleId);
-    }
+    if (winnerId) finishHumanBattle(battle);
+    else waitForHumanReady(battle);
     // Android sends fresh READY frames after it finishes presenting this result.
 }
 
@@ -4100,6 +4144,7 @@ async function pvpTryResumeAfterSwitchPhase(battleId) {
     clearTimeout(battle.turnTimeout);
     battle.turnTimeout = null;
     battle.readyPlayers?.clear();
+    waitForHumanReady(battle);
 }
 
 async function legacyBotMortyXp(ownedMortyId,playerId,botTeam,wildOwnedMortyId,playerHp) {
@@ -4507,35 +4552,9 @@ app.post('/session/battle/move', async (req, res) => {
             // CASE C: RUN ACTION (immediate — ends the battle)
             // ------------------------
             if (type === "RUN") {
-                if (battle.turnTimeout) {
-                    clearTimeout(battle.turnTimeout);
-                    battle.turnTimeout = null;
-                }
-
-                const runPayload = {
-                    battle_id: battleId,
-                    outcome: "RUN",
-                    turn_datas: [{
-                        type: "RUN",
-                        attacker_player_id: String(playerId)
-                    }],
-                    player_datas: { player: {}, opponent: {} },
-                    battle_abandoned: true
-                };
-
-                await sendPrivateSSE(battle.player.player_id, "battle:turn-result", runPayload);
-                await sendPrivateSSE(battle.opponent.player_id, "battle:turn-result", runPayload);
-
-                if (battle.room_id) {
-                    await broadcastRoomSSE(battle.room_id, "room:user-state-changed", {
-                        player_id: String(battle.player.player_id), state: "WORLD"
-                    });
-                    await broadcastRoomSSE(battle.room_id, "room:user-state-changed", {
-                        player_id: String(battle.opponent.player_id), state: "WORLD"
-                    });
-                }
-
-                Battles.delete(battleId);
+                if (req.body.owned_morty_id!==activeMorty.owned_morty_id || req.body.move_id!=null)
+                    return res.status(409).json({success:false});
+                finishHumanBattle(battle,playerId);
                 return res.json({ success: true });
             }
 
@@ -7587,6 +7606,7 @@ app.post('/session/battle-invite/response', async (req, res) => {
         created_at: new Date().toISOString()
     });
 
+    waitForHumanReady(Battles.get(battleId));
     sendPrivateSSE(String(from_player_id), "battle-invite:accepted", {
       battle_invite_id: battle_invite_id,
       battle_type:      battle_type,

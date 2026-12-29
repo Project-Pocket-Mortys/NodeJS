@@ -24,7 +24,7 @@ async function trainer(t,username,coins) {
         await until(()=>live.messages.some(([event])=>event===name));
         return live.messages.find(([event])=>event===name)[1];
     };
-    return {player_id,session_id,coins,read,call,messages:live.messages,id:owned_morties[0].owned_morty_id};
+    return {player_id,session_id,coins,read,call,close:live.close,messages:live.messages,id:owned_morties[0].owned_morty_id};
 }
 function publicParty(view,owner) {
     assert.equal(view.active_owned_morty,owner.id);
@@ -230,4 +230,81 @@ test('replacement streams and expiry invalidate old invitations without consumin
             [{battle_invite_id:third.battle_invite_id}]);
     } finally { clock.mock.restore(); }
     assert.equal(env.battles.size,0);
+});
+
+async function match(t) {
+    const a = await trainer(t,'One',123), b = await trainer(t,'Two',456);
+    const {token} = await a.call('battle-invite/create',{battle_type:'PvF',opponent_player_id:b.player_id});
+    await b.call('battle-invite/response',{token,accept:true});
+    const {battle_id} = await a.read('battle:start');
+    await b.read('battle:start');
+    for (const actor of [a,b]) await actor.call('battle/ready',{battle_id});
+    const battle = env.battles.get(battle_id);
+    t.after(()=>clearTimeout(battle.turnTimeout));
+    return {a,b,battle_id,battle};
+}
+
+for (const runner of ['sender','recipient']) test('native friend RUN from '+runner+' sends distinct terminal results once',async t=>{
+    const {a,b,battle_id,battle} = await match(t);
+    const [actor,peer] = runner==='sender'?[a,b]:[b,a];
+    const snapshot = ()=>Promise.all([a,b].map(p=>p.call('player-details',{})));
+    const before = await snapshot();
+    const fields = {battle_id,owned_morty_id:actor.id,type:'RUN',move_id:null};
+    await actor.call('battle/move',{...fields,owned_morty_id:peer.id},409);
+    await actor.call('battle/move',{...fields,move_id:'AttackOutburst'},409);
+    await peer.call('join-room',{world_id:'1'},409);
+    assert.deepEqual(await actor.call('battle/move',fields),{success:true});
+    for (const side of [actor,peer]) {
+        assert.deepEqual(await side.read('battle:turn-result'),{
+            battle_id,outcome:side===actor?'RUN':'WIN',battle_abandoned:side!==actor,
+            turn_datas:[],player_datas:{player:{},opponent:{}}
+        });
+    }
+    assert.equal(env.battles.size,0);
+    assert.equal(battle.turnTimeout,null);
+    await actor.call('battle/move',fields,404);
+    assert.deepEqual(await snapshot(),before);
+    for (const side of [actor,peer])
+        assert.equal(side.messages.filter(([name])=>name==='battle:turn-result').length,1);
+});
+
+for (const reason of ['disconnect','replacement','login']) test('pending friend attack ends silently on '+reason,async t=>{
+    const {a,b,battle_id,battle} = await match(t);
+    assert.equal((await a.call('battle/move',{battle_id,type:'ATTACK',owned_morty_id:a.id,move_id:'AttackOutburst'})).waiting,true);
+    const before = await sql('SELECT hp,attacks_array FROM owned_morties ORDER BY id');
+    if (reason==='disconnect') await b.close();
+    if (reason==='replacement') await stream(env,t,b.session_id);
+    if (reason==='login') {
+        const [{secret}] = await sql('SELECT secret FROM users WHERE player_id=?',[b.player_id]);
+        await post('user/login',{secret});
+    }
+    await until(()=>!env.battles.has(battle_id));
+    assert.equal(battle.turnTimeout,null);
+    assert.equal(battle.state,'ENDED');
+    assert.deepEqual(battle.pendingMoves,{});
+    await a.call('battle/ready',{battle_id},404);
+    assert.ok(!a.messages.some(([name])=>name==='battle:turn-result'));
+    assert.deepEqual(await sql('SELECT hp,attacks_array FROM owned_morties ORDER BY id'),before);
+});
+
+test('one ready trainer cannot renew the wait or leave both parties occupied forever',async t=>{
+    const a = await trainer(t,'One',123), b = await trainer(t,'Two',456);
+    const {token} = await a.call('battle-invite/create',{battle_type:'PvF',opponent_player_id:b.player_id});
+    const schedule = global.setTimeout;
+    const waits = [];
+    t.mock.method(global,'setTimeout',(fn,ms,...args)=>{
+        if (ms===180000) waits.push(fn);
+        return schedule(fn,ms,...args);
+    });
+    await b.call('battle-invite/response',{token,accept:true});
+    const {battle_id} = await a.read('battle:start');
+    await a.call('battle/ready',{battle_id});
+    await a.call('battle/ready',{battle_id});
+    await a.call('battle/move',{battle_id,type:'ATTACK',owned_morty_id:a.id,move_id:'AttackOutburst'});
+    assert.equal(waits.length,1);
+    waits[0]();
+    assert.equal(env.battles.size,0);
+    await b.call('battle/ready',{battle_id},404);
+    await a.call('battle-invite/create',{battle_type:'PvF',opponent_player_id:b.player_id});
+    assert.ok(!a.messages.some(([name])=>name==='battle:turn-result'));
 });

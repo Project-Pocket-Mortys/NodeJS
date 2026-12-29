@@ -8,7 +8,11 @@ async function verifyTrade(db,post,first,second,streams) {
     const read = streams.get(second);
     await call(first,'session/friend/request',{player_id:second.player_id});
     await call(second,'session/friend/response',{player_id:first.player_id,approve:true});
+    // Moving Mortys can leave the first trainer in a different dimension.
+    const home = await call(first,'session/join-room',{world_id:'1'});
     const room = await call(second,'session/join-room',{world_id:'1'});
+    assert.ok(home.room_id);
+    assert.equal(room.room_id,home.room_id);
     const send = ()=>call(first,'session/battle-invite/create',{battle_type:'PvF',opponent_player_id:second.player_id});
     const canceled = await send();
     assert.equal((await read('battle-invite:received')).token,canceled.token);
@@ -26,10 +30,13 @@ async function verifyTrade(db,post,first,second,streams) {
         assert.equal(start.battle_type,'PvF');
         assert.equal(Object.hasOwn(start.opponent,'coins'),false);
     }
-    await call(first,'session/battle/move',{battle_id:local.battle_id,type:'RUN',
+    for (const side of [first,second]) await call(side,'session/battle/ready',{battle_id:local.battle_id});
+    await call(first,'session/battle/move',{battle_id:local.battle_id,type:'RUN',move_id:null,
         owned_morty_id:local.player.active_owned_morty});
-    assert.equal((await owner('battle:turn-result')).outcome,'RUN');
-    assert.equal((await read('battle:turn-result')).outcome,'RUN');
+    for (const [receive,outcome] of [[owner,'RUN'],[read,'WIN']]) {
+        assert.deepEqual(await receive('battle:turn-result'),{battle_id:local.battle_id,outcome,
+            battle_abandoned:outcome==='WIN',turn_datas:[],player_datas:{player:{},opponent:{}}});
+    }
     console.log('Verified invite revocation, rejected replay and private friend battle through retreat');
     await call(second,'session/battle-wild-morty',{wild_morty_id:room.wild_morties[0].wild_morty_id});
     const {battle_id,player} = await read('battle:start');
