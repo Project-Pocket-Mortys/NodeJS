@@ -1,5 +1,5 @@
 'use strict';
-const {test} = require('node:test');
+const {test,beforeEach} = require('node:test');
 const assert = require('node:assert/strict');
 const {randomUUID} = require('node:crypto');
 const {stream,until} = require('./stream');
@@ -9,6 +9,7 @@ async function post(path,body,status=200) {
     const response = await fetch(env.origin+'/'+path,{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify(body)});
     const result = await response.json();
+    if (status===null) return {status:response.status,body:result};
     assert.equal(response.status,status,path+' '+JSON.stringify(result.error));
     return result;
 }
@@ -23,7 +24,7 @@ async function trainer(t,username,coins) {
         await until(()=>live.messages.some(([event])=>event===name));
         return live.messages.find(([event])=>event===name)[1];
     };
-    return {player_id,coins,read,call,messages:live.messages,id:owned_morties[0].owned_morty_id};
+    return {player_id,session_id,coins,read,call,messages:live.messages,id:owned_morties[0].owned_morty_id};
 }
 function publicParty(view,owner) {
     assert.equal(view.active_owned_morty,owner.id);
@@ -33,8 +34,52 @@ function publicParty(view,owner) {
     for (const key of ['xp','xp_lower','xp_upper','evolution_points','is_locked','is_trading_locked','fight_pit_id'])
         assert.equal(Object.hasOwn(member,key),false,key);
 }
-test('friend battle sends private start and turn views to each participant',async t=>{
+beforeEach(async ()=>{
+    for (const battle of env.battles.values()) clearTimeout(battle.turnTimeout);
+    env.battles.clear();
+    for (const table of ['room_ids','owned_items','decks','owned_morties','owned_avatars','mortydex','users'])
+        await sql('DELETE FROM '+table);
     await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('arena','1','1')");
+});
+
+test('invite revocation, decline and acceptance each consume one pending invitation',async t=>{
+    const a = await trainer(t,'One',123), b = await trainer(t,'Two',456);
+    const invite = status=>a.call('battle-invite/create',{battle_type:'PvF',opponent_player_id:b.player_id},status);
+    const revoke = (actor,token,status)=>actor.call('battle-invite/revoke',{token},status);
+    const reply = (token,accept,status)=>b.call('battle-invite/response',{token,accept},status);
+    const first = await invite();
+    await b.read('battle-invite:received');
+    await revoke(b,first.token,403);
+    assert.equal((await invite(409)).error.code,'SENT_INVITE_PENDING');
+    await revoke(a,first.token);
+    assert.deepEqual(await b.read('battle-invite:revoked'),{battle_invite_id:first.battle_invite_id});
+    await reply(first.token,true,409);
+    await revoke(a,first.token,409);
+    const second = await invite();
+    await reply(second.token,'yes',400);
+    await reply(second.token,false);
+    assert.deepEqual(await a.read('battle-invite:declined'),{battle_invite_id:second.battle_invite_id});
+    await reply(second.token,true,409);
+    assert.equal(env.battles.size,0);
+    const third = await invite();
+    await sql('UPDATE users SET active_deck_id=9 WHERE player_id=?',[b.player_id]);
+    await reply(third.token,true,409);
+    await sql('UPDATE users SET active_deck_id=0 WHERE player_id=?',[b.player_id]);
+    assert.ok(!a.messages.some(([name])=>name==='battle-invite:accepted'));
+    await reply(third.token,true);
+    const {battle_id} = await b.read('battle:start');
+    await reply(third.token,true,409);
+    await revoke(a,third.token,409);
+    assert.equal(env.battles.size,1);
+    await a.call('battle/move',{battle_id,owned_morty_id:a.id,type:'RUN'});
+    await reply(third.token,true,409);
+    assert.equal(env.battles.size,0);
+    assert.deepEqual(a.messages.filter(([name])=>name.startsWith('battle-invite:')).map(([name])=>name),
+        ['battle-invite:declined','battle-invite:accepted']);
+    assert.equal(b.messages.filter(([name])=>name==='battle-invite:revoked').length,1);
+});
+
+test('friend battle sends private start and turn views to each participant',async t=>{
     const a = await trainer(t,'One',123), b = await trainer(t,'Two',456);
     await sql("INSERT INTO users(secret,player_id,session_id,room_id) VALUES ('third','third','observer','arena')");
     const observer = await stream(env,t,'observer');
@@ -139,4 +184,50 @@ test('friend battle sends private start and turn views to each participant',asyn
     assert.equal(slot.pp,0);
     await a.call('battle/move',{battle_id,owned_morty_id:a.id,type:'RUN'});
     assert.ok(!observer.messages.some(([name])=>name.startsWith('battle:') || name.startsWith('battle-invite:')));
+});
+
+test('only one terminal invite decision publishes when acceptance races revocation',async t=>{
+    const a = await trainer(t,'One',123), b = await trainer(t,'Two',456);
+    const send = ()=>a.call('battle-invite/create',{battle_type:'PvF',opponent_player_id:b.player_id},null);
+    const attempts = await Promise.all([send(),send()]);
+    assert.deepEqual(attempts.map(r=>r.status).sort(),[200,409]);
+    const {token} = attempts.find(r=>r.status===200).body;
+    assert.equal((await b.read('battle-invite:received')).token,token);
+    const [accept,revoke] = await Promise.all([
+        b.call('battle-invite/response',{token,accept:true},null),
+        a.call('battle-invite/revoke',{token},null)
+    ]);
+    assert.deepEqual([accept.status,revoke.status].sort(),[200,409]);
+    if (accept.status===200) {
+        const {battle_id} = await a.read('battle:start');
+        assert.equal((await b.read('battle:start')).battle_id,battle_id);
+        await a.call('battle/move',{battle_id,owned_morty_id:a.id,type:'RUN'});
+    } else await b.read('battle-invite:revoked');
+    const count = (player,name)=>player.messages.filter(([event])=>event===name).length;
+    assert.equal(count(b,'battle-invite:received'),1);
+    assert.equal(count(a,'battle-invite:accepted')+count(b,'battle-invite:revoked'),1);
+    assert.equal(count(a,'battle:start'),Number(accept.status===200));
+    assert.equal(env.battles.size,0);
+});
+
+test('replacement streams and expiry invalidate old invitations without consuming a new one',async t=>{
+    const a = await trainer(t,'One',123), b = await trainer(t,'Two',456);
+    const send = ()=>a.call('battle-invite/create',{battle_type:'PvF',opponent_player_id:b.player_id});
+    const first = await send();
+    const replacement = await stream(env,t,b.session_id);
+    await b.call('battle-invite/response',{token:first.token,accept:true},409);
+    const second = await send();
+    const now = Date.now();
+    const clock = t.mock.method(Date,'now',()=>now+26000);
+    try {
+        const expired = await a.call('battle-invite/revoke',{token:second.token},401);
+        assert.equal(expired.error.code,'TOKEN_EXPIRED');
+        const third = await send();
+        await a.call('battle-invite/revoke',{token:second.token},401);
+        await a.call('battle-invite/revoke',{token:third.token});
+        await until(()=>replacement.messages.some(([name])=>name==='battle-invite:revoked'));
+        assert.deepEqual(replacement.messages.filter(([name])=>name==='battle-invite:revoked').map(([,data])=>data),
+            [{battle_invite_id:third.battle_invite_id}]);
+    } finally { clock.mock.restore(); }
+    assert.equal(env.battles.size,0);
 });

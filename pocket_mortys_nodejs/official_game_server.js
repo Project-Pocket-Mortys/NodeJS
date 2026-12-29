@@ -7161,6 +7161,31 @@ app.post('/session/battle-boss', async (req, res) => {
 });
 
 
+// Invitations share the worker and live stream lifetime of human battles.
+const pendingInvites = new Map();
+const inviteKey = process.env.JWT_SECRET || crypto.randomUUID();
+function liveInvite(sender) {
+    const entry = pendingInvites.get(sender);
+    if (!entry) return;
+    if (entry.expires>Date.now() && entry.from===activeSseConnections.get(sender) &&
+        entry.to===activeSseConnections.get(entry.recipient) &&
+        ![entry.from,entry.to].some(stream=>stream.writable?.()===false)) return entry;
+    pendingInvites.delete(sender);
+}
+function consumeInvite(sender,token) {
+    const entry = liveInvite(sender);
+    if (!entry || entry.token!==token) return false;
+    pendingInvites.delete(sender);
+    return true;
+}
+function readInvite(res,token) {
+    try { return jwt.verify(token,inviteKey); }
+    catch (err) {
+        pmError(res,401,err.name==='TokenExpiredError'?'TOKEN_EXPIRED':'TOKEN_INVALID');
+        return null;
+    }
+}
+
 app.post('/session/battle-invite/create', async (req, res) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -7172,16 +7197,16 @@ app.post('/session/battle-invite/create', async (req, res) => {
     const opponent_player_id = req.body?.opponent_player_id || req.headers['opponent_player_id'] || "";
     const battle_type        = req.body?.battle_type        || req.headers['battle_type']        || "";
 
-    if (!session_id || !opponent_player_id || !battle_type) {
+    if (![session_id,opponent_player_id,battle_type].every(v=>typeof v==='string' && v)) {
       return res.status(400).json({ success: false, error: 'Missing required fields' });
     }
 
     // 1. Resolve active user session context and sender's active deck ID
     const [userRows] = await pool.execute(
-        "SELECT player_id, username, player_avatar_id, level, room_id, active_deck_id FROM users WHERE session_id = ? LIMIT 1",
+        "SELECT player_id, username, player_avatar_id, level, room_id, active_deck_id, session_id FROM users WHERE session_id = ? LIMIT 2",
         [session_id]
     );
-    if (!userRows.length) {
+    if (userRows.length!==1 || userRows[0].session_id!==session_id) {
         return res.status(401).json({ success: false, error: "Not authenticated" });
     }
 
@@ -7207,7 +7232,7 @@ app.post('/session/battle-invite/create', async (req, res) => {
 
     // 3. Fetch opponent's user profile data and active_deck_id
     const [opponentRows] = await pool.execute(
-        "SELECT player_id, username, player_avatar_id, level, active_deck_id FROM users WHERE player_id = ? LIMIT 1",
+        "SELECT player_id, username, player_avatar_id, level, active_deck_id, room_id, session_id FROM users WHERE player_id = ? LIMIT 2",
         [opponent_player_id]
     );
     if (!opponentRows.length) {
@@ -7215,6 +7240,9 @@ app.post('/session/battle-invite/create', async (req, res) => {
     }
 
     const opponent = opponentRows[0];
+    if (opponentRows.length!==1 || opponent.player_id!==opponent_player_id || playerId===opponent_player_id)
+        return pmError(res,400,'OPPONENT_PLAYER_ID_INVALID');
+    if (String(opponent.room_id)!==roomId) return pmError(res,409,'OPPONENT_STATE_INVALID');
 
     // Robust helper with debugging logs to trace data flow
     const getMortiesFromActiveDeck = async (targetPlayerId, activeDeckId) => {
@@ -7294,7 +7322,7 @@ app.post('/session/battle-invite/create', async (req, res) => {
       battle_type: battle_type
     };
 
-    const token = jwt.sign(tokenPayload, process.env.JWT_SECRET || 'super_secret_battle_key_2026', { expiresIn: `${battleInviteTtl}s` });
+    const token = jwt.sign(tokenPayload, inviteKey, { expiresIn: `${battleInviteTtl}s` });
 
     // 6. Construct HTTP response payload
     const payload = {
@@ -7326,8 +7354,22 @@ app.post('/session/battle-invite/create', async (req, res) => {
       battle_type: battle_type
     };
 
-    // 8. Publish the event to the room
-    await sendPrivateSSE(String(opponent.player_id), "battle-invite:received", eventpayload);
+    if (!wild.canReceiveBattle(playerId,session_id)) return pmError(res,409,'SESSION_ID_INVALID');
+    if (!opponent.session_id || !wild.canReceiveBattle(opponent_player_id,opponent.session_id))
+        return pmError(res,409,'OPPONENT_SESSION_INVALID');
+    if (liveInvite(playerId)) return pmError(res,409,'SENT_INVITE_PENDING');
+    if (inBattle(Battles,playerId) || inBattle(Battles,opponent_player_id))
+        return pmError(res,409,'OPPONENT_STATE_INVALID');
+    const entry = {token,recipient:opponent_player_id,roomId,expires:jwt.decode(token).exp*1000,
+        from:activeSseConnections.get(playerId),to:activeSseConnections.get(opponent_player_id)};
+    pendingInvites.set(playerId,entry);
+    if (!sendPrivateSSE(opponent_player_id,'battle-invite:received',eventpayload)) {
+        pendingInvites.delete(playerId);
+        return pmError(res,409,'OPPONENT_SESSION_INVALID');
+    }
+    setTimeout(()=>{
+        if (pendingInvites.get(playerId)===entry) pendingInvites.delete(playerId);
+    },battleInviteTtl*1000).unref();
 
     // 9. Return the full structured payload to the HTTP response
     res.json(payload);
@@ -7356,22 +7398,18 @@ app.post('/session/battle-invite/response', async (req, res) => {
       return res.status(400).json({ success: false, error: 'Missing session_id or token' });
     }
 
-    // 1. Verify and decode the JWT battle invite token
-    let decodedToken;
-    try {
-      decodedToken = jwt.verify(token, process.env.JWT_SECRET || 'super_secret_battle_key_2026');
-    } catch (err) {
-      return res.status(401).json({ success: false, error: 'Invalid or expired battle invite token' });
-    }
+    if (![true,false,0,1,'0','1','true','false'].includes(acceptRaw)) return pmError(res,400,'ACCEPT_INVALID');
+    const decodedToken = readInvite(res,token);
+    if (!decodedToken) return;
 
     const { from_player_id, to_player_id, battle_invite_id, battle_type } = decodedToken;
 
     // 2. Resolve the responding user (must be the recipient: to_player_id)
     const [userRows] = await pool.execute(
-        "SELECT player_id, username, player_avatar_id, level, room_id FROM users WHERE session_id = ? LIMIT 1",
+        "SELECT player_id, username, player_avatar_id, level, room_id, session_id FROM users WHERE session_id = ? LIMIT 2",
         [session_id]
     );
-    if (!userRows.length) {
+    if (userRows.length!==1 || userRows[0].session_id!==session_id) {
         return res.status(401).json({ success: false, error: "Not authenticated" });
     }
 
@@ -7387,36 +7425,22 @@ app.post('/session/battle-invite/response', async (req, res) => {
         return res.status(409).json({ success: false, error: "Player is not in a room" });
     }
 
-    // 3. Fetch sender details
-    const [senderRows] = await pool.execute(
-        "SELECT player_id, username, player_avatar_id, level FROM users WHERE player_id = ? LIMIT 1",
-        [from_player_id]
-    );
-    if (!senderRows.length) {
-        return res.status(404).json({ success: false, error: "Inviting player not found" });
-    }
-    const sender = senderRows[0];
+    const invite = liveInvite(from_player_id);
+    if (!invite || invite.token!==token) return pmError(res,409,'TOKEN_NOTVALID');
 
     // 4. DECLINED — notify sender and stop here
     if (!accept) {
+      if (!consumeInvite(from_player_id,token)) return pmError(res,409,'TOKEN_NOTVALID');
       await sendPrivateSSE(String(from_player_id), "battle-invite:declined", {
         battle_invite_id: battle_invite_id
       });
       return res.json({ success: true, accepted: false });
     }
 
-    releaseParty = reserveParty(String(sender.player_id), responderPlayerId);
+    releaseParty = reserveParty(from_player_id, responderPlayerId);
     if (!releaseParty) return res.status(409).json({success:false, error:'Party busy'});
 
-    // 5. ACCEPTED — notify sender, then build and start the battle
-    await sendPrivateSSE(String(from_player_id), "battle-invite:accepted", {
-      battle_invite_id: battle_invite_id,
-      battle_type:      battle_type,
-      opponent: {
-        player_id: String(responder.player_id),
-        username:  String(responder.username)
-      }
-    });
+    if (inBattle(Battles,from_player_id) || inBattle(Battles,responderPlayerId)) return pmError(res,409,'FAILED');
 
     // ── Load a full player payload (deck, morties, attacks) ────────────────
     const loadPlayer = async playerId => {
@@ -7532,11 +7556,11 @@ app.post('/session/battle-invite/response', async (req, res) => {
     const player   = await loadPlayer(String(from_player_id));
     const opponent = await loadPlayer(responderPlayerId);
 
-    if (!player || !opponent) {
+    if (!player?.owned_morties.some(m=>m.hp>0) || !opponent?.owned_morties.some(m=>m.hp>0)) {
         return res.status(409).json({ success: false, error: "Both players need an active deck" });
     }
 
-    if (player.room_id !== opponent.room_id) {
+    if (player.room_id !== opponent.room_id || player.room_id!==invite.roomId) {
         return res.status(409).json({ success: false, error: "Players are not in the same room" });
     }
 
@@ -7553,12 +7577,23 @@ app.post('/session/battle-invite/response', async (req, res) => {
         }
     };
 
+    // No await between the terminal decision and publication of both views.
+    if (!consumeInvite(from_player_id,token)) return pmError(res,409,'TOKEN_NOTVALID');
     Battles.set(battleId, {
         ...battlePayload,
         player_id:  player.player_id,
         room_id:    player.room_id,
         state:      "ACTIVE",
         created_at: new Date().toISOString()
+    });
+
+    sendPrivateSSE(String(from_player_id), "battle-invite:accepted", {
+      battle_invite_id: battle_invite_id,
+      battle_type:      battle_type,
+      opponent: {
+        player_id: String(responder.player_id),
+        username:  String(responder.username)
+      }
     });
 
     // Keep PvP for the existing resolver. Android friend invites use PvF on the wire.
@@ -7592,29 +7627,23 @@ app.post('/session/battle-invite/response', async (req, res) => {
   }
 });
 
-app.post('/session/battle-invite/revoke', async (req, res) => {
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Vary', 'Accept-Encoding');
-
-  // Express sets X-Powered-By: Express automatically by default,
-  // but you can set it explicitly if needed:
-  res.setHeader('X-Powered-By', 'Express');
-
-  res.json({
-    success: true
-  });
+app.post('/session/battle-invite/revoke', async (req,res)=>{
+    res.set('Access-Control-Allow-Origin','*');
+    const session = req.body?.session_id ?? req.headers.session_id;
+    const token = req.body?.token ?? req.headers.token;
+    if (typeof session!=='string' || !session) return pmError(res,401,'FAILED');
+    const invite = readInvite(res,token);
+    if (!invite) return;
+    const {from_player_id,to_player_id,battle_invite_id} = invite;
+    try {
+        const [rows] = await pool.execute('SELECT session_id,player_id FROM users WHERE session_id=? LIMIT 2',[session]);
+        if (rows.length!==1 || rows[0].session_id!==session) return pmError(res,401,'FAILED');
+        if (rows[0].player_id!==from_player_id) return pmError(res,403,'TOKEN_INVALID');
+        if (!consumeInvite(from_player_id,token)) return pmError(res,409,'TOKEN_NOTVALID');
+        sendPrivateSSE(to_player_id,'battle-invite:revoked',{battle_invite_id});
+        return res.json({success:true});
+    } catch { return pmError(res,500,'FAILED'); }
 });
-
-
-
-
-
-
-
-
-
-
 
 async function startEventBattle(options) {
     const request = options.pit ?? options.raidRequest ?? options.hunt;

@@ -9,6 +9,28 @@ async function verifyTrade(db,post,first,second,streams) {
     await call(first,'session/friend/request',{player_id:second.player_id});
     await call(second,'session/friend/response',{player_id:first.player_id,approve:true});
     const room = await call(second,'session/join-room',{world_id:'1'});
+    const send = ()=>call(first,'session/battle-invite/create',{battle_type:'PvF',opponent_player_id:second.player_id});
+    const canceled = await send();
+    assert.equal((await read('battle-invite:received')).token,canceled.token);
+    await call(first,'session/battle-invite/revoke',{token:canceled.token});
+    assert.deepEqual(await read('battle-invite:revoked'),{battle_invite_id:canceled.battle_invite_id});
+    await post('/session/battle-invite/response',{session_id:second.session_id,token:canceled.token,accept:true},409);
+    const invite = await send();
+    assert.equal((await read('battle-invite:received')).token,invite.token);
+    await call(second,'session/battle-invite/response',{token:invite.token,accept:true});
+    const owner = streams.get(first);
+    assert.equal((await owner('battle-invite:accepted')).battle_invite_id,invite.battle_invite_id);
+    const local = await owner('battle:start'), remote = await read('battle:start');
+    assert.equal(local.battle_id,remote.battle_id);
+    for (const start of [local,remote]) {
+        assert.equal(start.battle_type,'PvF');
+        assert.equal(Object.hasOwn(start.opponent,'coins'),false);
+    }
+    await call(first,'session/battle/move',{battle_id:local.battle_id,type:'RUN',
+        owned_morty_id:local.player.active_owned_morty});
+    assert.equal((await owner('battle:turn-result')).outcome,'RUN');
+    assert.equal((await read('battle:turn-result')).outcome,'RUN');
+    console.log('Verified invite revocation, rejected replay and private friend battle through retreat');
     await call(second,'session/battle-wild-morty',{wild_morty_id:room.wild_morties[0].wild_morty_id});
     const {battle_id,player} = await read('battle:start');
     await db.execute('UPDATE wild_encounters SET next_roll=0 WHERE battle_id=? AND player_id=?',[battle_id,second.player_id]);

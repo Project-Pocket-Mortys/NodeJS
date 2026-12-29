@@ -86,7 +86,17 @@ The [Android friend invite producer](https://github.com/Project-Pocket-Mortys/PH
 * The attack turn and forced-opponent-switch response share the opponent combat fields. Only participants in the original room can ready an active human battle. Campaign starts retain the session for server-side checks and omit both internal metadata objects on the wire.
 * Run `node --test test/battle-views.test.js test/wild.test.js` in pocket_mortys_nodejs. Three synthetic accounts use separate event streams. Two accept an invitation, ready, attack and retreat. The observer's ready request fails and its stream receives no private battle frames.
 
-The isolated fixture tests the HTTP and SSE exchange. Android friend battle playback, invite revocation and replay, and human combat parity remain open. Human attacks still use the preexisting 20 damage placeholder.
+The isolated fixture tests the HTTP and SSE exchange. Android friend battle playback and human combat parity remain open. Human attacks still use the preexisting 20 damage placeholder.
+
+### Friend invitation lifecycle
+
+The [Android invitation handlers](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/friend-battle-invite-contract.md) clear pending state on connection, match cancellation by invitation ID and treat acceptance separately from battle start. Node uses the existing 25-second signed invitation with a single pending record per sender in the battle worker. Restart or replacement of either session stream invalidates the invitation. The lifetime, same-room check and conflict responses are local server rules.
+
+* POST `/session/battle-invite/create` takes session_id, opponent_player_id and battle_type. A live sender and recipient in the same room are required. A second pending send returns SENT_INVITE_PENDING. A failed receive write releases the pending record.
+* POST `/session/battle-invite/revoke` takes the sender's session_id and token. Only the recipient gets `battle-invite:revoked` with battle_invite_id.
+* POST `/session/battle-invite/response` takes the recipient's session_id, token and boolean accept. Decline sends `battle-invite:declined` to the sender. Acceptance validates both parties and room before consuming the invitation, publishing `battle-invite:accepted` to the sender and starting both views. Decline, revoke and acceptance compete for one decision. A completed token cannot start another battle after retreat.
+
+Run `node --test test/battle-views.test.js` for simultaneous sends, response and revoke races, expired tokens, stream replacement and rejection before party validation. Run `node tools/android-server.js --check --events --shop-preview --trading` for the two-trainer invite, revoke, replay, new match and retreat sequence. The server has no durable invite queue or delivery replay after a stream write fails.
 
 ### Human attack selection and timers
 
