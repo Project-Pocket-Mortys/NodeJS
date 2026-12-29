@@ -1,6 +1,6 @@
 # Isolated Android bootstrap
 
-Run from pocket_mortys_nodejs with Node 24, installed npm dependencies, Git and Docker running Linux containers. Reserve loopback TCP 8171 and UDP 13001. The launcher skips dotenv, uses a temporary MariaDB 10.11 container, imports only table definitions, applies all thirteen migrations twice, seeds rooms and enables the seven test policies. Stop with Ctrl+C to discard the database. Use synthetic profiles only.
+Run from pocket_mortys_nodejs with Node 24, installed npm dependencies, Git and Docker running Linux containers. Reserve loopback TCP 8171 and UDP 13001. The launcher skips dotenv, uses a temporary MariaDB 10.11 container, imports only table definitions, applies all sixteen migrations twice, seeds rooms and enables the seven test policies. Stop with Ctrl+C to discard the database. Use synthetic profiles only.
 
 The UDP transfer fixture raises only a new level-1 RoomPeer to level 5 before login so it can visit world 2. In shop preview the level-10 peer stays unchanged. The Froopyland check expects rejection at 14 and joins after reaching 15. When a Moving Mortys destination is above the trainer's level, the launcher advances the disposable event start by one ten-minute interval per jump and waits for the next location over SSE. The pass and trainer level stay intact.
 
@@ -21,16 +21,36 @@ Use a separate API 30 x86_64 AVD with the localhost-configured Android 2.41.0 bu
 - base.apk `515cf2e13ea677d546533ad09dd19ceb19aa5893aa7a40c252dc8b3bf713542e`
 - split_config.armeabi_v7a.apk `7791db3aa47c5477e9693251941fb91ed71c4f9e6715968709f993ad2ece8bc8`
 
-From the server directory, check the device name and mappings before attaching. Substitute the serial of the dedicated emulator throughout.
+For the local Windows workspace, start the existing dedicated AVD from the server directory if it is offline. Keep its data intact. The paths below assume the PHP research SDK and AVD directory are available alongside this checkout.
+
+```powershell
+$base = (Resolve-Path ../../pocket-mortys-php-server/.research/emulator).Path
+$env:ANDROID_HOME = "$base/sdk"
+$env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
+$env:ANDROID_AVD_HOME = "$base/avd"
+$env:ANDROID_ADB_SERVER_PORT = "5038"
+$env:ADB_SERVER_SOCKET = "tcp:127.0.0.1:5038"
+Start-Process -FilePath "$base/sdk/emulator/emulator.exe" -ArgumentList '-avd','PocketMortys_API30_Node','-port','5620','-no-snapshot','-no-boot-anim','-no-metrics','-gpu','host','-feature','-Vulkan,GLESDynamicVersion'
+```
+
+After Android boots, verify the dedicated AVD name, build, both APK hashes and free reverse ports. If this fails, check the selected device and leave any existing mappings in place.
 
 ```powershell
 $adb = '../../pocket-mortys-php-server/.research/emulator/sdk/platform-tools/adb.exe'
-& $adb -P 5038 -s emulator-5620 emu avd name
-& $adb -P 5038 -s emulator-5620 reverse --list
-node tools/android-server.js --route-app --shop-preview --events --trading --emulator $adb emulator-5620
+node tools/unity-preflight.js $adb emulator-5620 --free
+if ($LASTEXITCODE -eq 0) {
+    node tools/android-server.js --route-app --shop-preview --events --trading --emulator $adb emulator-5620
+}
 ```
 
-After the ready message, start Pocket Mortys from the Android launcher. Decline the optional Play Games install for this test. Leave the terms decision to the operator. Type `stop` in the server console to tear down the fixture. The interactive --route-app option attaches both 8087 and 8089 to 8171 with no rebinding. Shutdown checks the current targets before removing owned mappings. The [app] lines show route templates or pinned filenames, with unknown paths grouped as other.
+After the ready message, run the following in a second server directory terminal. Use `--attached` instead of `--launch` for a read-only check of the build and both reverse targets. Neither command changes port mappings. The check verifies routing to host port 8171 only. Confirm that the isolated launcher owns that port in the first terminal.
+
+```powershell
+$adb = '../../pocket-mortys-php-server/.research/emulator/sdk/platform-tools/adb.exe'
+node tools/unity-preflight.js $adb emulator-5620 --launch
+```
+
+Decline the optional Play Games install for this test. Leave the terms decision to the operator. Type `stop` in the server console to tear down the fixture. The interactive --route-app option attaches both 8087 and 8089 to 8171 with no rebinding. Shutdown checks the current targets before removing owned mappings. The [app] lines show route templates or pinned filenames, with unknown paths grouped as other.
 
 On a cold start the app requested /time and /is-gdpr/ and received 404s before the fix. The isolated launcher now mirrors the PHP time/index.php epoch in milliseconds and the is-gdpr/index.php synthetic US profile. The latter is a fixed test value only. Neither response establishes original server policy. On retest, both returned 200, as did the account storage period, active promos, preview manifest and all 155 distinct bundles including mpdata and spdata. The connectivity probe changed from 503 to 204 as configured. Unity displayed the terms screen. After force-stopping and relaunching the app against the same running server, it fetched the manifest again and reached the same screen with zero further bundle requests. No terms were accepted or shop prices verified.
 
