@@ -12,6 +12,12 @@ The [PHP comparison and Android evidence](https://github.com/Project-Pocket-Mort
 * The daily ChallengeFriend objective pays two Great Serums on a separate claim after one approved friendship. See the [PHP policy and Android claim evidence](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/challenge-claims.md). Existing boards stay fixed until rotation.
 * [Arena assignments](node-fight-pit.md) require a playable event at draw time. See [trainer battles](node-bots.md) for opt-in combat and victory awards.
 
+## Last eligible trainer week
+
+Run `node --test --test-name-pattern="automatic weekly trainer" test/growth.test.js` with the campaign prerequisites. The fixture selects a registration UUID that would draw PlayerLevelUp in two consecutive weeks at level 95. At level 96 the same draw excludes it. The account starts at level 95 with 446,500 trainer XP and eight Meeseeks Boxes. The test uses a synthetic level-100 MortyMortox bot for repeatable high XP. The server generates the assignments and handles every fight, retry and payout over HTTP.
+
+The first six victories earn 7,714 trainer XP each. The fifth reaches 485,070 XP, 30 short of level 99. The seventh awards the remaining 2,216 XP to reach level 100 at 495,000. The weekly progress reaches five and the owner receives one completion alert on that turn. An eighth victory consumes the final box and records zero trainer XP without another alert. Two simultaneous claims pay 1,000 coins once. Advancing one database session to Monday UTC produces four weekly assignments without the level objective. This verifies the replacement rules and server frames. Unity rendering at the cap remains open.
+
 ## Fight Pit eligibility at board creation
 
 A trainer can draw BattleCompleteArena and BattleWinArena only when at least one Fight Pit is visible, open for new battles, out of maintenance and unsettled. The settlement snapshot closes entry even if the schedule is later moved back into the active window. This matches the admission guard in `lib/arena.js` and the [PHP challenge draw](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/lib/challenge_boards.php). Previously a calendar edit could leave both objectives eligible without a playable opponent.

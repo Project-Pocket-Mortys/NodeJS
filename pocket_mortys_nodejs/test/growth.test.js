@@ -876,3 +876,83 @@ test('campaign bot late READY abandons the reservation without a turn or XP',asy
         [{outcome:'ABANDONED',turn_number:0}]);
     assert.deepEqual(await query('SELECT * FROM bot_xp_awards WHERE battle_id=?',[f.battle_id]),[]);
 });
+
+test('automatic weekly trainer objective reaches 100, pays once and rotates out at the cap',async t=>{
+    process.env.PM_NODE_BOTS = 'campaign-v1';
+    t.after(()=>{ delete process.env.PM_NODE_BOTS; });
+    const {draw,periods} = require('../lib/challenges');
+    const [{now}] = await query('SELECT UNIX_TIMESTAMP() AS now');
+    const {weekly} = periods(now);
+    const hasLevel = (player,end,level)=>draw(player,'weekly',end,true,level).some(r=>r.tag==='PlayerLevelUp');
+    // Ensure the next draw would also select this objective at an eligible level.
+    const player = Array.from({length:256},()=>randomUUID()).find(id=>
+        hasLevel(id,weekly,95) && hasLevel(id,weekly+604800,95));
+    assert.ok(player);
+    assert.ok(!hasLevel(player,weekly,96));
+    let sequence = 0;
+    const uuid = t.mock.method(require('node:crypto'),'randomUUID',()=>++sequence===2?player:randomUUID());
+    const f = await botFixture([{morty_id:'MortyMortox',level:100,variant:'Normal'}],async ()=>{
+        await query('UPDATE users SET level=95,xp=446500,xp_lower=446500,xp_upper=456000');
+        await query("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemMrMeeseek',8)",[player]);
+    });
+    uuid.mock.restore();
+    const {session_id,owned_morty_id,bot_id} = f;
+    const call = (path,args={})=>post('/session/'+path,{session_id,...args});
+    const list = async ()=>{
+        const response = await call('challenge/list');
+        assert.equal(response.status,200);
+        assert.equal(response.body.length,9);
+        return response.body;
+    };
+    const goal = (await list()).find(r=>r.tag==='PlayerLevelUp');
+    assert.deepEqual([goal.is_daily,goal.progress,goal.target],[false,0,5]);
+    const profile = async ()=>(await call('player-details')).body;
+    const {coins} = await profile();
+    let xp = 446500;
+    for (const [index,level] of [95,96,97,98,98,99,100,100].entries()) {
+        if (index) assert.equal((await call('battle-bot',{bot_id})).status,200);
+        const battle_id = index ? f.events.findLast(([name])=>name==='battle:start')[1].battle_id : f.battle_id;
+        assert.equal((await call('battle/ready',{battle_id})).status,200);
+        const move = {battle_id,owned_morty_id,type:'ITEM',move_id:'ItemMrMeeseek'};
+        const start = f.events.length;
+        assert.equal((await call('battle/move',move)).status,200);
+        assert.equal((await call('battle/move',move)).status,404);
+        const frames = f.events.slice(start);
+        const result = frames.find(([name])=>name==='battle:turn-result')[1];
+        assert.equal(result.outcome,'WIN');
+        const award = result.player_datas.player.player_xp_datas;
+        const earned = Math.min(7714,495000-xp);
+        xp += earned;
+        if (earned) assert.deepEqual([award.xp_earned,award.player_datas],[earned,[{
+            level,xp,xp_lower:50*level*(level-1),xp_upper:50*level*(level+1)
+        }]]);
+        else assert.equal(award,undefined);
+        const saved = await profile();
+        assert.deepEqual([saved.level,saved.xp,saved.coins],[level,xp,coins]);
+        assert.equal(saved.owned_items.find(row=>row.item_id==='ItemMrMeeseek')?.quantity ?? 0,7-index);
+        const [receipt] = await query('SELECT trainer_xp FROM bot_xp_awards WHERE battle_id=?',[battle_id]);
+        assert.equal(receipt.trainer_xp,earned);
+        const current = (await list()).find(r=>r.challenge_id===goal.challenge_id);
+        assert.equal(current.progress,level-95);
+        if (index===6) assert.equal(frames.filter(([name])=>name==='challenge:complete').length,1);
+        if (index===7) assert.ok(!frames.some(([name])=>name==='challenge:complete'));
+    }
+    assert.deepEqual(f.foreign,[]);
+    const claim = ()=>call('challenge/claim-reward',{challenge_id:goal.challenge_id});
+    const replies = await Promise.all([claim(),claim()]);
+    assert.deepEqual(replies.map(r=>r.status).sort(),[200,409]);
+    assert.equal((await profile()).coins,coins+1000);
+    const db = await env.pool.getConnection();
+    const acquire = t.mock.method(env.pool,'getConnection',async ()=>db);
+    t.mock.method(db,'release',()=>{});
+    try {
+        await db.query('SET timestamp=?',[weekly]);
+        const next = await list();
+        assert.equal(next.filter(r=>!r.is_daily).length,4);
+        assert.ok(next.every(r=>r.tag!=='PlayerLevelUp' && r.challenge_id!==goal.challenge_id));
+        assert.equal((await claim()).status,409);
+    } finally {
+        acquire.mock.restore();
+        db.destroy();
+    }
+});
