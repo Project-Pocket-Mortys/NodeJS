@@ -379,18 +379,22 @@ test('legacy fighter loss completes the enrolled trainer objective once after ro
         await query('UPDATE owned_morties SET hp=1');
     });
     await assign('weekly','ChallengePvPComplete50','ChallengePvPWin');
-    await query("UPDATE challenge_assignments SET progress=49 WHERE tag='BattleCompletePvP'");
+    await assign('daily','ChallengePvPComplete');
+    await query("UPDATE challenge_assignments SET progress=49 WHERE template_id='ChallengePvPComplete50'");
+    // Daily and weekly objectives share a tag. Check each row, including zero win credit.
+    const progress = async()=>Object.fromEntries((await query('SELECT template_id,progress FROM challenge_assignments'))
+        .map(r=>[r.template_id,r.progress]));
     await query("CREATE TRIGGER reject_loss BEFORE UPDATE ON challenge_assignments FOR EACH ROW SIGNAL SQLSTATE '45000'");
     try {
         assert.equal((await f.move()).status,500);
-        assert.deepEqual(await credits(),{BattleCompletePvP:49});
+        assert.deepEqual(await progress(),{ChallengePvPComplete:0,ChallengePvPComplete50:49,ChallengePvPWin:0});
         assert.deepEqual(await query('SELECT hp FROM owned_morties'),[{hp:1}]);
         assert.equal((await persistedAttacks())[0].pp,12);
         assert.deepEqual(f.events,[]);
     } finally { await query('DROP TRIGGER reject_loss'); }
     assert.equal((await f.move()).status,200);
     assert.equal((await f.move()).status,404);
-    assert.deepEqual(await credits(),{BattleCompletePvP:50});
+    assert.deepEqual(await progress(),{ChallengePvPComplete:1,ChallengePvPComplete50:50,ChallengePvPWin:0});
     assert.deepEqual(await query('SELECT hp,xp FROM owned_morties'),[{hp:0,xp:200}]);
     assert.equal((await persistedAttacks())[0].pp,11);
     assert.deepEqual(await query('SELECT * FROM bot_xp_awards'),[]);
