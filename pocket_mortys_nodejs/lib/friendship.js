@@ -23,12 +23,20 @@ async function pair(db,session,target) {
     return {user,peer:accounts.get(target),members:[...accounts.values()],links};
 }
 
-async function change(pool,session,target,approve) {
+async function withPair(pool,session,target,action) {
     const db = await pool.getConnection();
     try {
         await db.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
         await db.beginTransaction();
-        const {user,peer,members,links} = await pair(db,session,target);
+        return await action(db,await pair(db,session,target));
+    } catch (error) {
+        try { await db.rollback(); } catch { db.destroy(); }
+        throw error;
+    } finally { db.release(); }
+}
+
+function change(pool,session,target,approve) {
+    return withPair(pool,session,target,async (db,{user,peer,members,links})=>{
         const date = new Date().toISOString();
         if (approve===undefined) {
             if (links.length) throw new Rejection(400,'FRIEND_DUPLICATE');
@@ -47,9 +55,28 @@ async function change(pool,session,target,approve) {
         if (result.affectedRows!==1) throw new Rejection(400,'No pending friend request found');
         if (approve && challenges.enabled()) await challenges.commitFriendship(db,members);
         else await db.commit();
-    } catch (error) {
-        try { await db.rollback(); } catch { db.destroy(); }
-        throw error;
-    } finally { db.release(); }
+    });
 }
-module.exports = {change};
+
+function remove(pool,session,target,trading) {
+    return withPair(pool,session,target,async (db,{user,links})=>{
+        if (!links.length) throw new Rejection(404,'PLAYER_ID_INVALID');
+        const [row] = links;
+        const actor = user.player_id;
+        if (links.length!==1 || !((row.player_id_a===actor && row.player_id_b===target) ||
+            (row.player_id_a===target && row.player_id_b===actor))) throw new Rejection(409,'FAILED');
+        if (trading) {
+            // Losing board visibility would hide a bidder's still-reserved Morty.
+            const [offers] = await db.execute('SELECT o.id FROM trades t JOIN trade_offers o ON o.trade_id=t.trade_id '+
+                'WHERE (t.player_id=? AND o.player_id=?) OR (t.player_id=? AND o.player_id=?) LIMIT 1 FOR UPDATE',
+                [actor,target,target,actor]);
+            if (offers.length) throw new Rejection(409,'FAILED');
+        }
+        const [deleted] = await db.execute('DELETE FROM friend_list WHERE id=?',[row.id]);
+        if (deleted.affectedRows!==1) throw new Rejection(409,'FAILED');
+        await db.commit();
+        return {success:true,message:'Friend removed successfully',removed_friend_id:target};
+    });
+}
+
+module.exports = {change,remove};

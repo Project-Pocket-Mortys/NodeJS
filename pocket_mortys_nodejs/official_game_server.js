@@ -1634,29 +1634,35 @@ app.post('/session/friend/list', async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Vary', 'Accept-Encoding');
 
-    const session_id = req.body.session_id || null;
+    const session_id = req.body?.session_id;
+    if (typeof session_id!=='string' || !session_id.trim()) return pmError(res,401,'FAILED');
 
-    if (!session_id) {
-        return res.status(401).send("Not authenticated");
-    }
-
+    let db;
     try {
-        const user = await requireUserBySession(session_id);
-        const player_id = user.player_id;
+        // One poll must see one version of a pair, even if approval commits mid-read.
+        db = await pool.getConnection();
+        await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        await db.query('START TRANSACTION READ ONLY');
+        const [actors] = await db.execute('SELECT player_id,session_id FROM users WHERE session_id=? LIMIT 2',[session_id]);
+        if (actors.length!==1 || actors[0].session_id!==session_id || !actors[0].player_id)
+            throw new Rejection(401,'FAILED');
+        const {player_id} = actors[0];
+        const [owners] = await db.execute('SELECT id FROM users WHERE player_id=? LIMIT 2',[player_id]);
+        if (owners.length!==1) throw new Rejection(401,'FAILED');
 
-        const [requestsSent] = await pool.execute(`
+        const [requestsSent] = await db.execute(`
             SELECT p.username, p.player_avatar_id, p.level, p.player_id AS player_id, r.created AS _created
             FROM friend_list r JOIN users p ON p.player_id = r.player_id_b
             WHERE r.player_id_a = ? AND r.pending = 'true' ORDER BY r.created DESC
         `, [player_id]);
 
-        const [requestsReceived] = await pool.execute(`
+        const [requestsReceived] = await db.execute(`
             SELECT p.username, p.player_avatar_id, p.level, p.player_id AS player_id, r.created AS _created
             FROM friend_list r JOIN users p ON p.player_id = r.player_id_a
             WHERE r.player_id_b = ? AND r.pending = 'true' ORDER BY r.created DESC
         `, [player_id]);
 
-        const [friends] = await pool.execute(`
+        const [friends] = await db.execute(`
             SELECT p.username, p.player_avatar_id, p.level, p.player_id, COALESCE(p.wins, 0) AS wins, COALESCE(p.losses, 0) AS losses,
                 CASE WHEN p.last_seen IS NOT NULL AND p.last_seen >= (NOW() - INTERVAL 1 MINUTE) THEN 'true' ELSE 'false' END AS online,
                 p.donation_request AS donation_request
@@ -1680,16 +1686,16 @@ app.post('/session/friend/list', async (req, res) => {
             limit_friends: 100
         };
 
+        await db.commit();
         return res.json(result);
-
-    } catch (error) {
-        console.error(error);
-        return res.status(error.statusCode || 500).json({
-            error: error.message,
-            file: "server.js",
-            line: error.stack ? error.stack.split('\n')[1].trim() : "unknown"
-        });
-    }
+    } catch (err) {
+        if (db) {
+            try { await db.rollback(); } catch { db.destroy(); db=null; }
+        }
+        if (err instanceof Rejection) return pmError(res,err.status,'FAILED');
+        console.error('Friend list failed',err.code ?? err.name);
+        return pmError(res,500,'FAILED');
+    } finally { db?.release(); }
 });
 
 // Utility helper to mirror your PHP pm_error function
@@ -1722,6 +1728,23 @@ app.post('/session/friend/request', async (req, res) => {
         if (err instanceof Rejection) return pmError(res,err.status,err.message);
         console.error('Server error on friend request:', err.code ?? err.name);
         return res.status(500).json({ error: { code: "SERVER_ERROR" } });
+    }
+});
+
+app.post('/session/friend/remove', async (req,res)=>{
+    res.set('Cache-Control','no-store');
+    const {session_id,player_id} = req.body ?? {};
+    if (typeof session_id!=='string' || !session_id.trim()) return pmError(res,401,'FAILED');
+    if (typeof player_id!=='string' || !player_id.trim()) return pmError(res,400,'PLAYER_ID_INVALID');
+    try {
+        return res.json(await friendship.remove(pool,session_id,player_id,trading.enabled()));
+    } catch (err) {
+        if (err instanceof Rejection) {
+            const invalid = ['PLAYER_NOT_FOUND','PLAYER_ID_INVALID','FRIEND_SELF'].includes(err.message);
+            return pmError(res,err.status,invalid?'PLAYER_ID_INVALID':'FAILED');
+        }
+        console.error('Friend removal failed',err.code ?? err.name);
+        return pmError(res,500,'FAILED');
     }
 });
 

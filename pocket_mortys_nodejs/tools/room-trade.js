@@ -57,6 +57,15 @@ async function verifyTrade(db,post,first,second,streams) {
     assert.deepEqual(reloaded.decks,preview.decks);
     await release(second,a,404);
     assert.deepEqual((await call(second,'trading/get-trades')).completed_trades[0].trade_offer_id,offer.trade_offer_id);
+    const friends = async s=>(await call(s,'session/friend/list')).friends.map(row=>row.player_id);
+    assert.deepEqual(await friends(second),[first.player_id]);
+    const removed = await call(second,'session/friend/remove',{player_id:first.player_id});
+    assert.equal(removed.removed_friend_id,first.player_id);
+    for (const participant of [first,second]) {
+        assert.deepEqual(await friends(participant),[]);
+        assert.equal((await call(participant,'trading/get-trades')).completed_trades[0].trade_offer_id,offer.trade_offer_id);
+    }
+    console.log('Verified removal on both friend lists and retained trade history');
     console.log('Verified release reservations, transferred ownership, party reload and retained trade history');
 }
 module.exports = {verifyTrade};

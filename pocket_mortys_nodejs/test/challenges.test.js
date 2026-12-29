@@ -189,6 +189,80 @@ async function friendshipBoards() {
     const [{id}]=await sql("SELECT id FROM users WHERE player_id='q'");
     return [await seed('ChallengeFriend',0),await seed('ChallengeFriend',0,'daily',id)];
 }
+const removeFriend = (session='s',player_id='q')=>post('friend/remove',{player_id},session);
+async function links(session) {
+    const {body} = await post('friend/list',{},session);
+    return [body.requests_sent,body.requests_received,body.friends].map(rows=>rows.map(row=>row.player_id));
+}
+
+test('friend removal cancels outgoing requests and cannot repeat a daily friendship reward',async ()=>{
+    const [sender,recipient] = await friendshipBoards();
+    assert.equal((await invite()).status,200);
+    assert.deepEqual(await links('s'),[['q'],[],[]]);
+    assert.deepEqual(await links('t'),[[],['p'],[]]);
+    assert.deepEqual(await removeFriend(),{status:200,body:{success:true,message:'Friend removed successfully',removed_friend_id:'q'}});
+    assert.equal((await respond(true)).status,400);
+    assert.deepEqual(await progress(),[{progress:0},{progress:0}]);
+    assert.deepEqual(events,[]);
+    await invite();
+    await respond(true);
+    assert.deepEqual(await links('s'),[[],[],['q']]);
+    assert.deepEqual(await links('t'),[[],[],['p']]);
+    assert.equal((await claim(sender)).status,200);
+    const results = await Promise.all([removeFriend(),removeFriend('t','p')]);
+    assert.deepEqual(results.map(r=>r.status).sort(),[200,404]);
+    for (const session of ['s','t']) assert.deepEqual(await links(session),[[],[],[]]);
+    assert.equal((await invite('t','p')).status,200);
+    assert.equal((await respond(true,'s','q')).status,200);
+    assert.equal((await claim(sender)).status,409);
+    assert.equal((await claim(recipient,'t')).status,200);
+    assert.deepEqual(events.sort(),[['p','challenge:complete','[]'],['q','challenge:complete','[]']]);
+    assert.deepEqual(await sql('SELECT quantity FROM owned_items'),[{quantity:2},{quantity:2}]);
+});
+
+test('friend removal fails closed for foreign, ambiguous and failed deletes',async ()=>{
+    await invite();
+    await respond(true);
+    await sql("INSERT INTO users(secret,session_id,player_id) VALUES ('neighbor','u','r')");
+    assert.equal((await removeFriend('u','q')).status,404);
+    assert.equal((await removeFriend('stale')).status,401);
+    assert.equal((await removeFriend('s','p')).body.error.code,'PLAYER_ID_INVALID');
+    assert.equal((await removeFriend('s',[])).status,400);
+    await sql("CREATE TRIGGER fail_unfriend BEFORE DELETE ON friend_list FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try { assert.equal((await removeFriend()).status,500); }
+    finally { await sql('DROP TRIGGER fail_unfriend'); }
+    assert.deepEqual(await links('s'),[[],[],['q']]);
+    const [{id,...row}] = await sql('SELECT * FROM friend_list');
+    await sql('INSERT INTO friend_list SET ?',[row]);
+    assert.equal((await removeFriend()).status,409);
+    assert.equal((await sql('SELECT id FROM friend_list')).length,2);
+});
+
+test('friend refresh during approval never lists the same peer as pending and accepted',async t=>{
+    assert.equal((await invite()).status,200);
+    const acquire = env.pool.getConnection.bind(env.pool);
+    let approved = false;
+    t.mock.method(env.pool,'getConnection',async ()=>{
+        const db = await acquire();
+        const execute = db.execute.bind(db);
+        t.mock.method(db,'execute',async (statement,args)=>{
+            const result = await execute(statement,args);
+            if (!approved && statement.includes('JOIN users p ON p.player_id = r.player_id_b')) {
+                approved = true;
+                assert.equal((await respond(true)).status,200);
+            }
+            return result;
+        });
+        return db;
+    });
+    assert.deepEqual(await links('s'),[['q'],[],[]]);
+    assert.ok(approved);
+    assert.deepEqual(await links('s'),[[],[],['q']]);
+    assert.equal((await post('friend/list',{},'S')).status,401);
+    await sql("INSERT INTO users(secret,session_id,player_id) VALUES ('copy','s','r')");
+    assert.equal((await post('friend/list')).status,401);
+});
+
 test('daily draw can assign the approved friendship objective and approval draws for both players',async ()=>{
     const [{now}]=await sql('SELECT UNIX_TIMESTAMP() AS now');
     const players=[];

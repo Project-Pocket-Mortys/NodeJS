@@ -10,6 +10,16 @@ node tools/android-server.js --check --trading --events --shop-preview
 
 The launcher uses PM_NODE_TRADING=exchange-v1 together with PM_NODE_GROWTH=campaign-v1. Existing tables and the growth migration suffice. Outside this profile the original trading handlers remain in place. The friend response fix applies in both modes. Only the recipient can consume a pending invitation. Approval updates the row and decline deletes it.
 
+## Friend removal and refresh
+
+Android 2.41.0 sends `session_id` and the other player's `player_id` to `POST /session/friend/remove`. The same operation cancels a sent invitation or removes an accepted friend. The client refreshes `/session/friend/list` on success. Each poll reads one database snapshot, so a concurrent approval first appears on either this refresh or the next. The response retains three arrays and a five-second poll interval. There is no new friendship SSE event.
+
+The [native contract](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/friend-lifecycle-contract.md) traces Remove at RVA `0x1790880`, its error-only callback at `0x1793644` and the list consumer at `0x178f88c`. Reproduce with `bash tools/research/ghidra-friend-lifecycle.sh` from the prepared PHP research checkout in default WSL. REA 6.8.0 and Ghidra verified 102 bounded methods. The [PHP response](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/session/friend/remove/index.php) supplies the success object with success, message and removed_friend_id.
+
+Node locks both participants in the same order used for friend approval. Missing pairs return HTTP 404 with PLAYER_ID_INVALID. Duplicate rows fail without deletion. Under exchange-v1, an open offer between the two players returns HTTP 409 with FAILED. This local safeguard keeps the bidder's reserved Morty visible until the offer is withdrawn or resolved. Other listings and completed trade history stay intact. Legacy battle invite tokens are outside this operation.
+
+Run `node --test test/challenges.test.js test/trading.test.js` to check both directions, cancellation, concurrent deletes, rollback, trade visibility and re-adding after challenge completion. Each daily assignment can still pay only once. The combined rehearsal removes the friend after settlement and checks both lists and both trade histories. Android UI verification on Node is pending.
+
 ## POST workflow
 
 1. Login sets an HttpOnly session_id cookie scoped to /trading/. Send session_id in the JSON body for get-trades, request-morty and offer-morty. For decisions and cancellations send the cookie or the current session as a Bearer token. Conflicting credentials fail.

@@ -185,6 +185,18 @@ test('native free request, board, offer, acceptance and exact completion aliases
     assert.equal((await create({owned_morty_id:b.key})).status,409);
 });
 
+test('friend removal protects open offers and withdraws future trade visibility',async ()=>{
+    const remove = ()=>post('session/friend/remove',{session_id:b.session_id,player_id:a.player_id});
+    const key = (await offer()).body.offer.trade_offer_id;
+    assert.equal((await remove()).status,409);
+    assert.equal((await board(b)).trade_offers[0].trade_offer_id,key);
+    assert.equal((await post('trading/cancel-trade-offer',{trade_offer_id:key},{cookie:b.cookie})).status,200);
+    assert.equal((await remove()).status,200);
+    assert.deepEqual((await board(b)).trade_requests,[]);
+    assert.equal((await offer()).status,403);
+    assert.equal((await board(a)).trade_requests[0].trade_id,parent);
+});
+
 test('only the recipient can accept a friend request and a decline removes pending visibility',async ()=>{
     await sql('DELETE FROM friend_list');
     const invite = ()=>post('session/friend/request',{session_id:a.session_id,player_id:b.player_id});
