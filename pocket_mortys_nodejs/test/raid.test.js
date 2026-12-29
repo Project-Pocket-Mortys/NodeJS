@@ -1219,3 +1219,83 @@ test('expired hunt releases the party for a raid at '+reason,async t=>{
     assert.deepEqual(await sql('SELECT outcome FROM wild_encounters WHERE battle_id=?',[old]),[{outcome:'ABANDONED'}]);
     assert.deepEqual(await sql('SELECT permits FROM asteroid_players'),[{permits:49}]);
 });
+
+for (const first of ['shop','raid']) test('Great Serum shop and raid share the last two spaces, '+first+' first',async t=>{
+    deterministic(t);
+    const a=await trainer('First');
+    const item_id='ItemGreatSerum';
+    await sql('UPDATE users SET coins=500,level=4,xp=600,xp_lower=600,xp_upper=1000');
+    await sql('UPDATE owned_morties SET hp=1');
+    await sql('INSERT INTO owned_items SET ?',{player_id:a.player_id,item_id,quantity:8});
+    await sql('UPDATE asteroid_events SET total_damage=?',[raid.health-1]);
+    assert.equal((await a.start()).status,200);
+    assert.equal((await a.ready()).status,200);
+    assert.equal((await a.move()).status,200);
+    assert.equal(a.last('battle:turn-result').outcome,'WIN');
+    await rewardPhase();
+    const buy=()=>a.call('session/buy-item',{item_id});
+    const profile=async()=>(await a.call('session/player-details')).body;
+    const pending=async()=>(await a.call('event/pendingRewards')).body.result;
+    const snapshot=p=>[p.coins,p.coupons,p.owned_items.find(i=>i.item_id===item_id).quantity,
+        p.owned_morties.filter(m=>m.morty_id==='MortyNoDinos').length];
+    const before=await profile();
+    assert.deepEqual(snapshot(before),[500,3,8,0]);
+
+    // Hold the first transaction just before commit until the other request
+    // has submitted its account lock. Both requests use real MariaDB writes.
+    const staged=Promise.withResolvers(),queued=Promise.withResolvers();
+    const timeout=setTimeout(()=>queued.resolve(false),10000);
+    t.after(()=>clearTimeout(timeout));
+    const source=first==='shop'?require('../lib/challenges'):require('../lib/grant');
+    const key=first==='shop'?'commit':'commitPayout';
+    const finish=source[key];
+    t.mock.method(source,key,async (...args)=>{
+        staged.resolve();
+        await queued.promise;
+        return finish(...args);
+    },{times:1});
+    const earlier=first==='shop'?buy():a.claim();
+    await Promise.race([staged.promise,earlier.then(r=>assert.fail(JSON.stringify(r)))]);
+    assert.deepEqual(snapshot(await profile()),snapshot(before));
+    const acquire=env.pool.getConnection.bind(env.pool);
+    t.mock.method(env.pool,'getConnection',async ()=>{
+        const db=await acquire();
+        const execute=db.execute.bind(db);
+        t.mock.method(db,'execute',(statement,...params)=>{
+            const result=execute(statement,...params);
+            if (/FROM users .*FOR UPDATE/i.test(statement)) queued.resolve(true);
+            return result;
+        });
+        return db;
+    },{times:1});
+    const later=first==='shop'?a.claim():buy();
+    later.then(()=>queued.resolve(false),()=>queued.resolve(false));
+    const [success,rejected,overlap]=await Promise.all([earlier,later,queued.promise]);
+    assert.equal(overlap,true,'second account lock submitted before the first commit');
+    assert.equal(success.status,200);
+    assert.equal(rejected.status,409);
+    if (first==='shop') {
+        assert.equal(rejected.body.error.code,'NOT_ENOUGH_SPACE');
+        assert.deepEqual([success.body.coins,success.body.coupons,success.body.result.quantity],[0,3,9]);
+        const saved=await profile();
+        assert.deepEqual(snapshot(saved),[0,3,9,0]);
+        assert.equal(saved.owned_items.length,1);
+        assert.deepEqual(await sql("SELECT caught FROM mortydex WHERE morty_id='MortyNoDinos'"),[]);
+        assert.equal((await sql('SELECT owned_row_id FROM morty_growth')).length,1);
+        assert.equal((await pending()).length,1);
+        assert.deepEqual(await sql('SELECT final_rank,grants FROM asteroid_players'),[{final_rank:1,grants:null}]);
+        assert.deepEqual(await sql('SELECT * FROM ranked_payout_receipts'),[]);
+        const healed=await a.call('session/use-item',{item_id,owned_morty_id:before.owned_morties[0].owned_morty_id});
+        assert.equal(healed.status,200);
+        assert.equal(healed.body.owned_items[0].quantity,8);
+        assert.equal((await a.claim()).status,200);
+    } else assert.equal(rejected.body.error.code,'ITEM_LIMIT');
+    assert.deepEqual(await pending(),[]);
+    assert.equal((await a.claim()).body.error.code,'ALREADY_CLAIMED');
+    assert.deepEqual(snapshot(await profile()),[first==='shop'?2000:2500,39,10,1]);
+    assert.equal((await sql('SELECT * FROM ranked_payout_receipts')).length,1);
+    assert.deepEqual(await sql("SELECT caught FROM mortydex WHERE morty_id='MortyNoDinos'"),[{caught:'true'}]);
+    assert.equal((await sql('SELECT owned_row_id FROM morty_growth')).length,2);
+    assert.deepEqual(await sql('SELECT product,coins_spent FROM shop_receipts'),
+        first==='shop'?[{product:item_id,coins_spent:500}]:[]);
+});

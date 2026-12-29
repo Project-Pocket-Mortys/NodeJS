@@ -25,6 +25,27 @@ before granting resources. Existing pickup position and SSE logic remain
 in place. The baseline shop requires no save conversion. The default crafting and shop tests
 also race for the last space in a Serum stack.
 
+## Great Serum purchases during raid settlement
+
+Run `node --test --test-name-pattern=spaces test/raid.test.js` from
+`pocket_mortys_nodejs`. The isolated trainer starts at level 4 with 500
+coins, three coupons and eight Great Serums. The fixture sets the boss to
+one remaining HP and wins through the battle routes. The first transaction
+pauses before commit while a profile read checks the previous balances and
+the second HTTP request submits its account lock.
+
+| First transaction | Other request | Final wallet after recovery |
+| --- | --- | --- |
+| Buy one Great Serum | Claim returns NOT_ENOUGH_SPACE. Heal once and retry the pending claim. | 2,000 coins and 39 coupons |
+| Claim rank one | Purchase returns ITEM_LIMIT without charging. | 2,500 coins and 39 coupons |
+
+The Great Serum grant follows the reward Morty in the raid ladder. A rejected
+claim therefore tests rollback of the collection, growth and Mortydex writes
+as well as the earlier currency and item awards. Both orders finish with ten
+Great Serums, one MortyNoDinos and one payout receipt. Only a successful
+purchase creates a shop receipt. This checks Node transaction behavior
+using MariaDB and HTTP. Android display timing remains unverified.
+
 ## Recovering a lost purchase confirmation
 
 Apply `migrations/018-shop-receipts.sql` to a disposable copy of the
