@@ -167,7 +167,7 @@ async function handle(db,user,route,body,projectOwned,busy) {
     const {row,wire} = await event(db,true);
     if (route==='event/check') {
         const [rooms] = await db.execute('SELECT room_id FROM room_ids WHERE room_id=?',[user.room_id]);
-        check(rooms.length===1);
+        check(rooms.length===1 && rooms[0].room_id===user.room_id && user.room_id!=='0');
         if (wire) await wallet(db,user,true);
         return {success:true};
     }
@@ -208,7 +208,8 @@ function subscribe(pool,user,connection,expire) {
         try {
             const revision = connection.roomRevision;
             // Membership, the private refresh counter and shared HP belong to one snapshot.
-            const [[member]] = await pool.execute('SELECT u.room_id,p.revision,e.*,'+
+            const [[member]] = await pool.execute('SELECT u.room_id,p.revision,e.*,EXISTS(SELECT 1 FROM room_ids r WHERE r.room_id=u.room_id '+
+                'AND BINARY r.room_id=BINARY u.room_id) AS valid_room,'+
                 'CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000 AS UNSIGNED) AS sampled_at '+
                 'FROM users u LEFT JOIN asteroid_events e ON e.event_id=? '+
                 'LEFT JOIN asteroid_players p ON p.user_id=u.id AND p.event_id=e.event_id '+
@@ -216,7 +217,7 @@ function subscribe(pool,user,connection,expire) {
             if (closed || !member) { closed = true; return; }
             if (revision!==connection.roomRevision) return;
             const wire = member.event_id ? project(member,member.sampled_at) : null;
-            if (member.room_id && member.room_id!=='0' && wire) {
+            if (member.valid_room && member.room_id && member.room_id!=='0' && wire) {
                 const key = JSON.stringify([revision,member.room_id,member.revision,wire]);
                 if (key!==previous) sseSend('shard:raid-boss-state-changed',JSON.stringify(wire));
                 previous = key;

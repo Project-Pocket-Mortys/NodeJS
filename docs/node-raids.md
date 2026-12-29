@@ -34,6 +34,17 @@ A room stream projects shard:raid-boss-state-changed on connection, event check,
 
 ### Room changes during a raid refresh
 
+A stale account room ID can survive removal of its room. The Node stream
+checks for an exact match in room_ids on each poll. When the match disappears,
+the stream removes a previously shown boss once. Restoring the room sends
+current HP even if the player never reconnected. The event/check route
+also requires an exact room match before opening or refreshing the wallet.
+This preserves cross-room discovery and keeps entry restricted to world 1.
+
+Run `node --test --test-name-pattern="stale room|case-only room" test/raid.test.js`
+from the server directory to exercise the HTTP and MariaDB checks and the
+live stream across room deletion and restoration.
+
 The stream reads session membership, the private event/check revision, the event and the database clock in one MariaDB statement. If the connection changed rooms during that read, the server discards the snapshot and polls again. The room revision is part of the internal comparison so a fast exit and return to the same map still sends the current shard. A retired session stops polling. Neither revision is sent to the client.
 
 Run `node --test --test-name-pattern="delayed raid refresh" test/raid.test.js`. The real SSE test holds a refresh while the trainer leaves, stages 75 damage and releases the pending read. Check that the next frame removes the boss without an intervening state update. Rejoining must show 30,860,725 HP. A second rapid exit and rejoin must refresh even at unchanged health. This checks server delivery. Android map rendering still needs verification.

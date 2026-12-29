@@ -891,3 +891,28 @@ test('changed party retreat leaves the raid permit spent without dealing damage'
     assert.deepEqual(await sql('SELECT total_damage FROM asteroid_events'),[{total_damage:0}]);
     assert.deepEqual(await sql('SELECT outcome FROM wild_encounters'),[{outcome:'RUN'}]);
 });
+
+test('a stale room reference removes the shard until membership is valid again',async t=>{
+    const a = await trainer('Red');
+    const live = await stream(t,a.session_id);
+    const changed = 'shard:raid-boss-state-changed', removed = 'shard:raid-boss-removed';
+    assert.equal((await live.wait(changed)).current_health,raid.health);
+    await sql("DELETE FROM room_ids WHERE room_id='Red'");
+    assert.equal((await a.call('event/check')).status,409);
+    assert.equal((await a.start()).status,409);
+    assert.deepEqual(await sql('SELECT * FROM asteroid_players'),[]);
+    await sql('UPDATE asteroid_events SET total_damage=75');
+    assert.deepEqual(await live.wait(removed),{raid_event_id:event_id});
+    await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('Red','1','1')");
+    assert.equal((await live.wait(changed,2)).current_health,raid.health-75);
+    assert.deepEqual(live.messages.map(([name])=>name),[changed,removed,changed]);
+    await live.close();
+});
+
+test('a case-only room mismatch cannot refresh or fund a raid wallet',async ()=>{
+    const a = await trainer('Red');
+    await sql("UPDATE room_ids SET room_id='red' WHERE room_id='Red'");
+    assert.equal((await a.call('event/check')).status,409);
+    assert.equal((await a.start()).status,409);
+    assert.deepEqual(await sql('SELECT * FROM asteroid_players'),[]);
+});
