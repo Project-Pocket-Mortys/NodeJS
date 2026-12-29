@@ -61,7 +61,12 @@ test('default capture spends one chip per ready turn and saves a single Shiny ca
     assert.deepEqual([enemy.level,enemy.xp,enemy.xp_lower,enemy.xp_upper],[5,125,125,216]);
     const caught = player.rewards[0].owned_morty;
     assert.deepEqual([caught.xp,caught.xp_lower,caught.xp_upper,caught.evolution_points],[125,125,216,0]);
+    assert.deepEqual(enemy.owned_attacks,[{attack_id:'AttackSlam',position:0,pp:12,pp_stat:12}]);
+    assert.deepEqual(turns()[0].turn_datas[1].attacker_morty_datas[0].owned_attacks,[{attack_id:'AttackSlam',pp:11}]);
+    assert.deepEqual(caught.owned_attacks,[{attack_id:'AttackSlam',position:0,pp:11,pp_stat:12}]);
     assert.deepEqual(profile.owned_morties[1],caught);
+    assert.equal((await post('heal')).status,200);
+    assert.deepEqual((await post('player-details')).body.owned_morties[1].owned_attacks,enemy.owned_attacks);
     assert.deepEqual(await sql('SELECT morty_id,caught FROM mortydex'),[{morty_id:'MortyScruffy',caught:'true'}]);
     assert.equal(neighbor.filter(n=>n==='room:wild-morty-removed').length,1);
     assert.ok(!neighbor.includes('battle:turn-result'));
@@ -183,6 +188,7 @@ test('default wild attack and missed chip preserve retaliation through retreat, 
     const [hit,counter] = turns()[1].turn_datas;
     assert.deepEqual(hit.attacker_morty_datas[0].owned_attacks,[{attack_id:'AttackOutburst',pp:1}]);
     assert.equal(counter.effect_datas[0].defender_morty_datas[0].hp,14);
+    assert.deepEqual(counter.attacker_morty_datas[0].owned_attacks,[{attack_id:'AttackSlam',pp:10}]);
     assert.equal((await move({type:'RUN'})).status,200);
     const [lead] = (await post('player-details')).body.owned_morties;
     assert.deepEqual([lead.hp,lead.owned_attacks[0].pp],[14,1]);
@@ -796,4 +802,29 @@ test('reserve validation rejects an AP edit before a wild counterattack and allo
     assert.equal((await move()).status,200);
     assert.equal(turns()[0].outcome,'CAUGHT');
     assert.equal(await stock(),1);
+});
+
+test('a rejected wild counter spends no AP and exhaustion never equips Struggle on capture',async t=>{
+    t.mock.method(Math,'random',()=>0.99);
+    const enemy = env.battles.get(battle_id).opponent.owned_morties[0];
+    enemy.owned_attacks = [{attack_id:'AttackSlam',position:0,pp:1,pp_stat:12}];
+    await ready();
+    await sql("CREATE TRIGGER reject_chip BEFORE UPDATE ON owned_items FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try { assert.equal((await move()).status,500); }
+    finally { await sql('DROP TRIGGER reject_chip'); }
+    assert.equal(enemy.owned_attacks[0].pp,1);
+    assert.deepEqual(turns(),[]);
+    assert.equal((await move()).status,200);
+    assert.equal(enemy.owned_attacks[0].pp,0);
+    await ready();
+    assert.equal((await attack()).status,200);
+    const counter = turns()[1].turn_datas[1];
+    assert.equal(counter.attack_id,'AttackStruggle');
+    assert.deepEqual(counter.attacker_morty_datas,[]);
+    t.mock.method(Math,'random',()=>0);
+    await ready();
+    assert.equal((await move()).status,200);
+    const caught = turns()[2].player_datas.player.rewards[0].owned_morty;
+    assert.deepEqual(caught.owned_attacks,[{attack_id:'AttackSlam',position:0,pp:0,pp_stat:12}]);
+    assert.deepEqual((await post('player-details')).body.owned_morties[1],caught);
 });

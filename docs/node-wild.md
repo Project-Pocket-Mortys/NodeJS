@@ -4,7 +4,22 @@ Use a disposable Node database with migrations 001 through 007 in order and PM_N
 
 ## Default Node chip handling
 
-The default PvWM resolver now charges one ItemMortyChip on each resolved attempt, including a miss. It shares the [campaign stock and capacity rules](node-items.md) without requiring growth tables. The default HP-based catch roll, opponent generation and retaliation remain legacy behavior. None of these defaults establishes original server probabilities.
+The default PvWM resolver now charges one ItemMortyChip on each resolved attempt, including a miss. It shares the [campaign stock and capacity rules](node-items.md) without requiring growth tables. The default HP-based catch roll, fixed opponent stats and simplified retaliation damage remain legacy behavior. None of these defaults establishes original server probabilities.
+
+Both paths use the [multiplayer learnsets](node-growth.md) and AP maxima.
+The replacement selection rule equips the last four eligible attacks in
+level order, keeping source order for ties. Default encounters formerly
+gave every species Fan Art, Wet Tongue, Scratch and Sniff and Lick.
+Default retaliation still uses simplified hit effects regardless of the
+move. Use the campaign profile to exercise species stats and move effects.
+
+Each committed counterattack spends one AP on the selected slot and
+reports its remaining balance in the private turn. With no AP left, the
+opponent uses Struggle and sends no slot change. Capturing a level-5
+Scruffy after one missed chip now preserves Slam at 11 of 12 AP. The
+clinic restores it to 12. A rejected move or duplicate before the next
+ready cannot spend more AP. Existing moves on previously saved fighters
+remain unchanged.
 
 New default encounters and campaign encounters use the same cumulative XP
 bounds from `lib/growth.js`. For level L, starting XP and the lower bound

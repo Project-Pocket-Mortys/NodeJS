@@ -20,6 +20,7 @@ const moving = require('./lib/moving');
 const raid = require('./lib/raid');
 const arena = require('./lib/arena');
 const growth = require('./lib/growth');
+const {learnedAttacks} = require('./lib/wild-combat');
 const {installEvolution, reserveParty, reserveWriter, inBattle} = require('./lib/evolution');
 
 const pickupsInProgress = new Set();
@@ -2970,28 +2971,7 @@ app.post('/session/battle-wild-morty', async (req, res) => {
 				attack_stat: 5,
 				defence_stat: 5,
 				speed_stat: 5,
-                owned_attacks: [
-                    {
-                        attack_id: "AttackFanArt",
-                        pp: 5,
-                        position: 0
-                    },
-                    {
-                        attack_id: "AttackWetTongue",
-                        pp: 5,
-                        position: 1
-                    },
-                    {
-                        attack_id: "AttackScratchAndSniff",
-                        pp: 5,
-                        position: 2
-                    },
-                    {
-                        attack_id: "AttackLick",
-                        pp: 18,
-                        position: 3
-                    }
-                ]
+                owned_attacks: learnedAttacks(extractedMortyTemplateId,wildMortyLevel)
             }],
             streak: 0,
             shiny_if_potion: toBool(wildPayload.shiny_if_potion || false),
@@ -4035,28 +4015,13 @@ app.post('/session/battle/move', async (req, res) => {
                 return res.status(409).json({success: false,error: "Morty does not exist in this room"});
             }
 			
-			const getAiMove = (wildMorty) => {
-			    const wildAttacks = wildMorty?.owned_attacks || [];
-
-			    const availableAttacks = wildAttacks.filter(
-			        attack => Number(attack.pp) > 0
-			    );
-
-			    if (availableAttacks.length === 0) {
-			        return "AttackStruggle";
-			    }
-
-			    const selectedAttack = availableAttacks[
-			        Math.floor(Math.random() * availableAttacks.length)
-			    ];
-
-			    return selectedAttack.attack_id;
-			};
-			
-			// Select an attack from the actual wild Morty.
-            const aiMove = getAiMove(wildMorty);
+            const available = (wildMorty?.owned_attacks ?? []).filter(slot=>slot.pp>0);
+            const counter = available.length ? available[Math.floor(Math.random()*available.length)] : null;
 
             function retaliate(aiDamage,playerHpAfter) {
+                // Only a committed turn that actually retaliates spends wild AP.
+                const aiMove = counter?.attack_id ?? 'AttackStruggle';
+                if (counter) counter.pp--;
                 turnDatas.push({
                     type: "ATTACK",
                     attacker_player_id: opponentId,
@@ -4075,13 +4040,10 @@ app.post('/session/battle/move', async (req, res) => {
                             hp: playerHpAfter
                         }]
                     }],
-                    attacker_morty_datas: [{
+                    attacker_morty_datas: counter ? [{
                         owned_morty_id: wildOwnedMortyId,
-                        owned_attacks: [{
-                            attack_id: aiMove,
-                            pp: 1
-                        }]
-                    }]
+                        owned_attacks: [{attack_id:aiMove,pp:counter.pp}]
+                    }] : []
                 });
                 playerHp = playerHpAfter;
                 if (!playerHp) outcome = team.some(m=>m!==active && m.hp>0) ? 'FORCE_SWITCH' : 'LOSE';

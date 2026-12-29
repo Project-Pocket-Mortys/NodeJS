@@ -12,18 +12,24 @@ const f = Math.fround;
 const draw = () => f(crypto.randomInt(16777216)/16777215);
 const check = ok => { if (!ok) throw new Rejection(409,'FAILED'); };
 
-function generate(morty_id,variant,level,inputs) {
-    check(Object.hasOwn(catalog,morty_id) && ['Normal','Shiny','Pulsing'].includes(variant));
-    const {ivs,evs} = inputs;
-    check(ivs.hp === Math.floor((ivs.attack+ivs.defence+ivs.speed)/3));
-    check(['hp','attack','defence','speed'].every(k => evs[k] === 0));
-    const stats = growth.stats(morty_id,level,inputs);
+function learnedAttacks(morty_id,level) {
+    check(Object.hasOwn(catalog,morty_id));
     const owned_attacks = catalog[morty_id].learnset.filter(m => m.level <= level)
         .sort((a,b) => a.level-b.level).slice(-4).map(({attack_id},position) => {
             check(ap[attack_id] > 0);
             return {attack_id,position,pp:ap[attack_id],pp_stat:ap[attack_id]};
         });
     check(owned_attacks.length > 0);
+    return owned_attacks;
+}
+
+function generate(morty_id,variant,level,inputs) {
+    check(Object.hasOwn(catalog,morty_id) && ['Normal','Shiny','Pulsing'].includes(variant));
+    const {ivs,evs} = inputs;
+    check(ivs.hp === Math.floor((ivs.attack+ivs.defence+ivs.speed)/3));
+    check(['hp','attack','defence','speed'].every(k => evs[k] === 0));
+    const stats = growth.stats(morty_id,level,inputs);
+    const owned_attacks = learnedAttacks(morty_id,level);
     return {owned_morty_id:model,morty_id,variant,level,...growth.startingXp(level),
         ...stats,hp:stats.hp_stat,evolution_points:0,is_locked:false,is_trading_locked:false,
         is_poisoned:false,is_paralysed:false,fight_pit_id:null,owned_attacks};
@@ -172,4 +178,4 @@ function strike(actor,target,slot,from,to,random = draw,actorStages={},targetSta
         attacker_morty_datas,defender_morty_datas:[],effect_datas};
 }
 
-module.exports = {generate,canAttack,caught,damage,choose,select,strike,check,model,modifier};
+module.exports = {generate,learnedAttacks,canAttack,caught,damage,choose,select,strike,check,model,modifier};
