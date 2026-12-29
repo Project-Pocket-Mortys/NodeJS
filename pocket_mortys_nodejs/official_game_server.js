@@ -3755,6 +3755,11 @@ app.post('/session/battle/ready', async (req, res) => {
         if (battle?.battle_type==='PvP' && (battle.state!=='ACTIVE' || battle.room_id!==roomId ||
             ![battle.player.player_id,battle.opponent.player_id].includes(playerId)))
             return res.status(403).json({success:false});
+        if (battle?.battle_type==='PvP') {
+            battle.readyPlayers ??= new Set();
+            if (battle.readyPlayers.has(playerId)) return res.json({success:true});
+            battle.readyPlayers.add(playerId);
+        }
         if (battle?.campaign) {
             if (battle.player_id !== playerId || battle.room_id !== roomId ||
                 battle.player._meta.session_id !== sessionId) return res.status(403).json({success:false});
@@ -3790,6 +3795,10 @@ app.post('/session/battle/ready', async (req, res) => {
         };
 
         // 6. Broadcast the clock frame to kick off the client UI clock tracking 
+        if (battle?.battle_type==='PvP') {
+            if (battle.readyPlayers.size===2 && !pvpAwaitingAnyResponse(battle)) startPvpTurnTimer(battleId);
+            return res.json({success:true});
+        }
         if (battle.campaign) deliverCampaignFrame(battle,'battle:move-timer-started',battlePayload);
         else await sendPrivateSSE(playerId, "battle:move-timer-started", battlePayload);
 
@@ -3862,6 +3871,17 @@ function pvpHasLivingMorty(side) {
     return side.owned_morties.some(m => !pvpMortyFainted(m));
 }
 
+// Validate against the current battle copy. World AP remains untouched by a friendly match.
+const pvpAttackAP = require('./lib/attack-ap.json');
+function pvpAttackAvailable(active,id) {
+    const slots = active?.owned_attacks;
+    if (!Array.isArray(slots) || !slots.length || typeof id!=='string') return false;
+    if (id==='AttackStruggle') return slots.every(slot=>slot.pp===0);
+    const matches = slots.filter(slot=>slot.attack_id===id);
+    return matches.length===1 && Number.isInteger(matches[0].pp) && matches[0].pp>0 &&
+        Object.hasOwn(pvpAttackAP,id);
+}
+
 function startPvpTurnTimer(battleId) {
     const battle = Battles.get(battleId);
     if (!battle || battle.state === "ENDED") return;
@@ -3869,35 +3889,27 @@ function startPvpTurnTimer(battleId) {
     const p1 = String(battle.player.player_id);
     const p2 = String(battle.opponent.player_id);
 
-    sendPrivateSSE(p1, "battle:move-timer-started", { battle_id: battleId, timeout: 30 });
-    sendPrivateSSE(p2, "battle:move-timer-started", { battle_id: battleId, timeout: 30 });
+    if (battle.turnTimeout) return;
+    battle.pendingMoves ??= {};
+    for (const id of [p1,p2]) {
+        if (!battle.pendingMoves[id]) sendPrivateSSE(id,'battle:move-timer-started',{battle_id:battleId,timeout:30});
+    }
 
-    if (battle.turnTimeout) clearTimeout(battle.turnTimeout);
-
-    battle.turnTimeout = setTimeout(async () => {
+    const timer = battle.turnTimeout = setTimeout(async () => {
         const b = Battles.get(battleId);
-        if (!b || b.state === "ENDED") return;
-
-        // Anyone still owing a switch gets auto-switched to their first living morty
-        for (const side of [b.player, b.opponent]) {
-            const pid = String(side.player_id);
-            if (b.awaitingSwitch?.[pid]) {
-                const next = side.owned_morties.find(m => !pvpMortyFainted(m));
-                if (next) {
-                    side.active_owned_morty = String(next.owned_morty_id);
-                    delete b.awaitingSwitch[pid];
-                }
-            }
-        }
+        if (b!==battle || b.turnTimeout!==timer || b.state!=='ACTIVE') return;
 
         // Anyone who didn't submit gets an auto ATTACK
         for (const side of [b.player, b.opponent]) {
             const pid = String(side.player_id);
             if (!b.pendingMoves[pid]) {
                 const active = pvpGetActive(side);
+                const chosen = active?.owned_attacks.find(slot=>pvpAttackAvailable(active,slot.attack_id));
+                const attack = chosen?.attack_id ?? 'AttackStruggle';
+                if (!pvpAttackAvailable(active,attack)) continue;
                 b.pendingMoves[pid] = {
                     type:          "ATTACK",
-                    moveId:        active?.owned_attacks?.[0]?.attack_id || "AttackBatteringRam",
+                    moveId:        attack,
                     ownedMortyId:  side.active_owned_morty,
                     autoSubmitted: true
                 };
@@ -4046,6 +4058,7 @@ async function resolvePvpTurn(battleId) {
     await sendPrivateSSE(p2Id, "battle:turn-result", buildPayload(battle.opponent, battle.player));
 
     battle.pendingMoves = {};
+    battle.readyPlayers?.clear();
     battle.turnNumber   = (battle.turnNumber || 0) + 1;
 
     if (winnerId) {
@@ -4055,11 +4068,8 @@ async function resolvePvpTurn(battleId) {
             await broadcastRoomSSE(battle.room_id, "room:user-state-changed", { player_id: p2Id, state: "WORLD" });
         }
         Battles.delete(battleId);
-    } else if (pvpAwaitingAnyResponse(battle)) {
-        //console.log(`[PvP] Switch phase — waiting on both players`);
-    } else {
-        startPvpTurnTimer(battleId);
     }
+    // Android sends fresh READY frames after it finishes presenting this result.
 }
 
 // True while either player still owes a switch/continue answer.
@@ -4087,11 +4097,9 @@ async function pvpTryResumeAfterSwitchPhase(battleId) {
         battle.deferredNotifies = {};
     }
 
-    // Let the SSE writes drain before announcing the new turn
-    await new Promise(resolve => setImmediate(resolve));
-
-    //console.log(`[PvP] Both players answered — resuming battle ${battleId}`);
-    startPvpTurnTimer(battleId);
+    clearTimeout(battle.turnTimeout);
+    battle.turnTimeout = null;
+    battle.readyPlayers?.clear();
 }
 
 async function legacyBotMortyXp(ownedMortyId,playerId,botTeam,wildOwnedMortyId,playerHp) {
@@ -4336,6 +4344,14 @@ app.post('/session/battle/move', async (req, res) => {
                 ? battle.opponent
                 : battle.player;
 
+            if (roomId!==battle.room_id) return res.status(409).json({success:false});
+            const queued = battle.pendingMoves?.[playerId];
+            if (queued && type!=='RUN') {
+                if (type==='ATTACK' && req.body.move_id===queued.moveId && req.body.owned_morty_id===queued.ownedMortyId)
+                    return res.json({success:true,waiting:true,already_submitted:true});
+                return res.status(409).json({success:false});
+            }
+
             const isSwitchAction = ["SWITCH", "FORCE_SWITCH"].includes(type);
 
             // On SWITCH the client sends:
@@ -4373,6 +4389,7 @@ app.post('/session/battle/move', async (req, res) => {
             // No turn consumed, no SSE emitted, no timer touched.
             // ------------------------
             if (type === "NONE") {
+                if (!battle.awaitingDecision?.[playerId]) return res.status(409).json({success:false});
                 //console.log(`[PvP] ${playerId} declined optional switch`);
                 if (battle.awaitingDecision) delete battle.awaitingDecision[String(playerId)];
                 await pvpTryResumeAfterSwitchPhase(battleId);
@@ -4420,7 +4437,9 @@ app.post('/session/battle/move', async (req, res) => {
                     return res.status(409).json({ success: false, error: "Morty cannot battle with zero HP" });
                 }
 
+                if (nextMorty===activeMorty) return res.status(409).json({success:false});
                 playerSide.active_owned_morty = String(nextMorty.owned_morty_id);
+                if (battle.awaitingDecision) delete battle.awaitingDecision[String(playerId)];
 
                 if (battle.awaitingSwitch) delete battle.awaitingSwitch[String(playerId)];
                 bumpPvpMoveLog(battle, String(playerId), "SWITCH");
@@ -4524,6 +4543,10 @@ app.post('/session/battle/move', async (req, res) => {
             // CASE D: ATTACK ACTION — buffered until BOTH players submit
             // ------------------------
             if (type === "ATTACK") {
+                if (!battle.readyPlayers?.has(playerId) || pvpAwaitingAnyResponse(battle) ||
+                    req.body.owned_morty_id!==activeMorty.owned_morty_id ||
+                    !pvpAttackAvailable(activeMorty,req.body.move_id))
+                    return res.status(409).json({success:false});
                 if (!battle.pendingMoves) battle.pendingMoves = {};
                 if (battle.turnNumber === undefined) battle.turnNumber = 0;
 
@@ -4544,11 +4567,6 @@ app.post('/session/battle/move', async (req, res) => {
 
                 const myId       = String(playerId);
                 const opponentId = String(opponentSide.player_id);
-
-                // Guard against double-submitting in the same turn
-                if (battle.pendingMoves[myId]) {
-                    return res.json({ success: true, waiting: true, already_submitted: true });
-                }
 
                 battle.pendingMoves[myId] = {
                     type:         "ATTACK",

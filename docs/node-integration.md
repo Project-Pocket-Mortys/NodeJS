@@ -88,6 +88,14 @@ The [Android friend invite producer](https://github.com/Project-Pocket-Mortys/PH
 
 The isolated fixture tests the HTTP and SSE exchange. Android friend battle playback, invite revocation and replay, and human combat parity remain open. Human attacks still use the preexisting 20 damage placeholder.
 
+### Human attack selection and timers
+
+The [paired Android capture](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/android-shared-attacks.md) includes initial READY, ATTACK, result READY and another ATTACK. The [native timer handler](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/shared-turn-native-contract.md) can start a countdown during presentation. The [selection trace](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/paired-selection-contract.md) shows no turn nonce.
+
+Node accepts a player's ATTACK after that participant's READY. The actor must be the current living lead in the original room. An attack must occur once in its equipped list and have positive AP. Struggle requires exhaustion. The first choice stays queued until resolution or retreat. A matching retry while queued succeeds without another debit. Changing a queued selection returns 409. Each result clears readiness so a delayed attack before the next READY fails. A replay after a later READY remains indistinguishable from a new selection.
+
+The 30-second countdown is a replacement rule. It starts when both participants are ready and targets only those still choosing. The timeout uses the first usable equipped attack or Struggle on exhaustion. It cannot resolve a later turn. The test in test/battle-views.test.js exercises the two timers directly with synthetic battle slots. AP remains local to the match. Restart recovery and a deadline for missing READY acknowledgments remain open.
+
 ## Currency refresh during combat
 
 Android 2.41.0 sends `POST /session/player-details` with `session_id` and `include: ["currency"]`. Its [resource callback](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/battle-resource-refresh-contract.md) applies the fields present in the reply. Sending the collection can replace the Mortys referenced by a running battle. The [paired PHP emulator capture](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/android-currency-refresh.md) confirms continued play with that key omitted.
