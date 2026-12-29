@@ -493,3 +493,40 @@ test('trade slots keep cancellation reachable when a verified offer becomes unre
     assert.equal((await offer()).status,409);
     assert.equal((await b.details()).owned_morties.find(m=>m.owned_morty_id===b.key).is_trading_locked,false);
 });
+
+for (const mode of ['committed','rollback','outage','mismatch'])
+test('trade acceptance after lost commit reply '+mode,async t=>{
+    const key=(await offer()).body.offer.trade_offer_id;
+    const prior=await snapshot();
+    events.length=0;
+    const connect=env.pool.getConnection.bind(env.pool);
+    t.mock.method(env.pool,'getConnection',async ()=>{
+        const db=await connect();
+        const commit=db.commit.bind(db);
+        t.mock.method(db,'commit',async ()=>{
+            if (mode!=='rollback') await commit();
+            if (mode==='outage') t.mock.method(env.pool,'getConnection',async ()=>{
+                throw new Error('Receipt unavailable');
+            },{times:1});
+            if (mode==='mismatch') await db.query("UPDATE completed_trades SET trade_offer_id='other'");
+            throw Object.assign(new Error('Missing COMMIT reply'),{code:'ECONNRESET'});
+        },{times:1});
+        return db;
+    },{times:1});
+    const result=await decide(key);
+    assert.equal(result.status,mode==='committed'?200:500);
+    assert.deepEqual(events,mode==='committed'?[['Second','trade:offer-accepted',{}]]:[]);
+    if (mode==='rollback') {
+        assert.deepEqual(await snapshot(),prior);
+        assert.equal((await decide(key)).status,200);
+    } else if (mode==='committed') assert.deepEqual(result.body,[null,null]);
+    assert.equal((await sql('SELECT * FROM completed_trades')).length,1);
+    const saved=await snapshot();
+    assert.equal((await decide(key)).status,404);
+    assert.deepEqual(await snapshot(),saved);
+    for (const [old,next] of [[a,b],[b,a]]) {
+        const [row]=await sql('SELECT * FROM owned_morties WHERE id=?',[old.id]);
+        assert.equal(row.player_id,next.player_id);
+        assert.deepEqual(await growth.read(env.pool,row),old.inputs);
+    }
+});

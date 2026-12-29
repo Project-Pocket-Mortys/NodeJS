@@ -1,6 +1,7 @@
 'use strict';
 const {randomUUID,randomBytes} = require('node:crypto');
 const {Rejection} = require('./account');
+const {readReceipt} = require('./commit-receipt');
 const {reserveParty,inBattle,decodeDeck,tradeLocked,requireUnreserved,markCaught} = require('./evolution');
 const growth = require('./growth');
 const board = require('./trade-board');
@@ -101,11 +102,13 @@ async function accept(db,parent,offer,owner,bidder) {
     check(!prior.length);
     await transfer(db,a,bidder.player_id);
     await transfer(db,b,owner.player_id);
-    await db.query('INSERT INTO completed_trades SET ?',{
+    const receipt = {
         completed_trade_id:randomBytes(16).toString('hex'),request_player_id:owner.player_id,offer_player_id:bidder.player_id,
         morty_request_id:parent.morty_trade_id,morty_offer_id:offer.morty_offer_id,trade_request_id:parent.trade_id,
         trade_offer_id:offer.trade_offer_id,is_free_trade:parent.is_free_trade
-    });
+    };
+    const [insert] = await db.query('INSERT INTO completed_trades SET ?',receipt);
+    return {id:insert.insertId,...receipt};
 }
 async function removeParent(db,parent,notify) {
     const children = await rows(db,'SELECT * FROM trade_offers WHERE trade_id=? FOR UPDATE',[parent.trade_id]);
@@ -141,7 +144,8 @@ async function create(db,actor,body) {
         cooldown:board.cooldown(expiry)};
 }
 
-async function change(db,route,body,actor,accounts,notify) {
+async function change(db,route,body,actor,accounts,staged) {
+    const {notify} = staged;
     if (route==='request-morty') return create(db,actor,body);
     const response = route==='offer-response';
     const withdraw = route==='cancel-trade-offer';
@@ -181,7 +185,7 @@ async function change(db,route,body,actor,accounts,notify) {
     const bidder = accounts.get(offer.player_id);
     check(bidder);
     if (body.request_accepted) {
-        await accept(db,parent,offer,actor,bidder);
+        staged.receipt = await accept(db,parent,offer,actor,bidder);
         await removeParent(db,parent,notify);
         notify.set(offer.player_id,'trade:offer-accepted');
     } else {
@@ -217,10 +221,20 @@ function install(app,pool,send) {
                 check(actor.id===found[0].id && actor.session_id===session,401);
                 release = reserveParty(...players);
                 check(release && [...accounts.values()].every(u=>u.state!=='BATTLE' && !inBattle(Battles,u.player_id)));
-                const notify = new Map();
-                const result = await change(db,route,body,actor,accounts,notify);
-                await db.commit();
-                for (const [recipient,event] of notify) if (recipient!==player) send(recipient,event,{});
+                const staged = {notify:new Map()};
+                const result = await change(db,route,body,actor,accounts,staged);
+                try { await db.commit(); }
+                catch (err) {
+                    db.destroy();
+                    db = null;
+                    // Only acceptance creates a durable record. A missing listing
+                    // could also mean cancellation, so verify the exact exchange.
+                    const {receipt} = staged;
+                    if (!receipt) throw err;
+                    const saved = await readReceipt(pool,'SELECT * FROM completed_trades WHERE id=?',receipt.id);
+                    if (!saved || !Object.keys(receipt).every(key=>saved[key]===receipt[key])) throw err;
+                }
+                for (const [recipient,event] of staged.notify) if (recipient!==player) send(recipient,event,{});
                 return res.json(result);
             } catch (error) {
                 if (db) {

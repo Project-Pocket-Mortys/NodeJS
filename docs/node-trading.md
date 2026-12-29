@@ -58,3 +58,24 @@ Under exchange-v1, a Morty without a growth record uses the [legacy position rul
 Node checks both outgoing loadouts before accepting an exchange. It also checks the selected fighter before starting a free request cooldown and both fighters before reserving an offer. A collision or unusable loadout returns HTTP 409. If a previously reserved fighter has invalid moves, get-trades retains the request, offer and Morty IDs but omits that fighter's attacks. Other fighters remain visible. Either owner can still cancel their own reservation. This recovery behavior is a local policy.
 
 Run `node --test --test-name-pattern=trade.slots test/trading.test.js`. The cases compare both boards, saved data after transfer, cooldown rollback, private notifications and cancellation after damage. The paired Android shell check with `--trading` also lists and cancels a disposable legacy fighter. Both trainers see Outburst at position zero with 0 of 12 AP. The check verifies that release is blocked until cancellation and the original JSON stays intact.
+
+## Trade acceptance after a lost database reply
+
+An accepted exchange already inserts a row in completed_trades. If the
+COMMIT acknowledgement is lost, the server discards that connection
+and locks the inserted row by its numeric primary key on a fresh one.
+It compares the random completion ID, both trainers and Mortys, the
+request ID, offer ID and free trade flag. An exact match permits the
+usual HTTP 200 response and private refresh notifications. The server
+never repeats the transfer to recover a response.
+
+Without a matching row or when verification is unavailable, the endpoint
+returns HTTP 500 and sends no acceptance notification. Reload both
+collections and the trade board before deciding whether to retry. An
+already consumed offer still returns 404. Cancellations and rejections
+do not write a completed exchange and have no such confirmation.
+
+Run `node --test --test-name-pattern="trade acceptance after" test/trading.test.js`.
+The disposable MariaDB tests cover a lost reply after a real commit,
+disconnect before commit, unavailable confirmation and a changed offer ID.
+They compare both physical rows and growth records and replay the old offer.
