@@ -15,6 +15,16 @@ Use a disposable Node database with migrations 001 through 007 in order and PM_N
 3. ITEM with move_id ItemMortyChip checks the actor, spawn, opponent snapshot, inventory, storage capacity and available retaliation before resolving. Either roll costs one chip. Rejecting a full collection before charging is a local safeguard. A failed attempt gives the opponent one action. A capture retains current HP, AP and growth inputs in storage. The active deck stays unchanged. The database transaction includes stock, owned row, growth, dex and encounter result. An error rolls it back.
 4. Private battle:turn-result carries the ITEM success flag, changed stack and any MORTY reward. Room listeners receive spawn and player state updates. A terminal capture or victory replaces the spawn. A timeout, retreat, defeat or owner disconnect releases it. Closing a superseded SSE connection leaves the current connection and battle intact.
 
+## Room changes during combat
+
+Campaign battle transactions in `lib/wild-encounter.js` require the saved player and room to match admission. Previously a successful room exit or transfer changed that room mid-battle. The next move could no longer settle the encounter, leaving the opponent reserved until cleanup.
+
+With `PM_NODE_GROWTH=campaign-v1`, both `/session/join-room` and `/session/leave-room` now return HTTP 409 with `{"success":false}` during an active campaign battle or a concurrent party reservation. This includes same-room joins, which reset placement and publish room events. Finish the fight or retreat before changing rooms. Session replacement, disconnect and idle cleanup retain their own settlement paths.
+
+The handlers share the existing single-process party reservation with wild, bot and event starts. A transfer that starts first holds it through room publication. This is a local consistency rule. The original server response and Android navigation during combat remain unverified.
+
+The HTTP cases in `test/wild.test.js` interleave both request orders, check the saved encounter and position, and verify the ready player can still retreat and transfer. The paid Fight Pit case in `test/arena.test.js` checks a rejected exit followed by retreat, replay and successful leave with one two-coupon debit.
+
 ## Temporary battle effects
 
 Migration 007 stores stage and party condition maps by encounter. Enemy flags live with the current opponent snapshot. Neither map is exposed as a private turn field. The [PHP stage reference](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/wild-stat-effects.md) supplies fractional stage accumulation and floored modifiers. The [critical bonus rule](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/wild-critical-moves.md) retains Current_move_crit until battle end. Next_attack expires after one damaging definition even on a miss. Switching retains each instance's modifiers.

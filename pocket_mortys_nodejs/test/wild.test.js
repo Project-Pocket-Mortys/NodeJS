@@ -503,6 +503,70 @@ test('room emotes follow leave, transfer and rejoin without reaching a supersede
     assert.equal(env.world.activeRoomSseConnections.has('plaza'),false);
 });
 
+test('room changes cannot strand a ready wild encounter or announce a false departure',async t=>{
+    const f = await encounter(t);
+    await query("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('plaza','2','1')");
+    const join = world_id=>post('/session/join-room',{world_id});
+    const leave = ()=>post('/session/leave-room',{});
+    const position = {roomId:room,x:1,y:2};
+    env.world.livePlayerPositions.set(f.player_id,position);
+    assert.equal((await f.ready()).status,200);
+    const before = await f.record();
+    const chips = await f.stock();
+    assert.equal((await join('2')).status,409);
+    assert.equal((await leave()).status,409);
+    assert.equal((await join('1')).status,409);
+    assert.deepEqual(await query('SELECT room_id,state FROM users WHERE session_id=?',[session]),
+        [{room_id:room,state:'WORLD'}]);
+    assert.equal(env.world.livePlayerPositions.get(f.player_id),position);
+    assert.deepEqual(await f.record(),before);
+    assert.equal(await f.stock(),chips);
+    assert.equal(f.spawn.state,'BATTLE');
+    assert.ok(!f.publicEvents.some(([name])=>name==='room:user-removed'));
+    assert.equal((await f.move({type:'RUN'})).status,200);
+    assert.equal((await f.record()).outcome,'RUN');
+    assert.equal(f.spawn.state,'WORLD');
+
+    assert.equal((await join('2')).status,200);
+    assert.equal((await leave()).status,200);
+});
+
+test('battle admission and room transfer exclude each other in both orders',async t=>{
+    const f = await encounter(t);
+    assert.equal((await f.move({type:'RUN'})).status,200);
+    await query("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('plaza','2','1')");
+    const join = ()=>post('/session/join-room',{world_id:'2'});
+    const wild = require('../lib/wild-encounter');
+    const start = wild.start;
+    let attempted = false;
+    t.mock.method(wild,'start',async (...args)=>{
+        // Admission owns the party but has not published a battle yet.
+        attempted = true;
+        assert.equal((await join()).status,409);
+        assert.equal((await post('/session/leave-room',{})).status,409);
+        return start(...args);
+    });
+    assert.equal((await f.start()).status,200);
+    assert.ok(attempted);
+    wild.start.mock.restore();
+    const [battle_id] = env.battles.keys();
+    assert.equal((await f.move({battle_id,type:'RUN'})).status,200);
+    const execute = env.pool.execute.bind(env.pool);
+    let blocked;
+    t.mock.method(env.pool,'execute',async (sql,args)=>{
+        if (sql.startsWith('UPDATE users SET room_id = ?')) {
+            // The old room and spawn still match until the pending write runs.
+            blocked = await f.start();
+        }
+        return execute(sql,args);
+    });
+    assert.equal((await join()).status,200);
+    assert.equal(blocked.status,409);
+    assert.equal(env.battles.size,0);
+    assert.equal(f.spawn.state,'WORLD');
+    assert.deepEqual(await query("SELECT outcome FROM wild_encounters"),[{outcome:'RUN'},{outcome:'RUN'}]);
+});
+
 test('failed room changes preserve subscriptions and send no false departure',async t=>{
     const f = await encounter(t);
     await f.move({type:'RUN'});

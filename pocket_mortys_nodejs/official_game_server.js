@@ -2279,6 +2279,15 @@ app.post('/session/dimensions/query', (req, res) => {
     return res.json(dimensionsData);
 });
 
+// Campaign turns validate the room saved at admission. Share the party
+// reservation with battle starts, including the window before Battles.set().
+function reserveRoomChange(player) {
+    for (const battle of Battles.values()) {
+        if (battle.campaign && battle.player_id === player && battle.state !== 'ENDED') return null;
+    }
+    return reserveParty(player);
+}
+
 // -------------------- 12. JOIN ROOM --------------------
 app.post('/session/join-room', async (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -2292,9 +2301,14 @@ app.post('/session/join-room', async (req, res) => {
         return res.status(400).json({ error: "Missing session_id or world_id" });
     }
 
+    let releaseRoom;
     try {
         const me = await requireUserBySession(session_id);
         const player_id = me.player_id;
+        if (growth.enabled()) {
+            releaseRoom = reserveRoomChange(player_id);
+            if (!releaseRoom) return res.status(409).json({success:false});
+        }
 
         const [rooms] = await pool.execute(
             `SELECT room_id, room_udp_host, room_udp_port, world_id, zone_id 
@@ -2493,7 +2507,7 @@ app.post('/session/join-room', async (req, res) => {
     } catch (err) {
         console.error(err);
         return res.status(err.statusCode || 500).json({ error: err.message });
-    }
+    } finally { releaseRoom?.(); }
 });
 
 
@@ -2519,10 +2533,15 @@ app.post('/session/leave-room', async (req, res) => {
         });
     }
 
+    let releaseRoom;
     try {
         // 1. Validate user and pull current room mapping using your existing helper
         const user = await requireUserBySession(session_id);
         const player_id = user.player_id;
+        if (growth.enabled()) {
+            releaseRoom = reserveRoomChange(player_id);
+            if (!releaseRoom) return res.status(409).json({success:false});
+        }
         const room_id = user.room_id;
 
         if (room_id && room_id !== "0") {
@@ -2559,7 +2578,7 @@ app.post('/session/leave-room', async (req, res) => {
             success: false, 
             error: "SERVER_ERROR" 
         });
-    }
+    } finally { releaseRoom?.(); }
 });
 
 // POST /inappdeletion/request-account-deletion

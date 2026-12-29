@@ -74,6 +74,22 @@ test('concurrent admission, one free tutorial, retreat and timed abandonment',as
     assert.deepEqual(foreign,[]);
 });
 
+test('paid Fight Pit entry survives a rejected room exit and settles once',async ()=>{
+    assert.equal(await energy(),5);
+    await sql('UPDATE pit_players SET energy=0,due=?',[now+900000]);
+    assert.equal((await enter(false)).status,200);
+    const wallet = ()=>sql('SELECT room_id,coupons FROM users');
+    const paid = await wallet();
+    assert.deepEqual(paid,[{room_id:'pit',coupons:1}]);
+    assert.equal((await post('/session/leave-room')).status,409);
+    assert.deepEqual(await wallet(),paid);
+    assert.equal((await move()).status,200);
+    assert.equal((await move()).status,404);
+    assert.deepEqual(await wallet(),paid);
+    assert.deepEqual(await sql('SELECT score_after FROM pit_matches'),[{score_after:0}]);
+    assert.equal((await post('/session/leave-room')).status,200);
+});
+
 test('coupon tutorial, insufficient funds, stale choice and admission rollback',async ()=>{
     assert.equal((await enter(false)).status,409);
     assert.equal(await energy(),5);
