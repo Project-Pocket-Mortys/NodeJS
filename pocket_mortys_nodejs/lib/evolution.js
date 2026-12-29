@@ -68,7 +68,7 @@ async function markCaught(db, player, species) {
     }
 }
 
-async function absorb(db, user, targetId, donorIds, project) {
+async function lockParty(db,user,requested) {
     const player = user.player_id;
     const [decks] = await db.execute(
         'SELECT * FROM decks WHERE player_id=? ORDER BY id FOR UPDATE', [player]);
@@ -80,12 +80,50 @@ async function absorb(db, user, targetId, donorIds, project) {
     const active = slots.get(user.active_deck_id);
     requireValid(active?.length);
 
-    const requested = [targetId,...donorIds];
     const ids = [...new Set([...requested,...active])];
     const [rows] = await db.query(
         'SELECT * FROM owned_morties WHERE owned_morty_id IN (?) ORDER BY id FOR UPDATE', [ids]);
     const party = new Map(rows.map(row => [row.owned_morty_id,row]));
     requireValid(party.size === rows.length && rows.every(row => ids.includes(row.owned_morty_id)));
+    return {player,decks,slots,active,party};
+}
+
+async function releaseBatch(db,user,requested,confirm) {
+    requireValid(Array.isArray(requested) && requested.length && requested.every(text) &&
+        new Set(requested).size===requested.length,'OWNED_MORTY_ID_INVALID',400);
+    const {player,decks,slots,active,party} = await lockParty(db,user,requested);
+    const removed = new Set(requested);
+    const rowIds = requested.map(id=>{
+        const row = party.get(id);
+        requireValid(row?.player_id===player,'OWNED_MORTY_ID_INVALID',404);
+        requireValid(!locked(row.is_locked) && !locked(row.is_trading_locked) && !assigned(row));
+        return row.id;
+    });
+    await requireUnreserved(db,requested);
+    const members = active.map(id=>party.get(id));
+    requireValid(members.every(m=>m?.player_id===player && Number.isInteger(m.hp) && m.hp>=0));
+    const remaining = members.filter(m=>!removed.has(m.owned_morty_id));
+    requireValid(remaining.length && (!members.some(m=>m.hp>0) || remaining.some(m=>m.hp>0)));
+
+    const result = {active_deck_id:user.active_deck_id,decks:[]};
+    for (const row of decks.sort((a,b)=>a.deck_id-b.deck_id)) {
+        const before = slots.get(row.deck_id);
+        const ids = confirm ? before.filter(id=>!removed.has(id)) : before;
+        if (ids.length!==before.length) {
+            await db.execute('UPDATE decks SET owned_morty_ids=? WHERE id=?',[JSON.stringify(ids),row.id]);
+        }
+        result.decks.push({deck_id:row.deck_id,owned_morty_ids:ids});
+    }
+    if (confirm) {
+        const [deleted] = await db.query('DELETE FROM owned_morties WHERE player_id=? AND id IN (?)',[player,rowIds]);
+        requireValid(deleted.affectedRows===requested.length);
+    }
+    return result;
+}
+
+async function absorb(db, user, targetId, donorIds, project) {
+    const requested = [targetId,...donorIds];
+    const {player,decks,slots,active,party} = await lockParty(db,user,requested);
     const target = party.get(targetId);
     requireValid(target?.player_id === player,'OWNED_MORTY_ID_INVALID',404);
     requireValid(!locked(target.is_trading_locked));
@@ -171,6 +209,15 @@ function accountAction(pool, action, {unauthorized = 'SESSION_ID_INVALID',failur
 }
 
 function installEvolution(app,pool,battles,project,projectLockProfile) {
+    for (const [path,confirm] of [['attempt-release-multiple',false],['release-multiple',true]]) {
+        const handle = accountAction(pool,async (db,user,fields)=>{
+            requireValid(user.state!=='BATTLE' && !inBattle(battles,user.player_id));
+            return releaseBatch(db,user,fields.owned_morty_ids,confirm);
+        },{unauthorized:'FAILED'});
+        app.post('/session/owned_morties/'+path,(req,res,next)=>
+            require('./growth').enabled() ? handle(req,res) : next());
+    }
+
     app.post('/session/owned_morties/absorb', accountAction(pool, async (db,user,fields) => {
         const {owned_morty_id,absorb_owned_morty_ids:ids} = fields;
         requireValid(text(owned_morty_id),'OWNED_MORTY_ID_INVALID',400);
