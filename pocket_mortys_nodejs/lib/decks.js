@@ -1,4 +1,5 @@
 'use strict';
+const {parseDeckArray} = require('./party');
 const {lockAccount,Rejection} = require('./account');
 const {reserveParty,inBattle,tradeLocked,decodeDeck,requireUnreserved} = require('./evolution');
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -22,7 +23,7 @@ async function snapshot(db,user,editing) {
     const decks = [];
     for (const row of rows) {
         let ids;
-        try { ids = JSON.parse(row.owned_morty_ids); } catch { continue; }
+        try { ids = parseDeckArray(row.owned_morty_ids); } catch { continue; }
         if (Array.isArray(ids) && ids.length) decks.push({deck_id:row.deck_id,owned_morty_ids:ids});
     }
     let tags = [];

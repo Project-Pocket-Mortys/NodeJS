@@ -1,4 +1,5 @@
 'use strict';
+const {parseDeckArray} = require('./party');
 const challenges = require('./challenges');
 
 const { randomUUID } = require('node:crypto');
@@ -43,7 +44,7 @@ function requireValid(condition, code = 'FAILED', status = 409) {
 
 function decodeDeck(row) {
     let ids;
-    try { ids = JSON.parse(row.owned_morty_ids); }
+    try { ids = parseDeckArray(row.owned_morty_ids); }
     catch { throw new Rejection(409, 'FAILED'); }
     requireValid(Number.isInteger(row.deck_id) && Array.isArray(ids) && ids.every(text)
         && new Set(ids).size === ids.length);

@@ -1336,3 +1336,18 @@ test('capture reaching the deadline after writes rolls back before abandonment',
     assert.equal((await f.move()).status,404);
     assert.equal(await f.stock(),stock);
 });
+
+test('wild battle reads a double-encoded active deck without rewriting the save',async t=>{
+    let raw;
+    const f = await encounter(t,null,async player=>{
+        const [{owned_morty_id}] = await query('SELECT owned_morty_id FROM owned_morties WHERE player_id=?',[player]);
+        raw = JSON.stringify(JSON.stringify([owned_morty_id]));
+        await query('UPDATE decks SET owned_morty_ids=? WHERE player_id=?',[raw,player]);
+        return owned_morty_id;
+    });
+    assert.equal(f.payload.player.active_owned_morty,f.owned_morty_id);
+    assert.equal((await f.ready()).status,200);
+    assert.equal((await f.move({type:'RUN'})).status,200);
+    assert.equal(f.turns()[0].outcome,'RUN');
+    assert.deepEqual(await query('SELECT owned_morty_ids FROM decks WHERE player_id=?',[f.player_id]),[{owned_morty_ids:raw}]);
+});

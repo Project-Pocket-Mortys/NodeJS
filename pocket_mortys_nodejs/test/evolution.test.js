@@ -328,3 +328,19 @@ test('competing evolution and saved deck selection leave only live owned IDs',as
         assert.ok(!owned.has(target) && !owned.has(donor));
     }
 });
+
+test('evolution rewrites escaped deck references in place and preserves order on reload',async ()=>{
+    const ids = [spare,target,donor];
+    const raw = JSON.stringify(JSON.stringify(ids)).slice(1,-1);
+    await query('UPDATE decks SET owned_morty_ids=? WHERE deck_id=0',[raw]);
+    const before = await details();
+    assert.deepEqual(before.decks[0].owned_morty_ids,ids);
+    const {status,body} = await absorb();
+    assert.equal(status,200);
+    const evolved = body.created.owned_morty_id;
+    assert.notEqual(evolved,target);
+    assert.deepEqual(body.decks.map(d=>d.owned_morty_ids),[[spare,evolved],[evolved],[]]);
+    const saved = await details();
+    assert.deepEqual(saved.decks,body.decks);
+    assert.deepEqual(saved.owned_morties.map(m=>m.owned_morty_id),[spare,evolved]);
+});

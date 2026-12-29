@@ -1,4 +1,5 @@
 'use strict';
+const {parseDeckArray} = require('./party');
 const moving = require('./moving');
 const dimensions = require('./dimensions');
 const potion = require('./shiny-potion');
@@ -42,7 +43,8 @@ async function party(db,user) {
     const [decks] = await db.execute('SELECT owned_morty_ids FROM decks WHERE player_id=? AND deck_id=? FOR UPDATE',
         [user.player_id,user.active_deck_id]);
     check(decks.length === 1);
-    const ids = decode(decks[0].owned_morty_ids);
+    let ids;
+    try { ids = parseDeckArray(decks[0].owned_morty_ids); } catch { throw new Rejection(409,'FAILED'); }
     check(Array.isArray(ids) && ids.length && ids.every(id => typeof id === 'string' && id.length) &&
         new Set(ids).size === ids.length);
     const [rows] = await db.query('SELECT * FROM owned_morties WHERE player_id=? AND owned_morty_id IN (?) FOR UPDATE',

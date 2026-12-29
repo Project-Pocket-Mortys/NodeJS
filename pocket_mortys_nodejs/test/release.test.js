@@ -121,3 +121,41 @@ test('release races with a free listing without leaving a dangling reservation',
         assert.equal((await sql('SELECT * FROM owned_morties WHERE owned_morty_id=?',[b])).length,count);
     } finally { delete process.env.PM_NODE_TRADING; }
 });
+
+test('legacy escaped decks reload in order and only changed decks are rewritten on release',async ()=>{
+    const wrap = ids=>JSON.stringify(JSON.stringify(ids));
+    const raw = [wrap(decks[0]),wrap(decks[1]).slice(1,-1),wrap([a])];
+    for (const [slot,value] of raw.entries())
+        await sql('UPDATE decks SET owned_morty_ids=? WHERE deck_id=?',[value,slot]);
+    const before = await snapshot();
+    const read = async path=>{
+        const response = await fetch(env.origin+'/session/'+path,{method:'POST',
+            headers:{'Content-Type':'application/json'},body:JSON.stringify({session_id:session})});
+        assert.equal(response.status,200);
+        return response.json();
+    };
+    const expected = profile([decks[0],decks[1],[a]]);
+    assert.deepEqual(await request([b],true),{status:200,body:expected});
+    const saved = await read('player-details');
+    assert.deepEqual(saved.owned_morties.map(m=>m.owned_morty_id),[c,a,b]);
+    assert.deepEqual(saved.decks,expected.decks);
+    assert.deepEqual((await read('owned_morties/lock')).decks,expected.decks);
+    assert.deepEqual(await snapshot(),before);
+    const after = profile([[c],[c,a],[a]]);
+    assert.deepEqual(await request([b]),{status:200,body:after});
+    assert.deepEqual((await read('player-details')).decks,after.decks);
+    assert.deepEqual((await sql('SELECT owned_morty_ids FROM decks ORDER BY deck_id')).map(d=>d.owned_morty_ids),
+        [JSON.stringify([c]),JSON.stringify([c,a]),raw[2]]);
+});
+
+test('legacy deck decoding rejects repeated encoding, duplicates, mixed escapes and scalar lists',async ()=>{
+    const encode = value=>JSON.stringify(JSON.stringify(value));
+    const mixed = '['+encode(a).slice(1,-1)+','+JSON.stringify(b)+']';
+    for (const raw of [JSON.stringify(encode([a,b])),encode([a,a]),encode([a,123]),encode([a,'']),
+        JSON.stringify(a),a+','+b,mixed]) {
+        await sql('UPDATE decks SET owned_morty_ids=? WHERE deck_id=1',[raw]);
+        const before = await snapshot();
+        assert.equal((await request([b])).status,409);
+        assert.deepEqual(await snapshot(),before);
+    }
+});

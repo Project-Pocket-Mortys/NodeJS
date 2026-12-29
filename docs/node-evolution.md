@@ -10,7 +10,7 @@ POST `/session/owned_morties/absorb` takes session_id, owned_morty_id and an arr
 
 The transaction preserves the numeric row, XP, variant, lock and attack slots including remaining and maximum AP. It removes donors from every owner deck, substitutes the new ID in place and marks the destination caught. With [campaign growth](node-growth.md) enabled and verified IVs and EVs, evolution updates the growth species and recalculates stats while preserving missing HP and fainted status. Unenrolled legacy rows retain their existing HP and stats.
 
-A locked target can receive donors. Donor locks, trade references, incompatible variants, excess points, a missing living survivor or an active battle prevent consumption. POST `/session/owned_morties/lock` requires the owning session and a boolean is_locked for changes. Supplying a player ID cannot override the session. Battle starts and deck changes share an in-process reservation with absorption. Multiple server processes would require shared coordination. Legacy non-array deck data needs review before absorption. Battle reads retain the earlier compatibility parser.
+A locked target can receive donors. Donor locks, trade references, incompatible variants, excess points, a missing living survivor or an active battle prevent consumption. POST `/session/owned_morties/lock` requires the owning session and a boolean is_locked for changes. Supplying a player ID cannot override the session. Battle starts and deck changes share an in-process reservation with absorption. Multiple server processes would require shared coordination. See [legacy saves](#legacy-saves) for supported deck encodings.
 
 ## Reproduce
 
@@ -48,7 +48,7 @@ The isolated PM_NODE_GROWTH=campaign-v1 profile exposes two POST routes. Both ta
 
 REA 6.8.0 in default WSL verified the Android 2.41.0 ARM64 library SHA-256 ff773be7d3718ee307f6342358268748e8fa2487460e7b3857715478cb8e4326. The existing Ghidra export identifies NetworkPlayerAPI.AttemptReleaseMortys at RVA 0x17a3688 and ReleaseMortys at 0x17a38fc. See the [native request and parser evidence](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/morty-release-contract.md) and [PHP replacement rules](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/morty-release-implementation.md).
 
-Node rejects the whole selection for either lock flag, Fight Pit assignment, pending listing or offer, ongoing battle, ambiguous identity or unsafe deck. Active members must resolve to the owner. Keep at least one active member and at least one living member if any were alive. Node retains its strict JSON deck reader. Invalid lists and missing or foreign IDs use OWNED_MORTY_ID_INVALID. Session and state failures use FAILED. These protections and status choices are replacement policy.
+Node rejects the whole selection for either lock flag, Fight Pit assignment, pending listing or offer, ongoing battle, ambiguous identity or unsafe deck. Active members must resolve to the owner. Keep at least one active member and at least one living member if any were alive. Invalid lists and missing or foreign IDs use OWNED_MORTY_ID_INVALID. Session and state failures use FAILED. These protections and status choices are replacement policy.
 
 Run `node --test test/release.test.js` for concurrent confirmation, late rollback, listing races and invalid selections. Run `node tools/android-server.js --check --trading` for capture, preview, reservation, exchange, former-owner rejection, release by the new owner and profile reload. This uses disposable trainers. Android storage and stats screen refresh still need device verification.
 
@@ -77,3 +77,13 @@ The fixture allows 2,500 pickups, 60 captures, 24 post-evolution battles and six
 | Strawberry to Orange | 499 | 25 | 46 | 19 | 4 | 170 |
 
 These two runs each preserved 15 unrelated catches. The previous test scanned all seven worlds at trainer level 1. Its results could not establish progression within the world levels advertised at login.
+
+## Legacy saves
+
+The Node schema stores deck membership as TEXT. The original Node server included a fallback for escaped arrays in decodeOwnedIds. The [PHP release handler](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/morty-release-implementation.md) accepts escaped arrays too. These are storage compatibility rules. Android still receives arrays.
+
+The shared reader in lib/party.js accepts an array, a JSON array, or one extra JSON string encoding of the array with or without its outer string quotes. Profile, lock, deck, trade, campaign battle, evolution and release reads use that decoder. A preview leaves the original text intact. Evolution and release store ordinary JSON in decks whose membership changes. No bulk save conversion runs. The legacy capture path leaves an unreadable deck untouched and keeps the new Morty in storage.
+
+Collection mutations still reject repeated encoding, mixed escapes, scalar IDs, comma-separated strings, duplicate members and invalid ID types. Legacy read-only party projections retain their existing single-ID and comma-separated fallbacks.
+
+Run `node --test test/release.test.js test/evolution.test.js test/wild.test.js` with the isolated MariaDB setup. The fixtures cover profile order, lock profile, release preview, confirmation, rollback on invalid decks, evolution across three decks, and a wild encounter ending in retreat. They use synthetic saves. Original player saves and Android presentation remain unverified.

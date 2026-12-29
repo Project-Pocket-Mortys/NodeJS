@@ -28,7 +28,7 @@ app.use(express.json());
 if (android) android.install(app);
 
 // Helper functions (assuming defined in scope)
-const {parseIdList, activeParty} = require('./lib/party');
+const {parseIdList, activeParty, parseDeckArray} = require('./lib/party');
 const toBool = (val) => val === true || val === 1 || String(val).toLowerCase() === 'true';
 
 // ---------------- 1. DATABASE CONFIGURATION ----------------
@@ -1466,7 +1466,7 @@ function projectLockProfile(user, deckRows) {
     const formattedDecks = deckRows.map(d => ({
         deck_id: parseInt(d.deck_id, 10),
         owned_morty_ids: typeof d.owned_morty_ids === 'string'
-            ? JSON.parse(d.owned_morty_ids)
+            ? parseDeckArray(d.owned_morty_ids)
             : (d.owned_morty_ids || [])
     }));
 
@@ -1565,7 +1565,7 @@ app.post('/session/player-details', async (req, res) => {
         }
 
         const activeDeckRow = deckRows.find(d => d.deck_id === user.active_deck_id);
-        const deckIds = activeDeckRow ? JSON.parse(activeDeckRow.owned_morty_ids || "[]") : [];
+        const deckIds = activeDeckRow ? parseDeckArray(activeDeckRow.owned_morty_ids || "[]") : [];
         
         const ownedMorties = [];
         const processedIds = new Set();
@@ -1582,7 +1582,7 @@ app.post('/session/player-details', async (req, res) => {
 
         const decks = deckRows.map(d => ({
             deck_id: parseInt(d.deck_id, 10),
-            owned_morty_ids: JSON.parse(d.owned_morty_ids || "[]")
+            owned_morty_ids: parseDeckArray(d.owned_morty_ids || "[]")
         }));
 
         let avatars = [];
@@ -4787,16 +4787,17 @@ await pool.execute(
                     if (deckRows.length && deckRows[0].owned_morty_ids) {
                         try {
                             activeDeckArray = typeof deckRows[0].owned_morty_ids === 'string' ?
-                                JSON.parse(deckRows[0].owned_morty_ids) :
+                                parseDeckArray(deckRows[0].owned_morty_ids) :
                                 deckRows[0].owned_morty_ids;
                         } catch (e) {
-                            activeDeckArray = [];
+                            // Preserve unreadable legacy slots. Keep the capture in storage.
+                            activeDeckArray = null;
                         }
                     }
 
                     const currentOwnedCount = Array.isArray(activeDeckArray) ? activeDeckArray.length : 0;
                     const MAX_DECK_LIMIT = 5;
-                    const isDeckFull = currentOwnedCount >= MAX_DECK_LIMIT;
+                    const isDeckFull = !activeDeckArray || currentOwnedCount >= MAX_DECK_LIMIT;
 
                     // 1. Push the new owned morty ID into the array if the deck is not full
                     if (!isDeckFull) {
@@ -6423,27 +6424,9 @@ app.post('/session/heal', async (req, res) => {
         return s;
     };
 
-    const decodeOwnedIds = (raw) => {
-        if (!raw) return [];
-        let input = String(raw).trim();
-        
-        // Attempt 1: Direct JSON parse
-        try {
-            const parsed = JSON.parse(input);
-            if (Array.isArray(parsed)) return parsed.map(String).filter(x => x !== "");
-        } catch (e) {}
-
-        // Attempt 2: Strip outer quotes & escaped backslashes (e.g. "[\"id1\",\"id2\"]")
-        try {
-            let unescaped = input.replace(/\\"/g, '"');
-            if (unescaped.startsWith('"') && unescaped.endsWith('"')) {
-                unescaped = unescaped.slice(1, -1);
-            }
-            const parsed = JSON.parse(unescaped);
-            if (Array.isArray(parsed)) return parsed.map(String).filter(x => x !== "");
-        } catch (e) {}
-
-        return [];
+    const decodeOwnedIds = raw => {
+        try { return parseDeckArray(raw).map(String).filter(Boolean); }
+        catch { return []; }
     };
 
     const parseAttacksArray = (rawAttacks) => {
