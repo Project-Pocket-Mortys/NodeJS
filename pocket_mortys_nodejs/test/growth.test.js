@@ -160,6 +160,11 @@ async function assign(kind,...ids) {
             ...require('../lib/challenge-boards.json')[kind].templates[template_id]});
     }
 }
+// Daily and weekly assignments can share a tag but have different targets.
+async function templateProgress() {
+    const rows = await query('SELECT template_id,progress FROM challenge_assignments');
+    return Object.fromEntries(rows.map(r=>[r.template_id,r.progress]));
+}
 async function credits() {
     const rows = await query('SELECT tag,progress FROM challenge_assignments WHERE progress>0');
     return Object.fromEntries(rows.map(r=>[r.tag,r.progress]));
@@ -381,20 +386,17 @@ test('legacy fighter loss completes the enrolled trainer objective once after ro
     await assign('weekly','ChallengePvPComplete50','ChallengePvPWin');
     await assign('daily','ChallengePvPComplete');
     await query("UPDATE challenge_assignments SET progress=49 WHERE template_id='ChallengePvPComplete50'");
-    // Daily and weekly objectives share a tag. Check each row, including zero win credit.
-    const progress = async()=>Object.fromEntries((await query('SELECT template_id,progress FROM challenge_assignments'))
-        .map(r=>[r.template_id,r.progress]));
     await query("CREATE TRIGGER reject_loss BEFORE UPDATE ON challenge_assignments FOR EACH ROW SIGNAL SQLSTATE '45000'");
     try {
         assert.equal((await f.move()).status,500);
-        assert.deepEqual(await progress(),{ChallengePvPComplete:0,ChallengePvPComplete50:49,ChallengePvPWin:0});
+        assert.deepEqual(await templateProgress(),{ChallengePvPComplete:0,ChallengePvPComplete50:49,ChallengePvPWin:0});
         assert.deepEqual(await query('SELECT hp FROM owned_morties'),[{hp:1}]);
         assert.equal((await persistedAttacks())[0].pp,12);
         assert.deepEqual(f.events,[]);
     } finally { await query('DROP TRIGGER reject_loss'); }
     assert.equal((await f.move()).status,200);
     assert.equal((await f.move()).status,404);
-    assert.deepEqual(await progress(),{ChallengePvPComplete:1,ChallengePvPComplete50:50,ChallengePvPWin:0});
+    assert.deepEqual(await templateProgress(),{ChallengePvPComplete:1,ChallengePvPComplete50:50,ChallengePvPWin:0});
     assert.deepEqual(await query('SELECT hp,xp FROM owned_morties'),[{hp:0,xp:200}]);
     assert.equal((await persistedAttacks())[0].pp,11);
     assert.deepEqual(await query('SELECT * FROM bot_xp_awards'),[]);
@@ -1328,6 +1330,7 @@ test('level seed rehearsal keeps a fainted Morty down at 100 and declines anothe
 
 test('raid stat seed rehearsal stacks bonuses without changing XP, HP, AP or IVs and EVs',async t=>{
     const f=await seedFixture(t);
+    await assign('weekly','ChallengeItemUseNumber40');
     const runtime=require('../lib/runtime');
     const [{player_id}]=await query('SELECT player_id FROM users');
     for (const [stat,n] of [['Attack',2],['Defence',1],['Speed',1]]) {
@@ -1353,7 +1356,7 @@ test('raid stat seed rehearsal stacks bonuses without changing XP, HP, AP or IVs
     assert.deepEqual(await read(),{...before,attack_stat:31,defence_stat:21,speed_stat:15});
     const inputs={...original,bonuses:{attack:20,defence:10,speed:5}};
     assert.deepEqual(await growth.read(env.pool,await read()),inputs);
-    assert.deepEqual(await credits(),{UseItemNumber:3});
+    assert.deepEqual(await templateProgress(),{ChallengeItemUseNumber3:3,ChallengeItemUseNumber40:4,ChallengeLevelMorty:0});
     assert.equal((await f.use()).status,200);
     const raised=await read();
     assert.deepEqual([raised.level,raised.attack_stat,raised.defence_stat,raised.speed_stat],[6,32,22,16]);
@@ -1365,7 +1368,7 @@ test('raid stat seed rehearsal stacks bonuses without changing XP, HP, AP or IVs
     assert.deepEqual(profile.owned_morties.map(m=>[m.attack_stat,m.defence_stat,m.speed_stat]),[[32,22,16]]);
     assert.doesNotMatch(JSON.stringify(profile),/bonuses|ivs|evs/);
     assert.equal((await use('Attack')).status,400);
-    assert.deepEqual(await credits(),{UseItemNumber:3,MortyLevelUp:1});
+    assert.deepEqual(await templateProgress(),{ChallengeItemUseNumber3:3,ChallengeItemUseNumber40:5,ChallengeLevelMorty:1});
 });
 
 test('stat seed rehearsal cannot spend on a failed bonus write, damaged receipt or reserved Morty',async t=>{
