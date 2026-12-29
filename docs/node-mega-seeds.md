@@ -90,4 +90,53 @@ retrying a lost response. Two legitimate requests with sufficient stock
 are indistinguishable from a retry because the client sends no request ID.
 The Android shell scenario spends a Fight Pit reward on the evolved lead,
 reconnects and continues into a bot fight. Unity item UI and attack prompts
-still need verification. The three permanent stat seeds remain disabled.
+still need verification. The three permanent stat seeds have a separate check below.
+
+## Raid stat seed rehearsal
+
+The isolated server can test the campaign bonuses against synthetic
+Killer Asteroid reward stacks. Ordinary servers and interactive launchers
+continue to reject all four seeds. No multiplayer gain or stacking cap has
+been recovered.
+
+From pocket_mortys_nodejs use an interpreter with UnityPy 1.25.0, or the
+existing sibling PHP research environment. The checker reads the Android
+spdata blob directly from Node commit 3c3709c, including sparse checkouts.
+
+```powershell
+& "$env:LOCALAPPDATA/Python/pythoncore-3.14-64/python.exe" -B tools/check-seed-data.py
+node --test test/growth.test.js test/trading.test.js
+node tools/android-server.js --check --events --stat-seed-fixture --level-seed-fixture
+```
+
+Append the emulator arguments from the Level Up rehearsal to run HTTP and
+SSE checks through Android. Both fixture switches require --check --events.
+The stat fixture spends one each of Attack, Defence and Speed before evolution.
+It then verifies new species stats, a wild victory, a reconnect and growth
+validation. The optional Level Up fixture subsequently spends a Fight Pit seed.
+
+The pinned bundle SHA-256 is
+`ba77300e94a1b7862b491556dd1eea87417a11b75e91702129614c2dd6b1fb49`.
+Its ItemInfo TextAsset SHA-256 is
+`f358730234aa5f7b5e8e9ea2238c09fca12e02c67f14d6de927aedd0953c197f`.
+The PHP checkout's current Android bundle has a different file hash and
+the same ItemInfo hash. The campaign values are 10 Attack, 10 Defence,
+5 Speed and one level. AddStateBonus and SetLevel above establish addition
+after level scaling. Retaining these bonuses on evolution and transfer is
+a replacement assumption for the rehearsal.
+
+Migration 020 adds a nullable seed_bonuses JSON column to morty_growth.
+The disposable MariaDB runner applies it twice. Null or an absent column
+means no recorded bonuses. No existing row is backfilled. The numeric owned
+row keeps its receipt across changes of owner and public ID. A consumed
+donor loses its own record. Bonuses stay separate from IVs and EVs and
+remain part of stat validation when the fixture is off.
+
+The fixture stacks gains within signed 32-bit stat bounds. This is an
+arithmetic guard. The multiplayer balance cap is unknown. A successful
+world use returns the gain in effect_value, the updated member, the absolute
+stack and no attack prompts. It credits item use only. The transaction rolls
+back on a failed bonus write. Tests cover two concurrent Attack uses, a
+last-Speed-seed race, a trade reservation, a transfer, invalid growth data,
+migration replay and a subsequent level increase. Unity presentation and
+multiplayer policy approval remain open.

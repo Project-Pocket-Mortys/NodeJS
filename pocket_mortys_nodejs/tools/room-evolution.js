@@ -37,6 +37,18 @@ async function verifyEvolution(db,{session_id,player_id},post,reconnect) {
     const deck_id = 1;
     await call('deck/edit',{deck_id,owned_morty_ids:[target,a,b,c]});
     await call('deck/set-active',{deck_id});
+    const bonuses = require('../lib/runtime').statSeedFixture ? {attack:10,defence:10,speed:5} : null;
+    if (bonuses) {
+        const snapshot = (await details()).owned_morties.find(m=>m.owned_morty_id===target);
+        for (const [stat,amount] of Object.entries(bonuses)) {
+            const item_id = 'ItemMegaSeed'+stat[0].toUpperCase()+stat.slice(1);
+            const result = await call('use-item',{owned_morty_id:target,item_id});
+            assert.equal(result.effect_value,amount);
+            assert.deepEqual(result.owned_items,[{item_id,quantity:0}]);
+            snapshot[stat+'_stat'] += amount;
+            assert.deepEqual(result.owned_morties,[{...snapshot,is_poisoned:false,is_paralysed:false}]);
+        }
+    }
     const absorb = (ids,status)=>call('owned_morties/absorb',{owned_morty_id:target,absorb_owned_morty_ids:ids},status);
     const partial = await absorb([a]);
     assert.deepEqual(partial.modified,{owned_morty_id:target,evolution_points:1});
@@ -51,6 +63,10 @@ async function verifyEvolution(db,{session_id,player_id},post,reconnect) {
     assert.deepEqual([created.morty_id,created.evolution_points,created.hp,created.hp_stat,created.xp],
         ['MortyUnkempt',0,18,22,215]);
     assert.deepEqual(created.owned_attacks,attacks);
+    if (bonuses) {
+        const base = growth.stats(created.morty_id,created.level,inputs);
+        for (const [key,n] of Object.entries(bonuses)) assert.equal(created[key+'_stat'],base[key+'_stat']+n);
+    }
     await absorb([b,c],404);
     async function checkSave(expected) {
         const saved = await details();
@@ -98,7 +114,10 @@ async function verifyEvolution(db,{session_id,player_id},post,reconnect) {
     const [[saved]] = await db.execute('SELECT * FROM owned_morties WHERE id=?',[rowId]);
     assert.equal(saved.owned_morty_id,id);
     const enemy = opponent.owned_morties[0];
-    assert.deepEqual(await growth.read(db,saved),{ivs:inputs.ivs,evs:require('../lib/growth.json')[enemy.morty_id].base});
+    const afterWin = {ivs:inputs.ivs,evs:require('../lib/growth.json')[enemy.morty_id].base};
+    if (bonuses) afterWin.bonuses = bonuses;
+    assert.deepEqual(await growth.read(db,saved),afterWin);
+    if (bonuses) console.log('Verified all three raid stat seeds through evolution, wild XP and reconnect');
     const [rows] = await db.execute('SELECT owned_row_id,xp_earned FROM wild_xp_awards WHERE battle_id=?',[battle_id]);
     assert.deepEqual(rows,[{owned_row_id:rowId,xp_earned:award.xp_earned}]);
     // Simulate stale saved AP caps only on the disposable evolved lead.
