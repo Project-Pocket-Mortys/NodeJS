@@ -225,3 +225,106 @@ test('legacy learning needs no growth tables and caps the two-point allowance at
     const after = (await details()).owned_morties.find(m => m.owned_morty_id===target);
     assert.deepEqual(after.owned_attacks.map(m=>m.pp),[1,18]);
 });
+
+const activate = (deck_id=1)=>post('deck/set-active',{deck_id});
+const edit = (owned_morty_ids,deck_id=1)=>post('deck/edit',{deck_id,owned_morty_ids});
+async function rejectDeck(request,status=409,code='FAILED') {
+    const before = await snapshot();
+    assert.deepEqual(await request(),{status,body:{success:false,error:{code}}});
+    assert.deepEqual(await snapshot(),before);
+}
+
+test('both deck writes respect trade reservations, even on saved parties and stale offers',async ()=>{
+    const blocked = async ()=>{
+        await rejectDeck(()=>activate());
+        await rejectDeck(()=>edit([donor,spare]));
+    };
+    await query("UPDATE owned_morties SET is_trading_locked='true' WHERE owned_morty_id=?",[donor]);
+    await blocked();
+    await query("UPDATE owned_morties SET is_trading_locked='false'");
+    await query('INSERT INTO trades(trade_id,player_id,morty_trade_id) VALUES (?,?,?)',[randomUUID(),player,donor]);
+    await blocked();
+    await query('DELETE FROM trades');
+    await query('INSERT INTO trade_offers(trade_offer_id,trade_id,player_id,morty_offer_id) VALUES (?,?,?,?)',
+        [randomUUID(),randomUUID(),other,donor.toUpperCase()]);
+    await blocked();
+    assert.equal((await edit([target,spare])).status,200);
+    assert.equal((await activate()).status,200);
+    assert.equal((await edit([],2)).status,200);
+});
+
+test('deck activation validates current ownership, party health and unambiguous slots',async ()=>{
+    for (const ids of [[other],[randomUUID()],[target,target],[],[null]]) {
+        await query('UPDATE decks SET owned_morty_ids=? WHERE deck_id=1',[JSON.stringify(ids)]);
+        await rejectDeck(()=>activate());
+    }
+    await query('UPDATE decks SET owned_morty_ids=? WHERE deck_id=1',[JSON.stringify([target])]);
+    await query('UPDATE owned_morties SET hp=0 WHERE owned_morty_id=?',[target]);
+    await rejectDeck(()=>activate());
+    await rejectDeck(()=>edit([target]));
+    assert.equal((await edit([target,spare])).status,200);
+    await query('INSERT INTO decks(player_id,deck_id,owned_morty_ids) VALUES (?,1,?)',[player,JSON.stringify([spare])]);
+    await rejectDeck(()=>activate());
+    await rejectDeck(()=>edit([target,spare]));
+});
+
+test('active battles and ambiguous sessions cannot change party membership',async ()=>{
+    env.battles.set('fixture',{state:'ACTIVE',player_id:player});
+    try {
+        await rejectDeck(()=>activate());
+        await rejectDeck(()=>edit([spare]));
+    } finally { env.battles.delete('fixture'); }
+    await query("INSERT INTO users(secret,session_id,player_id) VALUES ('second',?,?)",[session,randomUUID()]);
+    await rejectDeck(()=>activate(),401);
+    await rejectDeck(()=>edit([target]),401);
+});
+
+test('evolved identity survives deck edit, activation and reload without reviving retired IDs',async ()=>{
+    const {created} = (await absorb()).body;
+    const id = created.owned_morty_id;
+    await rejectDeck(()=>edit([target]));
+    await rejectDeck(()=>edit([donor]));
+    const changed = await edit([id,spare]);
+    assert.equal(changed.status,200);
+    assert.deepEqual(changed.body.decks.find(d=>d.deck_id===1).owned_morty_ids,[id,spare]);
+    assert.equal((await activate(0)).body.active_deck_id,0);
+    assert.equal((await activate()).body.active_deck_id,1);
+    const profile = await details();
+    assert.equal(profile.active_deck_id,1);
+    assert.deepEqual(profile.decks.find(d=>d.deck_id===1).owned_morty_ids,[id,spare]);
+});
+
+test('invalid deck edits cannot silently empty a party or return an unknown Android code',async ()=>{
+    await rejectDeck(()=>edit([null]),409,'OWNED_MORTY_IDS_INVALID');
+    await rejectDeck(()=>edit([target,'']),409,'OWNED_MORTY_IDS_INVALID');
+    await rejectDeck(()=>edit(Array.from({length:6},()=>randomUUID())),409,'OWNED_MORTY_IDS_LENGTH');
+    await rejectDeck(()=>activate('1'),400,'DECK_ID_INVALID');
+    await rejectDeck(()=>activate(3),409,'DECK_ID_INVALID');
+    await rejectDeck(()=>edit([target],-1),409,'DECK_ID_INVALID');
+});
+
+test('late activation failure rolls back an edited deck and releases the party',async ()=>{
+    await query("CREATE TRIGGER reject_activation BEFORE UPDATE ON users FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try { await rejectDeck(()=>edit([spare]),500); }
+    finally { await query('DROP TRIGGER reject_activation'); }
+    const response = await edit([spare,spare,target]);
+    assert.equal(response.status,200);
+    assert.equal(response.body.active_deck_id,1);
+    assert.deepEqual(response.body.decks.find(d=>d.deck_id===1).owned_morty_ids,[spare,target]);
+    assert.deepEqual(Object.keys(response.body).sort(),['active_deck_id','decks','decks_owned','level','player_avatar_id',
+        'player_id','streak','tags','username','xp','xp_lower','xp_upper']);
+});
+
+test('competing evolution and saved deck selection leave only live owned IDs',async ()=>{
+    const [evolution,selection] = await Promise.all([absorb(),activate()]);
+    assert.ok([200,409].includes(selection.status));
+    assert.ok([200,409].includes(evolution.status));
+    assert.ok(selection.status===200 || evolution.status===200);
+    const profile = await details();
+    const owned = new Set(profile.owned_morties.map(m=>m.owned_morty_id));
+    assert.ok(profile.decks.every(deck=>deck.owned_morty_ids.every(id=>owned.has(id))));
+    if (evolution.status===200) {
+        assert.ok(owned.has(evolution.body.created.owned_morty_id));
+        assert.ok(!owned.has(target) && !owned.has(donor));
+    }
+});

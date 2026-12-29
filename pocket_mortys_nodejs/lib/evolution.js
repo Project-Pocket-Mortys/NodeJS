@@ -50,6 +50,12 @@ function decodeDeck(row) {
     return ids;
 }
 
+async function requireUnreserved(db,requested) {
+    const [listings] = await db.query('SELECT id FROM trades WHERE morty_trade_id IN (?) LIMIT 1 FOR UPDATE',[requested]);
+    const [offers] = await db.query('SELECT id FROM trade_offers WHERE morty_offer_id IN (?) LIMIT 1 FOR UPDATE',[requested]);
+    requireValid(!listings.length && !offers.length);
+}
+
 async function markCaught(db, player, species) {
     const [entries] = await db.execute(
         'SELECT id,player_id,morty_id FROM mortydex WHERE player_id=? AND morty_id=? LIMIT 2 FOR UPDATE',
@@ -103,9 +109,7 @@ async function absorb(db, user, targetId, donorIds, project) {
     }
     const removed = new Set(donorIds);
     requireValid(active.some(id => !removed.has(id) && party.get(id)?.player_id === player && party.get(id).hp > 0));
-    const [listings] = await db.query('SELECT id FROM trades WHERE morty_trade_id IN (?) LIMIT 1 FOR UPDATE',[requested]);
-    const [offers] = await db.query('SELECT id FROM trade_offers WHERE morty_offer_id IN (?) LIMIT 1 FOR UPDATE',[requested]);
-    requireValid(!listings.length && !offers.length);
+    await requireUnreserved(db,requested);
 
     const newId = evolve ? randomUUID() : targetId;
     const [deleted] = await db.query('DELETE FROM owned_morties WHERE player_id=? AND id IN (?)',
@@ -196,4 +200,4 @@ function installEvolution(app,pool,battles,project,projectLockProfile) {
     }));
 }
 
-module.exports = {installEvolution,reserveParty,reserveWriter,accountAction,inBattle,markCaught};
+module.exports = {installEvolution,tradeLocked:locked,decodeDeck,requireUnreserved,reserveParty,reserveWriter,accountAction,inBattle,markCaught};
