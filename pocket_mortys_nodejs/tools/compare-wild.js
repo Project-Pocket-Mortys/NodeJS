@@ -3,7 +3,7 @@
 // Read only the JSON literal from the pinned peer snapshot. Never execute peer code.
 const {family,reachable} = require('./wild-coverage');
 const rules = require('../lib/evolutions.json');
-const {generate} = require('../lib/wild-combat');
+const {generate,choose,strike} = require('../lib/wild-combat');
 const divisions = require('../lib/divisions.json');
 const {initial} = require('../lib/growth');
 const repo = process.argv[2];
@@ -20,10 +20,24 @@ for (const {name,pools} of Object.values(dimensions)) {
     }
 }
 const available = new Set();
+const nonDamaging = {};
+let loadouts = 0;
 for (const id of direct) {
-    generate(id,'Normal',5,initial(id,()=>12));
+    const inputs = initial(id,()=>12);
+    for (let level=1;level<=100;level++) {
+        const actor = generate(id,'Normal',level,inputs);
+        const target = generate('MortyDefault','Normal',level,initial('MortyDefault'));
+        target.owned_morty_id = 'target';
+        const slot = choose(actor,target);
+        const before = slot.pp;
+        const action = strike(actor,target,slot,'wild','player',()=>0);
+        if (slot.pp!==before-1 || !action.effect_datas.length) throw new Error('Invalid opening move for '+id);
+        if (target.hp===target.hp_stat) nonDamaging[id] = (nonDamaging[id] ?? 0)+1;
+        loadouts++;
+    }
     for (const stage of family(id)) available.add(stage.id);
 }
+console.log({loadouts,nonDamaging});
 console.log({direct:direct.size,withEvolution:available.size,
     reachableSteps:Object.keys(rules).filter(id=>available.has(id)).length,
     lostFromCurrent:[...reachable].filter(id=>!available.has(id))});

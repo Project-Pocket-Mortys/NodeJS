@@ -19,7 +19,7 @@ from a local Git checkout. It requires that revision and runs no peer code.
 
 These counts assume unlimited matching Normal copies and access to all listed worlds.
 They exclude shops, events, trades and other grant sources. All 52 current species
-remain reachable in the comparison. All 405 peer entries generate at level 5.
+remain reachable in the comparison. All 405 peer entries generate at levels 1 through 100.
 The peer cites community dimension tables and video observations, with its own
 60/28/9/3 rarity weights. Neither the lists nor rates establish original server behavior.
 The comparison leaves the eight wild slots, bot choices and spawn weights unchanged.
@@ -116,3 +116,25 @@ unrelated room and world IDs, all seven joins, cache misses, a successful
 Froopyland chip, one replacement and a fresh SSE reconnect. These checks
 establish server compatibility. Production rates and Unity playback
 remain unverified. Enabling this roster is a separate policy decision.
+
+## Encounters with no direct damage moves
+
+The peer comparison executes an opening move for each of 40,500
+species and level combinations against a same-level MortyDefault with a
+fixed zero draw. Each spends one AP. In 190 cases the target retains full
+HP. These span Gene, SOS, Space Suit, Dragon Rider, Egg, Washboard, Wasp
+and Rick Pet. This measures direct HP loss before any poison tick.
+
+Run `node --test test/effects.test.js test/wild.test.js`. Across the full
+564-species catalog, 209 combinations on 16 species lack a direct damage
+attack. The resolver test spends every slot with a fixed draw and checks
+the transition to Struggle, including recoil. The longest of those
+loadouts takes 61 actions to exhaust.
+
+The HTTP fixture captures a level-5 Egg, equips it alone and fights another
+Egg. A loopback SSE stream verifies both sides spend all 15 Harden AP,
+reject premature Struggle and reject Harden after exhaustion. The battle
+continues through recoil to a terminal result. The test checks persisted
+HP, the outcome, conditional XP, stale move rejection and healing. The
+[Android Struggle request](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/wild-self-wire.md)
+uses AttackStruggle without an equipped slot. Device menu playback remains open.

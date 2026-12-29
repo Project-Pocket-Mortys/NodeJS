@@ -21,7 +21,7 @@ beforeEach(async () => {
     for (const table of tables) await query('DELETE FROM '+table);
 });
 
-async function encounter(t,attack,prepareLead) {
+async function encounter(t,attack,prepareLead,species='MortyScruffy') {
     t.mock.method(require('node:crypto'),'randomInt',n => Math.floor(n/2));
     const r = await post('/user/register',{username:'Fixture',player_avatar_ids:['AvatarRickDefault']});
     assert.equal(r.status,200);
@@ -36,7 +36,7 @@ async function encounter(t,attack,prepareLead) {
         await query('UPDATE owned_morties SET attacks_array=?',
             [JSON.stringify([{attack_id:attack,pp,pp_stat:pp,position:0}])]);
     }
-    const spawn = {wild_morty_id:randomUUID(),state:'WORLD',morty_id:'MortyScruffy',is_shiny:'Shiny',placement:[1,2]};
+    const spawn = {wild_morty_id:randomUUID(),state:'WORLD',morty_id:species,is_shiny:'Shiny',placement:[1,2]};
     env.world.SpawnedMorties.set(room,[spawn]);
     const privateEvents = [],publicEvents = [];
     env.world.activeSseConnections.set(player_id,(name,data)=>privateEvents.push([name,JSON.parse(data)]));
@@ -1242,4 +1242,66 @@ test('an early chip delayed until READY stays rejected',async t=>{
     assert.equal(await f.stock(),1);
     assert.equal((await f.record()).turn_number,0);
     assert.equal((await f.move()).status,200);
+});
+
+test('captured Egg versus Egg reaches Struggle on both sides, persists recoil and heals real slots',async t=>{
+    const f = await encounter(t,null,null,'MortyEgg');
+    await f.roll(0);
+    await f.ready();
+    assert.equal((await f.move()).status,200);
+    const egg = f.turns()[0].player_datas.player.rewards[0].owned_morty;
+    const {owned_morty_id} = egg;
+    assert.deepEqual(egg.owned_attacks,[{attack_id:'AttackHarden',position:0,pp:15,pp_stat:15}]);
+    assert.equal((await post('/session/deck/edit',{deck_id:1,owned_morty_ids:[owned_morty_id]})).status,200);
+    const wild_morty_id = randomUUID();
+    env.world.SpawnedMorties.set(room,[{wild_morty_id,state:'WORLD',morty_id:'MortyEgg',placement:[1,2]}]);
+    const owner = await stream(t,session);
+    assert.equal((await post('/session/battle-wild-morty',{wild_morty_id})).status,200);
+    await until(()=>owner.messages.some(([name])=>name==='battle:start'));
+    const {battle_id} = owner.messages.find(([name])=>name==='battle:start')[1];
+    const attack = move_id=>post('/session/battle/move',{battle_id,type:'ATTACK',owned_morty_id,move_id});
+    const turns = ()=>owner.messages.filter(([name])=>name==='battle:turn-result').map(([,data])=>data);
+    for (let i=0;i<15;i++) {
+        assert.equal((await f.ready({battle_id})).status,200);
+        if (i===14) assert.equal((await attack('AttackStruggle')).status,409);
+        assert.equal((await attack('AttackHarden')).status,200);
+    }
+    await until(()=>turns().length===15);
+    for (const [i,turn] of turns().entries()) {
+        assert.equal(turn.outcome,'CONTINUE');
+        assert.deepEqual(turn.turn_datas.map(a=>a.attacker_morty_datas[0].owned_attacks[0].pp),[14-i,14-i]);
+    }
+    assert.equal((await f.ready({battle_id})).status,200);
+    assert.equal((await attack('AttackHarden')).status,409);
+    assert.equal((await attack('AttackStruggle')).status,200);
+    await until(()=>turns().length===16);
+    const actions = turns().at(-1).turn_datas;
+    assert.deepEqual(actions.map(a=>a.attack_id),['AttackStruggle','AttackStruggle']);
+    for (const a of actions) {
+        assert.deepEqual(a.attacker_morty_datas,[]);
+        assert.deepEqual(a.effect_datas.map(e=>e.to_self),[false,true]);
+        assert.ok(a.effect_datas.every(e=>e.damage>0));
+    }
+    const [saved] = await query('SELECT hp,attacks_array FROM owned_morties WHERE owned_morty_id=?',[owned_morty_id]);
+    const recoil = actions.find(a=>a.attacker_player_id===f.player_id).effect_datas[1].damage;
+    const hit = actions.find(a=>a.defender_player_id===f.player_id).effect_datas[0].damage;
+    assert.equal(saved.hp,egg.hp-recoil-hit);
+    assert.deepEqual(JSON.parse(saved.attacks_array),[{...egg.owned_attacks[0],pp:0}]);
+    for (let i=0;i<egg.hp_stat && turns().at(-1).outcome==='CONTINUE';i++) {
+        const prior = turns().length;
+        assert.equal((await f.ready({battle_id})).status,200);
+        assert.equal((await attack('AttackStruggle')).status,200);
+        await until(()=>turns().length===prior+1);
+    }
+    const {outcome} = turns().at(-1);
+    assert.ok(['WIN','LOSE'].includes(outcome));
+    assert.equal((await attack('AttackStruggle')).status,404);
+    assert.deepEqual(await query('SELECT outcome,turn_number FROM wild_encounters WHERE battle_id=?',[battle_id]),
+        [{outcome,turn_number:turns().length}]);
+    const awards = await query('SELECT * FROM wild_xp_awards WHERE battle_id=?',[battle_id]);
+    assert.equal(awards.length,Number(outcome==='WIN'));
+    assert.equal((await post('/session/heal')).status,200);
+    const after = (await post('/session/player-details')).body.owned_morties.find(m=>m.owned_morty_id===owned_morty_id);
+    assert.equal(after.hp,egg.hp_stat);
+    assert.deepEqual(after.owned_attacks,egg.owned_attacks);
 });

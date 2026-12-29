@@ -114,3 +114,37 @@ test('poison is nonstacking and fainting clears both conditions with absolute HP
     effects.poison(b,'a','b',actions);
     assert.deepEqual(actions[1].defender_morty_datas,[{owned_morty_id:'b',hp:0,is_poisoned:false,is_paralysed:false}]);
 });
+
+test('every non-damaging loadout exhausts AP and reaches Struggle without adding an attack slot',()=>{
+    const chains = require('../lib/hit-chains.json');
+    const seen = new Set();
+    let count = 0, longest = 0;
+    for (const name of Object.keys(require('../lib/growth.json'))) {
+        const inputs = growth.initial(name,()=>8);
+        for (let level=1;level<=100;level++) {
+            const actor = combat.generate(name,'Normal',level,inputs);
+            if (!actor.owned_attacks.every(slot=>chains[slot.attack_id]?.effects.every(e=>
+                e.to_self || !['Hit','Absorb'].includes(e.type ?? 'Hit')))) continue;
+            ++count;
+            seen.add(name);
+            const target = fighter('target');
+            const own = {}, other = {};
+            const budget = actor.owned_attacks.reduce((sum,a)=>sum+a.pp,0);
+            longest = Math.max(longest,budget);
+            for (let left=budget;left>0;left--) {
+                const slot = combat.choose(actor,target);
+                assert.notEqual(slot.attack_id,'AttackStruggle');
+                const before = slot.pp;
+                combat.strike(actor,target,slot,'a','b',()=>0.5,own,other);
+                assert.equal(slot.pp,before-1);
+            }
+            const slot = combat.choose(actor,target);
+            assert.equal(slot.attack_id,'AttackStruggle');
+            const recoil = combat.strike(actor,target,slot,'a','b',()=>0.5,own,other);
+            assert.ok(recoil.effect_datas[0].damage>0);
+            assert.ok(actor.hp<actor.hp_stat);
+            assert.ok(actor.owned_attacks.every(a=>a.pp===0 && a.attack_id!=='AttackStruggle'));
+        }
+    }
+    assert.deepEqual([count,seen.size,longest],[209,16,61]);
+});
