@@ -82,6 +82,14 @@ The initial admission and each turn have distinct cutoffs. Fight Pit permits ong
 
 The `crossing` tests above also cover a Fight Pit finishing item, a final raid hit and a hunt storage grant. They move only the transaction's database clock to the boundary. The late attempt returns HTTP 409 without publishing victory, spending the item or AP, recording points, paying XP or granting the reward. The original entry cost stays paid. The tests restore the clock to show that an otherwise legal turn can still succeed once. This does not allow a retry after the actual deadline.
 
+### Interrupted battles across modes
+
+If a worker loses its in-memory battle, the isolated Node server reserves the party for up to 181 seconds after the last saved action. For enabled event modes, the reservation also ends at Fight Pit kickout or settlement, raid cleanup or rank freeze, or a Moving Mortys teleport or event end. Closing registration alone leaves ongoing fights protected. This is a recovery policy for the replacement server.
+
+A successful database-backed entry marks the expired encounter `ABANDONED` in the same transaction as the new battle. A failed entry rolls both changes back. Buying a hunt pass and checking eligibility for a legacy bot leave the previous encounter untouched. Expiry alone grants no refund, score or reward.
+
+Run `node --test test/raid.test.js` from `pocket_mortys_nodejs` with the isolated database setup above. The tests remove a worker's in-memory battle, try another mode before and after the deadline, and check saved outcomes, payments and private battle starts.
+
 ## Event entry and private stream loss
 
 The Fight Pit, Killer Asteroid and Moving Mortys battle entry responses omit the battle ID. The client needs the private `battle:start` frame to submit readiness and moves. Before this fix a missing stream could leave an inaccessible ACTIVE encounter and consume a payment. A prior login's stream could also receive a new battle.

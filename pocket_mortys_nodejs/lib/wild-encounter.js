@@ -3,6 +3,7 @@ const mortyReward = require('./morty-reward');
 const {partyRows} = require('./party');
 const {party,validateFighter} = require('./campaign-party');
 const moving = require('./moving');
+const windows = require('./encounter-windows');
 const dimensions = require('./dimensions');
 const potion = require('./shiny-potion');
 const raid = require('./raid');
@@ -114,16 +115,9 @@ function botRoster(spawn) {
 
 // Only paid event receipts reserve the party across a worker restart.
 // Ordinary interrupted wild and bot encounters allow immediate retries.
-// Installations without an event profile do not need its optional tables.
 async function checkEventParty(db,player) {
-    const modes = [];
-    if (arena.enabled()) modes.push('EXISTS (SELECT 1 FROM pit_matches m WHERE m.battle_id=w.battle_id)');
-    if (raid.enabled()) modes.push('EXISTS (SELECT 1 FROM asteroid_matches m WHERE m.battle_id=w.battle_id)');
-    if (moving.enabled()) modes.push('EXISTS (SELECT 1 FROM moving_matches m WHERE m.battle_id=w.battle_id)');
-    if (!modes.length) return;
-    const [active] = await db.execute("SELECT 1 FROM wild_encounters w WHERE w.player_id=? AND w.outcome='ACTIVE' "+
-        "AND w.updated_at>NOW()-INTERVAL 181 SECOND AND ("+modes.join(' OR ')+") LIMIT 1",[player]);
-    check(!active.length);
+    const rows=await windows.recent(db,player);
+    check(!rows.some(row=>row.owner!==null && !row.expired));
 }
 
 async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidRequest,hunt,park}={}) {
@@ -135,7 +129,7 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
     spawn.state = 'BATTLE';
     try {
         const payload = await transaction(pool,session,player,room,async (db,user,actions) => {
-            if (!pit && !raidRequest && !hunt) await checkEventParty(db,player);
+            await windows.prepare(db,user,!pit && !raidRequest && !hunt);
             if (!bot) actions.WildMorty = 1;
             else {
                 legacyTrainer = !await trainerEnrolled(db,user,!raidRequest && !hunt && !park);

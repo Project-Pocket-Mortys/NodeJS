@@ -82,15 +82,8 @@ async function purchase(db,user,body,busy,actions) {
         if (now>=event.grace_start) fail('EVENT_INACTIVE');
         if (await room(db,user)!==1) fail('NOT_IN_CORRECT_DIMENSION');
         if (user.state!=='WORLD' || busy(user.player_id)) fail('UNKNOWN');
-        // Admission can retire stale receipts and hunts past their end or
-        // teleport. A purchase must leave those rows untouched until entry.
-        const [blocked] = await db.execute("SELECT 1 FROM wild_encounters w "+
-            "LEFT JOIN moving_matches m ON m.battle_id=w.battle_id AND m.user_id=? "+
-            "LEFT JOIN moving_events e ON e.event_id=m.event_id "+
-            "WHERE w.player_id=? AND w.outcome='ACTIVE' AND w.updated_at>NOW()-INTERVAL 181 SECOND "+
-            "AND (m.battle_id IS NULL OR (m.teleport_at>? AND e.event_end>?)) LIMIT 1",
-            [user.id,user.player_id,now,now]);
-        if (blocked.length) fail('PLAYER_ALREADY_IN_EVENT');
+        const encounters = await require('./encounter-windows').recent(db,user.player_id);
+        if (encounters.some(row=>row.owner!==user.id || !row.expired)) fail('PLAYER_ALREADY_IN_EVENT');
         const team = await party(db,user);
         await validateFighter(db,team.find(m=>m.hp>0));
         const id = event.reward_morty_id;
