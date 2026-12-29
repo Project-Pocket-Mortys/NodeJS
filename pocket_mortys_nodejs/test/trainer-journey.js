@@ -12,7 +12,7 @@ test('fresh trainer reaches level 15 and retains all three quest awards through 
     for (let n=1;n<=7;n++) await env.pool.execute(
         'INSERT INTO room_ids(room_id,room_udp_host,room_udp_port,world_id,zone_id) VALUES (?,?,?,?,?)',
         [randomUUID(),'127.0.0.1','13001',String(n),'1']);
-    let session_id,live;
+    let session_id,live,worlds;
     async function post(path,fields={},expected=200) {
         const res = await fetch(env.origin+'/'+path,{method:'POST',headers:{'Content-Type':'application/json'},
             body:JSON.stringify(fields),signal:AbortSignal.timeout(10000)});
@@ -29,7 +29,10 @@ test('fresh trainer reaches level 15 and retains all three quest awards through 
         const start = await read('session:start');
         assert.ok(start.session_id && start.session_id!==session_id);
         session_id = start.session_id;
-        return call('player-details');
+        worlds = new Map(start.worlds.map(w=>[w.world_id,w.player_level]));
+        const saved = await call('player-details');
+        assert.equal(start.level,saved.level);
+        return saved;
     }
     async function read(name) {
         await until(()=>live.messages.some(([key])=>key===name));
@@ -41,7 +44,14 @@ test('fresh trainer reaches level 15 and retains all three quest awards through 
     const [starter] = initial.owned_morties;
     assert.deepEqual([initial.level,initial.xp,starter.level,starter.xp],[1,0,5,125]);
     let xp=0,level=1,wins=0,losses=0;
-    const join = world=>call('join-room',{world_id:String(world)});
+    const join = async world=>{
+        const world_id = String(world);
+        const bounds = worlds.get(world_id);
+        assert.ok(bounds && bounds.min<=level && level<=bounds.max,'Unavailable world '+world_id+' at level '+level);
+        const room = await call('join-room',{world_id});
+        assert.equal(room.world_id,world_id);
+        return room;
+    };
     async function fight(bot) {
         await call('heal');
         const [x,y] = bot.placement;
@@ -79,7 +89,7 @@ test('fresh trainer reaches level 15 and retains all three quest awards through 
         [7,15,['ItemSentientSwitchblade','ItemWristMountedMatterScanner'],'AvatarBethTheDestroyer']
     ];
     const complete = dimension_id=>call('dimensions/dispense-dimension-ftue-rewards',{dimension_id});
-    for (const [world,target] of [[1,3],[2,5],[3,8],[4,10],[6,15]]) {
+    for (const [world,target] of [[1,5],[2,10],[6,15]]) {
         const {bots} = await join(world);
         bots.sort((a,b)=>b.level-a.level || a.owned_morties.length-b.owned_morties.length);
         let failures=0;
@@ -91,9 +101,13 @@ test('fresh trainer reaches level 15 and retains all three quest awards through 
             failures = before===wins?failures+1:0;
             live.messages.length=0;
         }
-        const quest = quests.find(([,gate])=>gate===target);
-        if (!quest) continue;
-        const [id,,items,avatar] = quest;
+        const [id,,items,avatar] = quests.find(([,gate])=>gate===target);
+        assert.equal(worlds.get(String(id)).min,target);
+        assert.equal(level,target);
+        await live.close();
+        await until(()=>!env.world.activeSseConnections.has(player_id));
+        const refreshed = await login();
+        assert.deepEqual([refreshed.level,refreshed.xp],[level,xp]);
         await join(id);
         for (const item_id of items) await call('dispense-item',{item_id});
         assert.deepEqual((await complete(id)).rewards.map(r=>r.player_avatar_id),[avatar]);
