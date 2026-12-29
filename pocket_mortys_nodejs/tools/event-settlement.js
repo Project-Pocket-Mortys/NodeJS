@@ -184,6 +184,7 @@ async function settle(pool,{session_id,player_id},post,read,reconnect,peer,peerR
     assert.deepEqual(saved.owned_morties.filter(m=>m.owned_morty_id!==grantId),full.owned_morties);
     assert.deepEqual(saved.owned_morties.find(m=>m.owned_morty_id===grantId),bossReward.owned_morty);
     for (const reward of rewards) {
+        assert.deepEqual([reward.amount,reward.amount_received],[1,1]);
         assert.equal(reward.added_to_active_deck,false);
         const owned = saved.owned_morties.find(m=>m.owned_morty_id===reward.owned_morty.owned_morty_id);
         assert.deepEqual([owned.morty_id,owned.level,owned.variant],[reward.morty_id,5,reward.variant]);

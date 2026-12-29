@@ -1,4 +1,5 @@
 'use strict';
+const mortyReward = require('./morty-reward');
 
 const {accountAction,inBattle} = require('./evolution');
 const {Rejection} = require('./account');
@@ -39,8 +40,7 @@ async function purchase(db,user,battles,product,draw,project) {
         check(Object.hasOwn(divisions,morty_id) && (!division || divisions[morty_id]===division));
         const inputs = growth.initial(morty_id);
         const {row} = await storeMorty(db,user,generate(morty_id,'Normal',level,inputs),inputs);
-        morties.push({type:'MORTY',amount:1,amount_received:1,morty_id,level,variant:'Normal',added_to_active_deck:false,
-            owned_morty_limit_reached:false,owned_morty:project(row)});
+        morties.push(mortyReward(project(row)));
     }
     return {coupons:user.coupons-product.cost,result:[...items,...morties]};
 }

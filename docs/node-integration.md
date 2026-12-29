@@ -253,3 +253,40 @@ Fight Pit, Killer Asteroid and Moving Mortys now check the selected reserve unde
 From pocket_mortys_nodejs run `node --test --test-name-pattern=event.switch test/arena.test.js test/raid.test.js test/moving.test.js`. The tests cover retry into an exhausted legacy fighter followed by Struggle, voluntary switching under fire and retreat with a retained Moving Mortys pass. The isolated `--check --events` rehearsal stages a damaged capture on the bench, rejects a Pit switch, retreats through the same ready window and checks the restored collection and decks.
 
 If the only living reserve is unusable, the server still supports retreat and timeout. Whether Unity presents a retry or retreat control after this rejection remains unverified.
+
+## Single Morty grants
+
+Android 2.41.0 ARM64 uses the [same reward parser as coupon packs](node-gacha.md#applying-a-pack-in-order)
+for the player rewards in a battle turn and for a raid claim. In the PHP
+research checkout, use the extracted library and REA setup from that page
+and run the following command in default WSL.
+
+```sh
+bash tools/research/ghidra-targeted.sh /tmp/storage-rewards.json '^(MPBattleTurnOpponentData..SetFromDict|MPRaidBossInfoState.*UICollectHandler|NetworkGeneralAPI.*ClaimEventRewards).*'
+```
+
+* MPBattleTurnOpponentData.SetFromDict at RVA 0x1585818 converts the reward
+  array with MPRewardData.GetRewardDatasForDictArray. This applies to
+  captures and Moving Mortys wins delivered in battle:turn-result.
+* The raid callbacks at 0x15d54cc and 0x179c520 pass source 13 to that
+  converter and call MPPlayerData.ApplyRewardDatas.
+* Node supplies `amount: 1` and `amount_received: 1` for each successful
+  single grant in lib/morty-reward.js. This represents the stored count.
+  The parser initializes omitted amounts to zero. Original server payloads
+  and the visibility of quantity labels in Unity remain unverified.
+* Only the legacy capture path can set added_to_active_deck here. Capture
+  with campaign stats, hunt wins, raid claims and fixture packs go to
+  storage. The formatter derives species, level and variant from the
+  returned owned record. It leaves earlier saved rewards unchanged.
+
+Run from pocket_mortys_nodejs with a disposable database and the emulator
+setup described in [Android bootstrap](node-android-bootstrap.md).
+
+```sh
+node --test test/legacy-capture.test.js test/wild.test.js test/moving.test.js test/raid.test.js test/gacha.test.js
+node tools/android-server.js --check --events --shop-preview --emulator "$adb" emulator-5616
+```
+
+The event check compares the private hunt turn and raid HTTP claim with
+the reloaded collection by owned ID, including the two grant amounts
+in each response. It also checks that the original deck is unchanged.

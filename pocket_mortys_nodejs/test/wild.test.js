@@ -132,6 +132,7 @@ test('capture preserves damaged HP, spent AP, variant and private growth on relo
     assert.equal(win.outcome,'CAUGHT');
     assert.equal(win.turn_datas[0].success,true);
     const [reward] = win.player_datas.player.rewards;
+    assert.deepEqual([reward.amount,reward.amount_received],[1,1]);
     assert.equal(reward.added_to_active_deck,false);
     const captured = reward.owned_morty;
     assert.equal(captured.hp,current.hp);

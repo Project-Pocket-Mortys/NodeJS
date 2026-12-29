@@ -691,6 +691,7 @@ test('full storage at the final hit survives teleport, login and one paid expans
     const result = current.messages.find(([key])=>key==='battle:turn-result')[1];
     assert.equal(result.outcome,'WIN');
     const reward = result.player_datas.player.rewards[0].owned_morty;
+    assert.deepEqual([result.player_datas.player.rewards[0].amount,result.player_datas.player.rewards[0].amount_received],[1,1]);
     assert.equal(current.messages.filter(([key])=>key==='moving-mortys:claimed-reward').length,1);
     await current.close();
     await until(()=>!env.world.activeSseConnections.has(player_id));

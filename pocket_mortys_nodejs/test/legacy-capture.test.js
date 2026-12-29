@@ -52,6 +52,7 @@ test('default capture spends one chip per ready turn and saves a single Shiny ca
     const player = turns()[1].player_datas.player;
     assert.deepEqual(player.owned_items,[{item_id:'ItemMortyChip',quantity:0}]);
     const id = player.rewards[0].owned_morty.owned_morty_id;
+    assert.deepEqual([player.rewards[0].amount,player.rewards[0].amount_received],[1,1]);
     assert.equal(player.rewards[0].added_to_active_deck,true);
     const profile = (await post('player-details')).body;
     assert.deepEqual(profile.owned_morties.map(m=>m.owned_morty_id),['lead',id]);

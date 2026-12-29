@@ -1,4 +1,5 @@
 'use strict';
+const mortyReward = require('./morty-reward');
 const crypto = require('node:crypto');
 const {crc32} = require('node:zlib');
 const {clock,snapshotHash} = require('./arena');
@@ -196,8 +197,7 @@ async function save(db,user,pass,enemy,player,projectOwned,kickout) {
         if (total>=user.morty_slots) fail('NOT_ENOUGH_SPACE');
         const id = pass.reward_morty_id,inputs = growth.initial(id);
         const {row} = await storeMorty(db,user,generate(id,pass.variant,5,inputs),inputs);
-        reward = {type:'MORTY',morty_id:id,level:5,variant:pass.variant,added_to_active_deck:false,
-            owned_morty_limit_reached:false,owned_morty:projectOwned(row)};
+        reward = mortyReward(projectOwned(row));
         player.rewards = [reward];
     }
     if (await clock(db)>=kickout) fail('EVENT_INACTIVE');

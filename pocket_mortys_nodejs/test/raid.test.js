@@ -504,6 +504,7 @@ test('full Morty storage keeps the raid pending through expansion and failed set
     assert.deepEqual([saved.morty_slots,saved.owned_morties.length,saved.coins,saved.coupons],[450,351,2000,36]);
     assert.deepEqual(saved.decks,original.decks);
     const added = rewards[0].owned_morty;
+    assert.deepEqual([rewards[0].amount,rewards[0].amount_received],[1,1]);
     assert.deepEqual(saved.owned_morties.filter(m=>m.owned_morty_id!==added.owned_morty_id),original.owned_morties);
     assert.deepEqual(saved.owned_morties.find(m=>m.owned_morty_id===added.owned_morty_id),added);
     const [row] = await sql('SELECT * FROM owned_morties WHERE owned_morty_id=?',[added.owned_morty_id]);

@@ -1,4 +1,5 @@
 'use strict';
+const mortyReward = require('./morty-reward');
 const {party,validateFighter} = require('./campaign-party');
 const moving = require('./moving');
 const dimensions = require('./dimensions');
@@ -337,8 +338,7 @@ async function move(pool,session,battle,request,spawn,project) {
                     outcome = 'CAUGHT';
                     captured = result.id;
                     player.xp_datas = [];
-                    player.rewards = [{type:'MORTY',morty_id:enemy.morty_id,level:enemy.level,variant:enemy.variant,
-                        added_to_active_deck:false,owned_morty_limit_reached:false,owned_morty:project(result.row)}];
+                    player.rewards = [mortyReward(project(result.row))];
                 }
             } else {
                 check(type === 'ATTACK');

@@ -1,4 +1,5 @@
 'use strict';
+const mortyReward = require('./morty-reward');
 const {clock,snapshotHash} = require('./arena');
 const {Rejection,lockAccount} = require('./account');
 const {check,generate} = require('./wild-combat');
@@ -154,8 +155,7 @@ async function claim(db,user,tier,won,rank,projectOwned) {
             if (total>=user.morty_slots) fail('NOT_ENOUGH_SPACE');
             const inputs = growth.initial(id);
             const {row:owned} = await storeMorty(db,user,generate(id,'Normal',5,inputs),inputs);
-            result.push({type,morty_id:id,level:5,variant:'Normal',added_to_active_deck:false,
-                owned_morty_limit_reached:false,owned_morty:projectOwned(owned)});
+            result.push(mortyReward(projectOwned(owned)));
         } else result.push(await grant(db,user,type,n,id,'NOT_ENOUGH_SPACE'));
     }
     const [saved] = await db.execute('UPDATE asteroid_players SET grants=? WHERE event_id=? AND user_id=? AND grants IS NULL AND final_rank=?',

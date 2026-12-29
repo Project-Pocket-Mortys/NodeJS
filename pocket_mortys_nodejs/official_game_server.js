@@ -29,6 +29,7 @@ app.use(express.json());
 if (android) android.install(app);
 
 // Helper functions (assuming defined in scope)
+const mortyReward = require('./lib/morty-reward');
 const legacyTurn = require('./lib/legacy-turn');
 const {parseIdList, activeParty, parseDeckArray, legacyBattleParty} = require('./lib/party');
 const toBool = (val) => val === true || val === 1 || String(val).toLowerCase() === 'true';
@@ -4249,15 +4250,7 @@ app.post('/session/battle/move', async (req, res) => {
                         player_datas: {
                             player: {
                                 owned_items: ownedItems,
-                                rewards: [{
-                                    type: "MORTY",
-                                    morty_id: wildMortyId,
-                                    level: newMorty.level,
-                                    added_to_active_deck: !!party,
-                                    owned_morty_limit_reached: false,
-                                    variant: newMorty.variant,
-                                    owned_morty: newMorty
-                                }],
+                                rewards: [mortyReward(newMorty,!!party)],
                                 attacks_to_learn: [],
                                 move_log: {
                                     cooldown: {
