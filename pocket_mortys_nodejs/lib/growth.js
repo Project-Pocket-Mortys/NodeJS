@@ -24,14 +24,19 @@ function initial(name, draw = () => randomInt(17)) {
     ivs.hp = Math.floor((ivs.attack + ivs.defence + ivs.speed) / 3);
     return {ivs,evs:mapStats(() => 0)};
 }
-function stats(name,level,{ivs,evs}) {
+function stats(name,level,{ivs,evs,bonuses}) {
+    if (bonuses!==undefined) {
+        check(bonuses && typeof bonuses==='object' && Object.keys(bonuses).length===3);
+        for (const key of ['attack','defence','speed']) integer(bonuses[key],0,2147483647);
+    }
     const {base} = species(name);
     integer(level,1,100);
     const result = {};
     for (const key of keys) {
         const effort = Math.floor(Math.fround(Math.sqrt(integer(evs[key],0,65536))) / 4);
         const total = base[key] + integer(ivs[key],0,16) + effort + (key === 'hp' ? 50 : 0);
-        result[key+'_stat'] = Math.floor(level * total / 50) + (key === 'hp' ? 10 : 5);
+        const scaled = Math.floor(level * total / 50) + (key === 'hp' ? 10 : 5);
+        result[key+'_stat'] = integer(scaled+(bonuses?.[key] ?? 0),1,2147483647);
     }
     return result;
 }
@@ -80,7 +85,7 @@ function victory(row,inputs,enemy,wild) {
     const steps = [];
     let level = row.level;
     function snapshot(at,total) {
-        return {...rebase(row,{ivs:inputs.ivs,evs},row.morty_id,at),
+        return {...rebase(row,{...inputs,evs},row.morty_id,at),
             level:at,xp:total,xp_lower:at**3,xp_upper:(at+1)**3};
     }
     while (level < 100 && xp >= (level+1)**3) {
@@ -102,6 +107,7 @@ async function read(db,row) {
     check(receipt.player_id === row.player_id && receipt.species === row.morty_id);
     const decode = value => typeof value === 'string' ? JSON.parse(value) : value;
     const inputs = {ivs:decode(receipt.ivs),evs:decode(receipt.evs)};
+    if (receipt.seed_bonuses!=null) inputs.bonuses = decode(receipt.seed_bonuses);
     validate(row,inputs);
     return inputs;
 }

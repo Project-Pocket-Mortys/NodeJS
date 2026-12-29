@@ -1325,3 +1325,66 @@ test('level seed rehearsal keeps a fainted Morty down at 100 and declines anothe
     assert.equal(await f.stock(),1);
     assert.deepEqual(await credits(),{UseItemNumber:1,MortyLevelUp:1});
 });
+
+test('raid stat seed rehearsal stacks bonuses without changing XP, HP, AP or IVs and EVs',async t=>{
+    const f=await seedFixture(t);
+    const runtime=require('../lib/runtime');
+    const [{player_id}]=await query('SELECT player_id FROM users');
+    for (const [stat,n] of [['Attack',2],['Defence',1],['Speed',1]]) {
+        await query('INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,?,?)',[player_id,'ItemMegaSeed'+stat,n]);
+    }
+    const use=stat=>f.use({item_id:'ItemMegaSeed'+stat});
+    assert.equal((await use('Attack')).status,400);
+    runtime.statSeedFixture=true;
+    t.after(()=>{delete runtime.statSeedFixture;});
+    const read=async()=>(await query('SELECT * FROM owned_morties'))[0];
+    const before=await read();
+    const original=await growth.read(env.pool,before);
+    const [a,b]=await Promise.all([use('Attack'),use('Attack')]);
+    assert.deepEqual([a.status,b.status],[200,200]);
+    assert.equal(a.body.effect_value,10);
+    assert.deepEqual([a,b].map(r=>r.body.owned_items[0].quantity).sort(),[0,1]);
+    const pair=await Promise.all([use('Speed'),use('Speed')]);
+    assert.deepEqual(pair.map(r=>r.status).sort(),[200,409]);
+    assert.equal(pair.find(r=>r.status===200).body.effect_value,5);
+    const defence=await use('Defence');
+    assert.equal(defence.status,200);
+    assert.deepEqual(defence.body.attacks_to_learn,[]);
+    assert.deepEqual(await read(),{...before,attack_stat:31,defence_stat:21,speed_stat:15});
+    const inputs={...original,bonuses:{attack:20,defence:10,speed:5}};
+    assert.deepEqual(await growth.read(env.pool,await read()),inputs);
+    assert.deepEqual(await credits(),{UseItemNumber:3});
+    assert.equal((await f.use()).status,200);
+    const raised=await read();
+    assert.deepEqual([raised.level,raised.attack_stat,raised.defence_stat,raised.speed_stat],[6,32,22,16]);
+    delete runtime.statSeedFixture;
+    const migration=require('node:fs').readFileSync(require.resolve('../migrations/020-seed-bonuses.sql'),'utf8');
+    await env.pool.query(migration);
+    assert.deepEqual(await growth.read(env.pool,raised),inputs);
+    const profile=(await post('/session/player-details',{session_id:f.session_id})).body;
+    assert.deepEqual(profile.owned_morties.map(m=>[m.attack_stat,m.defence_stat,m.speed_stat]),[[32,22,16]]);
+    assert.doesNotMatch(JSON.stringify(profile),/bonuses|ivs|evs/);
+    assert.equal((await use('Attack')).status,400);
+    assert.deepEqual(await credits(),{UseItemNumber:3,MortyLevelUp:1});
+});
+
+test('stat seed rehearsal cannot spend on a failed bonus write, damaged receipt or reserved Morty',async t=>{
+    const f=await seedFixture(t);
+    const runtime=require('../lib/runtime');
+    runtime.statSeedFixture=true;
+    t.after(()=>{delete runtime.statSeedFixture;});
+    const item_id='ItemMegaSeedAttack';
+    await query('INSERT INTO owned_items(player_id,item_id,quantity) SELECT player_id,?,1 FROM users',[item_id]);
+    const use=()=>f.use({item_id});
+    await query("UPDATE owned_morties SET is_trading_locked='true'");
+    assert.equal((await use()).status,409);
+    await query("UPDATE owned_morties SET is_trading_locked='false'");
+    await query("CREATE TRIGGER reject_bonus BEFORE UPDATE ON morty_growth FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try { assert.equal((await use()).status,500); }
+    finally { await query('DROP TRIGGER reject_bonus'); }
+    await query('UPDATE morty_growth SET seed_bonuses=?',[JSON.stringify({attack:0,defence:-1,speed:0})]);
+    assert.equal((await use()).status,409);
+    assert.deepEqual(await query('SELECT quantity FROM owned_items WHERE item_id=?',[item_id]),[{quantity:1}]);
+    assert.deepEqual(await query('SELECT attack_stat FROM owned_morties'),[{attack_stat:11}]);
+    assert.deepEqual(await credits(),{});
+});

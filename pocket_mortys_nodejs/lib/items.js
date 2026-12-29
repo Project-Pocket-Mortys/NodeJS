@@ -15,6 +15,16 @@ const cures = new Map([['ItemPoisonCure','is_poisoned'],['ItemParalysisCure','is
 const rocks = new Set(['ItemPlutonicRock','ItemPurePlutonicRock']);
 const revivals = new Set(['ItemHalzinger','ItemPureHalzinger']);
 const supported = new Set([...healing.keys(),...cures.keys(),...rocks,...revivals,'ItemFullRecover']);
+// Pinned campaign ItemInfo values for the disposable event rehearsal only.
+const statSeeds = new Map([
+    ['ItemMegaSeedAttack',['attack',10]],
+    ['ItemMegaSeedDefence',['defence',10]],
+    ['ItemMegaSeedSpeed',['speed',5]]
+]);
+function previewSeed(id) {
+    return growth.enabled() && (id===levelSeed ? runtime.levelSeedFixture===true :
+        runtime.statSeedFixture===true && statSeeds.has(id));
+}
 function requireEffect(valid,status=409) {
     if (!valid) throw new Rejection(status,'FAILED');
 }
@@ -117,16 +127,28 @@ function installItems(app,pool,battles,project,trading) {
         requireEffect(row,404);
         requireEffect(rows.length === 1);
         await trading.projectReservations(db,user.player_id,rows);
-        if (item_id===levelSeed) {
-            requireEffect(growth.enabled() && runtime.levelSeedFixture===true);
+        if (item_id===levelSeed || statSeeds.has(item_id)) {
+            requireEffect(previewSeed(item_id));
             const inputs = await growth.read(db,row);
             const current = project(row);
             requireEffect(inputs && !current.is_trading_locked && !current.fight_pit_id);
-            const {stats,attacks_to_learn} = growth.seedLevel(row,inputs,slots(row));
+            const equipped = slots(row);
             const stock = await debit(db,user.player_id,item_id,32767);
+            let stats,attacks_to_learn=[],effect_value=1;
+            if (item_id===levelSeed) {
+                ({stats,attacks_to_learn} = growth.seedLevel(row,inputs,equipped));
+            } else {
+                const [key,gain] = statSeeds.get(item_id);
+                const bonuses = {attack:0,defence:0,speed:0,...inputs.bonuses};
+                bonuses[key] += gain;
+                effect_value = gain;
+                stats = growth.stats(row.morty_id,row.level,{...inputs,bonuses});
+                await db.execute('UPDATE morty_growth SET seed_bonuses=? WHERE owned_row_id=?',
+                    [JSON.stringify(bonuses),row.id]);
+            }
             await db.query('UPDATE owned_morties SET ? WHERE id=?',[stats,row.id]);
             const target = project({...row,...stats});
-            return {owned_morty_id,item_id,is_success:true,effect_value:1,owned_morties:[{...target,...flags(target)}],
+            return {owned_morty_id,item_id,is_success:true,effect_value,owned_morties:[{...target,...flags(target)}],
                 owned_items:[stock],attacks_to_learn};
         }
         const target = project(row);
@@ -136,9 +158,8 @@ function installItems(app,pool,battles,project,trading) {
     },{unauthorized:'FAILED',progress:result => result.item_id===levelSeed ? {UseItemNumber:1,MortyLevelUp:1} : {UseItemNumber:1}});
     app.post('/session/use-item',(req,res) => {
         const {session_id,owned_morty_id,item_id} = req.body ?? {};
-        const preview = item_id===levelSeed && growth.enabled() && runtime.levelSeedFixture===true;
         if (![session_id,owned_morty_id].every(id => typeof id === 'string' && id.trim() === id && id) ||
-            (!supported.has(item_id) && !preview)) return res.status(400).json({error:{code:'FAILED'}});
+            (!supported.has(item_id) && !previewSeed(item_id))) return res.status(400).json({error:{code:'FAILED'}});
         return use(req,res);
     });
 }

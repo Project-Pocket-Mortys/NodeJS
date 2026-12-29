@@ -1,0 +1,1 @@
+ALTER TABLE morty_growth ADD COLUMN IF NOT EXISTS seed_bonuses JSON NULL;

@@ -412,3 +412,26 @@ test('crowded boards keep personal reservations reachable without exposing other
     assert.ok(!(await a.details()).owned_morties.find(m=>m.owned_morty_id===a.key).is_trading_locked);
     assert.deepEqual(await sql('SELECT * FROM trade_offers'),[]);
 });
+
+test('raid seed bonus stays on the same fighter across trade and cannot change during an offer',async t=>{
+    const runtime=require('../lib/runtime');
+    runtime.statSeedFixture=true;
+    t.after(()=>{delete runtime.statSeedFixture;});
+    await sql("UPDATE users SET state='WORLD'");
+    const item_id='ItemMegaSeedSpeed';
+    await sql('INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,?,2)',[b.player_id,item_id]);
+    const use=()=>post('session/use-item',{session_id:b.session_id,item_id,owned_morty_id:b.key});
+    const before=(await b.details()).owned_morties.find(m=>m.owned_morty_id===b.key);
+    assert.equal((await use()).status,200);
+    const submitted=await offer();
+    assert.equal(submitted.status,200);
+    assert.equal((await use()).status,409);
+    assert.equal((await decide(submitted.body.offer.trade_offer_id)).status,200);
+    assert.equal((await use()).status,404);
+    const [saved]=await sql('SELECT * FROM owned_morties WHERE id=?',[b.id]);
+    assert.equal(saved.player_id,a.player_id);
+    assert.equal(saved.speed_stat,before.speed_stat+5);
+    assert.deepEqual(await growth.read(env.pool,saved),{...b.inputs,bonuses:{attack:0,defence:0,speed:5}});
+    assert.deepEqual(await sql('SELECT quantity FROM owned_items WHERE player_id=? AND item_id=?',[b.player_id,item_id]),
+        [{quantity:1}]);
+});
