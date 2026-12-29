@@ -183,3 +183,55 @@ test('quest rooms enforce each advertised minimum on the saved trainer level',as
         assert.equal(entered.body.world_id,world_id);
     }
 });
+
+const migrate = (player_avatar_ids,session)=>post('player-avatar/migrate',{player_avatar_ids,player_id:'q'},session);
+const rowsFor = ids=>ids.map(player_avatar_id=>({player_avatar_id}));
+test('avatar migration merges missing entries once without selecting or charging',async ()=>{
+    const ids = ['AvatarRickKarate','AvatarRickGreaser'];
+    const result = {status:200,body:rowsFor(ids)};
+    assert.deepEqual(await Promise.all([migrate(ids),migrate(ids)]),[result,result]);
+    const profile = (await post('player-details')).body;
+    assert.deepEqual(profile.owned_avatars,rowsFor(['AvatarRickDefault',...ids]));
+    assert.equal(profile.player_avatar_id,'AvatarRickDefault');
+    assert.equal(profile.coupons,7);
+    assert.deepEqual(await sql("SELECT * FROM owned_avatars WHERE player_id='q'"),[]);
+    assert.equal((await select(ids[0])).status,200);
+    assert.deepEqual(await migrate(ids),result);
+    assert.equal((await post('player-details')).body.player_avatar_id,ids[0]);
+});
+test('avatar migration rejects invalid lists and rolls back failed writes',async ()=>{
+    const before = await snapshot();
+    assert.equal((await migrate(['AvatarRickKarate'],'missing')).status,401);
+    for (const ids of [null,'AvatarRickKarate',[],['AvatarRickKarate','AvatarMadeUp'],['AvatarRickKarate','AvatarRickKarate']]) {
+        const result = await migrate(ids);
+        assert.equal(result.status,400);
+        assert.equal(result.body.error.code,ids?.length===0?'PLAYER_AVATAR_IDS_LENGTH':'PLAYER_AVATAR_IDS_INVALID');
+    }
+    await sql("CREATE TRIGGER fail_migration BEFORE UPDATE ON owned_avatars FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try { assert.equal((await migrate(['AvatarRickKarate','AvatarRickGreaser'])).status,500); }
+    finally { await sql('DROP TRIGGER fail_migration'); }
+    assert.deepEqual(await snapshot(),before);
+});
+test('avatar migration and first-visit grant preserve both sets of ownership',async ()=>{
+    await world(6);
+    const [grant,imported] = await Promise.all([complete(6),migrate(['AvatarRickKarate'])]);
+    assert.equal(grant.status,200);
+    assert.deepEqual(imported,{status:200,body:rowsFor(['AvatarRickKarate'])});
+    assert.equal(await check(6),true);
+    assert.deepEqual((await post('player-details')).body.owned_avatars.map(a=>a.player_avatar_id).sort(),
+        ['AvatarDrXenonBloom','AvatarRickDefault','AvatarRickKarate']);
+});
+
+test('avatar migration accepts the complete catalog without marking dimension quests complete',async ()=>{
+    const ids = require('../lib/avatars.json');
+    const oversized = await migrate([...ids,ids[0]]);
+    assert.deepEqual(oversized,{status:400,body:{error:{code:'PLAYER_AVATAR_IDS_LENGTH'}}});
+    assert.deepEqual(await migrate(ids),{status:200,body:rowsFor(ids)});
+    for (const id of [5,6,7]) assert.equal(await check(id),false);
+    await world(6);
+    assert.deepEqual((await complete(6)).body.rewards,[]);
+    assert.equal(await check(6),true);
+    const profile = (await post('player-details')).body;
+    assert.deepEqual(profile.owned_avatars.map(row=>row.player_avatar_id).sort(),[...ids].sort());
+    assert.equal(profile.player_avatar_id,'AvatarRickDefault');
+});

@@ -1618,7 +1618,10 @@ app.post('/session/player-details', async (req, res) => {
 
 // -------------------- 9. AVATAR MIGRATION --------------------
 
+const avatarImports = require('./lib/avatars');
+const migrateAvatars = avatarImports.migration(pool);
 app.post('/session/player-avatar/migrate', (req, res) => {
+    if (growth.enabled()) return migrateAvatars(req,res);
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('X-Powered-By', 'Express');
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -5981,6 +5984,9 @@ app.post('/user/register', async (req, res) => {
         }
 
         const player_avatar_ids = data.player_avatar_ids || [];
+        if (growth.enabled() && !avatarImports.validList(player_avatar_ids)) {
+            return res.status(400).json({error:{code:'PLAYER_AVATAR_IDS_INVALID'}});
+        }
         const avatar = player_avatar_ids[0] || null;
         const avatarJson = JSON.stringify(player_avatar_ids);
         

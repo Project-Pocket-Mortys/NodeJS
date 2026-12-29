@@ -7,6 +7,18 @@ async function verifyAvatars(pool,{session_id,player_id},post,reconnect,moveTo) 
     const profile = ()=>call('player-details');
     const before = await profile();
     const wallet = p=>[p.coins,p.coupons];
+    const imported = 'AvatarRickKarate';
+    const migrate = ()=>call('player-avatar/migrate',{player_avatar_ids:[imported]});
+    assert.deepEqual(await migrate(),[{player_avatar_id:imported}]);
+    await reconnect();
+    assert.deepEqual(await migrate(),[{player_avatar_id:imported}]);
+    const restored = await profile();
+    assert.equal(restored.owned_avatars.filter(a=>a.player_avatar_id===imported).length,1);
+    assert.equal(restored.player_avatar_id,before.player_avatar_id);
+    assert.deepEqual(wallet(restored),wallet(before));
+    await select(imported);
+    assert.equal((await profile()).player_avatar_id,imported);
+    console.log('Verified single-player avatar import, retry after reconnect and selection');
     const free = 'AvatarRickGreaser';
     assert.equal((await select(free,409)).error.code,'PLAYER_AVATAR_NOT_OWNED');
     const bought = await call('player-avatar/buy',{player_avatar_id:free});

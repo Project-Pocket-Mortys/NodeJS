@@ -696,3 +696,19 @@ for (const [level,lower,target,upper,earned] of [
     await live.close();
     await until(()=>!env.world.activeSseConnections.has(player_id));
 });
+
+test('avatar registration rejects unusable ownership before writing any starter data',async ()=>{
+    for (const player_avatar_ids of [undefined,null,[],['AvatarMissing'],['AvatarRickDefault','AvatarRickDefault'],
+        'AvatarRickDefault',['AvatarRickDefault',null]]) {
+        const invalid = await post('/user/register',{username:'Campaign',player_avatar_ids});
+        assert.deepEqual(invalid,{status:400,body:{error:{code:'PLAYER_AVATAR_IDS_INVALID'}}});
+    }
+    for (const table of ['users','owned_avatars','owned_morties','decks','owned_items','trainer_growth']) {
+        assert.deepEqual(await query('SELECT * FROM '+table),[]);
+    }
+    const player_avatar_ids = ['AvatarRickKarate','AvatarRickDefault','AvatarRickGreaser'];
+    const registered = await post('/user/register',{username:'Campaign',player_avatar_ids});
+    assert.equal(registered.status,200);
+    assert.deepEqual(registered.body.player_avatar_ids,player_avatar_ids);
+    assert.deepEqual(await query('SELECT player_avatar_id FROM users'),[{player_avatar_id:player_avatar_ids[0]}]);
+});

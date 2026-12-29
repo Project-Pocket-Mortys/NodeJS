@@ -4,7 +4,7 @@ const {Rejection} = require('./account');
 const catalog = new Set(require('./avatars.json'));
 const check = ok=>{ if (!ok) throw new Rejection(409,'FAILED'); };
 
-// Both callers hold the account lock before reading the JSON ownership list.
+// All callers hold the account lock before reading the JSON ownership list.
 async function inventory(db,player) {
     const [rows] = await db.execute('SELECT id,player_id,player_avatar_id FROM owned_avatars WHERE player_id=? LIMIT 2 FOR UPDATE',[player]);
     if (!rows.length) return {owned:[]};
@@ -18,8 +18,8 @@ async function inventory(db,player) {
     return {row,owned};
 }
 
-async function append(db,player,{row,owned},avatar) {
-    const json = JSON.stringify([...owned,avatar]);
+async function append(db,player,{row,owned},...additions) {
+    const json = JSON.stringify([...owned,...additions]);
     const [write] = row
         ? await db.execute('UPDATE owned_avatars SET player_avatar_id=? WHERE id=? AND player_id=?',[json,row.id,player])
         : await db.execute('INSERT INTO owned_avatars (player_id,player_avatar_id) VALUES (?,?)',[player,json]);
@@ -32,6 +32,24 @@ async function award(db,player,avatar) {
     if (list.owned.includes(avatar)) return [];
     await append(db,player,list,avatar);
     return [{id:avatar,type:'AVATAR',amount:1,player_avatar_id:avatar}];
+}
+
+function validList(ids) {
+    return Array.isArray(ids) && ids.length>0 && ids.length<=catalog.size &&
+        ids.every(id=>catalog.has(id)) && new Set(ids).size===ids.length;
+}
+
+function migration(pool) {
+    return accountAction(pool,async (db,user,{player_avatar_ids:ids})=>{
+        if (Array.isArray(ids) && (!ids.length || ids.length>catalog.size))
+            throw new Rejection(400,'PLAYER_AVATAR_IDS_LENGTH');
+        if (!validList(ids)) throw new Rejection(400,'PLAYER_AVATAR_IDS_INVALID');
+        const list = await inventory(db,user.player_id);
+        const missing = ids.filter(id=>!list.owned.includes(id));
+        if (missing.length) await append(db,user.player_id,list,...missing);
+        // SetAvatars merges this array. Return acknowledged IDs even on a retry.
+        return ids.map(player_avatar_id=>({player_avatar_id}));
+    },{unauthorized:'FAILED'});
 }
 
 function install(app,pool,questRewards) {
@@ -54,4 +72,4 @@ function install(app,pool,questRewards) {
             require('./growth').enabled()?handle(req,res):next());
     }
 }
-module.exports = {install,award};
+module.exports = {install,award,validList,migration};

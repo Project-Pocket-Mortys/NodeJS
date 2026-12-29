@@ -22,11 +22,25 @@ Run `node --test test/dimensions.test.js` from pocket_mortys_nodejs with Docker 
 
 ## Avatar ownership and selection
 
-With PM_NODE_GROWTH=campaign-v1, POST /session/player-avatar/buy and /session/player-avatar/set-active accept session_id and player_avatar_id. Both share an account lock and the same ownership reader as dimension grants. Corrupt JSON, repeated IDs or multiple inventory rows reject the operation without replacing the save. Existing registration and imported ownership lists are unchanged.
+With PM_NODE_GROWTH=campaign-v1, POST /session/player-avatar/buy and /session/player-avatar/set-active accept session_id and player_avatar_id. Both share an account lock and the same ownership reader as dimension grants. Corrupt JSON, repeated IDs or multiple inventory rows reject the operation without replacing the save. Existing ownership lists are preserved. New campaign registrations and imports use the checks below.
 
 * Buy appends a new catalog ID once, selects it and returns absolute coins and coupons, coins_deducted 0 and the existing AVATAR result. No external payment is involved. Repeating a grant retains one copy. A failed selection rolls back the new ownership entry.
 * Set-active requires prior ownership and returns success true. Unknown catalog IDs return PLAYER_AVATAR_ID_INVALID. An unowned selection returns PLAYER_AVATAR_NOT_OWNED.
 * Pending a policy decision, the quests-v1 fixture blocks a new shop grant for the three rewards above with INVALID_PLAYER_AVATAR. Existing owners may select them. This safeguard is local policy. The client may still present these as free selections. Ownership does not complete the quest and completing it does not change the selected avatar.
+
+### Registration and single-player imports
+
+With campaign growth enabled, POST `/user/register` requires a nonempty array of distinct catalog IDs in `player_avatar_ids`. The first ID becomes active. Malformed lists return HTTP 400 `PLAYER_AVATAR_IDS_INVALID` before account creation. The [Android bootstrap capture](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/account-bootstrap.md) shows AvatarRickDefault. The native constructor also supports several avatars.
+
+POST `/session/player-avatar/migrate` takes `session_id` and `player_avatar_ids`. The account lock protects the merge with shop and quest grants. It leaves the active avatar, balances and quest checkpoints unchanged. For example, importing AvatarRickKarate returns the following JSON array, including on retry.
+
+```json
+[{"player_avatar_id":"AvatarRickKarate"}]
+```
+
+Node acknowledges all requested IDs to allow recovery after a lost response. Empty or oversized lists return HTTP 400 `PLAYER_AVATAR_IDS_LENGTH`. Other invalid lists return HTTP 400 `PLAYER_AVATAR_IDS_INVALID`. These validation and replay rules are local choices. The catalog has 202 distinct IDs. The server trusts the client's single-player ownership for catalog imports, including prior ownership of quest avatars. A new shop grant still obeys the separate quest policy. The original server's eligibility checks are unknown.
+
+Run `node --test test/growth.test.js test/dimensions.test.js` from pocket_mortys_nodejs. The shop preview rehearsal also imports an avatar, reconnects, retries and selects it before the three quest checks.
 
 ### Android 2.41.0 evidence
 
@@ -36,6 +50,8 @@ REA 6.8.0 in default WSL verified ARM64 libil2cpp.so SHA-256 ff773be7d3718ee307f
 bash tools/research/ghidra-targeted.sh "$PWD/.research/ghidra-node-avatars.json" 'NetworkPlayerAPI\$\$(BuyAvatar|UseAvatar|Register)|NetworkPlayerAPI.*<(BuyAvatar|UseAvatar)>b__0|MPSalesmanRickCustomization(State|UI).*\$\$.*|MPPlayerAvatarDefs\$\$.*|MPPlayerData\$\$.*Avatar.*'
 ```
 
+* MPRegisterUsernameState.Register at RVA `0x15d9410` reads PlayerDefs.AvatarID. NetworkPlayerAPI.Register at `0x17a20c8` takes GetSPAvatarsToMigrate, removes the selected ID and inserts it first. GetSPAvatarsToMigrate at `0x17a2310` filters against multiplayer IDs and existing multiplayer ownership using predicates at `0x17aa1c8` and `0x17aa22c`.
+* NetworkPlayerAPI.MigrateSPAvatars at `0x17a5338` skips an empty migration. Anonymous type 45 carries session_id and player_avatar_ids. The callback at `0x17aa068` uses ParseHTTPResponse with eMigrateSPAvatarsError and an array of dictionaries, then calls MPPlayerData.SetAvatars at `0x1590c7c` with clearing disabled. The reader uses player_avatar_id. For the same Ghidra command above, use method filter `MPRegisterUsernameState.*|NetworkPlayerAPI.*(Register|MigrateSPAvatars|GetSPAvatarsToMigrate).*|MPPlayerData.*SetAvatars` and a separate output file.
 * NetworkPlayerAPI.BuyAvatar at 0x17a4ee8 and UseAvatar at 0x17a5110 construct anonymous type 44. The managed BuyAvatarResponse has coins, coupons and result at offsets 0x10, 0x14 and 0x18. The callback at 0x17a9a70 reads avatar and currency data. The managed enums eBuyAvatarError and eUseAvatarError supply the error names.
 * MPSalesmanRickCustomizationUI.AddCell at 0x15e1d28 checks local council eligibility, ownership and cost. A zero cost can produce cell state OWNED even without multiplayer ownership. UIUseHandler at 0x15e111c calls BuyAvatar when the multiplayer list lacks the ID and UseAvatar otherwise. A zero-cost row alone does not prove visibility. The server has no independent local council progress and preserves Node's free selection policy for ordinary catalog IDs.
 * UnityPy identified PlayerAvatarInfo at offset 1161848, length 52985 in the pinned uncompressed Android mpdata. All 202 entries specify coins and zero cost. The exporter verifies both SHA-256 digests before reading IDs. No campaign prices are merged.
