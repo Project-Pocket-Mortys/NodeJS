@@ -226,3 +226,25 @@ a lost worker after damage, a grace retry and an attack after a same-world
 relocation. The emulator transport check advances a disposable hardcore
 hunt, verifies abandonment and a new location on the private stream,
 rejects the stale battle ID and retries with one five-coupon payment.
+
+## First stop and world level gates
+
+The Node quests-v1 room gate requires trainer levels 1, 5, 15 and 30 for
+the first four worlds. The existing shard rotation can place a new level-1
+trainer in world 2 on easy or world 4 on hardcore. A sale during the last
+stop can leave no playable encounter before the event ends. Earlier device
+checks moved the schedule until the trainer could join.
+
+The disposable `node tools/android-server.js --check --events` run rehearses
+a replacement policy. It tries up to 64 shard IDs for an unlocked first
+world using the locked trainer level. This leaves the reward variant and
+the ten-minute rotation unchanged. Exhausted draws or a jump into a locked
+world before commit roll back the sale. Existing pass requests return the
+same shard even when a later stop needs a higher level. The easy and
+hardcore checks enter the first waypoint directly, without editing the
+schedule to gain access.
+
+This policy is pending review. Ordinary and interactive servers keep the
+original Node selection and can still sell an unreachable final stop.
+The tests in `test/moving.test.js` cover final stops, payment rollback,
+retries, subsequent jumps and a level-30 trainer starting in world 4.

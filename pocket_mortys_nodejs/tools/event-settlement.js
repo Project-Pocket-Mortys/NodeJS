@@ -305,7 +305,7 @@ async function verifyHardcorePass(pool,call,read,reconnect,previous,saved,player
     assert.notEqual(paid.shard_id,previous.shard_id);
     const firstLocation = await read('moving-mortys:post-teleport');
     assert.deepEqual(firstLocation,paid.update_data);
-    const location = await require('./android-events').reachableLocation(pool,read,firstLocation,saved.level);
+    const location = firstLocation;
     await call('session/join-room',{world_id:String(location.dimension)});
     await call('moving-mortys/battle',next);
     const first = await read('battle:start');

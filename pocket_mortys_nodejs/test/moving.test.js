@@ -1031,3 +1031,63 @@ test('changed party retreat preserves Moving Mortys damage and the paid pass',as
     assert.equal(last('battle:turn-result').outcome,'RUN');
     assert.deepEqual(await sql('SELECT outcome FROM wild_encounters'),[{outcome:'RUN'}]);
 });
+
+function gatedHunt(t) {
+    const runtime=require('../lib/runtime');
+    runtime.huntStartFixture=true;
+    t.after(()=>{ delete runtime.huntStartFixture; });
+    process.env.PM_NODE_DIMENSIONS='quests-v1';
+    t.after(()=>{ delete process.env.PM_NODE_DIMENSIONS; });
+}
+
+for (const mode of [moving.easy,moving.hard]) test('last hunt stop cannot charge a new trainer for a locked world '+mode.mode_id,async t=>{
+    gatedHunt(t);
+    await sql('UPDATE moving_events SET grace_start=?,event_end=?',[now+120,now+180]);
+    // This shard starts in world 2 on easy or 4 on hardcore. No later stop exists.
+    const locked='00000000-0000-4000-8000-000000000000';
+    const open='00000000-0000-4000-8000-000000000005';
+    let draws=0;
+    t.mock.method(require('node:crypto'),'randomUUID',()=>draws++ ? open : locked);
+    const paid=await buy(mode.mode_id);
+    assert.equal(paid.status,200);
+    assert.equal(paid.body.update_data.dimension,1);
+    assert.equal(paid.body.update_data.timestamp,now+180);
+    assert.deepEqual((await buy(mode.mode_id)).body,paid.body);
+    assert.deepEqual((await list({session_id})).body.update_data,paid.body.update_data);
+    assert.equal((await start()).status,200);
+});
+
+test('a new pass crossing into a locked stop rolls back payment and can retry',async t=>{
+    gatedHunt(t);
+    t.mock.method(require('node:crypto'),'randomUUID',()=>'00000000-0000-4000-8000-000000000005');
+    require('./late-event')(t,now+570);
+    const failed=await buy();
+    assert.equal(failed.status,409);
+    assert.equal(failed.body.error.code,'NOT_IN_CORRECT_DIMENSION');
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:1000,coupons:5}]);
+    assert.deepEqual(await sql('SELECT * FROM moving_passes'),[]);
+    assert.deepEqual(events,[]);
+    const paid=await buy();
+    assert.equal(paid.status,200);
+    assert.equal(paid.body.update_data.dimension,1);
+    await sql('UPDATE moving_events SET active_start=active_start-600');
+    const replay=await buy();
+    assert.equal(replay.status,200);
+    assert.equal(replay.body.update_data.dimension,2);
+    assert.equal(replay.body.shard_id,paid.body.shard_id);
+    assert.equal(replay.body.coins,0);
+});
+
+test('unlocked hunt starts preserve a higher world and fail safely on exhausted draws',async t=>{
+    gatedHunt(t);
+    const fourth='00000000-0000-4000-8000-000000000000';
+    t.mock.method(require('node:crypto'),'randomUUID',()=>fourth);
+    assert.equal((await buy(moving.hard.mode_id)).body.error.code,'NOT_IN_CORRECT_DIMENSION');
+    assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:5}]);
+    assert.deepEqual(await sql('SELECT * FROM moving_passes'),[]);
+    await sql('UPDATE users SET level=30');
+    const paid=await buy(moving.hard.mode_id);
+    assert.equal(paid.status,200);
+    assert.equal(paid.body.update_data.dimension,4);
+    assert.equal(paid.body.coupons,0);
+});

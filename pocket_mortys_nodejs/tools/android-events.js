@@ -19,22 +19,6 @@ async function schedule(db) {
     console.log('Three isolated events active for one hour. Test accounts start with 1000 coins and 5 coupons.');
 }
 
-// Advance only this disposable event's ten-minute jumps until the trainer can enter.
-async function reachableLocation(db,read,location,level) {
-    const {minimumLevel} = require('../lib/dimensions');
-    for (let jump=0;jump<4;jump++) {
-        if (level>=minimumLevel(String(location.dimension))) return location;
-        const [result] = await db.execute('UPDATE moving_events SET active_start=active_start-600 WHERE event_id=?',
-            [location.event_id]);
-        assert.equal(result.affectedRows,1);
-        const next = await read('moving-mortys:post-teleport');
-        assert.equal(next.shard_id,location.shard_id);
-        assert.notEqual(next.dimension,location.dimension);
-        location = next;
-    }
-    assert.fail('No reachable dimension in a full teleport cycle');
-}
-
 async function verifyEvents(db,session,post,read,reconnect) {
     const {session_id,player_id} = session;
     const call = (path,fields={})=>post(path,{session_id,...fields});
@@ -120,7 +104,7 @@ async function verifyEvents(db,session,post,read,reconnect) {
     for (const phase of ['pre-teleport','teleport','post-teleport']) {
         assert.deepEqual(await read('moving-mortys:'+phase),paid.update_data);
     }
-    const location = await reachableLocation(db,read,paid.update_data,(await call('/session/player-details')).level);
+    const location = paid.update_data;
     await call('/session/join-room',{world_id:String(location.dimension)});
     await read.disconnect();
     await post('/moving-mortys/battle',{session_id,...purchase},409);
@@ -131,4 +115,4 @@ async function verifyEvents(db,session,post,read,reconnect) {
     assert.deepEqual([profile.permits,profile.coins,profile.coupons],[49,0,5]);
     console.log('Verified Fight Pit, raid and Moving Mortys listings, live events, entries, retreats and persisted balances');
 }
-module.exports = {schedule,verifyEvents,reachableLocation};
+module.exports = {schedule,verifyEvents};

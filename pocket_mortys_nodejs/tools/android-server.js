@@ -396,6 +396,7 @@ async function main() {
     }
     for (const serial of serials) assert.match(serial,/^emulator-[0-9]+$/);
     if (routeApp) assert.ok(serials.length && !checkOnly,'Use --route-app with --emulator in interactive mode');
+    if (checkOnly && events) runtime.huntStartFixture = true;
     if (process.argv.includes('--stat-seed-fixture')) {
         assert.ok(checkOnly && events,'Use --stat-seed-fixture only with --check --events');
         runtime.statSeedFixture = true;

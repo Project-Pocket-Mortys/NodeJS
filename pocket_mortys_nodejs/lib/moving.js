@@ -64,6 +64,11 @@ function current(event,body) {
     if (!event || event.event_id!==body.event_id) fail('EVENT_INACTIVE');
     if (event.maintenance) fail('EVENT_MAINTENANCE');
 }
+function needsUnlockedStop(user,update) {
+    return require('./runtime').huntStartFixture===true && process.env.PM_NODE_DIMENSIONS==='quests-v1' &&
+        !(user.level>=require('./dimensions').minimumLevel(String(update.dimension)));
+}
+
 async function purchase(db,user,body,busy,actions) {
     // Match battle admission before taking payment, including on older saves.
     await trainerEnrolled(db,user);
@@ -92,6 +97,11 @@ async function purchase(db,user,body,busy,actions) {
         actions[mode===easy?'SpendGrind':'SpendPremium'] = cost;
         saved = {event_id:event.event_id,user_id:user.id,shard_id:crypto.randomUUID(),mode_id,currency,cost,
             reward_morty_id:id,variant:variant(mode,crypto.randomInt(10000)),reward_json:null};
+        // Rehearse an accessible first stop without changing rotation, variant or saved passes.
+        for (let attempt=1; needsUnlockedStop(user,location(event,saved,now,next)); attempt++) {
+            if (attempt>=64) fail('NOT_IN_CORRECT_DIMENSION');
+            saved.shard_id = crypto.randomUUID();
+        }
         await db.query('INSERT INTO moving_passes SET ?',saved);
     }
     // Project the location after challenge writes so the response follows a
@@ -101,6 +111,7 @@ async function purchase(db,user,body,busy,actions) {
         const at = await timestamp(db);
         if (at>=(pass?event.event_end:event.grace_start)) fail('EVENT_INACTIVE');
         payload.update_data = location(event,saved,at,next);
+        if (!pass && needsUnlockedStop(user,payload.update_data)) fail('NOT_IN_CORRECT_DIMENSION');
     };
     return {payload,beforeCommit,newPass:pass ? null : saved};
 }
