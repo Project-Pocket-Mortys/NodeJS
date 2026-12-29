@@ -33,6 +33,12 @@ Both /session/deck/edit and /session/deck/set-active serialize changes with the 
 
 Run `node --test test/evolution.test.js` for withdrawal, stale identifiers, conflicting offers, concurrent absorption, blocked in-battle changes and late SQL rollback. The launcher check uses a captured instance as the lead in deck 1 against a replacement wild spawn, attempts a mid-battle switch and restores deck 0 after retreat. These checks use disposable accounts and host HTTP/SSE. Client UI ordering still needs verification.
 
+### Room deck synchronization
+
+POST `/session/join-room`, its peer notification `room:user-added` and POST `/session/room-details` preserve active deck order. They omit stale references owned by another trainer and interpret the saved trading lock strings `1` and `true` as locked. This read-only projection leaves saved deck slots untouched. The level and placement fields of each envelope retain their existing shapes.
+
+The regression in `test/wild.test.js` sets deck 1 active with the lead inserted after the starter and a foreign ID between the two. Before repair the join returned all three entries in database order. The test checks both HTTP responses and the peer's room event callback against the two owned IDs and their lock flags. It does not establish the original server's behavior for inconsistent saves.
+
 ## Release preview and confirmation
 
 The isolated PM_NODE_GROWTH=campaign-v1 profile exposes two POST routes. Both take session_id and a nonempty owned_morty_ids array of distinct instance IDs. Success returns active_deck_id and the complete decks array with deck_id and ordered owned_morty_ids.

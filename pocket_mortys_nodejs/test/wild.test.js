@@ -1032,3 +1032,31 @@ test('currency refresh omits only the collection between wild turns and restores
     assert.equal(saved.body.owned_morties[0].owned_morty_id,f.owned_morty_id);
     assert.deepEqual(await refresh(),saved);
 });
+
+test('room join, peer announcement and refresh agree on active deck ownership, order and locks',async ()=>{
+    assert.equal((await post('/user/register',{username:'Roster',player_avatar_ids:['AvatarRickDefault']})).status,200);
+    const [{player_id,owned_morty_id:starter}] = await query('SELECT player_id,owned_morty_id FROM owned_morties');
+    const peer = randomUUID(), transferred = randomUUID(), lead = randomUUID();
+    await query("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES (?,'1','1')",[room]);
+    await query("UPDATE users SET session_id=?,state='WORLD',active_deck_id=1",[session]);
+    await query("INSERT INTO owned_morties(player_id,owned_morty_id,morty_id,hp,is_trading_locked) VALUES "+
+        "(?,?,'MortyScruffy',15,'true'),(?,?,'MortyRabbit',18,'0')",[player_id,lead,peer,transferred]);
+    await query('DELETE FROM decks');
+    await query('INSERT INTO decks(player_id,deck_id,owned_morty_ids) VALUES (?,0,?),(?,1,?)',
+        [player_id,JSON.stringify([starter]),player_id,JSON.stringify([lead,transferred,starter])]);
+    const added = [];
+    const listener = (name,data)=>{ if (name==='room:user-added') added.push(JSON.parse(data)); };
+    env.world.activeSseConnections.set(peer,listener);
+    env.world.activeRoomSseConnections.set(room,new Set([listener]));
+    const roster = response=>{
+        assert.equal(response.status,200);
+        return response.body.users.find(u=>u.player_id===player_id).owned_morties;
+    };
+    const joined = roster(await post('/session/join-room',{world_id:'1'}));
+    const refreshed = roster(await post('/session/room-details'));
+    assert.equal(added.length,1);
+    for (const members of [joined,added[0].owned_morties,refreshed]) {
+        assert.deepEqual(members.map(m=>m.owned_morty_id),[lead,starter]);
+        assert.deepEqual(members.map(m=>m.is_trading_locked),[true,false]);
+    }
+});

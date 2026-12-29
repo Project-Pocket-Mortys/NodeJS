@@ -638,43 +638,26 @@ function payloadInvolvesPlayer(payloadJson, playerId) {
     return false;
 }
 
-async function getActiveDeckMorties(playerId) {
-    const [decks] = await pool.execute("SELECT owned_morty_ids FROM decks WHERE player_id = ? LIMIT 1", [playerId]);
-    if (!decks.length || !decks[0].owned_morty_ids) return [];
-
-    let rawIds = decks[0].owned_morty_ids;
-    let mortyIds = [];
-
-    try {
-        mortyIds = typeof rawIds === 'string' ? JSON.parse(rawIds) : rawIds;
-    } catch (e) {
-        mortyIds = String(rawIds).split(',').map(id => id.trim()).filter(Boolean);
-    }
-
-    if (!Array.isArray(mortyIds) || !mortyIds.length) return [];
-
-    const placeholders = mortyIds.map(() => '?').join(',');
-    const [morties] = await pool.execute(
-        `SELECT owned_morty_id, morty_id, hp, variant, is_locked, is_trading_locked, fight_pit_id 
-         FROM owned_morties WHERE owned_morty_id IN (${placeholders})`, 
-        mortyIds
-    );
-
-    const normalized = morties.map(m => ({
-        ...m,
-        hp: parseInt(m.hp, 10),
+function roomMorty(m) {
+    return {
+        owned_morty_id: m.owned_morty_id,
+        morty_id: m.morty_id,
+        hp: Number(m.hp || 0),
+        variant: m.variant || "Normal",
         is_locked: [1, '1', true, 'true'].includes(m.is_locked),
         is_trading_locked: [1, '1', true, 'true'].includes(m.is_trading_locked),
         fight_pit_id: (!m.fight_pit_id || String(m.fight_pit_id).toLowerCase() === 'null') ? null : m.fight_pit_id
-    }));
+    };
+}
 
-    const ordered = [];
-    for (const id of mortyIds) {
-        const found = normalized.find(m => String(m.owned_morty_id) === String(id));
-        if (found) ordered.push(found);
-    }
-
-    return ordered;
+async function getActiveDeckMorties(playerId, deckId) {
+    const ids = await activeParty(pool,playerId,deckId);
+    if (!ids.length) return [];
+    const [rows] = await pool.query(
+        'SELECT player_id,owned_morty_id,morty_id,hp,variant,is_locked,is_trading_locked,fight_pit_id '+
+        'FROM owned_morties WHERE player_id=? AND owned_morty_id IN (?)',[playerId,ids]);
+    const owned = new Map(rows.filter(m=>m.player_id===playerId).map(m=>[m.owned_morty_id,m]));
+    return ids.map(id=>owned.get(id)).filter(Boolean).map(roomMorty);
 }
 
 // A stream belongs to at most one room. Increment even on leave during
@@ -2364,73 +2347,7 @@ app.post('/session/join-room', async (req, res) => {
         const users = [];
 
         for (const u of roomUsers) {
-            let owned_morties = [];
-            
-            const [decks] = await pool.execute(
-                `SELECT owned_morty_ids FROM decks WHERE player_id = ? AND deck_id = ? LIMIT 1`,
-                [u.player_id, u.active_deck_id || "0"]
-            );
-
-            if (decks.length && decks[0].owned_morty_ids) {
-                let mortyIds = [];
-                try {
-                    mortyIds = typeof decks[0].owned_morty_ids === 'string' 
-                        ? JSON.parse(decks[0].owned_morty_ids) 
-                        : decks[0].owned_morty_ids;
-                } catch (e) {
-                    mortyIds = [];
-                }
-
-                if (Array.isArray(mortyIds) && mortyIds.length > 0) {
-                    const placeholders = mortyIds.map(() => '?').join(',');
-                    const [mortyRows] = await pool.execute(
-                        `SELECT * FROM owned_morties WHERE owned_morty_id IN (${placeholders})`,
-                        mortyIds
-                    );
-
-                    for (const m of mortyRows) {
-                        owned_morties.push({
-                            owned_morty_id: m.owned_morty_id,
-                            morty_id: m.morty_id,
-                            hp: parseInt(m.hp || 0, 10),
-                            variant: m.variant || "Normal",
-                            is_locked: [1, '1', true, 'true'].includes(m.is_locked),
-                            is_trading_locked: [1, '1', true, 'true'].includes(m.is_trading_locked),
-                            fight_pit_id: (!m.fight_pit_id || String(m.fight_pit_id).toLowerCase() === 'null') ? null : m.fight_pit_id
-                        });
-                    }
-                }
-            }
-			
-			let currentPlacement;
-			// edit spawns here when our player joins.
-            if (player_id === u.player_id) {
-                if (world_id_in == 1){
-                    currentPlacement = [30, 35];
-                } else if (world_id_in == 2){
-                    currentPlacement = [21, 72];
-                } else if (world_id_in == 3){
-                    currentPlacement = [31, 50];
-                } else if (world_id_in == 4){
-                    currentPlacement = [31, 74];
-                } else if (world_id_in == 5){
-                    currentPlacement = [34, 15];
-                } else if (world_id_in == 6){
-                    currentPlacement = [49, 12];
-                } else if (world_id_in == 7){
-                    currentPlacement = [40, 84];
-                }
-            } else {
-                const livePos = roomPosition(u.player_id,room_id);
-
-                if (livePos) {
-                    currentPlacement = [
-                        livePos.x,
-                        livePos.y
-                    ];
-                }
-            }
-			
+            const owned_morties = await getActiveDeckMorties(u.player_id,u.active_deck_id);
             users.push({
                 player_id: u.player_id,
                 username: u.username,
@@ -5592,20 +5509,7 @@ app.post('/session/room-details', async (req, res) => {
                 const lookupKey = `${u.player_id}_${targetDeckId}`;
                 const rawMortyIds = deckMap[lookupKey];
 
-                let parsedIds = [];
-                if (rawMortyIds) {
-                    try {
-                        // Handle JSON array format OR comma-separated string
-                        parsedIds = typeof rawMortyIds === 'string' && rawMortyIds.trim().startsWith('[')
-                            ? JSON.parse(rawMortyIds)
-                            : String(rawMortyIds).split(',').map(id => id.trim()).filter(Boolean);
-
-                        parsedIds = parsedIds.map(id => String(id));
-                    } catch (e) {
-                        parsedIds = [];
-                    }
-                }
-
+                const parsedIds = parseIdList(rawMortyIds);
                 allTargetMortyIds = allTargetMortyIds.concat(parsedIds);
                 return { user: u, mortyIds: parsedIds };
             });
@@ -5635,16 +5539,8 @@ app.post('/session/room-details', async (req, res) => {
 
                 for (const targetOwnedMortyId of assignment.mortyIds) {
                     const m = mortiesGlobalMap[`${u.player_id}_${targetOwnedMortyId}`];
-                    if (m) {
-                        userOwnedMorties.push({
-                            owned_morty_id: m.owned_morty_id,
-                            morty_id: m.morty_id,
-                            hp: Number(m.hp || 0),
-                            variant: m.variant || "Normal",
-                            is_locked: m.is_locked === true || m.is_locked === 1,
-                            is_trading_locked: m.is_trading_locked === true || m.is_trading_locked === 1,
-                            fight_pit_id: m.fight_pit_id && m.fight_pit_id !== "null" ? m.fight_pit_id : null
-                        });
+                    if (m && m.player_id === u.player_id && m.owned_morty_id === targetOwnedMortyId) {
+                        userOwnedMorties.push(roomMorty(m));
                     }
                 }
 
