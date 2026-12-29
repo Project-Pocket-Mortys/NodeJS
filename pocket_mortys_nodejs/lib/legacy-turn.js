@@ -107,11 +107,14 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
         if (award) {
             result.reward = mixed
                 ? await settleBot(db,user,row,active,inputs,battle,enemy,project,award,actions)
-                : await award(db,user);
+                : {xp_datas:await award.morty(db),player_xp_datas:await award.trainer(db,user)};
         } else if (inputs && hp===0) {
             const reserve = battle.player.owned_morties.some(m=>m!==active &&
                 (m===item?.target ? result.snapshot.hp : m.hp)>0);
-            if (!reserve) actions.BattleCompletePvP = 1;
+            if (!reserve) {
+                const [[trainer]] = await db.execute('SELECT player_id FROM trainer_growth WHERE user_id=? FOR UPDATE',[user.id]);
+                if (trainer?.player_id===user.player_id) actions.BattleCompletePvP = 1;
+            }
         }
         const validate = ()=>{
             const spawns = battle.battle_type==='PvB' ? SpawnedBots : SpawnedMorties;

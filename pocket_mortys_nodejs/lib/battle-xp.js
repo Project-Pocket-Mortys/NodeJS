@@ -20,9 +20,10 @@ function trainerStep(user,amount) {
 
 async function awardTrainer(db,user,row,enemy,result) {
     const [[trainer]] = await db.execute(
-        'SELECT u.level,u.xp,u.xp_lower,u.xp_upper,u.streak FROM trainer_growth t JOIN users u '+
-        'ON t.user_id=u.id AND t.player_id=u.player_id WHERE u.id=? FOR UPDATE',[user.id]);
+        'SELECT t.player_id,u.level,u.xp,u.xp_lower,u.xp_upper,u.streak FROM trainer_growth t JOIN users u '+
+        'ON t.user_id=u.id WHERE u.id=? FOR UPDATE',[user.id]);
     if (trainer) {
+        if (trainer.player_id!==user.player_id) throw new Rejection(409,'FAILED');
         const step = trainerStep(trainer,growth.earned(row.level,enemy,false));
         if (step) {
             await db.query('UPDATE users SET ? WHERE id=?',[step,user.id]);
@@ -37,18 +38,23 @@ async function awardTrainer(db,user,row,enemy,result) {
 // The caller owns the transaction, inventory and HP writes, and final deadline check.
 async function settleBot(db,user,row,active,inputs,battle,enemy,project,award,actions) {
     const result = {xp_datas:[],attacks_to_learn:[]};
-    if (!await awardTrainer(db,user,row,enemy,result)) {
-        if (inputs) throw new Rejection(409,'FAILED');
-        return award(db,user);
+    // Older trainers can own verified catches. Choose progression per recipient.
+    const enrolled = await awardTrainer(db,user,row,enemy,result);
+    if (!enrolled) {
+        result.player_xp_datas = await award.trainer(db,user);
+        if (!inputs) {
+            result.xp_datas = await award.morty(db);
+            return result;
+        }
     }
     if (inputs) Object.assign(result,await awardMorty(db,row,active,inputs,enemy,false,project));
     await db.execute('INSERT INTO bot_xp_awards (battle_id,owned_row_id,xp_earned,trainer_xp) VALUES (?,?,?,?)',
         [battle.battle_id,row.id,result.xp_datas[0]?.xp_earned ?? 0,result.player_xp_datas?.xp_earned ?? 0]);
-    Object.assign(actions,{
+    if (enrolled) Object.assign(actions,{
         BattleCompletePvP:1,BattleWinPvP:1,
-        PlayerLevelUp:(result.player_xp_datas?.player_datas[0]?.level ?? user.level)-user.level,
-        MortyLevelUp:(result.xp_datas[0]?.owned_morty_datas.at(-1)?.level ?? row.level)-row.level
+        PlayerLevelUp:(result.player_xp_datas?.player_datas[0]?.level ?? user.level)-user.level
     });
+    actions.MortyLevelUp = (result.xp_datas[0]?.owned_morty_datas.at(-1)?.level ?? row.level)-row.level;
     return result;
 }
 

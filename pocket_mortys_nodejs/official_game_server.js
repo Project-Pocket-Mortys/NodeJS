@@ -5129,12 +5129,12 @@ if (battle.battle_type == "PvB") {
         const enemy = botTeam.find(m => m.owned_morty_id === wildOwnedMortyId);
         const won = enemyHpAfter===0 && !nextBotMorty;
         const hp = enemyHpAfter>0 ? playerHpAfter : playerHp;
-        const award = won ? async (db,user)=>{
-            const [[{xp,streak}]] = await db.execute('SELECT xp,streak FROM users WHERE id=?',[user.id]);
-            return {
-                xp_datas:await legacyBotMortyXp(ownedMortyId,playerId,botTeam,wildOwnedMortyId,playerHp,db),
-                player_xp_datas:await legacyBotTrainerXp({...user,xp,streak},botPayload,playerId,db)
-            };
+        const award = won ? {
+            morty:db=>legacyBotMortyXp(ownedMortyId,playerId,botTeam,wildOwnedMortyId,playerHp,db),
+            trainer:async (db,user)=>{
+                const [[{xp,streak}]] = await db.execute('SELECT xp,streak FROM users WHERE id=?',[user.id]);
+                return legacyBotTrainerXp({...user,xp,streak},botPayload,playerId,db);
+            }
         } : undefined;
         const resolved = await legacyTurn(pool,sessionId,battle,botPayload,battle.growth_actor,{
             hp,moveId,award,enemy,project:projectOwnedMorty,

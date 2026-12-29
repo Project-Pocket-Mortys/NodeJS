@@ -163,3 +163,32 @@ Run `node --test test/legacy-bots.test.js test/growth.test.js` to check
 inventory and Shiny level snapshots, retry after a failed legacy award,
 and expiry after a staged campaign award. These are server-side checks.
 Android rendering of this default trainer result remains unverified.
+
+## Older trainers with verified catches
+
+When growth is enabled and campaign bots are off, the default trainer
+battle can combine two progression histories. The server selects the
+existing XP rule independently for each recipient. This is a replacement
+compatibility decision for existing saves.
+
+| Trainer enrollment | Fighter growth record | Trainer award | Fighter award |
+|---|---|---|---|
+| Present | Present | Campaign | Campaign |
+| Present | Absent | Campaign | Unchanged |
+| Absent | Present | Legacy | Campaign |
+| Absent | Absent | Legacy | Legacy |
+
+A trainer receipt belonging to a different player rejects victory before
+commit. A missing receipt does not enroll the account. A verified fighter
+can advance a Morty level challenge on an older account. Trainer level
+and bot PvP challenges require enrollment. Campaign bot admission still
+requires an enrolled trainer.
+
+Run `node --test test/wild.test.js test/growth.test.js`. The older trainer
+scenario captures a level-5 Shiny Scruffy, edits the deck and wins against
+a level-5 MortyDefault. A failed award insert rolls back the attack and
+both XP writes. On retry the trainer receives 68 legacy XP and Scruffy
+receives 53 XP and 45 HP EVs, retaining its IVs and variant. The HTTP
+profile after reload matches the private result. A repeated attack earns
+no further award. These tests use a disposable database and simulated
+stream callbacks. Android playback remains unverified.

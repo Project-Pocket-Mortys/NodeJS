@@ -321,6 +321,40 @@ test('mixed bot box commits inventory, growth and challenges once after award fa
     assert.deepEqual(await credits(),{UseItemNumber:1,MortyLevelUp:1,PlayerLevelUp:1,BattleWinPvP:1,BattleCompletePvP:1});
 });
 
+test('verified fighter levels on an older trainer without granting campaign trainer challenges',async()=>{
+    const f=await botFixture(undefined,()=>query('DELETE FROM trainer_growth'));
+    await assign('daily','ChallengeLevelMorty');
+    await assign('weekly','ChallengePvPWin','ChallengePvPComplete50','ChallengeLevelPlayer');
+    assert.equal((await f.move()).status,200);
+    assert.deepEqual(await credits(),{MortyLevelUp:1});
+    const win=f.events.at(-1)[1].player_datas.player;
+    assert.equal(win.xp_datas[0].owned_morty_datas.at(-1).level,6);
+    assert.equal(win.player_xp_datas.xp_earned,68);
+    assert.equal((await persistedAttacks())[0].pp,11);
+    assert.deepEqual(await query('SELECT * FROM trainer_growth'),[]);
+});
+
+test('a mismatched trainer receipt cannot fall back to legacy rewards',async()=>{
+    const f=await botFixture(undefined,()=>query("UPDATE trainer_growth SET player_id='other'"));
+    assert.equal((await f.move()).status,409);
+    assert.deepEqual(f.events,[]);
+    assert.equal((await persistedAttacks())[0].pp,12);
+    assert.equal((await query('SELECT xp FROM users'))[0].xp,80);
+    assert.equal((await query('SELECT xp FROM owned_morties'))[0].xp,200);
+    assert.deepEqual(await query('SELECT * FROM bot_xp_awards'),[]);
+});
+
+for (const enrolled of [true,false]) test('mixed bot loss checks trainer enrollment '+enrolled,async()=>{
+    const f=await botFixture([{owned_morty_id:randomUUID(),morty_id:'MortyDefault',level:5,hp:30}],async()=>{
+        if (!enrolled) await query('DELETE FROM trainer_growth');
+        await query('UPDATE owned_morties SET hp=1');
+    });
+    await assign('weekly','ChallengePvPComplete50');
+    assert.equal((await f.move()).status,200);
+    assert.equal(f.events.at(-1)[1].outcome,'LOSE');
+    assert.deepEqual(await credits(),enrolled ? {BattleCompletePvP:1} : {});
+});
+
 test('bot retreats award neither trainer nor Morty XP',async () => {
     const {move} = await botFixture();
     assert.equal((await move('RUN')).status,200);

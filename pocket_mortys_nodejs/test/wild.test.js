@@ -1443,3 +1443,52 @@ test('an earlier wild knockout leaves the legacy AP maximum and balance untouche
     assert.equal(saved.hp,0);
     assert.deepEqual(JSON.parse(saved.attacks_array),slots);
 });
+
+test('an older trainer can win with a new catch and keep both progression systems on reload',async t=>{
+    const f=await legacyEncounter(t,[{attack_id:'AttackOutburst',position:0,pp:2,pp_stat:12}]);
+    await f.roll(0);
+    await f.ready();
+    assert.equal((await f.move()).status,200);
+    const caught=f.turns()[0].player_datas.player.rewards[0].owned_morty;
+    const {owned_morty_id}=caught;
+    const [slot]=caught.owned_attacks;
+    assert.equal((await post('/session/deck/edit',{deck_id:1,owned_morty_ids:[owned_morty_id]})).status,200);
+    const bot_id=randomUUID();
+    env.world.livePlayerPositions.set(f.player_id,{roomId:room,x:2,y:2});
+    env.world.SpawnedBots.set(room,[{bot_id,level:5,state:'WORLD',username:'Bot',
+        player_avatar_id:'AvatarRickDefault',placement:[2,2],owned_morties:[
+            {owned_morty_id:randomUUID(),morty_id:'MortyDefault',level:5,hp:15}
+        ]}]);
+    assert.equal((await post('/session/battle-bot',{bot_id})).status,200);
+    const [battle_id]=env.battles.keys();
+    assert.equal((await f.ready({battle_id})).status,200);
+    const hit=()=>f.move({battle_id,type:'ATTACK',move_id:slot.attack_id,owned_morty_id});
+    const fighter=async()=>(await query('SELECT * FROM owned_morties WHERE owned_morty_id=?',[owned_morty_id]))[0];
+    const before=await fighter();
+    const inputs=await growth.read(env.pool,before);
+    await query("CREATE TRIGGER fail_caught BEFORE INSERT ON bot_xp_awards FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try {
+        assert.equal((await hit()).status,500);
+        assert.deepEqual(await fighter(),before);
+        assert.deepEqual(await growth.read(env.pool,before),inputs);
+        assert.equal((await query('SELECT xp FROM users WHERE player_id=?',[f.player_id]))[0].xp,0);
+        assert.equal(f.turns().length,1);
+    } finally { await query('DROP TRIGGER fail_caught'); }
+    assert.equal((await hit()).status,200);
+    assert.equal((await hit()).status,404);
+    const result=f.turns().at(-1).player_datas.player;
+    const {body}=await post('/session/player-details',{});
+    const saved=body.owned_morties.find(m=>m.owned_morty_id===owned_morty_id);
+    assert.deepEqual(saved,result.xp_datas[0].owned_morty_datas.at(-1));
+    assert.equal(saved.xp,caught.xp+53);
+    assert.equal(saved.variant,'Shiny');
+    assert.equal(saved.owned_attacks[0].pp,slot.pp-1);
+    const after=await growth.read(env.pool,await fighter());
+    assert.deepEqual(after.ivs,inputs.ivs);
+    assert.equal(after.evs.hp,inputs.evs.hp+45);
+    assert.equal(body.xp,68);
+    assert.equal(result.player_xp_datas.xp_earned,68);
+    assert.deepEqual(await query('SELECT * FROM trainer_growth WHERE player_id=?',[f.player_id]),[]);
+    assert.deepEqual(await query('SELECT xp_earned,trainer_xp FROM bot_xp_awards WHERE battle_id=?',[battle_id]),
+        [{xp_earned:53,trainer_xp:68}]);
+});
