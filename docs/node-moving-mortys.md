@@ -63,7 +63,7 @@ If a party operation holds the lock at teleport time, the server defers the aban
 
 A delayed calendar poll can finish after the player buys a pass and starts a battle in the next hunt. Before abandoning a mismatched battle, the stream checks the live event, shard, dimension, claim and teleport deadline again. If the battle is current, the server discards the stale poll. The delayed calendar test exercises two separate passes and verifies that the level-100 Pulsing opponent remains playable after the old poll returns.
 
-If the worker exits with an active hunt, admission checks the saved battle against its event's current end time, its recorded teleport and the existing 181-second inactivity cutoff. Until the first deadline the player cannot start a duplicate. When an event ends early, the next admission marks the expired encounter abandoned in the same transaction. The interrupted hunt test drops only the in-memory battle and timer, then checks the old pass remains unchanged and the next paid pass can be used immediately.
+If the worker exits with an active hunt, admission checks the saved battle against its event's current end time, its recorded teleport and the existing 181-second inactivity cutoff. At the same stop, the player cannot start a duplicate until the first deadline. When an event ends early, the next admission marks the expired encounter abandoned in the same transaction. The interrupted hunt test drops only the in-memory battle and timer, then checks the old pass remains unchanged and the next paid pass can be used immediately.
 
 See [event entry and private stream loss](node-integration.md#event-entry-and-private-stream-loss) for payment rollback, disconnects during commit and retry behavior.
 
@@ -192,3 +192,37 @@ last claim. MariaDB retains two growth records and 24 paid reward records.
 This checks the server path independently of Android UI playback. The
 [family comparison](node-wild-coverage.md#missing-evolution-families)
 models other possible rewards without changing the event calendar.
+
+## Corrected hunt locations
+
+Two calendar revisions can share a teleport deadline even when they put
+the target on different tiles. For example, advancing the isolated calendar
+by four ten-minute jumps leaves a hardcore target in the same dimension.
+The tile can still change. Node now compares the stop start, dimension and
+coordinates in addition to the event, shard and deadline at stream polling,
+readiness and turn resolution. A stale turn abandons the encounter before
+spending AP or changing either fighter's HP. A phase change or a future
+event announcement alone leaves combat intact.
+
+Optional MariaDB migration `025-moving-stops.sql` adds a nullable stop_key
+to moving_matches after migration 011. It stores the stop start in Unix
+seconds, dimension, x and z for each new admission. This is internal
+recovery data. No HTTP or SSE fields change. A replacement worker may
+immediately retire a match from a superseded stop when the player starts
+a new battle at the current location. The pass, opponent, damage and
+payment stay intact. With no migration or a preexisting NULL key, a worker
+cannot infer the old tile. It retains the previous inactivity guard when
+the deadline is unchanged. No historical keys are backfilled.
+
+Run from the Node server folder with the isolated Android setup.
+
+```sh
+node --test --test-name-pattern=corrected.hunt test/moving.test.js
+node tools/android-server.js --check --events --trading --emulator "$adb" emulator-5616 --peer-emulator emulator-5620
+```
+
+The regressions cover an old match across two migration applications,
+a lost worker after damage, a grace retry and an attack after a same-world
+relocation. The emulator transport check advances a disposable hardcore
+hunt, verifies abandonment and a new location on the private stream,
+rejects the stale battle ID and retries with one five-coupon payment.

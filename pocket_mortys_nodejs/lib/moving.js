@@ -104,6 +104,11 @@ async function purchase(db,user,body,busy,actions) {
     return {payload,beforeCommit,newPass:pass ? null : saved};
 }
 
+// A whole-cycle calendar edit can change the tile without changing the deadline.
+// Phase changes and announcements for the following hunt do not move the target.
+function stopKey(update) {
+    return [update.previous_timestamp,update.dimension,update.location.x,update.location.z].join(':');
+}
 async function admit(db,user,body,team) {
     if (user.player_id!==body.player_id) fail('NO_SUCH_PLAYER',403);
     const {event,pass,list,now} = await state(db,user.id,true);
@@ -112,11 +117,13 @@ async function admit(db,user,body,team) {
     if (user.state!=='WORLD') fail('PLAYER_ALREADY_IN_EVENT');
     const update = list.update_data;
     if (await room(db,user)!==update.dimension) fail('NOT_IN_CORRECT_DIMENSION');
-    const [prior] = await db.execute("SELECT m.battle_id,m.teleport_at,e.event_end,w.turn_number,UNIX_TIMESTAMP(w.updated_at) AS updated "+
+    const [prior] = await db.execute("SELECT m.*,e.event_end,w.turn_number,UNIX_TIMESTAMP(w.updated_at) AS updated "+
         "FROM moving_matches m JOIN moving_events e ON e.event_id=m.event_id "+
         "JOIN wild_encounters w ON w.battle_id=m.battle_id WHERE m.user_id=? AND w.outcome='ACTIVE'",[user.id]);
     for (const old of prior) {
-        if (now<Math.min(old.event_end,old.teleport_at,Number(old.updated)+181)) fail('PLAYER_ALREADY_IN_EVENT');
+        const moved = old.event_id===event.event_id && (old.teleport_at!==update.timestamp ||
+            (old.stop_key!=null && old.stop_key!==stopKey(update)));
+        if (!moved && now<Math.min(old.event_end,old.teleport_at,Number(old.updated)+181)) fail('PLAYER_ALREADY_IN_EVENT');
         const [closed] = await db.execute("UPDATE wild_encounters SET outcome='ABANDONED' "+
             "WHERE battle_id=? AND turn_number=? AND outcome='ACTIVE'",[old.battle_id,old.turn_number]);
         check(closed.affectedRows===1);
@@ -135,11 +142,13 @@ async function admit(db,user,body,team) {
     }
     return {enemy,update,userId:user.id,closes:update.timestamp*1000,kickout:update.timestamp*1000,response:{success:true}};
 }
+function currentStop(battle,event,update) {
+    return event?.event_id===battle.huntEvent && !event.maintenance && update?.shard_id===battle.bot_id &&
+        !update.has_claimed_reward && update.timestamp*1000===battle.kickout && stopKey(update)===battle.huntStop;
+}
 async function stillHere(db,battle) {
     const {event,list} = await state(db,battle.huntUser);
-    const update = list.update_data;
-    return event?.event_id===battle.huntEvent && !event.maintenance && update?.shard_id===battle.bot_id &&
-        !update.has_claimed_reward && update.timestamp*1000===battle.kickout && update.dimension===battle.huntDimension;
+    return currentStop(battle,event,list.update_data);
 }
 
 // Android clears its current hunt on an unkeyed claim frame. A teleport can
@@ -162,15 +171,19 @@ async function currentClaim(pool,battle) {
 
 async function receipt(db,user,battle,update) {
     const [[entry]] = await db.execute('SELECT * FROM wild_encounters WHERE battle_id=?',[battle]);
-    await db.execute('INSERT INTO moving_matches SET battle_id=?,user_id=?,event_id=?,teleport_at=?,start_hash=?',
-        [battle,user.id,update.event_id,update.timestamp,snapshotHash(entry)]);
+    const [[column]] = await db.query("SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() "+
+        "AND TABLE_NAME='moving_matches' AND COLUMN_NAME='stop_key'");
+    const row = {battle_id:battle,user_id:user.id,event_id:update.event_id,teleport_at:update.timestamp,start_hash:snapshotHash(entry)};
+    if (column) row.stop_key = stopKey(update);
+    await db.query('INSERT INTO moving_matches SET ?',row);
     if (await timestamp(db)>=update.timestamp) fail('EVENT_INACTIVE');
 }
-async function validate(db,user,entry,enemy) {
+async function validate(db,user,entry,enemy,battle) {
     const [[match]] = await db.execute('SELECT * FROM moving_matches WHERE battle_id=? AND user_id=?',[entry.battle_id,user.id]);
     check(match && match.start_hash===snapshotHash(entry));
     const {event,pass,list} = await state(db,user.id,true);
-    if (!event || event.event_id!==match.event_id || !pass || event.maintenance ||
+    if (!currentStop(battle,event,list.update_data) || event.event_id!==match.event_id || !pass ||
+        (match.stop_key!=null && match.stop_key!==battle.huntStop) ||
         list.update_data.timestamp!==match.teleport_at || await room(db,user)!==list.update_data.dimension) return null;
     check(pass.shard_id===entry.spawn_id && !pass.reward_json && enemy.hp===pass.remaining_hp &&
         enemy.owned_morty_id===decode(pass.enemy_json).owned_morty_id);
@@ -207,8 +220,7 @@ function credentials(req,list) {
 // Scheduling the next hunt changes next_event_active without moving this target.
 function sameStop(a,b) {
     return b && a.event_id===b.event_id && a.shard_id===b.shard_id &&
-        a.previous_timestamp===b.previous_timestamp && a.timestamp===b.timestamp &&
-        a.dimension===b.dimension && a.location.x===b.location.x && a.location.z===b.location.z;
+        a.timestamp===b.timestamp && stopKey(a)===stopKey(b);
 }
 
 function subscribe(pool,user,send,drain,claimRevision) {
@@ -295,4 +307,4 @@ function install(app,pool,start,busy) {
         });
     }
 }
-module.exports = {currentClaim,stillHere,subscribe,install,enabled,state,admit,receipt,validate,save,variant,easy,hard,cycle};
+module.exports = {stopKey,currentStop,currentClaim,stillHere,subscribe,install,enabled,state,admit,receipt,validate,save,variant,easy,hard,cycle};

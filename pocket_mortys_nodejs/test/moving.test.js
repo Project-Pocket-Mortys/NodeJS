@@ -935,3 +935,79 @@ test('event switch allows retreat when the only living Moving Mortys reserve is 
     assert.deepEqual(await sql('SELECT remaining_hp,shard_id FROM moving_passes'),saved);
     assert.equal((await buy()).body.shard_id,pass.shard_id);
 });
+
+test('corrected hunt stop releases a lost worker without clearing paid damage or admitting duplicates',async t=>{
+    fixed(t);
+    const paid = (await buy()).body;
+    await world(paid.update_data.dimension);
+    assert.equal((await start()).status,200);
+    const old = request();
+    assert.equal((await ready()).status,200);
+    assert.equal((await move()).status,200);
+    const [saved] = await sql('SELECT * FROM moving_passes');
+    assert.ok(saved.remaining_hp>0 && saved.remaining_hp<last('battle:start').opponent.owned_morties[0].hp);
+    clearTimeout(env.battles.get(old.battle_id).timeoutId);
+    env.battles.delete(old.battle_id);
+    await sql('UPDATE moving_events SET grace_start=?',[now]);
+    assert.equal((await start()).body.error.code,'PLAYER_ALREADY_IN_EVENT');
+    await sql('UPDATE moving_events SET active_start=active_start-600');
+    const next = (await list({session_id})).body.update_data;
+    assert.equal(next.timestamp,paid.update_data.timestamp);
+    assert.notEqual(next.dimension,paid.update_data.dimension);
+    await world(next.dimension);
+    assert.equal((await start()).status,200);
+    assert.deepEqual(await sql('SELECT outcome FROM wild_encounters WHERE battle_id=?',[old.battle_id]),[{outcome:'ABANDONED'}]);
+    assert.deepEqual(await sql('SELECT * FROM moving_passes'),[saved]);
+    assert.equal(last('battle:start').opponent.owned_morties[0].hp,saved.remaining_hp);
+    assert.equal((await move('RUN')).status,200);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
+});
+
+test('corrected hunt stop in the same dimension rejects a ready attack before spending AP',async t=>{
+    fixed(t);
+    const paid = (await buy()).body;
+    await world(paid.update_data.dimension);
+    assert.equal((await start()).status,200);
+    assert.equal((await ready()).status,200);
+    const before = await sql('SELECT hp,attacks_array FROM owned_morties');
+    const [saved] = await sql('SELECT * FROM moving_passes');
+    let next;
+    for (let i=0;i<20;i++) {
+        await sql('UPDATE moving_events SET active_start=active_start-1200');
+        next = (await list({session_id})).body.update_data;
+        if (JSON.stringify(next.location)!==JSON.stringify(paid.update_data.location)) break;
+    }
+    assert.equal(next.timestamp,paid.update_data.timestamp);
+    assert.equal(next.dimension,paid.update_data.dimension);
+    assert.notDeepEqual(next.location,paid.update_data.location);
+    assert.equal((await move()).status,409);
+    assert.deepEqual(await sql('SELECT hp,attacks_array FROM owned_morties'),before);
+    assert.deepEqual(await sql('SELECT * FROM moving_passes'),[saved]);
+    assert.deepEqual(await sql('SELECT outcome FROM wild_encounters'),[{outcome:'ABANDONED'}]);
+    assert.equal((await start()).status,200);
+    assert.equal((await move('RUN')).status,200);
+});
+
+test('corrected hunt stop migration preserves an older paid match and its inactivity guard',async t=>{
+    const migration = require('node:fs').readFileSync(require.resolve('../migrations/025-moving-stops.sql'),'utf8');
+    await sql('ALTER TABLE moving_matches DROP COLUMN stop_key');
+    t.after(async ()=>{ await sql(migration); });
+    const paid = (await buy()).body;
+    await world(paid.update_data.dimension);
+    assert.equal((await start()).status,200);
+    const old = request();
+    await sql(migration);
+    await sql(migration);
+    assert.deepEqual(await sql('SELECT stop_key FROM moving_matches'),[{stop_key:null}]);
+    assert.equal((await ready()).status,200);
+    clearTimeout(env.battles.get(old.battle_id).timeoutId);
+    env.battles.delete(old.battle_id);
+    assert.equal((await start()).body.error.code,'PLAYER_ALREADY_IN_EVENT');
+    await sql('UPDATE wild_encounters SET updated_at=FROM_UNIXTIME(?) WHERE battle_id=?',[now-182,old.battle_id]);
+    assert.equal((await start()).status,200);
+    assert.deepEqual(await sql('SELECT stop_key FROM moving_matches WHERE battle_id=?',[request().battle_id]),
+        [{stop_key:moving.stopKey(paid.update_data)}]);
+    assert.equal((await move('RUN')).status,200);
+    assert.equal((await buy()).body.shard_id,paid.shard_id);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
+});

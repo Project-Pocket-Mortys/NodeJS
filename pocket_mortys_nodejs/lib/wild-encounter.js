@@ -197,7 +197,7 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
             check(canReceiveBattle(player,session));
         });
         Battles.set(payload.battle_id,{...payload,player_id:player,room_id:room,state:'ACTIVE',
-            ...(hunt ? {huntEvent:admission.update.event_id,huntUser:admission.userId,huntDimension:admission.update.dimension} : {}),
+            ...(hunt ? {huntEvent:admission.update.event_id,huntUser:admission.userId,huntStop:moving.stopKey(admission.update)} : {}),
             ...(scheduled ? {eventSpawn:spawn,kickout:admission.kickout} : {}),
             campaign:true,legacyTrainer,bot_id:bot ? spawn.bot_id : undefined,turn:0,deadline:null});
         return scheduled ? {payload,response:admission.response} : payload;
@@ -254,7 +254,7 @@ async function move(pool,session,battle,request,spawn,project) {
         const enemy = enemies.find(m=>m.hp>0);
         check(enemy && enemy.owned_morty_id === battle.opponent.active_owned_morty &&
             equal(enemies,battle.opponent.owned_morties));
-        const pass = hunt ? await moving.validate(db,user,entry,enemy) : null;
+        const pass = hunt ? await moving.validate(db,user,entry,enemy,battle) : null;
         const shard = raiding ? await raid.refresh(db,user,entry,battle) : null;
         const window = pit ? await arena.combatWindow(db,battle.meta.event_id,true) : null;
         // The party reservation defers the timer while the turn waits for SQL locks.

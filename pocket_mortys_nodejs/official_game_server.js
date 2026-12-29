@@ -1183,8 +1183,7 @@ app.get('/sse', async (req, res) => {
     req.once("close",moving.subscribe(pool,user,sseSend,async (event,update)=>{
         for (const battle of Battles.values()) {
             if (battle.player_id!==player_id || !battle.huntEvent) continue;
-            if (battle.huntEvent!==event?.event_id || event.maintenance || battle.kickout!==update?.timestamp*1000 ||
-                battle.huntDimension!==update?.dimension) {
+            if (!moving.currentStop(battle,event,update)) {
                 // A newer hunt can admit a battle while this poll is reading the calendar.
                 // Discard the stale projection if the battle still matches the live pass.
                 if (await moving.stillHere(pool,battle)) return false;

@@ -321,11 +321,38 @@ async function verifyHardcorePass(pool,call,read,reconnect,previous,saved,player
     const retry = await fresh('battle:start');
     assert.notEqual(retry.battle_id,first.battle_id);
     assert.deepEqual(retry.opponent.owned_morties,[enemy]);
-    await call('session/battle/move',{battle_id:retry.battle_id,type:'RUN',owned_morty_id:retry.player.active_owned_morty});
+    // Advance whole hardcore rotations until the same dimension has a different tile.
+    // Publish one calendar edit so the poll cannot observe an intermediate location.
+    const db = await pool.getConnection();
+    let relocated;
+    try {
+        await db.beginTransaction();
+        const [[user]] = await db.execute('SELECT id FROM users WHERE player_id=?',[player_id]);
+        for (let attempt=0;attempt<20;attempt++) {
+            await db.execute('UPDATE moving_events SET active_start=active_start-2400 WHERE event_id=?',[next.event_id]);
+            const {list} = await require('../lib/moving').state(db,user.id);
+            relocated = list.update_data;
+            if (relocated.location.x!==location.location.x || relocated.location.z!==location.location.z) break;
+        }
+        assert.notDeepEqual(relocated.location,location.location);
+        assert.deepEqual([relocated.dimension,relocated.timestamp],[location.dimension,location.timestamp]);
+        await db.commit();
+    } catch (error) {
+        await db.rollback();
+        throw error;
+    } finally { db.release(); }
+    const abandoned = await fresh('battle:turn-result');
+    assert.deepEqual([abandoned.battle_id,abandoned.outcome],[retry.battle_id,'ABANDONED']);
+    assert.deepEqual(await fresh('moving-mortys:post-teleport'),relocated);
+    await call('session/battle/ready',{battle_id:retry.battle_id},404);
+    await call('moving-mortys/battle',next);
+    const resumed = await fresh('battle:start');
+    assert.deepEqual(resumed.opponent.owned_morties,[enemy]);
+    await call('session/battle/move',{battle_id:resumed.battle_id,type:'RUN',owned_morty_id:resumed.player.active_owned_morty});
     assert.equal((await fresh('battle:turn-result')).outcome,'RUN');
     const profile = await call('session/player-details');
     assert.deepEqual([profile.coins,profile.coupons],[saved.coins,saved.coupons-5]);
     assert.deepEqual(profile.owned_morties,saved.owned_morties);
-    console.log('Verified raid-funded hardcore entry, disconnect, restored opponent and single five-coupon debit');
+    console.log('Verified raid-funded hardcore entry, disconnect, same-world teleport, restored opponent and single five-coupon debit');
 }
 module.exports = {settle};
