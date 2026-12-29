@@ -4,7 +4,7 @@ const {clock} = require('../lib/arena');
 const {eventId,health} = require('../lib/raid');
 
 // Only run after the launcher's retreat checks, on its disposable database.
-async function settle(pool,{session_id,player_id},post,read,reconnect,peer) {
+async function settle(pool,{session_id,player_id},post,read,reconnect,peer,peerRead) {
     const call = (path,fields={},expected=200)=>post('/'+path,{session_id,...fields},expected);
     const profile = ()=>call('session/player-details');
     const initial = await profile();
@@ -89,6 +89,15 @@ async function settle(pool,{session_id,player_id},post,read,reconnect,peer) {
     const [prepared] = await pool.execute('UPDATE asteroid_events SET total_damage=? WHERE event_id=? AND total_damage=0',
         [health-1,eventId]);
     assert.equal(prepared.affectedRows,1);
+    // The neighbor enters but has no hit receipt when the shard dies.
+    const neighbor = (path,fields={},expected=200)=>post('/'+path,{session_id:peer.session_id,...fields},expected);
+    await neighbor('session/join-room',{world_id:'1'});
+    const peerBefore = await neighbor('session/player-details');
+    await neighbor('session/battle-boss',{raid_boss_id:'killer_asteroid',currency:'permits'});
+    const waiting = await peerRead('battle:start');
+    assert.equal(waiting.battle_type,'PvRB');
+    assert.equal(waiting.player.player_id,peer.player_id);
+    await neighbor('session/battle/ready',{battle_id:waiting.battle_id});
     // Outburst can miss and a counter can knock out the starter. Each new entry costs a permit.
     let hit;
     for (let attempt=1;attempt<=5;attempt++) {
@@ -98,7 +107,15 @@ async function settle(pool,{session_id,player_id},post,read,reconnect,peer) {
         if (hit.outcome==='WIN') break;
     }
     assert.equal(hit.outcome,'WIN');
-    assert.equal((await call('shard/scores',{range:6})).results[0].score,1);
+    const interrupted = await peerRead('battle:turn-result');
+    assert.deepEqual([interrupted.battle_id,interrupted.outcome],[waiting.battle_id,'ABANDONED']);
+    await neighbor('session/battle/move',{battle_id:waiting.battle_id,type:'RUN'},404);
+    const peerAfter = await neighbor('session/player-details');
+    assert.equal(peerAfter.permits,peerBefore.permits-1);
+    assert.deepEqual(peerAfter.owned_morties,peerBefore.owned_morties);
+    const scores = (await call('shard/scores',{range:6})).results;
+    assert.equal(scores.length,1);
+    assert.deepEqual([scores[0].score,scores[0].is_player],[1,true]);
     const claimPit = status=>call('arena/rewards/claim',arena,status);
     const claimRaid = status=>call('event/claimRewards',raid,status);
     for (const claim of [claimPit,claimRaid]) assert.equal((await claim(409)).error.code,'NO_REWARDS_PENDING');
@@ -116,6 +133,8 @@ async function settle(pool,{session_id,player_id},post,read,reconnect,peer) {
     for (const path of ['/arena/rewards/pending/list','/event/pendingRewards']) {
         assert.deepEqual((await post(path,{session_id:peer.session_id})).result,[]);
     }
+    assert.equal((await neighbor('event/claimRewards',raid,409)).error.code,'NO_REWARDS_PENDING');
+    console.log('Verified interrupted raid entry, one permit spent and no payout without a hit');
     const tier = (await claimPit()).result;
     assert.equal(tier.length,6);
     // Spend the Pit payout in the ordinary shop. The first raid tier grants two rocks.
