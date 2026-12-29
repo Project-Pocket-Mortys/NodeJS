@@ -5,7 +5,35 @@ const {clock} = require('../lib/arena');
 const {eventId} = require('../lib/raid');
 
 // Only invoked after the Android launcher creates its own empty tmpfs database.
-async function schedule(db) {
+async function prepare(pool) {
+    // Registration needs the funds before login. Asset loading and the terms
+    // screen can take longer than the entire admission window.
+    await pool.query('ALTER TABLE users ALTER COLUMN coins SET DEFAULT 1000, ALTER COLUMN coupons SET DEFAULT 5');
+    console.log('Test accounts start with 1000 coins and 5 coupons. Events start at first valid login.');
+    let start;
+    return ()=>start ??= schedule(pool).catch(error=>{
+        start=undefined;
+        throw error;
+    });
+}
+
+async function schedule(pool) {
+    const db=await pool.getConnection();
+    try {
+        await db.beginTransaction();
+        // A lost commit reply can leave all three calendars already saved.
+        const [saved]=await db.execute('SELECT event_id FROM asteroid_events WHERE event_id=?',[eventId]);
+        if (!saved.length) await insertCalendars(db);
+        await db.commit();
+    } catch (error) {
+        db.destroy();
+        throw error;
+    }
+    db.release();
+    console.log('Three isolated events active for one hour.');
+}
+
+async function insertCalendars(db) {
     const now = await clock(db);
     const seconds = Math.floor(now/1000);
     const dates = {visible_at:now,starts_at:now,closes_at:now+3600000,
@@ -15,8 +43,6 @@ async function schedule(db) {
         ...dates,cleanup_at:now+3900000});
     await db.query('INSERT INTO moving_events SET ?',{event_id:randomUUID(),reward_morty_id:'MortyBacterium',
         active_start:seconds,grace_start:seconds+3600,event_end:seconds+7200});
-    await db.query('ALTER TABLE users ALTER COLUMN coins SET DEFAULT 1000, ALTER COLUMN coupons SET DEFAULT 5');
-    console.log('Three isolated events active for one hour. Test accounts start with 1000 coins and 5 coupons.');
 }
 
 async function verifyEvents(db,session,post,read,reconnect) {
@@ -145,4 +171,4 @@ async function verifyEvents(db,session,post,read,reconnect) {
     assert.deepEqual([profile.permits,profile.coins,profile.coupons],[49,0,5]);
     console.log('Verified Fight Pit, raid and Moving Mortys listings, live events, entries, retreats and persisted balances');
 }
-module.exports = {schedule,verifyEvents};
+module.exports = {prepare,verifyEvents};

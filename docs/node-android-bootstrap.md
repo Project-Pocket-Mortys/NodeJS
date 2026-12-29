@@ -134,7 +134,15 @@ node tools/android-server.js --events
 
 Add --trading to exercise [friend trades](node-trading.md) with two synthetic accounts and live streams.
 
-Only --events sets up Fight Pit, Killer Asteroid and a MortyBacterium hunt on the launcher's disposable database. It gives new synthetic accounts 1,000 coins and five coupons by changing column defaults inside that database. These are fixture funds. Standard registration, migration defaults and existing saves stay unchanged. Events start at database time and take entries for one hour. Fight Pit and the raid then allow five minutes of grace, a minute for cleanup and one hour for claims. Moving Mortys allows an hour of grace after the first hour. Stop the launcher to discard the fixture.
+Only --events sets up Fight Pit, Killer Asteroid and a MortyBacterium hunt on the launcher's disposable database. It gives new synthetic accounts 1,000 coins and five coupons by changing column defaults inside that database. These are fixture funds. Standard registration, migration defaults and existing saves stay unchanged. The schedules start together at database time on the first login with a valid account secret. Waiting at the terms screen, installing bundles and registering accounts leave the full hour available. Later logins share the same deadlines. Events take entries for one hour. Fight Pit and the raid then allow five minutes of grace, a minute for cleanup and one hour for claims. Moving Mortys allows an hour of grace after the first hour. Stop the launcher to discard the fixture.
+
+Run `node --test test/android-event-start.test.js` from the server directory
+to verify the launcher's timing. A failed hunt insert rolls back all three
+calendars before session rotation. Retry the login to schedule them again.
+Two concurrent first logins share a single transaction. If MariaDB committed
+but the reply was lost, the next attempt recognizes the saved raid ID and
+keeps the original schedules. This applies to newly started disposable
+launchers only. Existing sessions retain their original expiry times.
 
 The event sequence uses the first trainer and its current session stream. It compares HTTP listings with active events, enters the raid and Fight Pit, buys the easy pass twice to verify retry behavior, follows its teleport to the advertised world and enters the hunt. It verifies the private battle IDs and retreat results and checks four energy, 49 permits, zero coins and five coupons. The host driver uses the configured session transport for event calls and SSE. Client rendering, navigation and combat animations remain separate acceptance checks.
 

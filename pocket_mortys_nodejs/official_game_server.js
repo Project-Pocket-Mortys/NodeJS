@@ -1,4 +1,4 @@
-const {android,serverInterval,pickWild} = require('./lib/runtime');
+const {android,serverInterval,pickWild,startAndroidEvents} = require('./lib/runtime');
 if (!android) require('dotenv').config();
 const protocol = android ? 'http' : process.env.PROTOCOL
 const domain = android ? 'localhost:8087' : process.env.SERVER_DOMAIN
@@ -962,6 +962,7 @@ app.post('/user/login', async (req, res) => {
             });
         }
 		
+        if (startAndroidEvents) await startAndroidEvents();
         const player_id = user.player_id;
         const username = user.username;
         const level = parseInt(user.level, 10);
