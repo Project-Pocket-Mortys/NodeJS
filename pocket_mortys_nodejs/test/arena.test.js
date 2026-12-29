@@ -664,3 +664,44 @@ test('a stale Fight Pit poll cannot end a live match or announce a false expiry'
     await live.close();
     await until(()=>!env.world.activeSseConnections.has(player_id) && !env.battles.size);
 });
+
+test('a rescheduled settled Pit cannot supply new challenges while another playable Pit can',async ()=>{
+    const {periods,draw} = require('../lib/challenges');
+    const ends = periods(Math.floor(now/1000));
+    const pitTags = ['BattleCompleteArena','BattleWinArena'];
+    async function eligibleTrainer(prefix) {
+        for (let i=0;i<500;i++) {
+            const player = prefix+i;
+            if (!['daily','weekly'].every((kind,index)=>draw(player,kind,ends[kind],true,1,true)
+                .some(row=>row.tag===pitTags[index]))) continue;
+            const key = randomUUID();
+            const user = await sql("INSERT INTO users(secret,session_id,player_id,level) VALUES ('fixture',?,?,1)",[key,player]);
+            await sql('INSERT INTO trainer_growth(user_id,player_id) VALUES (?,?)',[user.insertId,player]);
+            return async ()=>{
+                const response = await post('/session/challenge/list',{session_id:key});
+                assert.equal(response.status,200);
+                assert.equal(response.body.length,9);
+                return response.body;
+            };
+        }
+        assert.fail('No trainer selected for both Pit objectives');
+    }
+    const original = await eligibleTrainer('existing');
+    const fresh = await eligibleTrainer('fresh');
+    const next = await eligibleTrainer('next');
+    const objectives = rows=>rows.filter(row=>pitTags.includes(row.tag)).map(row=>row.tag).sort();
+    const initial = await original();
+    assert.deepEqual(objectives(initial),pitTags);
+    const [schedule] = await sql('SELECT * FROM pit_events');
+    await sql('UPDATE pit_events SET closes_at=?,kickout_at=?,rewards_at=?',[now-3000,now-2000,now-1000]);
+    assert.equal((await post('/arena/rewards/list')).status,200);
+    await sql('UPDATE pit_events SET closes_at=?,kickout_at=?,rewards_at=?',
+        [schedule.closes_at,schedule.kickout_at,schedule.rewards_at]);
+    assert.equal((await enter()).body.error.code,'ARENA_NOT_ACTIVE');
+    assert.deepEqual(await original(),initial);
+    const withoutPit = await fresh();
+    assert.deepEqual(objectives(withoutPit),[]);
+    await sql('INSERT INTO pit_events SET ?',{...schedule,event_id:randomUUID()});
+    assert.deepEqual(objectives(await next()),pitTags);
+    assert.deepEqual(await fresh(),withoutPit);
+});

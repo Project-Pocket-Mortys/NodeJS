@@ -64,7 +64,10 @@ function subscribe(pool,send,drain) {
 async function playable(db) {
     if (!enabled()) return false;
     const now = await clock(db);
-    return (await visible(db,now)).some(e=>!e.maintenance && now>=e.starts_at && now<e.closes_at);
+    // A calendar edit cannot reopen a settled ladder for battle admission.
+    const [events] = await db.execute('SELECT 1 FROM pit_events WHERE maintenance=0 AND settled_rewards IS NULL '+
+        'AND visible_at<=? AND starts_at<=? AND closes_at>? LIMIT 1',[now,now,now]);
+    return events.length>0;
 }
 async function lock(db,id,{pending=false}={}) {
     check(typeof id==='string' && id.length>0,'FAILED',400);

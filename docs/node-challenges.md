@@ -12,6 +12,12 @@ The [PHP comparison and Android evidence](https://github.com/Project-Pocket-Mort
 * The daily ChallengeFriend objective pays two Great Serums on a separate claim after one approved friendship. See the [PHP policy and Android claim evidence](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/challenge-claims.md). Existing boards stay fixed until rotation.
 * [Arena assignments](node-fight-pit.md) require a playable event at draw time. See [trainer battles](node-bots.md) for opt-in combat and victory awards.
 
+## Fight Pit eligibility at board creation
+
+A trainer can draw BattleCompleteArena and BattleWinArena only when at least one Fight Pit is visible, open for new battles, out of maintenance and unsettled. The settlement snapshot closes entry even if the schedule is later moved back into the active window. This matches the admission guard in `lib/arena.js` and the [PHP challenge draw](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/lib/challenge_boards.php). Previously a calendar edit could leave both objectives eligible without a playable opponent.
+
+The regression in `test/arena.test.js` draws boards for three enrolled trainers. The first keeps the board drawn before settlement. The second receives five daily and four weekly goals with no arena objectives after the settled event is rescheduled. The third can draw both objectives once a separate playable event opens. Changing the schedule leaves existing assignments and progress intact.
+
 ## Friendship credit
 
 POST /session/friend/request and /session/friend/response lock both accounts in player ID order in all profiles. Concurrent opposite invitations create one pending request. Only its recipient can approve or decline. Duplicate or ambiguous pairs fail without changing the relationship.
