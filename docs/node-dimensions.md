@@ -67,4 +67,33 @@ Room rosters, combat rolls and battle counts vary. The run stops after 20 consec
 
 A run following the advertised world limits finished in 277 seconds. Anime unlocked at 1,003 XP after 154 victories, Anatomy Park at 4,505 XP after 387 and Froopyland at 10,526 XP after 610. The trainer had eight unsuccessful encounters. The earlier route entered worlds 2, 3 and 4 below the minimum levels in the login payload. Its battle counts do not describe this route.
 
-This test enforces the session limits in the driver. The join endpoint still accepts direct requests outside those limits. The login payload advertises a maximum of 50 in every world while campaign trainer XP allows level 100. Verify the Android world selector above level 50 before changing the join policy.
+The long journey conservatively stays inside both bounds. Direct join requests can still enter rooms below their advertised minimum. The journey does not test server enforcement.
+
+## World selection above level 50
+
+Node advertises a maximum of 50 for every world. Campaign trainer progression permits level 100. Android 2.41.0 parses both bounds, but the world selector checks the minimum and ownership. Keep the existing payload and join behavior pending a UI check. A rejection based on the advertised maximum would strand high-level accounts.
+
+### Android evidence
+
+The ARM64 libil2cpp.so SHA-256 is `ff773be7d3718ee307f6342358268748e8fa2487460e7b3857715478cb8e4326`. Addresses below are native RVAs. From the PHP research checkout in default WSL with the extracted Android split, dumper mappings and Ghidra project prepared, repeat the REA 6.8.0 inspection and targeted export.
+
+```bash
+bash tools/research/rea.sh inspect-artifact .research/android/split_config.arm64_v8a/lib/arm64-v8a/libil2cpp.so --format json
+bash tools/research/ghidra-targeted.sh /tmp/node-world-levels.json 'MPWorldDefs.*|MPWorldSelectUI.*|DimensionOverviewButton.*|MPPlayerData.*Level.*|MPWorldSelection.*'
+```
+
+| Method | ARM64 evidence |
+| --- | --- |
+| MPWorldDefs.SetUp | The dictionary lookups at `0x177810c` and `0x1778128` resolve through slots `0x2f8e0e8` and `0x2f8e0f8` to the dumper strings min and max respectively. The range constructor call is at `0x17781ac`. |
+| Range&lt;int&gt; | The constructor stores both integers at `0x221cc2c`. The getters at `0x221cc3c` and `0x221cc4c` read minimum at offset 0x10 and maximum at 0x14. |
+| MPWorldSelectUI.SetCurrentWorldId and SetUp | On the normal path, `0x1651c18` loads the minimum and `0x1651c1c` stores it at 0xa8. SetUp stores the supplied trainer level at 0xac at `0x165105c`. |
+| SetupDimensionButtons and IsPlayerLevelHighEnough | The button comparison at `0x1651e6c` sets the lock below the minimum. At `0x1652e38` the predicate reads both adjacent fields and returns trainer level greater than or equal to the minimum. |
+| MainMenuBtnPressedHandler | For selection, `0x16531f4?0x16531fc` branches away below the minimum. The ownership check at `0x1653204` precedes dispatch to WorldSelectedEvent at `0x1653228`. |
+
+This establishes the selector's comparison given its inputs. Other screens, upstream level conversion and original server restrictions remain unverified.
+
+### Node regression
+
+From `pocket_mortys_nodejs` run `node --test --test-name-pattern="world selection" test/growth.test.js`. The isolated fixtures start one XP below levels 51 and 100. A bot win adds two XP at level 50 and one at level 99 due to the campaign cap. The tests verify the battle snapshot, rejected replay, persisted XP, fresh login SSE, player details, ownership and seven HTTP room joins per account.
+
+To finish Android verification, use isolated level 51 and 100 accounts. Check the displayed trainer level, select each owned world, confirm the room loads and repeat after reconnecting. Record any failure before changing the advertised maximum or join checks.

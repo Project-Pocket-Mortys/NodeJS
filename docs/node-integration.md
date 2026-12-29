@@ -17,6 +17,8 @@ Run `node --test test/challenge-journey.js` to verify [two automatic challenge r
 
 For a fresh account that funds captures with pickups, crafting and shop purchases, run `node --test test/capture-journey.js`. See [From pickups to a wild victory](node-evolution.md#from-pickups-to-a-wild-victory) for the evolution and persistence checks.
 
+The standard suite checks [world selection above level 50](node-dimensions.md#world-selection-above-level-50) after a bot win and fresh login at levels 51 and 100.
+
 For a separate multi-minute journey from a new account through all three dimension quests, run `node --test test/trainer-journey.js`. See [From registration to Froopyland](node-dimensions.md#from-registration-to-froopyland) for the setup and checks.
 
 The fixture creates temporary MariaDB 10.11 containers with loopback ports and in-memory data directories. It imports schema definitions from the Node dump and applies migrations 001 through 013 twice in campaign fixtures. It replaces startup network calls, UDP sockets, background intervals and production listeners. Tests exercise the Express routes on loopback. Some cases deliberately trigger SQL exceptions to prove rollback. Use the test runner totals to distinguish those from failures.

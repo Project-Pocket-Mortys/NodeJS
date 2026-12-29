@@ -2,6 +2,7 @@
 const {test,beforeEach} = require('node:test');
 const assert = require('node:assert/strict');
 const {randomUUID} = require('node:crypto');
+const {openStream,until} = require('./stream');
 const {setupServer} = require('./fixture');
 const growth = require('../lib/growth');
 const env = setupServer({growth:true,challenges:true});
@@ -582,6 +583,17 @@ test('a stale stream cannot receive a bot start and a dropped write frees the tr
     assert.equal(f.spawn.state,'BATTLE');
 });
 
+async function winCampaignBot(f) {
+    for (let turn=0;turn<6;turn++) {
+        assert.equal((await f.ready()).status,200);
+        assert.equal((await f.move()).status,200);
+        if (f.turns().at(-1).outcome==='WIN') break;
+    }
+    const result = f.turns().at(-1);
+    assert.equal(result.outcome,'WIN');
+    return result;
+}
+
 for (const [dimension_id,level,lower,target,upper,items,avatar] of [
     [5,5,600,1000,1500,['ItemDragonsTear','ItemDragonsSweat'],'AvatarFrank'],
     [6,10,3600,4500,5500,[],'AvatarDrXenonBloom'],
@@ -599,13 +611,7 @@ for (const [dimension_id,level,lower,target,upper,items,avatar] of [
         assert.deepEqual(await query('SELECT * FROM dimension_progress'),[]);
         await room(1);
     });
-    for (let turn=0;turn<6;turn++) {
-        assert.equal((await f.ready()).status,200);
-        assert.equal((await f.move()).status,200);
-        if (f.turns().at(-1).outcome==='WIN') break;
-    }
-    const result = f.turns().at(-1);
-    assert.equal(result.outcome,'WIN');
+    const result = await winCampaignBot(f);
     const xp = result.player_datas.player.player_xp_datas;
     assert.equal(xp.xp_earned,2);
     const step = {level,xp:target+1,xp_lower:target,xp_upper:upper};
@@ -619,4 +625,50 @@ for (const [dimension_id,level,lower,target,upper,items,avatar] of [
     const {body} = await post('/session/player-details',{session_id:f.session_id});
     for (const [name,value] of Object.entries(step)) assert.equal(body[name],value,name);
     assert.equal(body.owned_avatars.filter(a=>a.player_avatar_id===avatar).length,1);
+});
+
+for (const [level,lower,target,upper,earned] of [
+    [51,122500,127500,132600,2],
+    [100,485100,495000,505000,1]
+]) test('world selection after bot XP reaches trainer level '+level,async t=>{
+    process.env.PM_NODE_DIMENSIONS='quests-v1';
+    t.after(()=>{delete process.env.PM_NODE_DIMENSIONS;});
+    const f = await campaignBot(t,[1],async ()=>{
+        await query('UPDATE users SET level=?,xp=?,xp_lower=?,xp_upper=?',[level-1,target-1,lower,target]);
+    });
+    const result = await winCampaignBot(f);
+    const step = {level,xp:target-1+earned,xp_lower:target,xp_upper:upper};
+    const xp = result.player_datas.player.player_xp_datas;
+    assert.equal(xp.xp_earned,earned);
+    assert.deepEqual(xp.player_datas,[step]);
+    assert.equal((await f.move()).status,404);
+    assert.deepEqual(await query('SELECT level,xp,xp_lower,xp_upper FROM users'),[step]);
+
+    const [{secret,player_id}] = await query('SELECT secret,player_id FROM users');
+    env.world.activeSseConnections.delete(player_id);
+    for (let id=2;id<=7;id++) await query(
+        "INSERT INTO room_ids(room_id,world_id,zone_id) VALUES (?,?,'1')",[randomUUID(),String(id)]);
+    const login = await post('/user/login',{secret,consent_identifier:randomUUID()});
+    assert.equal(login.status,200);
+    const url = new URL(login.body.session_url);
+    const live = await openStream(env,t,url.pathname+url.search);
+    const [,start] = live.messages.find(([name])=>name==='session:start');
+    const {session_id,worlds} = start;
+    assert.equal(start.level,level);
+    assert.notEqual(session_id,f.session_id);
+    const profile = await post('/session/player-details',{session_id});
+    for (const [key,value] of Object.entries(step)) assert.equal(profile.body[key],value,key);
+    const ownership = await post('/session/dimensions/query',{session_id});
+    assert.equal(ownership.status,200);
+    assert.deepEqual(worlds.map(w=>w.world_id).sort(),['1','2','3','4','5','6','7']);
+    for (const {world_id,player_level} of worlds) {
+        assert.equal(player_level.max,50);
+        assert.ok(start.level>=player_level.min);
+        assert.equal(ownership.body['dimension_'+world_id+'_owned'],true);
+        const room = await post('/session/join-room',{session_id,world_id});
+        assert.equal(room.status,200);
+        assert.equal(room.body.world_id,world_id);
+    }
+    await live.close();
+    await until(()=>!env.world.activeSseConnections.has(player_id));
 });
