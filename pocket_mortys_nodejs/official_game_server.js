@@ -1306,26 +1306,7 @@ app.get('/sse', async (req, res) => {
 
                 // ── PvB (Bot Battle) ─────────────────────────────────
                 if (b.battle_type === "PvB") {
-                    if (String(b.player_id) !== player_id) continue;
-
-                    if (b.timeoutId) clearTimeout(b.timeoutId);
-
-                    const bRoomId  = String(b.room_id || room_id);
-                    const bots     = SpawnedBots.get(bRoomId) || [];
-                    const staleBot = bots.find(x => String(x.bot_id) === String(b.bot_id));
-                    if (staleBot) {
-                        staleBot.state    = "WORLD";
-                        staleBot._updated = new Date().toISOString();
-                    }
-
-                    broadcastRoomSSE(bRoomId, "room:bot-state-changed", {
-                        bot_id: b.bot_id, state: "WORLD"
-                    });
-                    broadcastRoomSSE(bRoomId, "room:user-state-changed", {
-                        player_id: player_id, state: "WORLD"
-                    });
-
-                    Battles.delete(bid);
+                    if (String(b.player_id) === player_id) void expireCampaignBattle(b,'disconnect');
                     continue;
                 }
             }
@@ -3573,7 +3554,7 @@ app.post('/session/battle-wild-morty', async (req, res) => {
 // the first asynchronous lookup so a delayed duplicate cannot use a later turn.
 function campaignWindow(id) {
     const battle = Battles.get(id);
-    if (battle?.campaign || battle?.battle_type==='PvWM') return {battle,turn:battle.turn,deadline:battle.deadline};
+    if (battle?.campaign || ['PvWM','PvB'].includes(battle?.battle_type)) return {battle,turn:battle.turn,deadline:battle.deadline};
 }
 
 function sameCampaignWindow(window,battle) {
@@ -3657,8 +3638,8 @@ async function expireCampaignBattle(battle,reason='timer',partyReserved=false) {
     const release = partyReserved ? null : reserveParty(player_id);
     if (!partyReserved && !release) return retry(200);
     try {
-        // Default wild encounters have no SQL ledger. The live battle owns the timer.
-        if (!battle.campaign && battle.battle_type==='PvWM') return finishAbandonedBattle(battle,reason);
+        // Default wild and bot encounters have no SQL ledger. The live battle owns the timer.
+        if (!battle.campaign && ['PvWM','PvB'].includes(battle.battle_type)) return finishAbandonedBattle(battle,reason);
         // A pre-start poll or a deferred cleanup can run after a paid admission.
         if (reason==='pit' && await arena.combatWindow(pool,battle.meta.event_id)) return;
         if (reason==='raid') {
@@ -3724,7 +3705,7 @@ app.post('/session/battle/ready', async (req, res) => {
             if (battle.readyPlayers.has(playerId)) return res.json({success:true});
             battle.readyPlayers.add(playerId);
         }
-        if (battle.campaign || battle.battle_type==='PvWM') {
+        if (battle.campaign || ['PvWM','PvB'].includes(battle.battle_type)) {
             if (battle.player_id !== playerId || battle.room_id !== roomId ||
                 battle.player._meta?.session_id !== sessionId) return res.status(403).json({success:false});
             if (battle.battle_type==='PvA' && !await arena.combatWindow(pool,battle.meta.event_id)) {
@@ -5028,14 +5009,19 @@ if (battle.battle_type == "PvB") {
     let outcome = "CONTINUE";
     let turnDatas = [];
     let campaignReward;
-    if (growth.enabled()) {
-        releaseMove = reserveParty(playerId);
-        if (!releaseMove || (type === 'ATTACK' && (battle.player_hp <= 0 ||
-            ownedMortyId !== battle.player_active_morty ||
-            (moveId !== 'AttackStruggle' && !battle.growth_actor?.owned_attacks.some(a => a.attack_id === moveId && a.pp > 0))))) {
-            return res.status(409).json({success:false});
-        }
+    if (!sameCampaignWindow(arrival,battle) || battle.room_id!==roomId ||
+        battle.player._meta.session_id!==sessionId || battle.state!=='ACTIVE' ||
+        !['ATTACK','RUN'].includes(type)) return res.status(409).json({success:false});
+    releaseMove = reserveParty(playerId);
+    if (!releaseMove) return res.status(409).json({success:false});
+    if ((battle.deadline ?? battle.readyBy)<=Date.now()) {
+        await expireCampaignBattle(battle,'timer',true);
+        return res.status(409).json({success:false});
     }
+    if (type==='ATTACK' && (!battle.deadline || battle.player_hp<=0 ||
+        ownedMortyId!==battle.player_active_morty ||
+        (moveId!=='AttackStruggle' && !battle.growth_actor.owned_attacks.some(a=>a.attack_id===moveId && a.pp>0))))
+        return res.status(409).json({success:false});
     let xpDatas = [];
 
     const aiMove = getAiMove();
@@ -5053,7 +5039,7 @@ if (battle.battle_type == "PvB") {
     const botPayload = roomBots.find(
         b => String(b.bot_id) === String(battle.bot_id)
     );
-    if (!botPayload) {
+    if (botPayload?.state!=='BATTLE') {
         console.log(`[PvB] Bot ${battle.bot_id} does not exist in room ${roomId}`);
         return res.status(409).json({ success: false, error: "Bot does not exist in this room" });
     }
@@ -5132,7 +5118,7 @@ if (battle.battle_type == "PvB") {
                 outcome = "LOSE";
             }
 
-            await sendPrivateSSE(playerId, "battle:turn-result", {
+            deliverCampaignFrame(battle, "battle:turn-result", {
                 battle_id: battleId,
                 outcome: outcome,
                 turn_datas: turnDatas,
@@ -5148,7 +5134,7 @@ if (battle.battle_type == "PvB") {
                     },
                     opponent: {}
                 },
-                battle_abandoned: true
+                battle_abandoned: false
             });
 
         } else {
@@ -5181,7 +5167,7 @@ if (battle.battle_type == "PvB") {
                 });
 
                 outcome = "CONTINUE";
-                await sendPrivateSSE(playerId, "battle:turn-result", {
+                deliverCampaignFrame(battle, "battle:turn-result", {
                     battle_id: battleId,
                     outcome,
                     turn_datas: turnDatas,
@@ -5221,10 +5207,7 @@ if (battle.battle_type == "PvB") {
     // CONDITIONAL EMISSION PIPELINE
     // ========================
     if (type === "RUN") {
-        botPayload.state    = "WORLD";                          // was wildPayload — undefined in PvB
-        botPayload._updated = new Date().toISOString();
-
-        await sendPrivateSSE(playerId, "battle:turn-result", {
+        deliverCampaignFrame(battle, "battle:turn-result", {
             battle_id: battleId,
             outcome: "RUN",
             turn_datas: turnDatas,
@@ -5243,27 +5226,13 @@ if (battle.battle_type == "PvB") {
             battle_abandoned: true
         });
 
-        await broadcastRoomSSE(roomId, "room:bot-state-changed", {  // was room:wild-morty-state-changed
-            bot_id: battle.bot_id,
-            state: "WORLD"
-        });
-        await broadcastRoomSSE(roomId, "room:user-state-changed", {
-            player_id: playerId,
-            state: "WORLD"
-        });
 
-        Battles.delete(battleId);
-    }
-
-    if (outcome === "WIN") {
-        botPayload.state    = "WORLD";
-        botPayload._updated = new Date().toISOString();
-		
-		const trainer = campaignReward ? campaignReward.player_xp_datas :
+    } else if (outcome === "WIN") {
+        const trainer = campaignReward ? campaignReward.player_xp_datas :
             await legacyBotTrainerXp(userRows[0],botPayload,playerId);
         battle.state = 'ENDED';
 
-        sendPrivateSSE(playerId, "battle:turn-result", {
+        deliverCampaignFrame(battle, "battle:turn-result", {
             battle_id: battleId,
             outcome: "WIN",
             turn_datas: turnDatas,
@@ -5290,34 +5259,16 @@ if (battle.battle_type == "PvB") {
             }
         });
 
-        await broadcastRoomSSE(roomId, "room:bot-state-changed", {
-            bot_id: battle.bot_id,
-            state: "WORLD"
-        });
-        await broadcastRoomSSE(roomId, "room:user-state-changed", {
-            player_id: playerId,
-            state: "WORLD"
-        });
-
-        Battles.delete(battleId);
     }
 
-    if (outcome === "LOSE") {
-        botPayload.state    = "WORLD";
-        botPayload._updated = new Date().toISOString();
-
-        await broadcastRoomSSE(roomId, "room:bot-state-changed", {
-            bot_id: battle.bot_id,
-            state: "WORLD"
-        });
-        await broadcastRoomSSE(roomId, "room:user-state-changed", {
-            player_id: playerId,
-            state: "WORLD"
-        });
-
-        Battles.delete(battleId);
+    if (type==='RUN' || outcome!=='CONTINUE') {
+        finishCampaignBattle(battle,botPayload,false);
+    } else {
+        clearTimeout(battle.timeoutId);
+        battle.deadline = null;
+        battle.turn++;
+        waitForCampaignReady(battle);
     }
-
 } // end of PvB battle
 
         // ========================
@@ -6507,13 +6458,12 @@ app.post('/session/battle-bot', async (req, res) => {
         const bdy = playerPos.y - botY;
         const botDistance = Math.sqrt(bdx * bdx + bdy * bdy);
 
-        if (botDistance > MAX_BOT_BATTLE_DISTANCE) {
+        if (!Number.isFinite(botDistance) || botDistance > MAX_BOT_BATTLE_DISTANCE) {
             console.warn(`[PROXIMITY BLOCK] Player ${playerId} at [${playerPos.x},${playerPos.y}] tried to battle bot at [${botX},${botY}] dist=${botDistance.toFixed(2)}`);
             return res.status(403).json({ success: false, error: "Too far from bot to initiate battle" });
         }
 		
         if (growth.enabled() && process.env.PM_NODE_BOTS === 'campaign-v1') {
-            if (!Number.isFinite(botDistance)) return res.status(403).json({success:false});
             const payload = await wild.start(pool,sessionId,playerId,roomId,botPayload,projectOwnedMorty,true);
             waitForCampaignReady(Battles.get(payload.battle_id));
             if (!deliverCampaignFrame(payload,'battle:start',payload)) {
@@ -6544,7 +6494,7 @@ app.post('/session/battle-bot', async (req, res) => {
 
         // 1. Collect ALL Morties formatted for the opponent payload
         const opponentOwnedMorties = morties.map((m) => ({
-            owned_morty_id: m.owned_morty_id || botIdInput,
+            owned_morty_id: m.owned_morty_id || crypto.randomUUID(),
             morty_id: m.morty_id || botPayload.morty_id || "MortyAndroid",
             level: parseInt(m.level || 5, 10),
             xp: parseInt(m.xp || 5, 10),
@@ -6643,10 +6593,7 @@ app.post('/session/battle-bot', async (req, res) => {
                 break;
             }
         }
-        // Last-resort fallback if everything is fainted, take first deck element
-        if (!activeOwnedMorty && deckMortyIds.length > 0) {
-            activeOwnedMorty = deckMortyIds[0];
-        }
+        if (!activeOwnedMorty) return res.status(409).json({success:false});
 
         // 8. Assemble active battle configuration team array payload
         const ownedMortiesPayloadArray = [];
@@ -6711,9 +6658,9 @@ app.post('/session/battle-bot', async (req, res) => {
 
         // Start with the first living Morty in the bot's team.
         const firstLivingOpponentMorty = opponentOwnedMorties.find(m => Number(m.hp) > 0);
-        const activeOpponentMortyId = firstLivingOpponentMorty?.owned_morty_id
-            || opponentOwnedMorties[0]?.owned_morty_id
-            || botIdInput;
+        if (!firstLivingOpponentMorty || new Set(opponentOwnedMorties.map(m=>m.owned_morty_id)).size!==opponentOwnedMorties.length)
+            return res.status(409).json({success:false});
+        const activeOpponentMortyId = firstLivingOpponentMorty.owned_morty_id;
 
         const opponentPayload = {
             player_id: botPayload.bot_id,
@@ -6744,7 +6691,14 @@ app.post('/session/battle-bot', async (req, res) => {
 		
 		const battleType = "PvB";
 
+        // Recheck after SQL reads. No await between claiming the room bot and publishing the battle.
+        if (!SpawnedBots.get(roomId)?.includes(botPayload) || botPayload.state!=='WORLD' ||
+            inBattle(Battles,playerId) || !wild.canReceiveBattle(playerId,sessionId))
+            return res.status(409).json({success:false});
+        botPayload.state = 'BATTLE';
         Battles.set(battleId, {
+            player: playerPayload,
+            turn: 0,
             battle_id: battleId,
             battle_type: battleType,
             player_id: playerId,
@@ -6773,7 +6727,12 @@ app.post('/session/battle-bot', async (req, res) => {
             meta: {}
         };
         
-        await sendPrivateSSE(playerId, "battle:start", finalBroadcastPayload);
+        const battle = Battles.get(battleId);
+        if (!deliverCampaignFrame(battle,'battle:start',finalBroadcastPayload)) {
+            await expireCampaignBattle(battle,'undelivered',true);
+            return res.status(409).json({success:false});
+        }
+        waitForCampaignReady(battle);
         await broadcastRoomSSE(roomId, "room:bot-state-changed", { bot_id: botIdInput, state: "BATTLE" });
         //await broadcastRoomSSE(roomId, "room:user-state-changed", { player_id: playerId, state: "BATTLE" });
 

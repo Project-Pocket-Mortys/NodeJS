@@ -181,6 +181,10 @@ async function botFixture(roster,prepare) {
     const [name,startEvent] = events.shift();
     const {battle_id} = startEvent;
     assert.equal(name,'battle:start');
+    if (process.env.PM_NODE_BOTS!=='campaign-v1') {
+        assert.equal((await post('/session/battle/ready',{session_id,battle_id})).status,200);
+        events.shift();
+    }
     const move = (type='ATTACK') => post('/session/battle/move',{session_id,battle_id,type,owned_morty_id,move_id:'AttackOutburst'});
     return {move,events,foreign,session_id,battle_id,owned_morty_id,startEvent,bot_id};
 }

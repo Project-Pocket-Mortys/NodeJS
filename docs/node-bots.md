@@ -56,3 +56,24 @@ One test joins a generated room, starts and retreats twice per bot, checks
 new identities with identical starting combat stats, and refreshes the
 roster. Another forces a level-102 roll and compares the level-100 room
 response with fresh SSE bot events. Neither test verifies Unity rendering.
+
+## Default bot reservations
+
+With campaign bots off, the server keeps each fight in memory. A living
+party and a writable owner stream are required. One player can hold one
+bot and each bot can have one owner. A failed start delivery, disconnect,
+timeout, retreat, victory or defeat releases the reservation. Start frames
+omit private session metadata.
+
+The default handler now uses the same replacement timing as wild fights.
+Allow 180 seconds for readiness after start or a continued turn and 30
+seconds for an attack after readiness. Retreat remains available before
+readiness. Requests arriving in the same turn cannot both finish it.
+The client supplies no turn number, so a retry after the next readiness
+cannot be distinguished from a new action.
+
+Run `node --test test/legacy-bots.test.js` from the server directory.
+These HTTP, MariaDB and simulated stream tests cover reservation races,
+failed delivery, readiness, expiry and terminal outcomes. Default damage,
+AP persistence, atomic XP settlement, switching and item use still need
+work. No migration or Android UI verification accompanies this change.

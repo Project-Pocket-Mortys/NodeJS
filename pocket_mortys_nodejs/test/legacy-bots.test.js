@@ -1,0 +1,118 @@
+'use strict';
+const {test,beforeEach} = require('node:test');
+const assert = require('node:assert/strict');
+const env = require('./fixture').setupServer();
+const sql = async (q,args=[]) => (await env.pool.query(q,args))[0];
+let battle_id,frames,neighbor,spawn;
+async function post(path,body={}) {
+    const res = await fetch(env.origin+'/session/'+path,{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({session_id:'s',battle_id,...body})});
+    return {status:res.status,body:await res.json()};
+}
+const start = (session_id='s',bot_id='bot')=>post('battle-bot',{session_id,bot_id});
+const move = (type='ATTACK')=>post('battle/move',{type,move_id:'AttackOutburst',owned_morty_id:'lead'});
+const ready = (extra={})=>post('battle/ready',extra);
+const turns = ()=> frames.filter(([name])=>name==='battle:turn-result').map(([,data])=>data);
+beforeEach(async ()=>{
+    for (const battle of env.battles.values()) clearTimeout(battle.timeoutId);
+    for (const map of Object.values(env.world)) map.clear();
+    for (const table of ['room_ids','users','decks','owned_morties','owned_items','mortydex']) await sql('DELETE FROM '+table);
+    await sql("INSERT INTO users(secret,session_id,player_id,room_id,state,active_deck_id) VALUES "+
+        "('one','s','p','field','WORLD',0),('two','t','q','field','WORLD',0)");
+    await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('field','1','1')");
+    await sql("INSERT INTO owned_morties (player_id,owned_morty_id,morty_id,level,hp,hp_stat,attacks_array) "+
+        "VALUES ('p','lead','MortyDefault',5,20,20,?)",[JSON.stringify([
+            {attack_id:'AttackOutburst',position:0,pp:2,pp_stat:12}
+        ])]);
+    await sql("INSERT INTO decks(player_id,deck_id,owned_morty_ids) VALUES ('p',0,?)",[JSON.stringify(['lead'])]);
+    await sql("INSERT INTO owned_morties (player_id,owned_morty_id,morty_id,level,hp,hp_stat,attacks_array) "+
+        "SELECT 'q','second',morty_id,level,hp,hp_stat,attacks_array FROM owned_morties WHERE player_id='p'");
+    await sql("INSERT INTO decks(player_id,deck_id,owned_morty_ids) VALUES ('q',0,?)",[JSON.stringify(['second'])]);
+    spawn = {bot_id:'bot',state:'WORLD',placement:[2,2],username:'Bot',level:5,player_avatar_id:'AvatarRickDefault',
+        owned_morties:[{owned_morty_id:'enemy',morty_id:'MortyDefault',hp:35,level:5}]};
+    env.world.SpawnedBots.set('field',[spawn,{...spawn,bot_id:'other'}]);
+    battle_id=undefined;
+    frames=[]; neighbor=[];
+    for (const id of ['p','q']) {
+        env.world.livePlayerPositions.set(id,{roomId:'field',x:2,y:2});
+        env.world.activeSseConnections.set(id,(name,json)=>(id==='p'?frames:neighbor).push([name,JSON.parse(json)]));
+    }
+});
+async function begin() {
+    const result=await start();
+    assert.equal(result.status,200,JSON.stringify(result));
+    battle_id=frames[0][1].battle_id;
+}
+
+test('two trainers racing for one bot receive one private start',async()=>{
+    const responses=await Promise.all([start(),start('t')]);
+    assert.deepEqual(responses.map(r=>r.status).sort(),[200,409]);
+    assert.equal(frames.length+neighbor.length,1);
+    assert.equal(spawn.state,'BATTLE');
+});
+
+test('owner can retreat and free the bot for another trainer',async()=>{
+    await begin();
+    assert.equal(frames[0][1].player._meta,undefined);
+    assert.equal((await start('s','other')).status,409);
+    assert.equal((await ready({session_id:'t'})).status,403);
+    assert.equal((await move('RUN')).status,200);
+    assert.equal(spawn.state,'WORLD');
+    assert.equal((await start('t')).status,200);
+});
+
+test('missing stream or failed write leaves the bot free',async()=>{
+    env.world.activeSseConnections.delete('p');
+    assert.equal((await start()).status,409);
+    env.world.activeSseConnections.set('p',()=>{throw Error('closed')});
+    assert.equal((await start()).status,409);
+    assert.equal(env.battles.size,0);
+    assert.equal(spawn.state,'WORLD');
+});
+
+test('continued bot turn requires fresh readiness and expires exactly once',async()=>{
+    await begin();
+    assert.equal((await move()).status,409);
+    assert.equal((await ready()).status,200);
+    assert.equal((await move('ITEM')).status,409);
+    assert.equal((await move()).status,200);
+    assert.equal(turns()[0].battle_abandoned,false);
+    assert.equal((await move()).status,409);
+    const b=env.battles.get(battle_id);
+    b.readyBy=Date.now()-1;
+    assert.equal((await ready()).status,409);
+    assert.equal(spawn.state,'WORLD');
+    assert.deepEqual(turns().map(t=>t.outcome),['CONTINUE','ABANDONED']);
+    assert.equal(env.battles.size,0);
+});
+
+test('duplicate finishing attacks produce one victory and release',async()=>{
+    spawn.owned_morties[0].hp=10;
+    await begin();
+    assert.equal((await ready()).status,200);
+    const results=await Promise.all([move(),move()]);
+    assert.equal(results.filter(r=>r.status===200).length,1);
+    assert.deepEqual(turns().map(t=>t.outcome),['WIN']);
+    assert.equal(spawn.state,'WORLD');
+    assert.equal(env.battles.size,0);
+});
+
+test('a fainted team cannot reserve a bot on either side',async()=>{
+    spawn.owned_morties[0].hp=0;
+    assert.equal((await start()).status,409);
+    spawn.owned_morties[0].hp=20;
+    await sql("UPDATE owned_morties SET hp=0 WHERE player_id='p'");
+    assert.equal((await start()).status,409);
+    assert.equal(spawn.state,'WORLD');
+    assert.equal(env.battles.size,0);
+});
+
+test('a knockout releases the bot for a different trainer',async()=>{
+    await sql("UPDATE owned_morties SET hp=1 WHERE player_id='p'");
+    await begin();
+    assert.equal((await ready()).status,200);
+    assert.equal((await move()).status,200);
+    assert.deepEqual(turns().map(t=>t.outcome),['LOSE']);
+    assert.equal(spawn.state,'WORLD');
+    assert.equal((await start('t')).status,200);
+});
