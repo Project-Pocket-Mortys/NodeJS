@@ -36,6 +36,8 @@ The HTTP tests in test/growth.test.js evolve level-8 Scruffy with 3 Flail AP int
 
 Both lab and level-up edits now preserve a retained attack and its AP in the same slot. Moving or reselecting it requires current eligibility. After staging Unkempt at level 9 the test re-equips Flail in a different slot with 3 AP. These limits are a compatibility choice. The original server's policy and Android UI playback remain unverified.
 
+Run `node --test --test-name-pattern="inherited Flail" test/wild.test.js` from pocket_mortys_nodejs for the battle boundary. The fixture starts Scruffy at 728 XP with one Flail AP. It evolves Scruffy through HTTP, edits another slot and stages the wild opponent at one HP in memory and MariaDB. Flail wins the battle at level 8. The private turn result must show level 9, zero AP and no duplicate learn prompt. A replay must fail and the reloaded snapshot must match. Removing and re-equipping Flail in another position at level 9 must preserve zero AP. This test uses stream callbacks and a disposable database.
+
 ### Android editor evidence
 
 Android 2.41.0 ARM64 libil2cpp SHA-256 is `ff773be7d3718ee307f6342358268748e8fa2487460e7b3857715478cb8e4326`. The following addresses are RVAs.

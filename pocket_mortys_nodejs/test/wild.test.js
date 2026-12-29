@@ -20,15 +20,16 @@ beforeEach(async () => {
     for (const table of tables) await query('DELETE FROM '+table);
 });
 
-async function encounter(t,attack) {
+async function encounter(t,attack,prepareLead) {
     t.mock.method(require('node:crypto'),'randomInt',n => Math.floor(n/2));
     const r = await post('/user/register',{username:'Fixture',player_avatar_ids:['AvatarRickDefault']});
     assert.equal(r.status,200);
-    const [{player_id,owned_morty_id}] = await query('SELECT player_id,owned_morty_id FROM owned_morties');
+    const [{player_id,owned_morty_id:starter}] = await query('SELECT player_id,owned_morty_id FROM owned_morties');
     await query("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES (?,'1','1')",[room]);
     await query("UPDATE users SET session_id=?,room_id=?,state='WORLD'",[session,room]);
     await query("INSERT INTO users(player_id,session_id,room_id,secret,state) VALUES (?,?,?,'fixture','WORLD')",
         [randomUUID(),other,room]);
+    const owned_morty_id = prepareLead ? await prepareLead(player_id) : starter;
     if (attack) {
         const pp = require('../lib/attack-ap.json')[attack];
         await query('UPDATE owned_morties SET attacks_array=?',
@@ -937,4 +938,56 @@ test('a ping delayed across login cannot refresh or notify the new session',asyn
         [f.player_id]),[{idle:1}]);
     await replacement.close();
     assert.ok(!replacement.messages.some(([n])=>n==='session:keep-alive'));
+});
+
+test('inherited Flail spends its last AP at level 8 without a duplicate level 9 unlock',async t => {
+    const flail = {attack_id:'AttackFlail',position:2,pp:1,pp_stat:require('../lib/attack-ap.json').AttackFlail};
+    const f = await encounter(t,null,async player_id => {
+        const inputs = growth.initial('MortyScruffy',()=>16);
+        const target = randomUUID(), donor = randomUUID();
+        for (const owned_morty_id of [target,donor]) {
+            const [insert] = await env.pool.query('INSERT INTO owned_morties SET ?',{
+                player_id,owned_morty_id,morty_id:'MortyScruffy',variant:'Normal',level:8,
+                xp:728,xp_lower:512,xp_upper:729,hp:25,...growth.stats('MortyScruffy',8,inputs),
+                evolution_points:owned_morty_id===target?2:0,attacks_array:JSON.stringify([flail])});
+            await growth.record(env.pool,insert.insertId,player_id,'MortyScruffy',inputs);
+        }
+        assert.equal((await post('/session/deck/edit',{deck_id:1,owned_morty_ids:[target]})).status,200);
+        assert.equal((await post('/session/deck/set-active',{deck_id:1})).status,200);
+        const evolved = await post('/session/owned_morties/absorb',{
+            owned_morty_id:target,absorb_owned_morty_ids:[donor]});
+        assert.equal(evolved.status,200);
+        const {owned_morty_id} = evolved.body.created;
+        const edit = await post('/session/owned_morties/learn-attacks',{morty_labs:true,
+            owned_morties:[{owned_morty_id,attack_ids:['AttackSlam',null,flail.attack_id,null]}]});
+        assert.equal(edit.status,200);
+        return owned_morty_id;
+    });
+    assert.equal(f.payload.player.active_owned_morty,f.owned_morty_id);
+    const battle = env.battles.get(f.battle_id);
+    // Stage a finishing hit in both copies of the active encounter.
+    battle.opponent.owned_morties[0].hp = 1;
+    await query('UPDATE wild_encounters SET current_json=? WHERE battle_id=?',
+        [JSON.stringify(battle.opponent.owned_morties[0]),f.battle_id]);
+    assert.equal((await f.ready()).status,200);
+    const attack = {type:'ATTACK',move_id:flail.attack_id};
+    assert.equal((await f.move(attack)).status,200);
+    const win = f.turns()[0];
+    assert.equal(win.outcome,'WIN');
+    const reward = win.player_datas.player;
+    assert.deepEqual(reward.attacks_to_learn,[]);
+    const snapshot = reward.xp_datas[0].owned_morty_datas.at(-1);
+    assert.equal(snapshot.morty_id,'MortyUnkempt');
+    assert.equal(snapshot.level,9);
+    assert.deepEqual(snapshot.owned_attacks[1],{...flail,pp:0});
+    assert.equal((await f.move(attack)).status,404);
+    const profile = await post('/session/player-details',{});
+    assert.deepEqual(profile.body.owned_morties.find(m=>m.owned_morty_id===f.owned_morty_id),snapshot);
+    const edit = attack_ids=>post('/session/owned_morties/learn-attacks',{morty_labs:true,
+        owned_morties:[{owned_morty_id:f.owned_morty_id,attack_ids}]});
+    assert.equal((await edit(['AttackSlam'])).status,200);
+    const restored = await edit(['AttackSlam',flail.attack_id]);
+    assert.equal(restored.status,200);
+    assert.deepEqual(restored.body.owned_morties[0].owned_attacks[1],{...flail,position:1,pp:0});
+    assert.ok(!JSON.stringify(f.publicEvents).includes(f.owned_morty_id));
 });
