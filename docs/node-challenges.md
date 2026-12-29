@@ -1,6 +1,6 @@
 # Isolated Node challenge boards
 
-Use the campaign profile and migrations 001 through 008 in order on an isolated database. Set both PM_NODE_GROWTH=campaign-v1 and PM_NODE_CHALLENGES=rotate-v1 before startup. With either switch absent the original Node challenge handlers remain in place. The new table starts empty and never imports the old shared challenges. Expired assignments remain for inspection.
+Use the campaign profile and migrations 001 through 008 in order on an isolated database. Set both PM_NODE_GROWTH=campaign-v1 and PM_NODE_CHALLENGES=rotate-v1 before startup. With either switch absent an authenticated list returns an empty array and claims return 404 FAILED, the same result as a missing personal assignment. This is a local fallback policy. The baseline challenges table has no trainer identity or individual claim history. Its rows cannot establish eligibility for a payout. The new table starts empty and never imports the old shared challenges. Expired assignments remain for inspection.
 
 ## Policy and evidence
 
@@ -67,3 +67,7 @@ Run `node --test test/challenge-journey.js` from pocket_mortys_nodejs with Docke
 5. Sign in a third time and check the saved Morty, wallet, Serum, both challenge cooldowns and the claimed pass. Verify two claim receipts and one 1,000-coin pass in MariaDB.
 
 The run tests the isolated assignment and payout rules over HTTP and SSE. Android challenge notifications, menu refresh and quest navigation remain device checks.
+
+## Disabled board verification
+
+Run `node --test test/disabled-challenges.test.js test/challenges.test.js` from pocket_mortys_nodejs. The baseline fixture supplies a completed, unexpired shared challenge and two trainers without campaign migrations. It checks the default profile and each switch alone, including expired sessions, repeated claims through body and header session IDs, unchanged balances and shared rows, and silent SSE connections. The rotating fixture checks account-specific claims and rollback. Android rendering of the disabled board remains unverified.

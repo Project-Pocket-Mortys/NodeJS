@@ -148,18 +148,30 @@ async function claim(db,user,id) {
 function install(app,pool,privateSend) {
     send = privateSend;
     for (const action of ['list','claim-reward']) {
-        app.post('/session/challenge/'+action,async (req,res,next) => {
-            if (!enabled()) return next();
+        app.post('/session/challenge/'+action,async (req,res) => {
+            const rotating = enabled();
+            if (!rotating) {
+                res.set('Access-Control-Allow-Origin','*');
+                res.vary('Accept-Encoding');
+            }
             let db;
             try {
-                const {session_id,challenge_id} = req.body ?? {};
+                const session_id = req.body?.session_id ?? (rotating ? undefined : req.headers.session_id);
+                const challenge_id = req.body?.challenge_id ?? (rotating ? undefined : req.headers.challenge_id);
                 check(typeof session_id === 'string' && session_id.length,400);
                 if (action !== 'list') check(typeof challenge_id === 'string' && challenge_id.length,400);
                 db = await pool.getConnection();
                 await db.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
                 await db.beginTransaction();
                 const user = await lockAccount(db,session_id);
-                const result = action === 'list' ? (await boards(db,user)).map(wire) : await claim(db,user,challenge_id);
+                // Shared dump rows have no owner or claim receipt. Never present them
+                // as personal assignments, even if they appear complete.
+                let result;
+                if (action === 'list') result = rotating ? (await boards(db,user)).map(wire) : [];
+                else {
+                    check(rotating,404);
+                    result = await claim(db,user,challenge_id);
+                }
                 await db.commit();
                 return res.json(result);
             } catch (error) {
