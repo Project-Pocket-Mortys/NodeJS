@@ -91,8 +91,8 @@ delivery in one worker. It does not replay events sent while offline.
 
 ## Dimension rosters in isolated tests
 
-The ordinary server and Android launcher retain the 23-species pool.
-Only the test injects a dimension picker. It reads the world from the
+The ordinary server and default Android launcher retain the 23-species pool.
+The isolated tests and optional launcher fixture inject a dimension picker. It reads the world from the
 room table for startup, joins, refreshes and a fresh stream with an empty
 cache. Each replacement inherits the original spawn's world. Bot teams
 still use the shared pool. Placement, encounter count and Shiny behavior
@@ -115,7 +115,43 @@ unique IDs within a world and matching Android divisions. Tests use
 unrelated room and world IDs, all seven joins, cache misses, a successful
 Froopyland chip, one replacement and a fresh SSE reconnect. These checks
 establish server compatibility. Production rates and Unity playback
-remain unverified. Enabling this roster is a separate policy decision.
+remain unverified. Enabling this roster on the regular server remains a separate policy decision.
+
+## Android rehearsal with peer rosters
+
+Run from the Node server directory with a local RE Online checkout that
+contains commit `f7b2a96aaaa134555790ff053660d2599c624de4`. The launcher
+reads only the JSON literal from that revision. Missing or invalid rosters
+stop the launch before a test database is created. The fixture applies the
+comparison weights above. No roster is installed in the regular server.
+
+```powershell
+$peer = '../../pocket-mortys-php-server/.research/re-online-review-20261222'
+$adb = '../../pocket-mortys-php-server/.research/emulator/sdk/platform-tools/adb.exe'
+node tools/android-server.js --check --wild-fixture $peer
+node tools/android-server.js --check --wild-fixture $peer --emulator $adb emulator-5616
+```
+
+After the usual progression and login checks the driver advances the
+primary synthetic account to level 30 and signs in again. It checks all
+eight slots in each world against the peer lists and Android divisions on
+join and refresh. The last check adds a chip only if needed, sets the
+Froopyland capture roll to zero and confirms the private result, one
+chip debit, collection growth, seven retained opponents and one new
+opponent from the correct world. The forced roll provides no evidence
+about capture odds.
+
+On 2026-12-29 the host and emulator-5616 shell checks passed with the
+pinned peer data. Each transport verified all 155 bundles. The seven-room
+check sampled 56 slots and one replacement. A separate host run also
+passed with `--events --shop-preview --trading`. These results cover the
+launcher and server. Unity rendering and original encounter rates remain
+open.
+
+For manual tests append `--wild-fixture $peer` to the interactive
+[isolated launcher](node-android-bootstrap.md) command. Interactive mode
+changes only the wild roster selection. It does not supply the level,
+chip or capture roll used by the automated check.
 
 ## Encounters with no direct damage moves
 

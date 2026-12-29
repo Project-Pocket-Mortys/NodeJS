@@ -93,3 +93,26 @@ test('world-specific startup, join, refresh, fresh stream and capture replacemen
     assert.deepEqual(replay().map(m=>m.wild_morty_id),saved.map(m=>m.wild_morty_id));
     await reconnect.close();
 });
+
+test('the Android wild fixture requires an explicit local snapshot and validates every room slot',()=>{
+    const {load,verifyRoom} = require('../tools/wild-fixture');
+    assert.equal(load([]),null);
+    assert.throws(()=>load(['--wild-fixture']),/checkout/);
+    assert.throws(()=>load(['--wild-fixture','--events']),/checkout/);
+    assert.throws(()=>load(['--wild-fixture','a','--wild-fixture','b']),/once/);
+    const members = Array.from({length:8},(_,i)=>({wild_morty_id:'spawn-'+i,
+        morty_id:sample[1].pools[i%4][0],division:i%4+1}));
+    const first = {world_id:'1',wild_morties:members};
+    verifyRoom(sample,'1',first);
+    assert.throws(()=>verifyRoom(sample,'2',{...first,world_id:'2'}));
+    assert.throws(()=>verifyRoom(sample,'1',{...first,wild_morties:members.slice(1)}));
+    assert.throws(()=>verifyRoom(sample,'1',{...first,wild_morties:members.map(()=>members[0])}));
+    assert.throws(()=>verifyRoom(sample,'1',{...first,wild_morties:members.map(m=>({...m,division:1}))}));
+    if (repo) {
+        const fixture = load(['--wild-fixture',repo]);
+        for (const id of ids) {
+            const species = fixture.pickWild(String(id));
+            assert.ok(dimensions[id].pools[divisions[species]-1].includes(species));
+        }
+    }
+});

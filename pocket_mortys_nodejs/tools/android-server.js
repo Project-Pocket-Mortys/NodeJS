@@ -168,7 +168,7 @@ async function verifyBundles(content,base,label) {
     return manifest;
 }
 
-async function verify(content) {
+async function verify(content,wildFixture) {
     const routes = new Map();
     const endpoints = [];
     for (const device of devices) endpoints.push(await device.http(port));
@@ -356,6 +356,13 @@ async function verify(content) {
         console.log('Verified fresh login, retained collection, released opponent and retired UDP session');
         assert.equal(routes.size,2);
         for (const endpoint of endpoints) assert.ok([...routes.values()].includes(endpoint));
+        if (wildFixture) {
+            // Reuse the primary test account after its ordinary progression checks.
+            await database.pool.execute('UPDATE users SET level=30,xp=43500,xp_lower=43500,xp_upper=46500 WHERE player_id=?',
+                [current.player_id]);
+            const survey = await loginAgain.get(session)();
+            await wildFixture.verify(database.pool,survey,post,streams.get(survey));
+        }
         console.log('Verified session HTTP and SSE via',endpoints.length,'emulators');
         console.log('Verified registration, login, SSE, player details, friends, dimensions, room entry and ping');
     } finally { controller.abort(); }
@@ -369,6 +376,11 @@ async function main() {
     }
     for (const serial of serials) assert.match(serial,/^emulator-[0-9]+$/);
     if (routeApp) assert.ok(serials.length && !checkOnly,'Use --route-app with --emulator in interactive mode');
+    const wildFixture = require('./wild-fixture').load(process.argv.slice(2));
+    if (wildFixture) {
+        runtime.pickWild = wildFixture.pickWild;
+        console.log('Peer wild rosters and experimental division weights enabled for this disposable fixture only.');
+    }
     const parkTeams = require('./park-fixture').launcherTeams({
         checkOnly,preview:!!preview,requested:process.argv.includes('--park-fixture')
     });
@@ -430,7 +442,7 @@ async function main() {
         process.stdin.on('data',data=>{if (data.trim()==='stop') void stop(0);});
     }
     if (checkOnly) {
-        await verify(content);
+        await verify(content,wildFixture);
         await stop(0);
     } else console.log('Isolated Android fixture ready at '+origin+' with loopback UDP '+udpPort+'. Ctrl+C discards the temporary database.');
 }
