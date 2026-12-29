@@ -748,3 +748,48 @@ test('bot party identity prevents a replacement lead from receiving victory XP',
     assert.deepEqual(turns(),[]);
     assert.equal((await move('RUN')).status,200);
 });
+
+test('default bot keeps its trainer in the room until retreat',async ()=>{
+    await begin();
+    assert.equal((await post('leave-room')).status,409);
+    assert.equal((await post('join-room',{world_id:'1'})).status,409);
+    assert.equal((await post('leave-room',{session_id:'t'})).status,200);
+    assert.equal((await move('RUN')).status,200);
+    assert.equal(spawn.state,'WORLD');
+    assert.equal((await post('leave-room')).status,200);
+});
+
+test('a completed room change during the first bot lookup cancels admission',async t=>{
+    const execute=env.pool.execute.bind(env.pool);
+    let transferred=false;
+    t.mock.method(env.pool,'execute',async (query,args)=>{
+        const rows=await execute(query,args);
+        if (!transferred && query.startsWith('SELECT player_id, room_id FROM users WHERE session_id')) {
+            transferred=true;
+            assert.equal((await post('leave-room')).status,200);
+        }
+        return rows;
+    });
+    const result=await start();
+    assert.equal(transferred,true);
+    assert.equal(result.status,403);
+    assert.equal(env.battles.size,0);
+    assert.equal(spawn.state,'WORLD');
+    assert.deepEqual(frames,[]);
+});
+
+test('a transfer cannot interrupt default bot admission before the private start',async t=>{
+    const execute=env.pool.execute.bind(env.pool);
+    let blocked;
+    t.mock.method(env.pool,'execute',async (query,args)=>{
+        if (!blocked && query.includes('SELECT 1 FROM room_ids WHERE room_id')) {
+            assert.equal(env.battles.size,0);
+            blocked=await post('leave-room');
+        }
+        return execute(query,args);
+    });
+    await begin();
+    assert.deepEqual(blocked,{status:409,body:{success:false}});
+    assert.equal((await move('RUN')).status,200);
+    assert.equal((await post('leave-room')).status,200);
+});

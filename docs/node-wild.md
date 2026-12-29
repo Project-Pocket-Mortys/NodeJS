@@ -214,13 +214,15 @@ From pocket_mortys_nodejs run `node --test test/legacy-capture.test.js test/wild
 
 ## Room changes during combat
 
-Campaign battle transactions in `lib/wild-encounter.js` require the saved player and room to match admission. Previously a successful room exit or transfer changed that room mid-battle. The next move could no longer settle the encounter, leaving the opponent reserved until cleanup.
+Default turns in `lib/legacy-turn.js` and campaign transactions in `lib/wild-encounter.js` require the saved player and room to match admission. Previously a successful room exit or transfer changed that room mid-battle. The next move could no longer settle the encounter, leaving the opponent reserved until cleanup.
 
-With `PM_NODE_GROWTH=campaign-v1`, both `/session/join-room` and `/session/leave-room` now return HTTP 409 with `{"success":false}` during an active campaign battle or a concurrent party reservation. This includes same-room joins, which reset placement and publish room events. Finish the fight or retreat before changing rooms. Session replacement, disconnect and idle cleanup retain their own settlement paths.
+In both server profiles, `/session/join-room` and `/session/leave-room` return HTTP 409 with `{"success":false}` during an active battle or a concurrent party reservation. This covers both sides of a friend match and leaves unrelated trainers free to travel. This includes same-room joins, which reset placement and publish room events. Finish the fight or retreat before changing rooms. Session replacement, disconnect and idle cleanup retain their own settlement paths.
 
 The handlers share the existing single-process party reservation with wild, bot and event starts. A transfer that starts first holds it through room publication. This is a local consistency rule. The original server response and Android navigation during combat remain unverified.
 
 The HTTP cases in `test/wild.test.js` interleave both request orders, check the saved encounter and position, and verify the ready player can still retreat and transfer. The paid Fight Pit case in `test/arena.test.js` checks a rejected exit followed by retreat, replay and successful leave with one two-coupon debit.
+
+Default coverage in `test/legacy-capture.test.js`, `test/legacy-bots.test.js` and `test/battle-views.test.js` checks capture after rejected transfers, bot admission, retreat and both friend participants. If the trainer already left before the bot reservation, the existing proximity check rejects the missing position with HTTP 403. The emulator network check `node tools/android-server.js --check --default-capture --emulator "$adb" emulator-5616` attempts to leave and rejoin during a bot fight and to leave and transfer during a ready wild turn. The original fights must remain playable.
 
 ## Temporary battle effects
 

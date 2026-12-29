@@ -4,7 +4,7 @@ const growth = require('../lib/growth');
 
 module.exports = async function verify(pool,session,post,read,login) {
     const {player_id,session_id} = session;
-    const call = (name,fields={})=>post('/session/'+name,{session_id,...fields});
+    const call = (name,fields={},status=200)=>post('/session/'+name,{session_id,...fields},status);
     const [tables] = await pool.query("SHOW TABLES LIKE 'morty_growth'");
     assert.equal(tables.length,0);
     const initial = await call('player-details');
@@ -27,6 +27,9 @@ module.exports = async function verify(pool,session,post,read,login) {
     const staged = await read('battle:start');
     const selection = {battle_id:staged.battle_id,owned_morty_id:lead.owned_morty_id};
     await call('battle/ready',{battle_id:staged.battle_id});
+    assert.deepEqual(await call('join-room',{world_id:'2'},409),{success:false});
+    assert.deepEqual(await call('leave-room',{},409),{success:false});
+    assert.equal((await call('room-details')).room_id,room.room_id);
     await call('battle/move',{...selection,type:'ATTACK',move_id:'AttackCry'});
     const debuff = await read('battle:turn-result');
     assert.equal(debuff.battle_id,staged.battle_id);
@@ -200,6 +203,8 @@ async function verifyBot(pool,player_id,room,lead,call,read) {
         const fields = {battle_id,owned_morty_id:lead.owned_morty_id};
         if (!round) {
             original = opponent.owned_morties;
+            assert.deepEqual(await call('leave-room',{},409),{success:false});
+            assert.deepEqual(await call('join-room',{world_id:'1'},409),{success:false});
             await call('battle/ready',{battle_id});
             await call('battle/move',{...fields,type:'ITEM',move_id:'ItemSerum'});
             const result = await read('battle:turn-result');

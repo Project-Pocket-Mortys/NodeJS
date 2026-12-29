@@ -1827,14 +1827,10 @@ require('./lib/gacha').install(app,pool,Battles,projectOwnedMorty,android);
 // -------------------- 11. DIMENSIONS OWNERSHIP --------------------
 const parkTeams = android?.parkTeams ?? require('./lib/runtime').parkTeams;
 dimensions.install(app,pool,Battles,!!parkTeams);
-// Campaign turns validate the room saved at admission. Share the party
-// reservation with battle starts, including the window before Battles.set().
+// All turn resolvers depend on the room saved at admission. Reserve the
+// party during transfers, including the window before Battles.set().
 function reserveRoomChange(player) {
-    for (const battle of Battles.values()) {
-        if (battle.campaign && battle.player_id === player && battle.state !== 'ENDED') return null;
-        if (battle.battle_type==='PvP' && [battle.player.player_id,battle.opponent.player_id].includes(player)) return null;
-    }
-    return reserveParty(player);
+    return inBattle(Battles,player) ? null : reserveParty(player);
 }
 
 // -------------------- 12. JOIN ROOM --------------------
@@ -1854,10 +1850,8 @@ app.post('/session/join-room', async (req, res) => {
     try {
         const me = await requireUserBySession(session_id);
         const player_id = me.player_id;
-        if (growth.enabled()) {
-            releaseRoom = reserveRoomChange(player_id);
-            if (!releaseRoom) return res.status(409).json({success:false});
-        }
+        releaseRoom = reserveRoomChange(player_id);
+        if (!releaseRoom) return res.status(409).json({success:false});
 
         const [rooms] = await pool.execute(
             `SELECT room_id, room_udp_host, room_udp_port, world_id, zone_id 
@@ -2022,10 +2016,8 @@ app.post('/session/leave-room', async (req, res) => {
         // 1. Validate user and pull current room mapping using your existing helper
         const user = await requireUserBySession(session_id);
         const player_id = user.player_id;
-        if (growth.enabled()) {
-            releaseRoom = reserveRoomChange(player_id);
-            if (!releaseRoom) return res.status(409).json({success:false});
-        }
+        releaseRoom = reserveRoomChange(player_id);
+        if (!releaseRoom) return res.status(409).json({success:false});
         const room_id = user.room_id;
 
         if (room_id && room_id !== "0") {

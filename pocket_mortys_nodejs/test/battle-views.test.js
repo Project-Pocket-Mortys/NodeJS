@@ -460,3 +460,20 @@ test('both friend previews and private starts follow the saved active deck after
         assert.deepEqual(JSON.parse(saved.owned_morty_ids),actor.ids);
     }
 });
+
+test('default friend battle blocks room changes for both trainers until retreat',async t=>{
+    const prior=process.env.PM_NODE_GROWTH;
+    delete process.env.PM_NODE_GROWTH;
+    t.after(()=>{process.env.PM_NODE_GROWTH=prior;});
+    const {a,b,battle_id}=await match(t);
+    for (const trainer of [a,b]) {
+        await trainer.call('join-room',{world_id:'1'},409);
+        await trainer.call('leave-room',{},409);
+    }
+    assert.equal((await sql("SELECT id FROM users WHERE room_id='arena'")).length,2);
+    await b.call('battle/move',{battle_id,owned_morty_id:b.id,type:'RUN',move_id:null});
+    assert.equal((await a.read('battle:turn-result')).outcome,'WIN');
+    assert.equal((await b.read('battle:turn-result')).outcome,'RUN');
+    for (const trainer of [a,b]) await trainer.call('leave-room',{});
+    assert.equal((await sql("SELECT id FROM users WHERE room_id IS NULL")).length,2);
+});

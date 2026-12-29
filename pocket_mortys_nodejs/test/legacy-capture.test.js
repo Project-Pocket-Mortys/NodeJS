@@ -1311,3 +1311,25 @@ test('wild party identity protects a replacement fallback lead without a configu
     assert.equal((await sql('SELECT id FROM owned_morties')).length,1);
     assert.equal((await move({type:'RUN'})).status,200);
 });
+
+test('default ready capture survives rejected room transfers without a public departure',async t=>{
+    await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('plaza','2','1')");
+    const position={roomId:'field',x:1,y:1};
+    env.world.livePlayerPositions.set('p',position);
+    assert.equal((await ready()).status,200);
+    const previous=[...neighbor];
+    for (const world_id of ['2',null,'1']) {
+        const result=world_id?await post('join-room',{world_id}):await post('leave-room');
+        assert.deepEqual(result,{status:409,body:{success:false}});
+    }
+    assert.deepEqual(await sql("SELECT room_id,state FROM users WHERE player_id='p'"),[{room_id:'field',state:'WORLD'}]);
+    assert.equal(env.world.livePlayerPositions.get('p'),position);
+    assert.deepEqual(neighbor,previous);
+    assert.equal(spawn.state,'BATTLE');
+    assert.equal(await stock(),2);
+    t.mock.method(Math,'random',()=>0);
+    assert.equal((await move()).status,200);
+    assert.equal(turns()[0].outcome,'CAUGHT');
+    assert.equal(await stock(),1);
+    assert.equal((await post('leave-room')).status,200);
+});
