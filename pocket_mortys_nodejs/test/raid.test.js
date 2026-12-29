@@ -276,6 +276,60 @@ test('standings expose only top three and six neighbors with stable damage ties'
     assert.equal(results.find(r=>r.is_player).rank_id,15);
 });
 
+async function seedScore(player,credited) {
+    await player.call('event/check');
+    const battle_id = randomUUID();
+    await sql('INSERT INTO asteroid_matches SET ?',{battle_id,event_id,user_id:player.id,currency:'permits',start_hash:'a'.repeat(64)});
+    await sql('INSERT INTO asteroid_hits SET ?',{battle_id,turn_number:1,credited,recorded_at:'2026-01-01 00:00:00'});
+    await sql('UPDATE asteroid_events SET total_damage=total_damage+?',[credited]);
+}
+
+test('raid pending rank and full-bag retry keep the original tier after a leader leaves',async ()=>{
+    const first = await trainer('Leader'),second = await trainer('Runner');
+    await seedScore(first,100);
+    await seedScore(second,80);
+    const board = async ()=>(await second.call('shard/scores',{range:6})).body.results;
+    const pending = async ()=>(await second.call('event/pendingRewards')).body.result[0].scores.results;
+    assert.equal((await board()).find(r=>r.is_player).rank_id,2);
+    assert.deepEqual(await sql('SELECT final_rank FROM asteroid_players'),[{final_rank:null},{final_rank:null}]);
+    await rewardPhase();
+    assert.equal((await pending()).find(r=>r.is_player).rank_id,2);
+    await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemHalzinger',10)",[second.player_id]);
+    assert.equal((await second.claim()).body.error.code,'NOT_ENOUGH_SPACE');
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users WHERE id=?',[second.id]),[{coins:0,coupons:3}]);
+    await sql('DELETE FROM users WHERE id=?',[first.id]);
+    for (const rows of [await pending(),await board()]) {
+        assert.equal(rows.length,1);
+        assert.equal(rows[0].rank_id,2);
+        assert.equal(rows[0].is_player,true);
+    }
+    await sql('UPDATE owned_items SET quantity=0 WHERE player_id=?',[second.player_id]);
+    const replies = await Promise.all([second.claim(),second.claim()]);
+    assert.deepEqual(replies.map(r=>r.status).sort(),[200,409]);
+    assert.deepEqual(await sql('SELECT final_rank FROM asteroid_players'),[{final_rank:2}]);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users WHERE id=?',[second.id]),[{coins:1450,coupons:23}]);
+    assert.deepEqual((await second.call('event/pendingRewards')).body.result,[]);
+});
+
+test('raid pending ranks survive a direct full-bag claim and respect prior paid ranks',async ()=>{
+    const paid = await trainer('Paid'),waiting = await trainer('Waiting');
+    await seedScore(paid,100);
+    await seedScore(waiting,80);
+    await rewardPhase();
+    // Older servers only set final_rank for successful claims.
+    await sql("UPDATE asteroid_players SET final_rank=1,grants='[]' WHERE user_id=?",[paid.id]);
+    await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemHalzinger',10)",[waiting.player_id]);
+    assert.equal((await waiting.claim()).body.error.code,'NOT_ENOUGH_SPACE');
+    assert.deepEqual(await sql('SELECT final_rank,grants FROM asteroid_players ORDER BY user_id'),
+        [{final_rank:1,grants:[]},{final_rank:2,grants:null}]);
+    assert.deepEqual(await sql('SELECT item_id,quantity FROM owned_items'),[{item_id:'ItemHalzinger',quantity:10}]);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users WHERE id=?',[waiting.id]),[{coins:0,coupons:3}]);
+    assert.equal((await sql('SELECT id FROM owned_morties')).length,2);
+    await sql('DELETE FROM users WHERE id=?',[paid.id]);
+    const [pending] = (await waiting.call('event/pendingRewards')).body.result;
+    assert.deepEqual(pending.scores.results.map(r=>r.rank_id),[2]);
+});
+
 test('a defeated shard closes readiness and never spends another action',async ()=>{
     const a = await trainer('Red');
     assert.equal((await a.start()).status,200);

@@ -36,6 +36,14 @@ One shard starts at 30,860,800 HP. Each committed turn locks the event and refre
 
 Only HP removed by the acting player counts. Zero damage can establish participation. Retreat, timeout and forced switches do not count. Ranking uses damage descending, earliest achievement and then player ID. Ranks 1 through 100 get a normal level-5 MortyNoDinos with fresh IVs, zero EVs and learned attacks in storage. Ranks above 750 have no historical tier.
 
+### Stable ranks during payout
+
+The active board uses live hits. During the reward window the first committed standings read, pending lookup that computes ranks or successful claim records every participant's place in the existing `asteroid_players.final_rank` column under the event lock. A capacity failure on a direct claim also commits these standings. The server rolls back all payout writes to a savepoint and returns `NOT_ENOUGH_SPACE`. Other transaction errors roll back normally. Claims still expire at event end.
+
+This replacement rule prevents a deleted account from changing another player's tier after ranks are recorded. Its removal leaves a gap on the board. Older saves may have final ranks only for paid players. Those ranks are preserved and unranked participants fill the remaining places in damage order. Earlier deletions cannot be reconstructed from missing hit records.
+
+The two pending-rank tests in `test/raid.test.js` exercise a full item stack, leader deletion, a previously paid rank, a direct claim before any pending lookup and concurrent retries. The second-place base payout remains 1,450 coins and 20 coupons plus its other components, even if the first-place account disappears.
+
 Run from pocket_mortys_nodejs with Docker running and Node dependencies installed. The PHP clone is only needed for regeneration.
 
 ```powershell

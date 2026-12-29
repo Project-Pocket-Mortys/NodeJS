@@ -98,14 +98,40 @@ async function record(db,entry,before,after) {
         'WHERE event_id=? AND total_damage=? AND cleanup_at>?',[credited,eventId,health-before,await clock(db)]);
     check(write.affectedRows===1);
 }
-async function scores(db,user) {
-    const [rows] = await db.execute('SELECT u.id,u.username,u.player_avatar_id,SUM(h.credited) AS score,'+
+// The caller holds the event lock. Older saves may already contain ranks for
+// paid players only. Keep those places and fill the rest in damage order.
+async function settleRanks(db,rows) {
+    const taken = new Set(rows.map(row=>row.final_rank).filter(rank=>rank!==null));
+    let next = 1;
+    const pending = [];
+    for (const row of rows) {
+        if (row.final_rank!==null) continue;
+        while (taken.has(next)) ++next;
+        row.final_rank = next++;
+        pending.push(row);
+    }
+    for (let i=0;i<pending.length;i+=250) {
+        const batch = pending.slice(i,i+250);
+        const cases = batch.map(()=>'WHEN ? THEN ?').join(' ');
+        const [saved] = await db.query('UPDATE asteroid_players SET final_rank=CASE user_id '+cases+
+            ' END WHERE event_id=? AND user_id IN (?) AND final_rank IS NULL',
+            [...batch.flatMap(row=>[row.id,row.final_rank]),eventId,batch.map(row=>row.id)]);
+        check(saved.affectedRows===batch.length);
+    }
+    rows.sort((a,b)=>a.final_rank-b.final_rank);
+}
+
+async function scores(db,user,settled) {
+    const [rows] = await db.execute('SELECT u.id,u.username,u.player_avatar_id,p.final_rank,SUM(h.credited) AS score,'+
         'COALESCE(MAX(IF(h.credited>0,h.recorded_at,NULL)),MIN(h.recorded_at)) AS achieved '+
-        'FROM asteroid_hits h JOIN asteroid_matches m USING(battle_id) JOIN users u ON u.id=m.user_id '+
-        'WHERE m.event_id=? GROUP BY u.id,u.username,u.player_avatar_id,u.player_id '+
+        'FROM asteroid_hits h JOIN asteroid_matches m USING(battle_id) JOIN asteroid_players p USING(event_id,user_id) JOIN users u ON u.id=m.user_id '+
+        'WHERE m.event_id=? GROUP BY u.id,u.username,u.player_avatar_id,u.player_id,p.final_rank '+
         'ORDER BY score DESC,achieved,BINARY u.player_id',[eventId]);
-    const rank = rows.findIndex(row=>row.id===user.id)+1;
-    const results = rows.map((row,i)=>({rank_id:i+1,username:row.username ?? '',avatar:row.player_avatar_id ?? 'AvatarRickDefault',
+    if (settled) await settleRanks(db,rows);
+    const place = (row,i)=>settled ? row.final_rank : i+1;
+    const index = rows.findIndex(row=>row.id===user.id);
+    const rank = index<0 ? 0 : place(rows[index],index);
+    const results = rows.map((row,i)=>({rank_id:place(row,i),username:row.username ?? '',avatar:row.player_avatar_id ?? 'AvatarRickDefault',
         score:Number(row.score),is_player:row.id===user.id})).filter(r=>r.rank_id<=3 || Math.abs(r.rank_id-(rank || 1))<=6);
     return {rank,board:{event_id:eventId,results}};
 }
@@ -126,8 +152,8 @@ async function claim(db,user,tier,won,rank,projectOwned) {
                 owned_morty_limit_reached:false,owned_morty:projectOwned(owned)});
         } else result.push(await grant(db,user,type,n,id,'NOT_ENOUGH_SPACE'));
     }
-    const [saved] = await db.execute('UPDATE asteroid_players SET grants=?,final_rank=? WHERE event_id=? AND user_id=? AND grants IS NULL',
-        [JSON.stringify(result),rank,eventId,user.id]);
+    const [saved] = await db.execute('UPDATE asteroid_players SET grants=? WHERE event_id=? AND user_id=? AND grants IS NULL AND final_rank=?',
+        [JSON.stringify(result),eventId,user.id,rank]);
     check(saved.affectedRows===1);
     return {result};
 }
@@ -143,7 +169,7 @@ async function handle(db,user,route,body,projectOwned,busy) {
     if (route==='shard/scores') {
         if (!wire) fail('FAILED',404);
         if (body.range!==6) fail('FAILED',400);
-        return (await scores(db,user)).board;
+        return (await scores(db,user,wire.current_state==='reward')).board;
     }
     const claiming = route==='event/claimRewards';
     if (claiming && body.event_id!==eventId) fail('NO_REWARDS_PENDING');
@@ -152,7 +178,7 @@ async function handle(db,user,route,body,projectOwned,busy) {
         if (claiming) fail(player?.grants ? 'ALREADY_CLAIMED' : 'NO_REWARDS_PENDING');
         return {result:[]};
     }
-    const {rank,board} = await scores(db,user);
+    const {rank,board} = await scores(db,user,true);
     const tier = brackets.filter(r=>r.reward_bracket_start<=rank && rank<=r.reward_bracket_end);
     if (!tier.length) {
         if (claiming) fail('NO_REWARDS_PENDING');
@@ -161,9 +187,18 @@ async function handle(db,user,route,body,projectOwned,busy) {
     const won = wire.current_health===0;
     if (!claiming) return {result:[{event_id:eventId,scores:board,rewards:brackets,event_data:wire,did_win:{did_win:won}}]};
     check(!busy(user.player_id));
-    const result = await claim(db,user,tier,won,rank,projectOwned);
-    check(await clock(db)<row.ends_at);
-    return result;
+    // A direct claim may be the first standings read. Keep those ranks when
+    // capacity blocks payment, while undoing every component of the grant.
+    await db.query('SAVEPOINT raid_payout');
+    try {
+        const result = await claim(db,user,tier,won,rank,projectOwned);
+        check(await clock(db)<row.ends_at);
+        return result;
+    } catch (err) {
+        if (!(err instanceof Rejection) || err.message!=='NOT_ENOUGH_SPACE') throw err;
+        await db.query('ROLLBACK TO SAVEPOINT raid_payout');
+        return err;
+    }
 }
 
 function subscribe(pool,user,send,expire) {
@@ -206,6 +241,7 @@ function install(app,pool,start,projectOwned,busy) {
                 const user = await lockAccount(db,session_id);
                 const payload = await handle(db,user,route,req.body,projectOwned,busy);
                 await db.commit();
+                if (payload instanceof Rejection) return res.status(payload.status).json({error:{code:payload.message}});
                 return res.json(payload);
             } catch (err) {
                 if (db) {
