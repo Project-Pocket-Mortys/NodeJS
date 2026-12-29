@@ -56,7 +56,7 @@ async function checkParty(db,user,team) {
     return rows;
 }
 
-module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chip,caught,readParty,moveId,interrupted,switching,item,award,enemy,project}) {
+module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chip,caught,readParty,moveId,interrupted,switching,item,award,enemy,project,modeled}) {
     let db = await pool.getConnection();
     try {
         await db.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
@@ -68,7 +68,7 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
         const row = rows[0];
         check(rows.length===1 && row.player_id===user.player_id && row.owned_morty_id===active.owned_morty_id &&
             row.morty_id===active.morty_id && row.hp===active.hp && row.hp>0 && row.hp<=row.hp_stat);
-        if (battle.battle_type==='PvWM' && !growth.enabled()) {
+        if (modeled || (battle.battle_type==='PvWM' && !growth.enabled())) {
             check(Object.is(parseInt(row.level,10),active.level) &&
                 row.hp_stat===active.hp_stat && row.speed_stat===active.speed_stat &&
                 row.attack_stat===active.attack_stat && row.defence_stat===active.defence_stat);
@@ -115,10 +115,11 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
             const [updated] = await db.execute('UPDATE owned_morties SET hp=? WHERE id=?',[hp,row.id]);
             check(updated.affectedRows===1);
         }
+        if (typeof award==='function') award = award();
         let recorded = false;
         if (award) {
             if (mixed) {
-                const win = await settleBot(db,user,row,active,inputs,battle,enemy,project,award,actions);
+                const win = await settleBot(db,user,row,{...active,hp},inputs,battle,enemy,project,award,actions);
                 result.reward = win.reward;
                 recorded = win.recorded;
             } else result.reward = {xp_datas:await award.morty(db),player_xp_datas:await award.trainer(db,user)};

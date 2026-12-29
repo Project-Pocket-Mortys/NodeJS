@@ -79,11 +79,27 @@ writes, forced switches and a knockout before retaliation cost no bot AP.
 The switch frame reflects the defeated fighter's spent AP. A rematch
 recreates the full roster from the unchanged preview.
 
-These checks cover the roster, move selection and AP. The default damage
-handler still applies a 20-point player hit and one to three points on
-retaliation, even for moves with other effects. Use campaign bots for
-the complete move resolver. Low-level generated opponents with at most
-20 HP can faint to one default attack.
+### Default room combat
+
+When both rosters have complete combat stats, default trainers use
+the [campaign combat rules](node-wild.md) for speed, accuracy, damage,
+elements, recoil, drain, stat changes and ailments. The player acts
+first on a speed tie. These are replacement rules. The original server
+formula remains unknown. Older parties or supplied rosters missing combat
+stats retain the previous 20-point hit and one to three points in reply.
+
+The resolver in `lib/room-bot-turn.js` stages both fighters before the
+account transaction. An interrupted or paralysed actor spends no AP.
+The transaction rechecks the actor's stats and commits HP, AP, any item
+debit and final victory together. Bot AP, stages and ailments remain in
+the encounter. Replacing the bot resets its stages. Player stages follow
+each fighter across switches.
+
+In the level-five test, Outburst with 40 attack removes 13 of Scruffy's
+19 HP and Slam removes 6 of the player's 20 HP. Reducing player speed
+from 9 to 8 lets Scruffy knock out a 3 HP lead before Outburst. The
+tests also exercise concurrent moves, failed writes, switches, treatment
+and private turn ordering.
 
 Run from pocket_mortys_nodejs using the [Android setup](node-android-bootstrap.md).
 
@@ -95,7 +111,8 @@ node tools/android-server.js --check --default-capture --emulator "$adb" emulato
 The default emulator check sets a synthetic position at a generated bot,
 damages the starter and stages one Serum. It checks the room preview
 against the private start, uses the Serum to draw a counter, retreats
-and verifies the fresh roster on rematch. These are shell HTTP and SSE
+and verifies the fresh roster on rematch. A synthetic Cry slot then
+checks that the private turn reports a defence drop. These are shell HTTP and SSE
 checks. They do not establish Unity animation or UDP movement behavior.
 
 ## Default bot reservations
@@ -160,7 +177,7 @@ counters the active member. The private result reports the treated
 snapshot, the remaining stack and the counterattack in that order of
 play. A revived reserve counts toward forced replacement immediately.
 Capture chips, no-effect treatments and empty stacks leave the ready
-turn open without a debit. Default combat has no temporary ailments.
+turn open without a debit. A cure clears its corresponding temporary ailment before retaliation.
 
 The [Android bag handler](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/bot-state-native.md#capture-and-items)
 distinguishes capture from damage items. Following the campaign bot

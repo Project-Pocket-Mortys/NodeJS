@@ -553,3 +553,101 @@ test('bot AP only advances on committed counters, exhausts into Struggle and sta
     assert.equal(spawn.owned_morties[0].hp,45);
     assert.equal(neighbor.some(([key])=>key==='battle:turn-result'),false);
 });
+
+async function generatedBattle(t,speed=9,hp=20) {
+    await sql("UPDATE owned_morties SET xp=125,attack_stat=40,defence_stat=10,speed_stat=?,hp=? WHERE player_id='p'",[speed,hp]);
+    const growth = require('../lib/growth');
+    const initial = growth.initial;
+    t.mock.method(growth,'initial',name=>initial(name,()=>0));
+    t.mock.method(Math,'random',()=>0.5);
+    spawn.owned_morties = [{owned_morty_id:'enemy',morty_id:'MortyScruffy',variant:'Normal'}];
+    require('../lib/wild-encounter').previewBotMember(spawn.owned_morties[0],5);
+    await begin();
+    await ready();
+    return env.battles.get(battle_id).opponent_morties[0];
+}
+
+test('room bot exchanges use actual stats and commit both moves once before awarding victory',async t=>{
+    const enemy = await generatedBattle(t);
+    const before = structuredClone(enemy);
+    await sql("CREATE TRIGGER reject_exchange BEFORE UPDATE ON owned_morties FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try { assert.equal((await move()).status,500); }
+    finally { await sql('DROP TRIGGER reject_exchange'); }
+    assert.deepEqual(enemy,before);
+    assert.equal(turns().length,0);
+    assert.deepEqual((await Promise.all([move(),move()])).map(r=>r.status).sort(),[200,409]);
+    assert.deepEqual(turns()[0].turn_datas.map(a=>[a.attack_id,a.effect_datas[0].damage]),
+        [['AttackOutburst',13],['AttackSlam',6]]);
+    assert.deepEqual([enemy.hp,enemy.owned_attacks[0].pp],[6,11]);
+    const row = await saved();
+    assert.deepEqual([row.hp,row.pp],[14,1]);
+    await ready();
+    assert.equal((await move()).status,200);
+    assert.equal(turns()[1].outcome,'WIN');
+    assert.equal(enemy.owned_attacks[0].pp,11);
+    assert.ok((await saved()).xp>125);
+});
+
+test('faster room bot knockout leaves slower player AP untouched',async t=>{
+    await generatedBattle(t,8,3);
+    assert.equal((await move()).status,200);
+    assert.equal(turns()[0].outcome,'LOSE');
+    assert.deepEqual(turns()[0].turn_datas.map(a=>a.attack_id),['AttackSlam']);
+    const row = await saved();
+    assert.deepEqual([row.hp,row.pp],[0,2]);
+});
+
+test('room bot checks locked stats and counters the restored HP after a successful heal',async t=>{
+    const enemy = await generatedBattle(t,9,8);
+    await give('ItemSerum');
+    await sql("UPDATE owned_morties SET attack_stat=30 WHERE player_id='p'");
+    assert.equal((await use('ItemSerum')).status,409);
+    assert.equal(enemy.owned_attacks[0].pp,12);
+    assert.equal((await saved()).hp,8);
+    await sql("UPDATE owned_morties SET attack_stat=40 WHERE player_id='p'");
+    assert.equal((await use('ItemSerum')).status,200);
+    const [item,reply] = turns()[0].turn_datas;
+    assert.equal(item.attacker_morty_datas[0].hp,20);
+    assert.equal(reply.effect_datas[0].damage,6);
+    assert.equal((await saved()).hp,14);
+    assert.equal(enemy.owned_attacks[0].pp,11);
+});
+
+test('room bot voluntary switch takes a full counter and forced replacement spends no AP',async t=>{
+    await sql("INSERT INTO owned_morties (player_id,owned_morty_id,morty_id,level,hp,hp_stat,attacks_array) "+
+        "SELECT player_id,'bench',morty_id,level,hp,hp_stat,attacks_array FROM owned_morties WHERE player_id='p'");
+    await sql("UPDATE decks SET owned_morty_ids=? WHERE player_id='p'",[JSON.stringify(['lead','bench'])]);
+    const enemy = await generatedBattle(t,9,5);
+    assert.equal((await swap()).status,200);
+    assert.equal(turns()[0].outcome,'FORCE_SWITCH');
+    assert.equal((await bench()).hp,0);
+    await ready();
+    assert.equal((await swap('bench','lead')).status,200);
+    assert.deepEqual(turns()[1].turn_datas.map(a=>a.type),['SWITCH']);
+    assert.equal(enemy.owned_attacks[0].pp,11);
+    assert.equal((await saved()).hp,5);
+});
+
+test('room bot poison persists until a committed cure and Meeseeks settles the final member',async t=>{
+    const enemy = await generatedBattle(t);
+    await give('ItemPoisonCure');
+    await give('ItemMrMeeseek');
+    const slots = enemy.owned_attacks;
+    enemy.owned_attacks = [{attack_id:'AttackNoxiousFumes',position:0,pp:3,pp_stat:3}];
+    assert.equal((await move()).status,200);
+    assert.deepEqual(turns()[0].turn_datas.map(a=>a.type),['ATTACK','ATTACK','POISONED']);
+    assert.equal((await saved()).hp,18);
+    enemy.owned_attacks = slots;
+    await ready();
+    await sql("CREATE TRIGGER reject_cure BEFORE UPDATE ON owned_morties FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try { assert.equal((await use('ItemPoisonCure')).status,500); }
+    finally { await sql('DROP TRIGGER reject_cure'); }
+    assert.equal((await use('ItemPoisonCure')).status,200);
+    assert.deepEqual(turns()[1].turn_datas.map(a=>a.type),['ITEM','ATTACK']);
+    assert.equal((await saved()).hp,12);
+    await ready();
+    assert.equal((await use('ItemMrMeeseek')).status,200);
+    assert.equal(turns()[2].outcome,'WIN');
+    assert.equal(turns()[2].turn_datas[0].effect_value,6);
+    assert.ok((await saved()).xp>125);
+});

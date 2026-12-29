@@ -147,6 +147,12 @@ async function verifyBot(pool,player_id,room,lead,call,read) {
     await pool.execute("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemSerum',1)",[player_id]);
     let original;
     for (let round=0;round<2;round++) {
+        if (round) {
+            const pp = require('../lib/attack-ap.json').AttackCry;
+            const moves = [{attack_id:'AttackCry',position:0,pp,pp_stat:pp}];
+            await pool.execute('UPDATE owned_morties SET hp=hp_stat,speed_stat=100,attacks_array=? WHERE player_id=? AND owned_morty_id=?',
+                [JSON.stringify(moves),player_id,lead.owned_morty_id]);
+        }
         await call('battle-bot',{bot_id:bot.bot_id});
         const {battle_id,opponent} = await read('battle:start');
         assert.equal(opponent.level,bot.level);
@@ -171,7 +177,17 @@ async function verifyBot(pool,player_id,room,lead,call,read) {
             const slot = original[0].owned_attacks.find(a=>a.attack_id===reply.attack_id);
             assert.ok(slot);
             assert.deepEqual(reply.attacker_morty_datas[0].owned_attacks,[{attack_id:slot.attack_id,pp:slot.pp-1}]);
-        } else assert.deepEqual(opponent.owned_morties,original);
+        } else {
+            assert.deepEqual(opponent.owned_morties,original);
+            await call('battle/ready',{battle_id});
+            await call('battle/move',{...fields,type:'ATTACK',move_id:'AttackCry'});
+            const turn = await read('battle:turn-result');
+            const [cry] = turn.turn_datas;
+            assert.equal(cry.attack_id,'AttackCry');
+            const [effect] = cry.effect_datas;
+            assert.deepEqual([effect.type,effect.stat,effect.amount],['Stat','Defence',-1]);
+            assert.equal(turn.outcome,'CONTINUE');
+        }
         await call('battle/move',{...fields,type:'RUN'});
         assert.equal((await read('battle:turn-result')).outcome,'RUN');
     }

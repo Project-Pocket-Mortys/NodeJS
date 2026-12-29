@@ -21,6 +21,7 @@ const raid = require('./lib/raid');
 const arena = require('./lib/arena');
 const growth = require('./lib/growth');
 const {speed:stageSpeed,flags:wildFlags,poison:tickPoison} = require('./lib/wild-effects');
+const roomBotTurn = require('./lib/room-bot-turn');
 const {learnedAttacks,planWildMove} = require('./lib/wild-combat');
 const {installEvolution, reserveParty, reserveWriter, inBattle} = require('./lib/evolution');
 
@@ -4569,7 +4570,20 @@ if (battle.battle_type == "PvB") {
             ? 'FORCE_SWITCH' : 'LOSE';
     }
 
-    if (switching) {
+    const modeled = team.every(roomBotTurn.modeled) && botTeam.every(roomBotTurn.modeled);
+    if (modeled && type!=='RUN') {
+        const result = await roomBotTurn.resolve(pool,sessionId,battle,botPayload,enemy,{
+            type,moveId,ownedId:ownedMortyId,aiMove,random:android?.wildHitRoll ?? Math.random,
+            project:projectOwnedMorty,award:(id,hp)=>({
+                morty:db=>legacyBotMortyXp(id,playerId,botTeam,wildOwnedMortyId,hp,db),
+                trainer:(db,user)=>legacyBotTrainerXp(db,user,Number(botPayload.level))
+            })
+        });
+        ({playerHp,enemyHp,outcome,actions:turnDatas,reward:campaignReward,update:itemUpdate} = result);
+        if (outcome==='WIN') xpDatas = campaignReward.xp_datas;
+        else deliverCampaignFrame(battle,'battle:turn-result',{battle_id:battleId,outcome,turn_datas:turnDatas,
+            player_datas:{player:itemUpdate,opponent:result.opponent},battle_abandoned:false});
+    } else if (switching) {
         const incoming = team.find(m=>m.owned_morty_id===moveId);
         if (!battle.deadline || ownedMortyId!==battle.player_active_morty ||
             moveId===ownedMortyId || !(incoming?.hp>0)) return res.status(409).json({success:false});
@@ -4589,7 +4603,7 @@ if (battle.battle_type == "PvB") {
                 move_log:{cooldown:{},count:{SWITCH:1},cooldown_next:{ITEM:1},last_move_type:'SWITCH'}},opponent:{}}});
     }
 
-    if (type === "ATTACK" || usingItem) {
+    if (!modeled && (type === "ATTACK" || usingItem)) {
         const target = usingItem && team.find(m=>m.owned_morty_id===ownedMortyId);
         if (usingItem && (!battle.deadline || !target || !(playerHp>0) || !(enemyHp>0)))
             return res.status(409).json({success:false});
@@ -5639,6 +5653,9 @@ app.post('/session/battle-bot', async (req, res) => {
                 xp: parseInt(m.xp ?? 0, 10),
                 hp: parseInt(m.hp, 10),
                 variant: m.variant,
+                attack_stat:m.attack_stat,
+                defence_stat:m.defence_stat,
+                speed_stat:m.speed_stat,
                 hp_stat: parseInt(m.hp_stat, 10),
                 is_locked: toBool(m.is_locked),
                 is_trading_locked: toBool(m.is_trading_locked),
