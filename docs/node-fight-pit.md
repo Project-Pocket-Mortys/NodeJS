@@ -148,3 +148,30 @@ See [ranked payout recovery](node-integration.md#ranked-payout-recovery)
 for optional migration 021 and the checks after a lost database commit acknowledgement.
 
 See [event entry with damaged saves](node-integration.md#event-entry-with-damaged-saves) for lead validation before payment and the isolated recovery checks.
+
+## Corrected dates after settlement
+
+Node uses the saved reward catalog as the settlement marker. If a schedule
+correction moves rewards into the future after ranks freeze, the event list
+and private session stream show GRACE_KICKOUT until rewards_at. Both timers
+count down to that boundary. COOLDOWN then resumes under the same event ID,
+ranks and reward catalog. This replacement rule follows the existing entry
+and scoring lockout. It does not extend the claim deadline past ends_at.
+
+A stream closes an interrupted match before publishing the corrected phase.
+If the previous worker exited, admission to another season can abandon that
+settled match immediately. Its energy stays spent. The new season has its own
+meter, standings and payments. Inventory capacity failures during cooldown
+keep the original claim pending while the player fights in the new season.
+
+Run from the Node server folder with Docker and the Android test setup.
+
+```sh
+node --test --test-name-pattern=postponed test/arena.test.js
+node tools/android-server.js --check --events --trading --emulator "$adb" emulator-5616 --peer-emulator emulator-5620
+```
+
+The HTTP and SSE tests exercise overlapping seasons, a full bag and one
+second-place payout after space becomes available. The emulator shell check
+moves the settled dates, checks both accounts and the stream, rejects entry,
+then expires that season and starts another. No host clock change is needed.

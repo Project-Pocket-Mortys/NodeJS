@@ -206,9 +206,23 @@ async function settle(pool,{session_id,player_id},post,read,reconnect,peer,peerR
     const current = await reconnect();
     const ending = await current('arena:event-started');
     assert.deepEqual([ending.event_id,ending.current_phase],[pit.event_id,'COOLDOWN']);
+    // A corrected schedule cannot reopen a paid ladder. Both clients must see the same lockout.
+    const correction = await clock(pool);
+    await pool.execute('UPDATE pit_events SET closes_at=?,kickout_at=?,rewards_at=? WHERE event_id=?',
+        [correction+60000,correction+90000,correction+120000,pit.event_id]);
+    const frozen = await current('arena:event-phase-change');
+    assert.deepEqual([frozen.event_id,frozen.current_phase],[pit.event_id,'GRACE_KICKOUT']);
+    assert.equal(frozen.phase_time_remaining,frozen.reward_time_remaining);
+    for (const id of [session_id,peer.session_id]) {
+        const [event] = (await call('arena/events/list',{session_id:id})).events;
+        assert.deepEqual([event.event_id,event.current_phase],[pit.event_id,'GRACE_KICKOUT']);
+    }
+    assert.equal((await call('arena/battle/bot',{...arena,use_energy:true,is_tutorial:false},409)).error.code,'ARENA_NOT_ACTIVE');
+    assert.deepEqual(await pendingPit(),[]);
     const next = {event_id:require('node:crypto').randomUUID()};
     const at = await clock(pool);
-    await pool.execute('UPDATE pit_events SET ends_at=? WHERE event_id=?',[at,pit.event_id]);
+    await pool.execute('UPDATE pit_events SET closes_at=?,kickout_at=?,rewards_at=?,ends_at=? WHERE event_id=?',
+        [now,now,now,at,pit.event_id]);
     await pool.query('INSERT INTO pit_events SET ?',{...next,visible_at:at,starts_at:at,closes_at:at+3600000,
         kickout_at:at+3700000,rewards_at:at+3800000,ends_at:at+3900000});
     const ended = await current('arena:event-phase-change');
@@ -227,7 +241,7 @@ async function settle(pool,{session_id,player_id},post,read,reconnect,peer,peerR
     assert.equal((await refreshed('arena:event-started')).event_id,next.event_id);
     const paid = await verifyPitPayments(pool,call,refreshed,reconnect,next,saved,peer);
     await verifyHardcorePass(pool,call,paid.read,reconnect,hunt.update_data,paid.profile,player_id);
-    console.log('Verified Fight Pit rollover, fresh energy and standings, expired claim and reconnect');
+    console.log('Verified frozen Fight Pit schedule, rollover, fresh energy and standings, expired claim and reconnect');
     console.log('Verified raid retry after clearing a full item stack and expanding 350 occupied slots to 450');
     console.log('Verified Pit and raid victories, claims, repeats, XP, wallet, inventory and both storage grants');
 }

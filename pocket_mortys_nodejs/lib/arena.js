@@ -17,14 +17,17 @@ async function clock(db) {
     return row.ms;
 }
 function wire(event,now) {
-    const [key,current_phase] = boundaries.find(([field])=>now<event[field]) ?? [null,'ENDED'];
+    // A schedule correction can postpone claims, but settlement permanently closes combat.
+    const [key,current_phase] = (event.settled || event.settled_rewards) && now<event.rewards_at
+        ? ['rewards_at','GRACE_KICKOUT']
+        : boundaries.find(([field])=>now<event[field]) ?? [null,'ENDED'];
     return {event_id:event.event_id,current_phase,phase_time_remaining:key ? event[key]-now : 0,
         reward_time_remaining:Math.max(0,event.rewards_at-now),data_time:iso(now),starting_energy:5,
         max_regen_energy:5,energy_refill_time_minutes:30,battle_energy_cost:1,battle_premium_energy_cost:2,
         maintenance:!!event.maintenance};
 }
 async function visible(db,now) {
-    return (await db.execute('SELECT event_id,visible_at,starts_at,closes_at,kickout_at,rewards_at,ends_at,maintenance '+
+    return (await db.execute('SELECT event_id,visible_at,starts_at,closes_at,kickout_at,rewards_at,ends_at,maintenance,settled_rewards IS NOT NULL AS settled '+
         'FROM pit_events WHERE visible_at<=? AND ends_at>? ORDER BY starts_at,event_id',[now,now]))[0];
 }
 // Each stream starts with a fresh projection. A slow database cannot overlap polls.
@@ -40,7 +43,9 @@ function subscribe(pool,send,drain) {
             const current = new Map();
             for (const row of rows) {
                 const data = wire(row,now);
-                const signature = JSON.stringify([data.current_phase,row]);
+                // Freezing ranks during cooldown does not itself change the public calendar.
+                const {settled,...schedule} = row;
+                const signature = JSON.stringify([data.current_phase,schedule]);
                 const old = seen.get(row.event_id);
                 if (old?.signature!==signature) {
                     send(old ? 'arena:event-phase-change' : 'arena:event-started',JSON.stringify(data));
@@ -110,13 +115,13 @@ async function admit(db,user,request,battle,actions) {
     const [rooms] = await db.execute('SELECT room_id FROM room_ids WHERE room_id=? FOR UPDATE',[user.room_id]);
     check(rooms.length===1 && rooms[0].room_id===user.room_id);
     // lockAccount serializes all admissions, including those from a second worker.
-    const [active] = await db.execute("SELECT w.battle_id,w.turn_number,e.kickout_at,"+
+    const [active] = await db.execute("SELECT w.battle_id,w.turn_number,e.kickout_at,e.settled_rewards IS NOT NULL AS settled,"+
         "UNIX_TIMESTAMP(w.updated_at)*1000 AS touched FROM pit_matches m JOIN wild_encounters w USING(battle_id) "+
         "JOIN pit_events e USING(event_id) WHERE m.user_id=? AND w.outcome='ACTIVE'",[user.id]);
     const at = await clock(db);
     for (const old of active) {
         // updated_at has second precision. Allow its last millisecond before expiring a lost worker.
-        check(at>=Math.min(old.kickout_at,Number(old.touched)+181000),'SENT_INVITE_PENDING');
+        check(old.settled || at>=Math.min(old.kickout_at,Number(old.touched)+181000),'SENT_INVITE_PENDING');
         const [expired] = await db.execute("UPDATE wild_encounters SET outcome='ABANDONED' "+
             "WHERE battle_id=? AND turn_number=? AND outcome='ACTIVE'",[old.battle_id,old.turn_number]);
         check(expired.affectedRows===1,'SENT_INVITE_PENDING');
@@ -232,7 +237,7 @@ async function read(db,user,route,id) {
     if (route==='energy/fetch') return energy(db,id,user,now);
     const rows = await standings(db,id);
     const cooldown = now>=event.rewards_at;
-    const catalog = cooldown ? await settle(db,event,rows) : rewards;
+    const catalog = cooldown || event.settled_rewards ? await settle(db,event,rows) : rewards;
     if (route==='rewards/list') return {rewards:catalog};
     if (route==='scores/list') return scores(event,now,rows,user,catalog);
     const row = rows.find(r=>r.user_id===user.id);

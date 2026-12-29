@@ -1040,3 +1040,83 @@ test('event switch rejects unusable Pit reserve before retaliation and preserves
     assert.equal(await energy(),4);
     assert.equal((await move()).status,200);
 });
+
+async function postponeSettledPit() {
+    await sql('UPDATE pit_events SET closes_at=?,kickout_at=?,rewards_at=?',[now,now,now]);
+    assert.equal((await post('/arena/rewards/list')).status,200);
+    await sql('UPDATE pit_events SET closes_at=?,kickout_at=?,rewards_at=?',[now+60000,now+90000,now+120000]);
+}
+
+test('postponed settlement keeps the frozen catalog and rank beside a new active season',async t=>{
+    const {stream,until} = require('./stream');
+    await cooldownBoard();
+    await postponeSettledPit();
+    const next = randomUUID();
+    await sql('INSERT INTO pit_events SET ?',{event_id:next,visible_at:now-5000,starts_at:now-1000,
+        closes_at:now+60000,kickout_at:now+90000,rewards_at:now+120000,ends_at:now+180000});
+    const phases = rows=>rows.map(e=>[e.event_id,e.current_phase]);
+    const listing = (await post('/arena/events/list')).body.events;
+    assert.deepEqual(phases(listing),[[event_id,'GRACE_KICKOUT'],[next,'ACTIVE']]);
+    assert.equal(listing[0].phase_time_remaining,listing[0].reward_time_remaining);
+    assert.equal((await enter()).body.error.code,'ARENA_NOT_ACTIVE');
+    assert.deepEqual((await post('/arena/rewards/pending/list')).body.result,[]);
+    assert.equal((await post('/arena/rewards/claim')).body.error.code,'NO_REWARDS_PENDING');
+    // Simulate a catalog change between settlement and a later server release.
+    const frozen = (await post('/arena/rewards/list')).body.rewards.slice(0,-1);
+    await sql('UPDATE pit_events SET settled_rewards=? WHERE event_id=?',[JSON.stringify(frozen),event_id]);
+    assert.deepEqual((await post('/arena/rewards/list')).body.rewards,frozen);
+    const live = await stream(env,t,session_id);
+    const frames = ()=>live.messages.filter(([name])=>name.startsWith('arena:')).map(([,data])=>data);
+    await until(()=>frames().length>=2);
+    assert.deepEqual(phases(frames()),phases(listing));
+    await sql('UPDATE pit_events SET closes_at=?,kickout_at=?,rewards_at=? WHERE event_id=?',[now,now,now,event_id]);
+    await until(()=>frames().length>=3);
+    assert.deepEqual(phases(frames()).slice(2),[[event_id,'COOLDOWN']]);
+    const [pending] = (await post('/arena/rewards/pending/list')).body.result;
+    assert.deepEqual([pending.event_id,pending.rank,pending.rewards],[event_id,2,frozen]);
+    await sql('DELETE FROM owned_items');
+    await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemMegaSeedLevelUp',10)",[player_id]);
+    assert.equal((await post('/arena/rewards/claim')).status,409);
+    const available = async ()=>(await post('/arena/energy/fetch',{event_id:next})).body.energy_amount;
+    assert.equal(await available(),5);
+    assert.equal((await post('/arena/battle/bot',{event_id:next,use_energy:true,is_tutorial:false})).status,200);
+    await until(()=>live.messages.some(([key])=>key==='battle:start'));
+    const {battle_id} = live.messages.find(([key])=>key==='battle:start')[1];
+    assert.equal((await post('/session/battle/move',{battle_id,type:'RUN',owned_morty_id})).status,200);
+    assert.deepEqual((await post('/arena/rewards/pending/list')).body.result.map(r=>r.event_id),[event_id]);
+    await sql("UPDATE owned_items SET quantity=7 WHERE item_id='ItemMegaSeedLevelUp'");
+    assert.equal((await post('/arena/rewards/claim')).status,200);
+    assert.equal(await available(),4);
+    assert.deepEqual(await sql('SELECT coins FROM users WHERE player_id=?',[player_id]),[{coins:11500}]);
+    assert.equal((await post('/arena/rewards/claim')).body.error.code,'ALREADY_CLAIMED');
+    await live.close();
+});
+
+test('postponed settlement drains a live Pit match before the next stream projection',async t=>{
+    const {stream,until} = require('./stream');
+    const live = await stream(env,t,session_id);
+    await until(()=>live.messages.some(([key])=>key==='arena:event-started'));
+    assert.equal((await enter()).status,200);
+    await postponeSettledPit();
+    await until(()=>live.messages.some(([key,data])=>key==='arena:event-phase-change' && data.current_phase==='GRACE_KICKOUT'));
+    assert.equal(env.battles.size,0);
+    assert.deepEqual(await sql('SELECT outcome FROM wild_encounters'),[{outcome:'ABANDONED'}]);
+    assert.equal(await energy(),4);
+    await live.close();
+});
+
+test('postponed settlement cannot strand a lost worker match across seasons',async ()=>{
+    assert.equal((await enter()).status,200);
+    const battle = last('battle:start').battle_id;
+    clearTimeout(env.battles.get(battle).timeoutId);
+    env.battles.delete(battle);
+    await postponeSettledPit();
+    const next = randomUUID();
+    await sql('INSERT INTO pit_events SET ?',{event_id:next,visible_at:now-5000,starts_at:now-1000,
+        closes_at:now+60000,kickout_at:now+90000,rewards_at:now+120000,ends_at:now+180000});
+    const admission = await post('/arena/battle/bot',{event_id:next,use_energy:true,is_tutorial:false});
+    assert.equal(admission.status,200);
+    assert.equal(admission.body.energy,4);
+    assert.deepEqual(await sql('SELECT outcome FROM wild_encounters WHERE battle_id=?',[battle]),[{outcome:'ABANDONED'}]);
+    assert.equal((await move()).status,200);
+});

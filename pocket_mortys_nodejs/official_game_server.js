@@ -1173,7 +1173,7 @@ app.get('/sse', async (req, res) => {
         for (const battle of Battles.values()) {
             if (battle.player_id!==player_id || battle.battle_type!=='PvA') continue;
             const event = rows.find(row=>row.event_id===battle.meta.event_id);
-            if (!event || now<event.starts_at || now>=event.kickout_at) {
+            if (!event || event.settled || now<event.starts_at || now>=event.kickout_at) {
                 await expireCampaignBattle(battle,'pit');
                 if (Battles.has(battle.battle_id)) return false;
             }
