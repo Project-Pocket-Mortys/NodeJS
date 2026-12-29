@@ -18,7 +18,7 @@ function periods(now) {
     return {daily:(day+1)*86400,weekly:(day+7-(weekday+6)%7)*86400};
 }
 
-function draw(player,kind,end,enrolled,level,pit=false,trainerBattles=enrolled) {
+function draw(player,kind,end,enrolled,level,pit=false,trainerBattles=true) {
     const {templates,limit} = catalog[kind];
     const seed = [player,kind,new Date(end*1000).toISOString().slice(0,19).replace('T',' ')].join('|');
     const ranked = Object.keys(templates).map(id => [id,createHash('sha256').update(seed+'|'+id).digest('hex')])
@@ -57,8 +57,8 @@ async function boards(db,user,now) {
             enrolled = receipt?.player_id === user.player_id;
             // Older accounts can compete without a trainer XP record. A mismatched
             // record blocks admission, so do not assign an unreachable objective.
-            trainerBattles = enrolled || (!receipt && process.env.PM_NODE_BOTS==='campaign-v1');
-            pit = (!receipt || enrolled) && await require('./arena').playable(db);
+            trainerBattles = enrolled || !receipt;
+            pit = trainerBattles && await require('./arena').playable(db);
         }
         for (const template of draw(user.player_id,kind,end,enrolled,user.level,pit,trainerBattles)) {
             const row = {...template,user_id:user.id,challenge_id:randomUUID(),is_daily:daily,ends_at:end,

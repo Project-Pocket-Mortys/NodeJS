@@ -246,7 +246,8 @@ test('unenrolled bot turns on a growth server persist counters and roll back a f
     assert.deepEqual(result.rewards,[]);
     assert.equal(result.player_xp_datas.streak,3);
     assert.equal((await query('SELECT xp FROM owned_morties'))[0].xp,first.xp+result.xp_datas[0].xp_earned);
-    assert.deepEqual(await query('SELECT * FROM bot_xp_awards'),[]);
+    assert.deepEqual(await query('SELECT battle_id,xp_earned,trainer_xp FROM bot_xp_awards'),
+        [{battle_id:f.battle_id,xp_earned:result.xp_datas[0].xp_earned,trainer_xp:result.player_xp_datas.xp_earned}]);
 });
 
 test('expiry after a bot XP receipt rolls back the award, challenges and AP on a growth server',async t=>{
@@ -327,12 +328,12 @@ test('mixed bot box commits inventory, growth and challenges once after award fa
     assert.deepEqual(await credits(),{UseItemNumber:1,MortyLevelUp:1,PlayerLevelUp:1,BattleWinPvP:1,BattleCompletePvP:1});
 });
 
-test('verified fighter levels on an older trainer without granting campaign trainer challenges',async()=>{
+test('verified fighter on an older trainer earns bot credit without trainer level credit',async()=>{
     const f=await botFixture(undefined,()=>query('DELETE FROM trainer_growth'));
     await assign('daily','ChallengeLevelMorty');
     await assign('weekly','ChallengePvPWin','ChallengePvPComplete50','ChallengeLevelPlayer');
     assert.equal((await f.move()).status,200);
-    assert.deepEqual(await credits(),{MortyLevelUp:1});
+    assert.deepEqual(await credits(),{MortyLevelUp:1,BattleCompletePvP:1,BattleWinPvP:1});
     const win=f.events.at(-1)[1].player_datas.player;
     assert.equal(win.xp_datas[0].owned_morty_datas.at(-1).level,6);
     assert.equal(win.player_xp_datas.xp_earned,68);
@@ -358,7 +359,7 @@ for (const enrolled of [true,false]) test('mixed bot loss checks trainer enrollm
     await assign('weekly','ChallengePvPComplete50');
     assert.equal((await f.move()).status,200);
     assert.equal(f.events.at(-1)[1].outcome,'LOSE');
-    assert.deepEqual(await credits(),enrolled ? {BattleCompletePvP:1} : {});
+    assert.deepEqual(await credits(),{BattleCompletePvP:1});
 });
 
 test('a legacy lead knockout with a living reserve leaves trainer completion pending',async()=>{
@@ -1514,4 +1515,39 @@ test('wild victory confirmation retires the encounter on a second database outag
     assert.deepEqual(f.events,[]);
     assert.equal((await persistedAttacks())[0].pp,11);
     assert.deepEqual(await query('SELECT xp_earned FROM wild_xp_awards'),[{xp_earned:35}]);
+});
+
+for (const persisted of [false,true]) test('older bot victory credits both objectives once after lost commit reply '+persisted,async t=>{
+    const f=await botFixture(undefined,async()=>{
+        await query('DELETE FROM trainer_growth');
+        await query('DELETE FROM morty_growth');
+    });
+    await assign('weekly','ChallengePvPWin','ChallengePvPComplete50','ChallengeLevelPlayer');
+    await assign('daily','ChallengePvPComplete');
+    await query("UPDATE challenge_assignments SET progress=49 WHERE tag='BattleWinPvP'");
+    require('./commit-fault')(t,persisted);
+    assert.equal((await f.move()).status,persisted?200:500);
+    if (!persisted) {
+        assert.deepEqual(f.events,[]);
+        assert.deepEqual(await credits(),{BattleWinPvP:49});
+        assert.deepEqual(await query('SELECT * FROM bot_xp_awards'),[]);
+        assert.equal((await persistedAttacks())[0].pp,12);
+        assert.equal((await f.move()).status,200);
+    }
+    assert.equal((await f.move()).status,404);
+    assert.deepEqual(await templateProgress(),{ChallengePvPWin:50,ChallengePvPComplete:1,
+        ChallengePvPComplete50:1,ChallengeLevelPlayer:0});
+    assert.equal((await persistedAttacks())[0].pp,11);
+    assert.equal(f.events.filter(([name])=>name==='challenge:complete').length,1);
+    assert.deepEqual(f.foreign,[]);
+    const win=f.events.at(-1)[1].player_datas.player;
+    assert.equal(win.player_xp_datas.xp_earned,68);
+    assert.deepEqual(await query('SELECT battle_id,xp_earned,trainer_xp FROM bot_xp_awards'),
+        [{battle_id:f.battle_id,xp_earned:win.xp_datas[0].xp_earned,trainer_xp:68}]);
+    assert.deepEqual(await query('SELECT * FROM trainer_growth'),[]);
+    assert.deepEqual(await query('SELECT * FROM morty_growth'),[]);
+    const [{challenge_id}] = await query("SELECT challenge_id FROM challenge_assignments WHERE tag='BattleWinPvP'");
+    const claim = ()=>post('/session/challenge/claim-reward',{session_id:f.session_id,challenge_id});
+    assert.deepEqual((await Promise.all([claim(),claim()])).map(r=>r.status).sort(),[200,409]);
+    assert.deepEqual(await query("SELECT quantity FROM owned_items WHERE item_id='ItemMegaSeedSpeed'"),[{quantity:1}]);
 });

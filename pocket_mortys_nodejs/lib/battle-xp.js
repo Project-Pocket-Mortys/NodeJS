@@ -124,19 +124,14 @@ async function settleBot(db,user,row,active,inputs,battle,enemy,project,award,ac
     const enrolled = await awardTrainer(db,user,row,enemy,result);
     if (!enrolled) {
         result.player_xp_datas = await award.trainer(db,user);
-        if (!inputs) {
-            result.xp_datas = await award.morty(db);
-            return {reward:result,recorded:false};
-        }
+        if (!inputs) result.xp_datas = await award.morty(db);
     }
     if (inputs) Object.assign(result,await awardMorty(db,row,active,inputs,enemy,false,project));
     await db.execute('INSERT INTO bot_xp_awards (battle_id,owned_row_id,xp_earned,trainer_xp) VALUES (?,?,?,?)',
         [battle.battle_id,row.id,result.xp_datas[0]?.xp_earned ?? 0,result.player_xp_datas?.xp_earned ?? 0]);
-    if (enrolled) Object.assign(actions,{
-        BattleCompletePvP:1,BattleWinPvP:1,
-        PlayerLevelUp:(result.player_xp_datas?.player_datas[0]?.level ?? user.level)-user.level
-    });
-    actions.MortyLevelUp = (result.xp_datas[0]?.owned_morty_datas.at(-1)?.level ?? row.level)-row.level;
+    Object.assign(actions,{BattleCompletePvP:1,BattleWinPvP:1});
+    if (enrolled) actions.PlayerLevelUp = (result.player_xp_datas?.player_datas[0]?.level ?? user.level)-user.level;
+    if (inputs) actions.MortyLevelUp = (result.xp_datas[0]?.owned_morty_datas.at(-1)?.level ?? row.level)-row.level;
     return {reward:result,recorded:true};
 }
 

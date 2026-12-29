@@ -129,7 +129,7 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
                 (m===item?.target ? result.snapshot.hp : m.hp)>0);
             if (!reserve) {
                 const [[trainer]] = await db.execute('SELECT player_id FROM trainer_growth WHERE user_id=? FOR UPDATE',[user.id]);
-                if (trainer?.player_id===user.player_id) actions.BattleCompletePvP = 1;
+                if (!trainer || trainer.player_id===user.player_id) actions.BattleCompletePvP = 1;
             }
         }
         const validate = ()=>{

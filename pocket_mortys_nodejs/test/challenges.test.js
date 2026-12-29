@@ -37,7 +37,7 @@ test('Sunday and Monday UTC boundaries and supported assignments',()=>{
     assert.deepEqual(periods(monday-1),{daily:monday,weekly:monday});
     assert.deepEqual(periods(monday),{daily:monday+86400,weekly:monday+604800});
     for (let i=0;i<50;i++) for (const kind of ['daily','weekly']) {
-        const rows = draw('p'+i,kind,monday,false);
+        const rows = draw('p'+i,kind,monday,false,1,false,false);
         assert.equal(new Set(rows.map(r=>r.tag)).size,catalog[kind].limit);
         assert.ok(rows.every(r=>!['BattleCompleteArena','BattleWinArena','PlayerLevelUp','BattleCompletePvP','BattleWinPvP'].includes(r.tag)));
     }
@@ -490,7 +490,7 @@ test(template+' rolls back a reward crossing UTC reset and rotates the board',as
     assert.deepEqual(await sql('SELECT * FROM owned_items'),[]);
 });
 
-test('older trainers can draw bot objectives only with playable campaign bots and a consistent account',async t=>{
+test('older trainers draw bot objectives with either resolver and a consistent account',async t=>{
     t.after(()=>{delete process.env.PM_NODE_BOTS;});
     const [{now}] = await sql('SELECT UNIX_TIMESTAMP() AS now');
     const tag = 'BattleWinPvP';
@@ -500,7 +500,7 @@ test('older trainers can draw bot objectives only with playable campaign bots an
     await sql('UPDATE users SET player_id=?,level=100 WHERE id=?',[player,user_id]);
     const tags = async ()=>(await list()).body.map(r=>r.tag);
     const original = await tags();
-    assert.ok(!original.includes(tag));
+    assert.ok(original.includes(tag));
     process.env.PM_NODE_BOTS='campaign-v1';
     assert.deepEqual((await tags()).sort(),original.sort());
     await sql('DELETE FROM challenge_assignments');

@@ -6,6 +6,7 @@ const {resolve} = require('node:path');
 const {assets} = require('./android-assets');
 const {createDatabase} = require('./isolated-db');
 const runtime = require('../lib/runtime');
+const olderBot = process.argv.includes('--older-bot');
 const defaultCapture = process.argv.includes('--default-capture');
 const checkOnly = process.argv.includes('--check');
 const routeApp = process.argv.includes('--route-app');
@@ -271,6 +272,10 @@ async function verify(content,wildFixture,parkTeams) {
         const auth = {session_id:session.session_id};
         const profile = await post('/session/player-details',auth);
         assert.equal(profile.player_id,session.player_id);
+        if (olderBot) {
+            await require('./older-bot')(database.pool,session,post,streams.get(session),loginAgain.get(session),profile);
+            return;
+        }
         if (defaultCapture) {
             await require('./default-capture')(database.pool,session,post,streams.get(session),loginAgain.get(session));
             return;
@@ -378,6 +383,9 @@ async function verify(content,wildFixture,parkTeams) {
 }
 
 async function main() {
+    if (olderBot) assert.ok(checkOnly && process.argv.slice(2).every(arg=>
+        !arg.startsWith('--') || ['--check','--older-bot','--emulator'].includes(arg)),
+        'Use --older-bot only with --check and optionally --emulator');
     if (defaultCapture) assert.ok(checkOnly && process.argv.slice(2).every(arg=>
         !arg.startsWith('--') || ['--check','--default-capture','--emulator'].includes(arg)),
         'Use --default-capture only with --check and optionally --emulator');
@@ -424,7 +432,7 @@ async function main() {
             [randomUUID(),udpHost,String(udpPort),String(world),'1']);
     }
     Object.assign(process.env,{PM_NODE_TRADING:trading?'exchange-v1':'',PM_NODE_GROWTH:'campaign-v1',PM_NODE_CHALLENGES:'rotate-v1',
-        PM_NODE_BOTS:'campaign-v1',PM_NODE_ARENA:'encounter-v1',PM_NODE_RAID:'asteroid-v1',
+        PM_NODE_BOTS:olderBot?'':'campaign-v1',PM_NODE_ARENA:'encounter-v1',PM_NODE_RAID:'asteroid-v1',
         PM_NODE_STORAGE_TUTORIAL:'',PM_NODE_SHINY_POTION:events && checkOnly?'fixtures-v1':'',
         PM_NODE_MOVING:'hunt-v1',PM_NODE_DIMENSIONS:'quests-v1',JWT_SECRET:randomUUID()});
     if (defaultCapture) {

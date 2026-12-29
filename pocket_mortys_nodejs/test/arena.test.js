@@ -883,7 +883,8 @@ test('older trainer receives playable Pit challenges and a paid tutorial credits
     const ends=periods(Math.floor(now/1000));
     const tags=['BattleCompleteArena','BattleWinArena'];
     const id=Array.from({length:500},(_,i)=>'legacy'+i).find(candidate=>
-        ['daily','weekly'].every((kind,i)=>draw(candidate,kind,ends[kind],false,1,true).some(r=>r.tag===tags[i])));
+        ['daily','weekly'].every((kind,i)=>draw(candidate,kind,ends[kind],false,1,true).some(r=>r.tag===tags[i])) &&
+        draw(candidate,'weekly',ends.weekly,false,1,true).some(r=>r.tag==='BattleWinPvP'));
     assert.ok(id);
     await sql('DELETE FROM trainer_growth');
     await sql('DELETE FROM morty_growth');
@@ -893,7 +894,9 @@ test('older trainer receives playable Pit challenges and a paid tutorial credits
     const board=async()=>(await post('/session/challenge/list')).body;
     const progress=async()=>(await board()).filter(r=>tags.includes(r.tag)).map(r=>r.progress);
     assert.deepEqual(await progress(),[0,0]);
-    assert.ok(!(await board()).some(r=>['BattleCompletePvP','BattleWinPvP','PlayerLevelUp'].includes(r.tag)));
+    assert.ok(!(await board()).some(r=>r.tag==='PlayerLevelUp'));
+    const botWins = async ()=>(await board()).find(r=>r.tag==='BattleWinPvP').progress;
+    assert.equal(await botWins(),0);
     await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemMrMeeseek',1)",[id]);
     await energy();
     await sql('UPDATE pit_players SET energy=0,due=?',[now+1800000]);
@@ -910,6 +913,7 @@ test('older trainer receives playable Pit challenges and a paid tutorial credits
     } finally { await sql('DROP TRIGGER fail_legacy_score'); }
     assert.equal((await move('ITEM','ItemMrMeeseek')).status,200);
     assert.equal((await move('ITEM','ItemMrMeeseek')).status,404);
+    assert.equal(await botWins(),0);
     assert.deepEqual(await progress(),[1,1]);
     assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:1}]);
 });

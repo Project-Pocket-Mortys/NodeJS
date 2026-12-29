@@ -238,8 +238,8 @@ compatibility decision for existing saves.
 
 A trainer receipt belonging to a different player rejects victory before
 commit. A missing receipt does not enroll the account. A verified fighter
-can advance a Morty level challenge on an older account. Trainer level
-and bot PvP challenges in the legacy resolver require enrollment. See below for campaign combat with older trainers.
+can advance a Morty level challenge on an older account. Trainer level objectives require enrollment. Both room bot resolvers
+credit PvP objectives on a consistent account even without enrollment.
 
 Run `node --test test/wild.test.js test/growth.test.js`. The older trainer
 scenario captures a level-5 Shiny Scruffy, edits the deck and wins against
@@ -253,8 +253,8 @@ stream callbacks. Android playback remains unverified.
 ### Completion credit on a mixed party
 
 With growth and rotating challenges enabled and campaign bots off, an
-enrolled trainer earns BattleCompletePvP on a final loss even if the
-last fighter predates growth records. This applies the same trainer
+older or enrolled trainer earns BattleCompletePvP on a final loss even
+if the last fighter predates growth records. This applies the same trainer
 eligibility check as a win. A living reserve means the battle continues.
 A retreat grants no completion. This is the replacement challenge rule.
 
@@ -307,10 +307,11 @@ the private result and any challenge completion alert be sent. A confirmed
 rollback leaves the same turn available for retry. The unique insertion
 must succeed before this recovery path can run.
 
-The existing bot_xp_awards and wild_xp_awards tables suffice. A bot victory
-with neither trainer nor fighter growth records has no such receipt, as
-does a win on the original schema. If the commit reply is lost in those
-cases, or the confirmation connection fails, Node closes the battle,
+The existing bot_xp_awards and wild_xp_awards tables suffice. A migrated
+server records a bot victory even when both participants in the XP award
+use legacy formulas. The original schema has no award table. If the
+commit reply is lost on that schema or the confirmation connection fails
+on a migrated server, Node closes the battle,
 releases the opponent and returns HTTP 500 without announcing a win.
 Reload the profile and challenge board to see what persisted. This rule
 prevents replaying an uncertain finishing move. It leaves the separate
@@ -327,3 +328,22 @@ AP, Meeseeks Boxes, trainer and Morty XP, private SSE delivery, fresh login
 and a weekly PvP challenge at 49 wins. Two simultaneous claims after win 50
 award one Speed Mega Seed. The wild cases verify a single 35 XP award and
 one AP debit. These are replacement-server recovery tests.
+
+### Older trainer transport check
+
+From pocket_mortys_nodejs with [Android bootstrap](node-android-bootstrap.md) configured, run
+
+```sh
+node tools/android-server.js --check --older-bot --emulator "$adb" emulator-5616
+node --test --test-name-pattern="older bot victory" test/growth.test.js
+```
+
+The check uses a fresh migrated database with default room bots. It removes
+the synthetic trainer and starter growth records, stages a weekly goal at
+49 wins, places the trainer beside a generated bot and supplies one
+Meeseeks Box per opponent. It verifies the private completion alert,
+one completion and one win, stale move rejection, one Speed Mega Seed
+after two claim attempts and trainer XP against the receipt after login.
+This checks HTTP and SSE from the emulator shell. Unity playback remains
+open. The database tests interrupt the commit reply both before and after
+persistence and race two claims. Neither path enrolls the older save.
