@@ -46,6 +46,26 @@ POST /session/challenge/list with session_id returns an array of challenge_id, t
 
 POST /session/challenge/claim-reward also takes challenge_id. It returns challenge_reward, challenge and reward with type, amount, amount_received, absolute quantity and item_id for items. Missing inputs return 400, invalid sessions 401, unknown or foreign IDs 404 and expired, incomplete, duplicate or blocked claims 409. The account lock and conditional claim update protect the grant. A stack exceeding ten rolls back the claim so the owner can retry before expiry.
 
+### Delayed list responses
+
+The [Android challenge screen](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/challenge-list-native.md)
+can redraw its cached list without requesting the board again when an
+alert arrives. A delayed list response could therefore leave a claimed
+reward or an expired board on screen.
+
+After assigning challenges, Node reads the live rows and the database
+clock in one query. This includes purchases and claims committed while
+the first request waited for acknowledgement. A replaced session gets
+HTTP 401. If midnight left a board missing, Node locks the account again
+and draws only the missing assignments. A weekday keeps the weekly IDs.
+Monday replaces both boards. If the board is still incomplete after one
+retry, Node returns HTTP 409. Neither list read emits a completion alert.
+Later network delays can still reorder responses.
+
+Run `node --test --test-name-pattern="challenge list" test/challenges.test.js`
+from the server directory for both UTC boundaries, overlapping purchase
+and claim requests, and a case-only session change.
+
 ### Completion alerts across claims and UTC reset
 
 The [Android handler at 0x17a6670](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/challenge-list-native.md)

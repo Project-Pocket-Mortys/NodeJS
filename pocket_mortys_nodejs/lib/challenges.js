@@ -67,7 +67,35 @@ async function boards(db,user,now) {
             rows.push(row);
         }
     }
-    return rows.sort((a,b)=>a.ends_at-b.ends_at || a.challenge_id.localeCompare(b.challenge_id));
+    return rows;
+}
+
+// A claim or a UTC reset can overtake the acknowledgement of the board
+// transaction. Read the current assignments and their clock in one snapshot.
+async function listBoard(db,user) {
+    for (let attempt=0; attempt<2; attempt++) {
+        await boards(db,user);
+        await db.commit();
+        const [rows] = await db.execute('SELECT c.*,UNIX_TIMESTAMP() AS sampled_at FROM users u '+
+            'LEFT JOIN challenge_assignments c ON c.user_id=u.id AND c.ends_at>UNIX_TIMESTAMP() '+
+            'WHERE u.id=? AND BINARY u.player_id=? AND BINARY u.session_id=?',
+            [user.id,user.player_id,user.session_id]);
+        check(rows.length,401);
+        const {daily,weekly}=periods(rows[0].sampled_at);
+        if (rows.some(r=>r.is_daily===1 && r.ends_at===daily) &&
+            rows.some(r=>r.is_daily===0 && r.ends_at===weekly)) {
+            return rows.sort((a,b)=>a.ends_at-b.ends_at || a.challenge_id.localeCompare(b.challenge_id)).map(wire);
+        }
+        // Only redraw under the original account's lock. A concurrent
+        // request may already have created the missing daily or weekly rows.
+        if (attempt===1) break;
+        await db.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+        await db.beginTransaction();
+        const owner=await lockAccount(db,user.session_id);
+        check(owner.id===user.id && owner.player_id===user.player_id,401);
+        user=owner;
+    }
+    throw new Rejection(409,'FAILED');
 }
 
 function wire(row) {
@@ -196,9 +224,8 @@ function install(app,pool,privateSend) {
                 const user = await lockAccount(db,session_id);
                 // Shared dump rows have no owner or claim receipt. Never present them
                 // as personal assignments, even if they appear complete.
-                let result;
-                if (action === 'list') result = rotating ? (await boards(db,user)).map(wire) : [];
-                else {
+                if (action === 'list' && rotating) return res.json(await listBoard(db,user));
+                if (action !== 'list') {
                     check(rotating,404);
                     const staged = await claim(db,user,challenge_id);
                     const payoutDb = db;
@@ -206,7 +233,7 @@ function install(app,pool,privateSend) {
                     return res.json(await payout.commitPayout(pool,payoutDb,staged));
                 }
                 await db.commit();
-                return res.json(result);
+                return res.json([]);
             } catch (error) {
                 if (db) {
                     try { await db.rollback(); } catch { db.destroy(); db = null; }

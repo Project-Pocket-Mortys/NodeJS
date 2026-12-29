@@ -962,3 +962,75 @@ test('claimed before challenge alert: '+scenario,async t=>{
         assert.equal(profile.owned_items.find(row=>row.item_id==='ItemSerum').quantity,1);
     }
 });
+
+for (const day of ['2026-12-29','2027-01-04'])
+test('challenge list crossing UTC reset returns the new board on '+day,async t=>{
+    const reset=Date.parse(day+'T00:00:00Z')/1000;
+    const db=await env.pool.getConnection();
+    const acquire=t.mock.method(env.pool,'getConnection',async ()=>db);
+    t.mock.method(db,'release',()=>{});
+    try {
+        await db.query('SET timestamp=?',[reset-1]);
+        const prior=(await list()).body;
+        const commit=db.commit.bind(db);
+        t.mock.method(db,'commit',async ()=>{
+            await commit();
+            await db.query('SET timestamp=?',[reset]);
+        },{times:1});
+        const current=await list();
+        assert.equal(current.status,200);
+        assert.equal(current.body.length,9);
+        assert.ok(current.body.every(row=>Date.parse(row.end_time)/1000===periods(reset)[row.is_daily?'daily':'weekly']));
+        const retained=prior.filter(old=>current.body.some(row=>row.challenge_id===old.challenge_id));
+        assert.deepEqual(retained,prior.filter(row=>Date.parse(row.end_time)/1000>reset));
+        assert.deepEqual(await list(),current);
+        assert.deepEqual(events,[]);
+    } finally {
+        acquire.mock.restore();
+        db.destroy();
+    }
+});
+
+for (const change of ['purchase','claim'])
+test('challenge list reflects a concurrent '+change+' before its commit reply',async t=>{
+    const id=await seed('ChallengeItemPurchaseNumber',change==='claim'?3:2);
+    const acquire=env.pool.getConnection.bind(env.pool);
+    t.mock.method(env.pool,'getConnection',async ()=>{
+        const db=await acquire();
+        const commit=db.commit.bind(db);
+        t.mock.method(db,'commit',async ()=>{
+            await commit();
+            const action=await (change==='claim'?claim(id):buy());
+            assert.equal(action.status,200);
+        },{times:1});
+        return db;
+    },{times:1});
+    const result=await list();
+    assert.equal(result.status,200);
+    const row=result.body.find(r=>r.challenge_id===id);
+    assert.equal(row.progress,row.target);
+    assert.equal(row.cooldown_expires,change==='claim'?Date.parse(row.end_time)/1000:null);
+    assert.deepEqual(await list(),result);
+    assert.equal((await post('player-details')).body.challenge_reward,change==='purchase');
+    assert.deepEqual(events,change==='claim'?[]:[['p','challenge:complete','[]']]);
+});
+
+test('challenge list discards private rows if login replaces the session during commit',async t=>{
+    const id=await seed('ChallengeItemPurchaseNumber',3);
+    const acquire=env.pool.getConnection.bind(env.pool);
+    t.mock.method(env.pool,'getConnection',async ()=>{
+        const db=await acquire();
+        const commit=db.commit.bind(db);
+        t.mock.method(db,'commit',async ()=>{
+            await commit();
+            await sql("UPDATE users SET session_id='S' WHERE id=?",[user_id]);
+        },{times:1});
+        return db;
+    },{times:1});
+    assert.deepEqual(await list(),{status:401,body:{error:{code:'SESSION_ID_INVALID'}}});
+    const replacement=await post('challenge/list',{},'S');
+    assert.equal(replacement.status,200);
+    assert.equal(replacement.body.find(row=>row.challenge_id===id).progress,3);
+    assert.equal((await claim(id,'S')).status,200);
+    assert.deepEqual(events,[]);
+});
