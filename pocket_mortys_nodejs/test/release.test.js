@@ -159,3 +159,16 @@ test('legacy deck decoding rejects repeated encoding, duplicates, mixed escapes 
         assert.deepEqual(await snapshot(),before);
     }
 });
+
+test('collection commit recovery excludes previews and restores confirmed release response',async t=>{
+    assert.equal((await request([b,c],true)).status,200);
+    const before=await snapshot();
+    const interrupt=require('./commit-fault');
+    interrupt(t,false);
+    assert.equal((await request([b,c])).status,500);
+    assert.deepEqual(await snapshot(),before);
+    interrupt(t,true);
+    assert.deepEqual(await request([b,c]),{status:200,body:profile([[],[a],[a]])});
+    assert.equal((await request([b,c])).status,404);
+    assert.deepEqual(await sql('SELECT operation FROM collection_receipts'),[{operation:'release'}]);
+});

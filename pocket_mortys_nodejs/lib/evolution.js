@@ -1,5 +1,6 @@
 'use strict';
 const {parseDeckArray} = require('./party');
+const {readReceipt} = require('./commit-receipt');
 const challenges = require('./challenges');
 
 const { randomUUID } = require('node:crypto');
@@ -177,7 +178,19 @@ async function absorb(db, user, targetId, donorIds, project) {
     return result;
 }
 
-function accountAction(pool, action, {unauthorized = 'SESSION_ID_INVALID',failure = 'FAILED',progress = () => ({})} = {}) {
+// Missing donors alone cannot distinguish this attempt from a competing request.
+async function recordCollectionChange(db,user,operation) {
+    const [[table]] = await db.query("SELECT ENGINE FROM information_schema.TABLES "+
+        "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='collection_receipts'");
+    if (!table) return null;
+    if (table.ENGINE!=='InnoDB') throw new Error('Collection receipts require InnoDB');
+    const id = randomUUID();
+    await db.execute('INSERT INTO collection_receipts (receipt_id,user_id,operation) VALUES (?,?,?)',
+        [id,user.id,operation]);
+    return id;
+}
+
+function accountAction(pool, action, {collectionOperation,unauthorized = 'SESSION_ID_INVALID',failure = 'FAILED',progress = () => ({})} = {}) {
     return async (req,res) => {
         res.set('Access-Control-Allow-Origin','*');
         const fields = req.body ?? {};
@@ -191,7 +204,15 @@ function accountAction(pool, action, {unauthorized = 'SESSION_ID_INVALID',failur
             const user = await lockAccount(db,session_id);
             release = reserveWriter(user.player_id);
             const result = await action(db,user,fields);
-            await challenges.commit(db,user,progress(result));
+            const receipt = collectionOperation && await recordCollectionChange(db,user,collectionOperation);
+            const verify = async () => {
+                db.destroy();
+                db = null;
+                const saved = await readReceipt(pool,
+                    'SELECT user_id,operation FROM collection_receipts WHERE receipt_id=?',receipt);
+                return saved?.user_id === user.id && saved.operation === collectionOperation;
+            };
+            await challenges.commit(db,user,progress(result),undefined,receipt ? verify : undefined);
             return res.json(result);
         } catch (err) {
             if (db) {
@@ -214,7 +235,7 @@ function installEvolution(app,pool,battles,project,projectLockProfile) {
         const handle = accountAction(pool,async (db,user,fields)=>{
             requireValid(user.state!=='BATTLE' && !inBattle(battles,user.player_id));
             return releaseBatch(db,user,fields.owned_morty_ids,confirm);
-        },{unauthorized:'FAILED'});
+        },{unauthorized:'FAILED',collectionOperation:confirm ? 'release' : undefined});
         app.post('/session/owned_morties/'+path,(req,res,next)=>
             require('./growth').enabled() ? handle(req,res) : next());
     }
@@ -225,7 +246,7 @@ function installEvolution(app,pool,battles,project,projectLockProfile) {
         requireValid(Array.isArray(ids) && ids.length && ids.every(text),'ABSORB_OWNED_MORTY_IDS_INVALID',400);
         requireValid(user.state !== 'BATTLE' && !inBattle(battles,user.player_id));
         return absorb(db,user,owned_morty_id,[...new Set(ids)],project);
-    },{progress:result => result.created ? {EvolveMorty:1} : {}}));
+    },{collectionOperation:'absorb',progress:result => result.created ? {EvolveMorty:1} : {}}));
 
     app.post('/session/owned_morties/lock', accountAction(pool, async (db,user,fields) => {
         const {player_id,owned_morty_id,is_locked} = fields;

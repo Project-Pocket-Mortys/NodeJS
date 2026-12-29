@@ -46,6 +46,8 @@ process.once('message',async ({connection,room,player,spawn,crash,raid,hunt,pit,
         world.activeSseConnections.set(player,()=>true);
     }
     const boundaries = {
+        partial:['UPDATE owned_morties SET evolution_points=',83],
+        evolve:['UPDATE owned_morties SET owned_morty_id=',84],
         entry:['INSERT INTO pit_matches ',77],
         seed:['UPDATE owned_items SET quantity=? WHERE id=?',82],
         victory:['UPDATE pit_matches SET score_after=',78],

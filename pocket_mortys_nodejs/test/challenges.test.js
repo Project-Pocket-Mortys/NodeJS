@@ -630,3 +630,35 @@ for (const [kind,template_id] of [['daily','ChallengeWildMorty'],['weekly','Chal
         });
     }
 }
+
+for (const mode of ['committed','rollback','outage']) test('collection commit recovery for evolution '+mode,async t=>{
+    const objective=await seed('ChallengeEvolveMorty',0);
+    const target=await addScruffy(), first=await addScruffy(), second=await addScruffy(), last=await addScruffy();
+    await sql("UPDATE users SET state='WORLD',active_deck_id=0 WHERE player_id='p'");
+    await sql("INSERT INTO decks(player_id,deck_id,owned_morty_ids) VALUES ('p',0,?)",[JSON.stringify([target,last])]);
+    const absorb=(...ids)=>post('owned_morties/absorb',{owned_morty_id:target,absorb_owned_morty_ids:ids});
+    const interrupt=require('./commit-fault');
+    interrupt(t,true);
+    const partial=await absorb(first,second);
+    assert.equal(partial.status,200);
+    assert.deepEqual(partial.body.modified,{owned_morty_id:target,evolution_points:2});
+    assert.equal((await absorb(first,second)).status,409);
+    interrupt(t,mode!=='rollback',mode==='outage'?env.pool:undefined);
+    const result=await absorb(last);
+    assert.equal(result.status,mode==='committed'?200:500);
+    assert.deepEqual(events,mode==='committed'?[['p','challenge:complete','[]']]:[]);
+    const profile=(await post('player-details')).body;
+    assert.equal(profile.challenge_reward,mode!=='rollback');
+    assert.equal((await sql('SELECT * FROM collection_receipts')).length,mode==='rollback'?1:2);
+    if (mode==='rollback') {
+        assert.equal((await absorb(last)).status,200);
+    } else {
+        const saved=profile.owned_morties.find(m=>m.morty_id==='MortyUnkempt');
+        assert.ok(saved);
+        if (mode==='committed') assert.deepEqual(result.body.created,saved);
+        assert.deepEqual(JSON.parse((await sql('SELECT owned_morty_ids FROM decks'))[0].owned_morty_ids),[saved.owned_morty_id]);
+        assert.equal((await absorb(last)).status,404);
+    }
+    assert.equal((await claim(objective)).status,200);
+    assert.equal((await claim(objective)).status,409);
+});

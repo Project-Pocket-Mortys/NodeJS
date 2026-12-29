@@ -87,3 +87,13 @@ The shared reader in lib/party.js accepts an array, a JSON array, or one extra J
 Collection mutations still reject repeated encoding, mixed escapes, scalar IDs, comma-separated strings, duplicate members and invalid ID types. Legacy read-only party projections retain their existing single-ID and comma-separated fallbacks.
 
 Run `node --test test/release.test.js test/evolution.test.js test/wild.test.js` with the isolated MariaDB setup. The fixtures cover profile order, lock profile, release preview, confirmation, rollback on invalid decks, evolution across three decks, and a wild encounter ending in retreat. They use synthetic saves. Original player saves and Android presentation remain unverified.
+
+## Interrupted collection changes
+
+Optional migration 022 adds collection_receipts. The isolated campaign fixture applies it twice to verify repeatability. Each successful absorb (partial or complete) and confirmed campaign release records a private UUID, user and operation in the same transaction as the collection edits. Preview requests write nothing. Account deletion cascades to receipts. No receipt field crosses the Android interface.
+
+When MariaDB loses the COMMIT acknowledgement, Node discards the connection and locks the exact receipt on a fresh connection. Only a matching receipt permits the staged response and any private challenge notification. Without migration 022, or when verification fails, an ambiguous commit returns HTTP 500 and suppresses the notification. A missing donor alone cannot identify the transaction.
+
+After a worker exit or a lost HTTP response, sign in again and read session/player-details before attempting further changes. The profile includes the saved evolution points or new identity, current decks and pending challenge indicator. A repeated request with consumed IDs can fail with 409 or 404. Receipts do not replay HTTP responses or missed SSE events.
+
+Run `node --test test/challenges.test.js test/release.test.js test/collection-restart.test.js` from pocket_mortys_nodejs. The restart test exits two workers immediately after their real commits, reconnects over SSE and checks profile recovery after each exit.
