@@ -46,10 +46,40 @@ module.exports = async function verify(pool,session,post,read,login) {
     assert.equal(caught.hp,hp);
     for (const key of Object.keys(bounds[0])) assert.equal(caught[key],enemy[key]);
     assert.deepEqual(caught.owned_attacks,enemy.owned_attacks.map(a=>a.attack_id===counter.attack_id ? {...a,pp:a.pp-1} : a));
+    // Exercise Struggle against a second spawn on this disposable account.
+    // Recoil should force a switch before the opponent can counterattack.
+    const exhausted = lead.owned_attacks.map(a=>({...a,pp:0}));
+    await pool.execute('UPDATE owned_morties SET hp=1,attacks_array=? WHERE player_id=? AND owned_morty_id=?',
+        [JSON.stringify(exhausted),player_id,lead.owned_morty_id]);
+    await call('battle-wild-morty',{wild_morty_id:room.wild_morties[1].wild_morty_id});
+    const second = await read('battle:start');
+    const next = async (type,move_id,owned_morty_id)=>{
+        const battle_id = second.battle_id;
+        if (type!=='RUN') await call('battle/ready',{battle_id});
+        await call('battle/move',{battle_id,owned_morty_id,type,move_id});
+        const result = await read('battle:turn-result');
+        assert.equal(result.battle_id,battle_id);
+        return result;
+    };
+    const recoil = await next('ATTACK','AttackStruggle',lead.owned_morty_id);
+    assert.equal(recoil.outcome,'FORCE_SWITCH');
+    assert.equal(recoil.turn_datas.length,1);
+    const [struggle] = recoil.turn_datas;
+    assert.deepEqual(struggle.attacker_morty_datas,[]);
+    assert.deepEqual(struggle.effect_datas.map(e=>e.to_self),[false,true]);
+    assert.equal(struggle.effect_datas[1].damage,1);
+    const forced = await next('SWITCH',caught.owned_morty_id,lead.owned_morty_id);
+    assert.equal(forced.outcome,'CONTINUE');
+    assert.deepEqual(forced.turn_datas.map(a=>a.type),['SWITCH']);
+    assert.equal((await next('RUN',undefined,caught.owned_morty_id)).outcome,'RUN');
     const fresh = await login();
     assert.notEqual(fresh.session_id,session_id);
     const saved = await post('/session/player-details',{session_id:fresh.session_id});
     assert.deepEqual(saved.owned_morties.find(m=>m.owned_morty_id===caught.owned_morty_id),caught);
+    const fainted = saved.owned_morties.find(m=>m.owned_morty_id===lead.owned_morty_id);
+    assert.equal(fainted.hp,0);
+    assert.deepEqual(fainted.owned_attacks,exhausted);
+    console.log('Verified Struggle recoil, forced switch and persisted fainted lead');
     assert.equal(saved.owned_items.find(i=>i.item_id==='ItemMortyChip')?.quantity??0,0);
     console.log('Verified default schema wild stats, damage, spent AP, forced capture and fresh login');
 };

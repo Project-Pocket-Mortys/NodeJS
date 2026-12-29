@@ -871,8 +871,10 @@ for (const [species,expected] of [['MortyScruffy',[113,40,53,61]],['MortyRabbit'
     });
 }
 
-async function startStatBattle(t) {
+async function startStatBattle(t,slot,hp=20) {
     assert.equal((await move({type:'RUN'})).status,200);
+    if (slot) await sql("UPDATE owned_morties SET hp=?,attacks_array=? WHERE owned_morty_id='lead'",
+        [hp,JSON.stringify([{position:0,pp:1,pp_stat:require('../lib/attack-ap.json')[slot],attack_id:slot}])]);
     await sql("UPDATE owned_morties SET attack_stat=40,defence_stat=10,speed_stat=9 WHERE owned_morty_id='lead'");
     const growth = require('../lib/growth');
     const initial = growth.initial;
@@ -943,14 +945,84 @@ test('default counter uses healed HP, then the defence of a switched-in fighter'
 });
 
 test('a direct chain stops after a missed second hit and leaves live slots untouched during planning',()=>{
-    const {directHit} = require('../lib/wild-combat');
+    const {planHpMove} = require('../lib/wild-combat');
     const attack_id = 'Attack100YearsForever';
     const actor = {level:5,attack_stat:40,owned_morty_id:'a',owned_attacks:[{attack_id,pp:2}],hp:20};
     const target = {level:5,morty_id:'MortyScruffy',owned_morty_id:'b',defence_stat:9,hp:19};
     const rolls = [0,0,0.5,0.99];
-    const {action,hp} = directHit(actor,target,attack_id,'p','q',()=>rolls.shift());
+    const {action,hp} = planHpMove(actor,target,attack_id,'p','q',()=>rolls.shift());
     assert.deepEqual(action.effect_datas.map(e=>[e.is_accurate,e.is_critical]),[[true,true],[false,false]]);
     assert.equal(hp,19-action.effect_datas[0].damage);
     assert.equal(action.attacker_morty_datas[0].owned_attacks[0].pp,1);
     assert.deepEqual([actor.owned_attacks[0].pp,target.hp,rolls.length],[2,19,0]);
+});
+
+test('wild drain heals before retaliation and rolls back with the slot on a failed HP write',async t=>{
+    const enemy = await startStatBattle(t,'AttackBottomFeeder',15);
+    t.mock.method(Math,'random',()=>0.5);
+    await ready();
+    await sql("CREATE TRIGGER reject_drain BEFORE UPDATE ON owned_morties FOR EACH ROW "+
+        "BEGIN IF NEW.hp<>OLD.hp THEN SIGNAL SQLSTATE '45000'; END IF; END");
+    try { assert.equal((await attack('AttackBottomFeeder')).status,500); }
+    finally { await sql('DROP TRIGGER reject_drain'); }
+    assert.deepEqual(await savedLead(),[15,1]);
+    assert.deepEqual([enemy.hp,enemy.owned_attacks[0].pp],[19,12]);
+    assert.equal((await attack('AttackBottomFeeder')).status,200);
+    const [hit,counter] = turns().at(-1).turn_datas;
+    const [effect] = hit.effect_datas;
+    assert.deepEqual([effect.type,effect.damage,effect.amount],['Absorb',16,5]);
+    assert.equal(effect.attacker_morty_datas[0].hp,20);
+    assert.equal(counter.effect_datas[0].defender_morty_datas[0].hp,14);
+    assert.deepEqual(await savedLead(),[14,0]);
+    assert.equal(enemy.hp,3);
+});
+
+for (const reserve of [false,true]) test('default double knockout with living reserve '+reserve,async t=>{
+    if (reserve) await withReserve(12);
+    await startStatBattle(t,'AttackAntiMatterBomb');
+    t.mock.method(Math,'random',()=>0.5);
+    await ready();
+    assert.equal((await attack('AttackAntiMatterBomb')).status,200);
+    const frames = turns().filter(x=>x.battle_id===battle_id);
+    assert.deepEqual(frames.map(x=>x.outcome),[reserve?'WIN':'LOSE']);
+    assert.equal(frames[0].turn_datas.length,1);
+    assert.deepEqual(frames[0].turn_datas[0].effect_datas.map(e=>[e.to_self,e.damage]),[[false,19],[true,20]]);
+    assert.deepEqual(await savedLead(),[0,0]);
+    assert.equal(env.battles.has(battle_id),false);
+    if (reserve) assert.equal(await benchHp(),12);
+});
+
+test('counter drain heals from post-hit HP and capture preserves the recovery',async t=>{
+    const enemy = await startStatBattle(t);
+    enemy.owned_attacks = [{attack_id:'AttackBottomFeeder',pp:5,pp_stat:5,position:0}];
+    t.mock.method(Math,'random',()=>0.5);
+    await ready();
+    assert.equal((await attack()).status,200);
+    const [delta] = turns().at(-1).turn_datas[1].effect_datas;
+    assert.deepEqual([delta.type,delta.damage,delta.amount],['Absorb',8,4]);
+    assert.equal(enemy.hp,10);
+    assert.deepEqual(await savedLead(),[12,1]);
+    t.mock.method(Math,'random',()=>0);
+    await ready();
+    assert.equal((await move()).status,200);
+    const caught = turns().at(-1).player_datas.player.rewards[0].owned_morty;
+    assert.deepEqual([caught.hp,caught.owned_attacks[0].pp],[10,4]);
+    assert.deepEqual((await post('player-details')).body.owned_morties[1],caught);
+});
+
+test('wild Struggle recoil after a failed chip ends the battle once with the spent stack',async t=>{
+    const enemy = await startStatBattle(t);
+    enemy.owned_attacks[0].pp = 0;
+    enemy.hp = 1;
+    t.mock.method(Math,'random',()=>0.99);
+    await ready();
+    assert.equal((await move()).status,200);
+    const events = turns().filter(x=>x.battle_id===battle_id);
+    assert.deepEqual(events.map(x=>x.outcome),['WIN']);
+    assert.equal(events[0].turn_datas[1].attack_id,'AttackStruggle');
+    assert.equal(events[0].turn_datas[1].effect_datas[1].damage,1);
+    assert.deepEqual(events[0].player_datas.player.owned_items,[{item_id:'ItemMortyChip',quantity:1}]);
+    assert.equal(await stock(),1);
+    assert.equal((await move()).status,404);
+    assert.equal(neighbor.filter(n=>n==='room:wild-morty-removed').length,1);
 });

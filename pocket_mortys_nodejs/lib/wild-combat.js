@@ -178,18 +178,19 @@ function strike(actor,target,slot,from,to,random = draw,actorStages={},targetSta
         attacker_morty_datas,defender_morty_datas:[],effect_datas};
 }
 
-// The default resolver has no persistent status or stage state. Only
-// simulate opponent-directed Hit effects here, on detached copies.
-function directHit(actor,target,id,from,to,random) {
+// Plan HP and AP changes on copies. Status and stage effects require campaign state.
+function planHpMove(actor,target,id,from,to,random) {
     const move = definition(id);
-    if (!move || !move.effects.every(e=>!e.to_self && (e.type ?? 'Hit')==='Hit') ||
+    const stat = n=>Number.isInteger(n) && n>0 && n<=2147483647;
+    if (!move || !move.effects.every(e=>['Hit','Absorb'].includes(e.type ?? 'Hit')) ||
         ![actor.level,target.level].every(n=>Number.isInteger(n) && n>=1 && n<=100) ||
-        ![actor.attack_stat,target.defence_stat].every(n=>Number.isInteger(n) && n>0 && n<=2147483647) ||
-        !Object.hasOwn(species,target.morty_id)) return null;
+        !stat(actor.attack_stat) || !stat(target.defence_stat) || !Object.hasOwn(species,target.morty_id) ||
+        (move.effects.some(e=>e.to_self) && (!stat(actor.defence_stat) || !Object.hasOwn(species,actor.morty_id))) ||
+        (move.effects.some(e=>e.type==='Absorb') && (!stat(actor.hp_stat) || actor.hp>actor.hp_stat))) return null;
     const copy = {...actor,owned_attacks:actor.owned_attacks.map(slot=>({...slot}))};
     const defender = {...target};
     const action = strike(copy,defender,select(copy,id),from,to,random);
-    return {action,hp:defender.hp};
+    return {action,hp:defender.hp,actorHp:copy.hp};
 }
 
-module.exports = {directHit,generate,learnedAttacks,canAttack,caught,damage,choose,select,strike,check,model,modifier};
+module.exports = {planHpMove,generate,learnedAttacks,canAttack,caught,damage,choose,select,strike,check,model,modifier};

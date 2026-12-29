@@ -34,14 +34,18 @@ The launcher imports only the original schema, registers a fresh test
 account, gives it one chip and fixes the catch roll at zero and direct hit rolls at 0.5. The room
 spawn and stat rolls are normal. It checks the stat range, attacks once,
 captures, signs in again and compares the full owned record, including
-remaining HP and AP. The emulator command uses shell HTTP and SSE
+remaining HP and AP. After the catch, the fixture puts the starter at
+1 HP and zero AP and starts another encounter. It checks that Struggle
+forces a switch to the caught reserve without a counterattack. After
+retreat and login, the starter must remain fainted with no AP.
+The emulator command uses shell HTTP and SSE
 transport. Neither command drives the Unity battle screen.
 
 Both paths use the [multiplayer learnsets](node-growth.md) and AP maxima.
 The replacement selection rule equips the last four eligible attacks in
 level order, keeping source order for ties. Default encounters formerly
 gave every species Fan Art, Wet Tongue, Scratch and Sniff and Lick.
-The default resolver supports direct damage. Use campaign mode for the
+The default resolver supports damage, recoil and drain. Use campaign mode for the
 full move effects and persistent growth inputs.
 
 Each committed counterattack spends one AP on the selected slot and
@@ -79,9 +83,10 @@ The account lock covers the chip, collection, MortyDex and optional active deck 
 
 The default wild resolver now saves retaliation damage with the chip or attack cost. It locks the living lead and checks its saved HP against the battle snapshot. Attacks also check the equipped slot and AP, consume one point and send the remaining AP in the private action. Struggle requires all equipped moves to be exhausted. A winning attack receives no counterattack. A knockout leaves zero HP until revival or healing. A failed write leaves the same ready turn available and sends no result.
 
-For opponent-directed Hit moves the default resolver uses the campaign
-damage calculation in lib/wild-combat.js. This covers 222 single hits
-and 47 chains in the current catalog. It applies accuracy, critical rolls,
+For moves composed entirely of Hit and Absorb effects, the default
+resolver uses the campaign calculation in lib/wild-combat.js. This
+covers 222 single hits, 47 opponent-only hit chains and 30 additional
+moves with recoil or drain in the current catalog. It applies accuracy, critical rolls,
 variance, level, attack, defence and elemental modifiers. A miss costs
 AP. Damage stops at remaining HP. Retaliation uses the healed HP after
 an item and the incoming fighter's defence on a voluntary switch.
@@ -93,9 +98,22 @@ element and rolls of 0.5. The level-5 Slam counter with 8 attack against
 10 defence returns 6 under the same conditions. These are replacement
 server fixtures. A rollback leaves both AP balances and HP untouched.
 
-Missing combat stats and moves with self-targeted, status or other
-non-Hit effects still use the previous fallback of seven damage on
-player attacks and one to three on retaliation. This includes Struggle.
+Absorb heals the attacker from actual damage, capped at missing HP.
+A counterattack starts from the HP left by the player's action. A later
+capture keeps any HP regained. For example, Bottom Feeder dealing 16
+damage restores only five HP to a fighter at 15 of 20. A six-point
+counter then leaves 14 HP. An SQL failure rolls back both HP and AP.
+
+The default resolver follows the campaign knockout rule. Recoil can
+faint the user of a move, including Struggle. A fainted player with
+a living reserve must switch if the opponent survives. Simultaneous
+knockouts give a win only with a living reserve. A wild opponent that
+faints from its own counter ends the battle in the same turn, retaining
+the item or switch result. These are replacement server rules.
+
+Missing combat stats and moves with status or stage effects still use
+the previous fallback of seven damage on player attacks and one to
+three on retaliation.
 The default resolver does not award campaign growth.
 
 Run `node --test test/legacy-capture.test.js` from pocket_mortys_nodejs. The baseline HTTP fixtures use deterministic catch rolls, private and room callbacks, database triggers that reject deck or HP updates and a simulated encounter removal before commit. Android rendering and timing on this path remain unverified.

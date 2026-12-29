@@ -70,7 +70,7 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
             row.morty_id===active.morty_id && row.hp===active.hp && row.hp>0 && row.hp<=row.hp_stat);
         if (battle.battle_type==='PvWM' && !growth.enabled()) {
             check(Object.is(parseInt(row.level,10),active.level) &&
-                row.attack_stat===active.attack_stat && row.defence_stat===active.defence_stat);
+                row.hp_stat===active.hp_stat && row.attack_stat===active.attack_stat && row.defence_stat===active.defence_stat);
         }
         if (switching || (hp===0 && battle.player.owned_morties.length>1))
             await checkParty(db,user,battle.player.owned_morties);

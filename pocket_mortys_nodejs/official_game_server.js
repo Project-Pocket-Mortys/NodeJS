@@ -20,7 +20,7 @@ const moving = require('./lib/moving');
 const raid = require('./lib/raid');
 const arena = require('./lib/arena');
 const growth = require('./lib/growth');
-const {learnedAttacks,directHit} = require('./lib/wild-combat');
+const {learnedAttacks,planHpMove} = require('./lib/wild-combat');
 const {installEvolution, reserveParty, reserveWriter, inBattle} = require('./lib/evolution');
 
 const pickupsInProgress = new Set();
@@ -4021,11 +4021,13 @@ app.post('/session/battle/move', async (req, res) => {
 
             const rollHit = android?.wildHitRoll ?? Math.random;
             let reply;
+            let counterHp;
             function prepareCounter(hp) {
                 const aiMove = counter?.attack_id ?? 'AttackStruggle';
-                const hit = directHit(wildMorty,{...active,hp},aiMove,opponentId,playerId,rollHit);
+                const hit = planHpMove({...wildMorty,hp:enemyHp},{...active,hp},aiMove,opponentId,playerId,rollHit);
                 if (hit) {
                     reply = hit.action;
+                    counterHp = hit.actorHp;
                     return hit.hp;
                 }
                 const damage = Math.floor(Math.random()*3)+1;
@@ -4041,11 +4043,16 @@ app.post('/session/battle/move', async (req, res) => {
                 return remaining;
             }
 
-            function retaliate(playerHpAfter) {
-                if (counter) counter.pp--;
-                turnDatas.push(reply);
+            function settleExchange(playerHpAfter) {
+                if (reply) {
+                    if (counter) counter.pp--;
+                    turnDatas.push(reply);
+                    enemyHp = counterHp ?? enemyHp;
+                }
                 playerHp = playerHpAfter;
-                if (!playerHp) outcome = team.some(m=>m!==active && m.hp>0) ? 'FORCE_SWITCH' : 'LOSE';
+                const reserve = team.some(m=>m!==active && m.hp>0);
+                if (!enemyHp && (playerHp || reserve)) outcome = 'WIN';
+                else if (!playerHp) outcome = reserve ? 'FORCE_SWITCH' : 'LOSE';
             }
 
             if (switching) {
@@ -4058,7 +4065,7 @@ app.post('/session/battle/move', async (req, res) => {
                 turnDatas.push({type:'SWITCH',attacker_player_id:playerId,defender_player_id:opponentId,
                     owned_morty_id:moveId,attacker_morty_datas:[{owned_morty_id:moveId,hp:active.hp,
                         is_poisoned:false,is_paralysed:false}],defender_morty_datas:[]});
-                if (!forced) retaliate(hp);
+                if (!forced) settleExchange(hp);
                 active.hp = hp;
                 await sendPrivateSSE(playerId,'battle:turn-result',{battle_id:battleId,outcome,turn_datas:turnDatas,
                     player_datas:{player:{active_owned_morty:moveId,attacks_to_learn:[],
@@ -4140,7 +4147,7 @@ app.post('/session/battle/move', async (req, res) => {
                 } else {
                     target.hp = snapshot.hp;
                     if (snapshot.owned_attacks) target.owned_attacks = snapshot.owned_attacks;
-                    retaliate(hp);
+                    settleExchange(hp);
                     active.hp = hp;
                     await sendPrivateSSE(playerId,'battle:turn-result',{battle_id:battleId,outcome,turn_datas:turnDatas,
                         player_datas:{player:{...reward,move_log:{cooldown:{},count:{ITEM:1},
@@ -4230,7 +4237,7 @@ app.post('/session/battle/move', async (req, res) => {
                         }
                     }, playerId);
                 } else {
-                    retaliate(playerHpAfter);
+                    settleExchange(playerHpAfter);
 					
 					// Evaluates for standard CONTINUE status updates
 					await sendPrivateSSE(playerId, "battle:turn-result", {
@@ -4267,12 +4274,13 @@ app.post('/session/battle/move', async (req, res) => {
             if (type === "ATTACK") {
                 if (!growth.enabled() && (!battle.deadline || active.owned_morty_id!==ownedMortyId ||
                     !(enemyHp>0) || wildPayload.morty_id!==wildMortyId)) return res.status(409).json({success:false});
-                const hit = directHit(active,wildMorty,moveId,playerId,opponentId,rollHit);
-                const enemyHpAfter = hit ? hit.hp : Math.max(enemyHp-7,0);
-                const playerHpAfter = enemyHpAfter ? prepareCounter(playerHp) : playerHp;
+                const hit = planHpMove(active,wildMorty,moveId,playerId,opponentId,rollHit);
+                enemyHp = hit ? hit.hp : Math.max(enemyHp-7,0);
+                const afterMove = hit ? hit.actorHp : playerHp;
+                const playerHpAfter = enemyHp && afterMove ? prepareCounter(afterMove) : afterMove;
 
                 const resolved = growth.enabled() ? await resolveAttack(pool,battle,sessionId,
-                    active,wildMorty,projectOwnedMorty,moveId,enemyHpAfter === 0) :
+                    active,wildMorty,projectOwnedMorty,moveId,enemyHp === 0) :
                     await legacyTurn(pool,sessionId,battle,wildPayload,active,{hp:playerHpAfter,moveId});
                 battle.deadline = null;
                 battle.turn = (battle.turn ?? 0)+1;
@@ -4294,17 +4302,14 @@ app.post('/session/battle/move', async (req, res) => {
                         damage: 7,
                         defender_morty_datas: [{
                             owned_morty_id: wildOwnedMortyId,
-                            hp: enemyHpAfter
+                            hp: enemyHp
                         }]
                     }],
                     attacker_morty_datas: spent
                 });
 
-                enemyHp = enemyHpAfter;
-
-                // Step 2: Validate Target State Prior to Counteraction
-                if (enemyHp > 0) {
-                    retaliate(playerHpAfter);
+                settleExchange(playerHpAfter);
+                if (outcome!=='WIN') {
 
                     await sendPrivateSSE(playerId, "battle:turn-result", {
                         battle_id: battleId,
@@ -4333,9 +4338,6 @@ app.post('/session/battle/move', async (req, res) => {
                         battle_abandoned: false
                     }, playerId);
 
-                } else {
-                    // Enemy eliminated -> Process Victory Calculation
-                    outcome = "WIN";
                 }
             }
 
@@ -4349,29 +4351,33 @@ app.post('/session/battle/move', async (req, res) => {
 if (outcome === "WIN") {
 
     battle.state = "ENDED";
-    await sendPrivateSSE(playerId, "battle:turn-result", {
-        battle_id: battleId,
-        outcome: "WIN",
-        turn_datas: turnDatas,
-        player_datas: {
-            player: {
-                ...(reward ?? {attacks_to_learn:[]}),
-                move_log: {
-                    cooldown: {
-                        ATTACK: 0
-                    },
-                    count: {
-                        [type]: turnDatas.length
-                    },
-                    cooldown_next: {
-                        ITEM: 1
-                    },
-                    last_move_type: type
-                }
-            },
-            opponent: {}
-        }
-    });
+    // Items and switches already published their action-specific result
+    // when the wild fighter knocked itself out on the counterattack.
+    if (type==='ATTACK' || !reply) {
+        await sendPrivateSSE(playerId, "battle:turn-result", {
+            battle_id: battleId,
+            outcome: "WIN",
+            turn_datas: turnDatas,
+            player_datas: {
+                player: {
+                    ...(reward ?? {attacks_to_learn:[]}),
+                    move_log: {
+                        cooldown: {
+                            ATTACK: 0
+                        },
+                        count: {
+                            [type]: turnDatas.length
+                        },
+                        cooldown_next: {
+                            ITEM: 1
+                        },
+                        last_move_type: type
+                    }
+                },
+                opponent: {}
+            }
+        });
+    }
 
     // Remove defeated Morty and spawn its replacement.
     const replacementResult = replaceWildMorty(
