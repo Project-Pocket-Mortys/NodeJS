@@ -11,9 +11,11 @@ async function until(predicate) {
 }
 async function stream(env,t,id) {
     const token = require('jsonwebtoken').sign({session_id:id},'local-fixture');
+    return openStream(env,t,'/sse?since=1&token='+encodeURIComponent(token));
+}
+async function openStream(env,t,path) {
     const controller = new AbortController();
-    const response = await fetch(env.origin+'/sse?since=1&token='+encodeURIComponent(token),
-        {signal:controller.signal});
+    const response = await fetch(env.origin+path,{signal:controller.signal});
     assert.equal(response.status,200);
     const messages = [];
     const done = (async () => {
@@ -36,4 +38,4 @@ async function stream(env,t,id) {
     return {messages,close,done};
 }
 
-module.exports = {until,stream};
+module.exports = {until,stream,openStream};

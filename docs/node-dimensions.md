@@ -53,4 +53,16 @@ Run `node --test --test-name-pattern="bot XP unlocks" test/growth.test.js` from 
 | Anatomy Park | 9 | 4,499 | 4,501 | 10 | 5,500 |
 | Froopyland | 14 | 10,499 | 10,501 | 15 | 12,000 |
 
-Each test checks rejection before the win and verifies that the failed attempt leaves no progress row. A level-5 starter defeats a level-1 MortyDefault using AttackOutburst. The two trainer XP must appear in the battle result, MariaDB and the reloaded profile. Each ordered quest must then award its avatar once. The tests stage the starting XP and room locations, so a complete playthrough from level 1 remains unverified.
+Each test checks rejection before the win and verifies that the failed attempt leaves no progress row. A level-5 starter defeats a level-1 MortyDefault using AttackOutburst. The two trainer XP must appear in the battle result, MariaDB and the reloaded profile. Each ordered quest must then award its avatar once. These short tests stage the starting XP and room locations.
+
+## From registration to Froopyland
+
+Run `node --test test/trainer-journey.js` from pocket_mortys_nodejs with Docker running. This separate test can take several minutes. It creates seven room definitions in temporary MariaDB, registers one account and opens the SSE path and token returned by login on the loopback server. The first session must have a level-1 trainer at zero XP and the level-5 starter at 125 XP.
+
+The trainer fights generated bots using AttackOutburst and visits the healing endpoint between battles. The test supplies the bot coordinates in the server's in-memory position map because this fixture has no UDP listener. It uses the real room, battle, quest and profile routes. It never writes trainer levels, XP, inventory or opponent stats. Rooms populate on first visit. The test chooses the highest-level bot, favors smaller teams on ties and rotates after a defeat or retreat. The test leaves the starter's attack selection unchanged.
+
+At levels 5, 10 and 15 the trainer visits Anime, Anatomy Park and Froopyland respectively, submits the ordered items and claims the avatar. A second login must preserve the trainer and starter XP, four items, three completion flags and three unique avatars. Repeating the claims must return empty rewards. The final database check reconciles both XP totals against all recorded bot awards.
+
+Room rosters, combat rolls and battle counts vary. The run stops after 20 consecutive unsuccessful encounters, 5,000 attempts or ten minutes. These limits apply to the test only. Unity movement, attack prompts and quest dialogue still need in-game verification.
+
+One completed run using the login-issued SSE URL took 216 seconds. Anime unlocked at 1,002 XP after 132 wins. Anatomy Park unlocked at 4,510 XP after 330 wins. Froopyland unlocked at 10,510 XP after 570 wins and 46 unsuccessful encounters. These counts describe the generated roster in that run and are not required for a pass.
