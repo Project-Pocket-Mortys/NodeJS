@@ -87,3 +87,27 @@ All three cases rotate the session through login and open the returned SSE URL. 
 After claiming and signing in again, the tests compare every item quantity, the currency balances, the complete MortyNoDinos projection and the unchanged active deck. Another claim returns `ALREADY_CLAIMED` and pending rewards are empty. These tests cover server persistence. They do not verify the Unity dialogs.
 
 Mega Seeds can still fill an item stack. The [Android item evidence](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/remaining-item-evidence.md) identifies their intended stats but leaves multiplayer growth rules unresolved. The Node party item handler currently rejects seeds. Crafting requires all three inputs and space in the output stack. It cannot resolve every full inventory.
+
+## Lost workers and lost payout responses
+
+Run `node --test test/raid-restart.test.js test/restart.test.js` in
+`pocket_mortys_nodejs` with Docker running. The raid fixture runs four
+successive Node processes against one disposable MariaDB. It sets the boss
+to one HP, fixes attack randomness and advances timestamps in the test
+database. All failures below are injected in the child processes.
+
+1. Exit before the killing turn commits. Entry already cost one permit.
+   The hit, AP debit and shared health change roll back.
+2. Reject the old move and immediate reentry. Age the abandoned worker's
+   encounter by 182 seconds. A second admission costs another permit and
+   closes the stale receipt. Exit immediately after committing the killing
+   blow. Exactly one point of damage and one AP debit persist.
+3. Sign in again. SSE reports zero health and boss_dead. Advance to rewards.
+   Commit the payout and exit before the HTTP response reaches the caller.
+4. Retry the claim. HTTP 409 ALREADY_CLAIMED and an empty pending list
+   agree with the reloaded profile. The first-place fixture finishes with
+   48 permits, 2,000 coins, 39 coupons including three starting coupons,
+   and one level-5 Normal MortyNoDinos in storage. The active deck is unchanged.
+
+The tests verify durable state across process loss. They do not resume a
+lost live battle or verify the Android UI after a dropped response.

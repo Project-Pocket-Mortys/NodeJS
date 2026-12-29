@@ -1,8 +1,7 @@
 'use strict';
 const {test} = require('node:test');
 const {randomUUID} = require('node:crypto');
-const {once} = require('node:events');
-const {fork} = require('node:child_process');
+const startWorker = require('./start-worker');
 const assert = require('node:assert/strict');
 const {openStream,until} = require('./stream');
 const env = require('./fixture').setupServer({growth:true});
@@ -40,15 +39,9 @@ test('capture crashes preserve one chip debit, challenge rewards and a playable 
     const fresh = randomUUID(), foreign = randomUUID();
     for (const crash of ['before','after','reload']) {
         const spawn = randomUUID();
-        const worker = fork(require.resolve('./restart-worker'),[],{execArgv:[],silent:true});
-        worker.stdout.resume();
-        worker.stderr.pipe(process.stderr,{end:false});
-        const exit = once(worker,'exit');
-        t.after(async ()=>{ if (worker.exitCode===null && !worker.signalCode) worker.kill(); await exit; });
-        const port = once(worker,'message',{signal:AbortSignal.timeout(10000)});
-        worker.send({connection:env.connection,player,room,spawn,crash});
-        const [number] = await Promise.race([port,exit.then(([code])=>{throw Error('Early worker exit '+code);})]);
-        origin = 'http://127.0.0.1:'+number;
+        const running = await startWorker(t,env,{player,room,spawn,crash});
+        const {exit} = running;
+        origin = running.origin;
         if (previous) {
             assert.equal((await move(previous)).status,404);
             assert.equal((await post('/session/battle/ready',{battle_id:previous})).status,404);
