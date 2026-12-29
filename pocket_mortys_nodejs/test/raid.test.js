@@ -636,7 +636,15 @@ test('raid payout survives login, frees '+blocked+' space through HTTP and reloa
     assert.equal(saved.owned_items.find(i=>i.item_id===item_id).quantity,blocked==='item stack'?10:2);
     if (seeds) {
         const quantities = stock(saved.owned_items);
-        for (const id of [...seedIds,'ItemMegaSeedLevelUp']) assert.equal(quantities[id],10);
+        for (const item_id of [...seedIds,'ItemMegaSeedLevelUp']) {
+            assert.equal(quantities[item_id],10);
+            const result = await post('session/use-item',{session_id,item_id,owned_morty_id:reward.owned_morty_id});
+            assert.equal(result.status,400);
+            assert.equal(result.body.error.code,'FAILED');
+        }
+        const after = await login();
+        assert.deepEqual(stock(after.owned_items),quantities);
+        assert.deepEqual(after.owned_morties.find(m=>m.owned_morty_id===reward.owned_morty_id),reward);
     }
     for (const grant of paid.result.filter(r=>r.type==='ITEM')) {
         assert.equal(saved.owned_items.find(item=>item.item_id===grant.item_id)?.quantity,grant.quantity);

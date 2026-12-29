@@ -31,3 +31,5 @@ node --test test/shop.test.js test/evolution.test.js test/growth.test.js test/wi
 ```
 
 The tests cover rollback, concurrent final stock, sparse attacks, malformed AP, half rounding, no-effect rejection, cure before retaliation, damage-item victory and reserve revival followed by a switch. On Android, verify the last-item inventory merge, AP display after a partial refill, switch selection after revival and the order of cure and retaliation animations. Original multiplayer item rounding and rejection policies remain unverified.
+
+See [Mega Seed evidence and reward tests](node-mega-seeds.md) for the remaining stat and level items.

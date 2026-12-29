@@ -96,6 +96,11 @@ test('Fight Pit survives lost entry, victory and payout responses',async t=>{
     assert.deepEqual([profile.coins,profile.coupons,profile.xp,profile.owned_morties[0].xp],[12500,1,203,125]);
     assert.deepEqual(Object.fromEntries(profile.owned_items.filter(m=>m.quantity).map(m=>[m.item_id,m.quantity])),
         {ItemFullRecover:2,ItemPureSerum:2,ItemHalzinger:1,ItemPureHalzinger:1,ItemMegaSeedLevelUp:5});
+    const rejected = await post('session/use-item',{owned_morty_id,item_id:'ItemMegaSeedLevelUp'},400);
+    assert.equal(rejected.error.code,'FAILED');
+    const after = await post('session/player-details');
+    assert.deepEqual(after.owned_items,profile.owned_items);
+    assert.deepEqual(after.owned_morties,profile.owned_morties);
     assert.ok(!live.messages.some(([name])=>name==='battle:turn-result'));
     await live.close();
 });
