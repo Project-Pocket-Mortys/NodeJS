@@ -59,20 +59,26 @@ async function compareOffers(bytes,pool,peer,post) {
         [coins,coupons,player_id,session_id]);
     assert.equal(funded.affectedRows,1);
     const profile = ()=>post('/session/player-details',{session_id});
-    const stock = async ()=>new Map((await profile()).owned_items.map(row=>[row.item_id,row.quantity]));
-    const expected = await stock();
+    const stock = snapshot=>new Map(snapshot.owned_items.map(row=>[row.item_id,row.quantity]));
+    const expected = stock(await profile());
     for (const {item_id,cost,mp_premium_cost} of offers) {
-        const receipt = await post('/session/buy-item',{session_id,item_id});
+        const [receipt,during] = await Promise.all([post('/session/buy-item',{session_id,item_id}),profile()]);
+        const prior = during.coins===coins && during.coupons===coupons;
+        if (prior) assert.deepEqual(stock(during),expected,item_id);
         coins -= cost;
         coupons -= mp_premium_cost;
         expected.set(item_id,(expected.get(item_id)??0)+1);
+        if (!prior) {
+            assert.deepEqual([during.coins,during.coupons],[coins,coupons],item_id);
+            assert.deepEqual(stock(during),expected,item_id);
+        }
         assert.deepEqual([receipt.result.item_id,receipt.result.quantity,receipt.coins,receipt.coupons],
             [item_id,expected.get(item_id),coins,coupons],item_id);
     }
     const saved = await profile();
     assert.deepEqual([saved.coins,saved.coupons],[0,0]);
-    assert.deepEqual(await stock(),expected);
-    console.log('Verified eight enabled offer prices and reloaded stock against Android ItemInfo');
+    assert.deepEqual(stock(saved),expected);
+    console.log('Verified eight Android ItemInfo prices, concurrent profile snapshots and final stock');
 }
 
 module.exports = {build,prepare,verify,compareOffers};

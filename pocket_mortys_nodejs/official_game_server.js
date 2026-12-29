@@ -1563,16 +1563,20 @@ function projectLockProfile(user, deckRows) {
     };
 }
 
-app.post('/session/player-details', async (req, res) => {
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-
-    const { session_id } = req.body;
-    if (!session_id) return res.status(401).json({ error: { code: "NOT_AUTHENTICATED" } });
-
+// A profile may race a purchase, claim or trade. Use one nonlocking InnoDB
+// snapshot for authentication, all related inventories and the reward flag.
+async function loadPlayerSnapshot(session_id) {
+    const db = await pool.getConnection();
     try {
-        const user = await requireUserBySession(session_id);
-        const player_id = user.player_id;
+        await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        await db.query('START TRANSACTION READ ONLY');
+        const [users] = await db.execute('SELECT * FROM users WHERE session_id=? LIMIT 2',[session_id]);
+        const user = users[0];
+        if (users.length!==1 || user.session_id!==session_id || !user.player_id)
+            throw new Rejection(401,'NOT_AUTHENTICATED');
+        const {player_id} = user;
+        const [owners] = await db.execute('SELECT id FROM users WHERE player_id=? LIMIT 2',[player_id]);
+        if (owners.length!==1 || owners[0].id!==user.id) throw new Rejection(401,'NOT_AUTHENTICATED');
 
         const [
             [mortyRows],
@@ -1581,21 +1585,41 @@ app.post('/session/player-details', async (req, res) => {
             [avatarRows],
             [dexRows]
         ] = await Promise.all([
-		    pool.execute(`SELECT * FROM owned_morties WHERE player_id = ? ORDER BY owned_morty_id ASC`, [player_id]),
-            pool.execute(`SELECT deck_id, owned_morty_ids FROM decks WHERE player_id = ?`, [player_id]),
-            pool.execute(`SELECT item_id, quantity FROM owned_items WHERE player_id = ?`, [player_id]),
-            pool.execute(`SELECT player_avatar_id FROM owned_avatars WHERE player_id = ? LIMIT 1`, [player_id]),
-            pool.execute(`SELECT morty_id, caught FROM mortydex WHERE player_id = ?`, [player_id])
+            db.execute(`SELECT * FROM owned_morties WHERE player_id = ? ORDER BY owned_morty_id ASC`, [player_id]),
+            db.execute(`SELECT deck_id, owned_morty_ids FROM decks WHERE player_id = ?`, [player_id]),
+            db.execute(`SELECT item_id, quantity FROM owned_items WHERE player_id = ?`, [player_id]),
+            db.execute(`SELECT player_avatar_id FROM owned_avatars WHERE player_id = ? LIMIT 1`, [player_id]),
+            db.execute(`SELECT morty_id, caught FROM mortydex WHERE player_id = ?`, [player_id])
         ]);
 
         if (trading.enabled()) {
-            const [reserved] = await pool.execute(
+            const [reserved] = await db.execute(
                 'SELECT m.id FROM owned_morties m WHERE m.player_id=? AND ('+
                 'EXISTS (SELECT 1 FROM trades t WHERE t.morty_trade_id=m.owned_morty_id) OR '+
                 'EXISTS (SELECT 1 FROM trade_offers o WHERE o.morty_offer_id=m.owned_morty_id))',[player_id]);
             const ids = new Set(reserved.map(row=>row.id));
             for (const row of mortyRows) if (ids.has(row.id)) row.is_trading_locked = 'true';
         }
+        const permits = await raid.permits(db,user);
+        const challenge_reward = await challenges.available(db,user.id);
+        await db.commit();
+        return {user,mortyRows,deckRows,itemRows,avatarRows,dexRows,permits,challenge_reward};
+    } catch (error) {
+        try { await db.rollback(); } catch { db.destroy(); }
+        throw error;
+    } finally { db.release(); }
+}
+
+app.post('/session/player-details', async (req, res) => {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+
+    const { session_id } = req.body ?? {};
+    if (typeof session_id !== 'string' || !session_id) return res.status(401).json({ error: { code: "NOT_AUTHENTICATED" } });
+
+    try {
+        const {user,mortyRows,deckRows,itemRows,avatarRows,dexRows,permits,challenge_reward} =
+            await loadPlayerSnapshot(session_id);
         const mortyMap = new Map();
 
         for (const row of mortyRows) {
@@ -1639,8 +1663,8 @@ app.post('/session/player-details', async (req, res) => {
             streak: parseInt(user.streak),
             coins: parseInt(user.coins),
             coupons: parseInt(user.coupons),
-            permits: await raid.permits(pool,user),
-            challenge_reward: await challenges.available(pool,user.id),
+            permits,
+            challenge_reward,
             owned_morties: ownedMorties,
 			morty_slots: user.morty_slots,
             active_deck_id: parseInt(user.active_deck_id),
@@ -1656,7 +1680,9 @@ app.post('/session/player-details', async (req, res) => {
         });
 
     } catch (err) {
-        return res.status(500).json({ error: err.message });
+        if (err instanceof Rejection) return res.status(err.status).json({error:{code:err.message}});
+        console.error('Profile read failed',err.code ?? err.name);
+        return res.status(500).json({error:{code:'SERVER_ERROR'}});
     }
 });
 

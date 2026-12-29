@@ -254,3 +254,40 @@ test('only a committed species change counts and failed challenge credit restore
     assert.equal((await claim(objective)).body.reward.quantity,1500);
     assert.equal((await claim(objective)).status,409);
 });
+
+test('profile reads one committed wallet, item stack and challenge state during purchase and claim',async t=>{
+    const id = await seed('ChallengeItemPurchaseNumber',2);
+    // Complete a real HTTP write after MariaDB has returned the account row,
+    // before the profile handler can issue any inventory or challenge queries.
+    let interleave;
+    function intercept(db) {
+        const execute = db.execute.bind(db);
+        t.mock.method(db,'execute',async (statement,params)=>{
+            const result = await execute(statement,params);
+            if (interleave && /FROM users WHERE session_id\s*=/.test(statement)) {
+                const write = interleave;
+                interleave = null;
+                await write();
+            }
+            return result;
+        });
+    }
+    intercept(env.pool);
+    const acquire = env.pool.getConnection.bind(env.pool);
+    t.mock.method(env.pool,'getConnection',async ()=>{
+        const db = await acquire();
+        intercept(db);
+        return db;
+    });
+    async function snapshot(write) {
+        interleave = write;
+        const {status,body} = await post('player-details');
+        assert.ok(!interleave);
+        assert.equal(status,200);
+        return [body.coins,body.owned_items,body.challenge_reward];
+    }
+    const serum = [{item_id:'ItemSerum',quantity:1}];
+    assert.deepEqual(await snapshot(async ()=>assert.equal((await buy()).status,200)),[1000,[],false]);
+    assert.deepEqual(await snapshot(async ()=>assert.equal((await claim(id)).status,200)),[750,serum,true]);
+    assert.deepEqual(await snapshot(),[950,serum,false]);
+});

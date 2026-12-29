@@ -25,6 +25,36 @@ before granting resources. Existing pickup position and SSE logic remain
 in place. No schema changes or save conversion. Other writers, including
 recipes and trades, still need integration checks.
 
+## Consistent profile reloads
+
+POST /session/player-details reads the account, collection, deck membership,
+inventory, avatars, Mortydex, trade reservations, raid permits and pending
+challenge flag on one connection in an InnoDB read-only REPEATABLE READ
+transaction. A concurrent purchase or claim can finish while the profile
+is loading. The response uses the committed rows visible at the first
+account read. A later request can see the newer state. Event clocks and
+challenge expiry still use the database time when checked.
+
+The successful response shape is unchanged. Missing, expired, case-mismatched
+or ambiguous sessions and duplicate player identities return 401
+NOT_AUTHENTICATED. A failed query returns 500 SERVER_ERROR without SQL
+details. The server rolls back the transaction before releasing the
+connection. No migration is required.
+
+Run `node --test test/shop.test.js test/challenges.test.js` from
+pocket_mortys_nodejs. The concurrency test executes a purchase after the
+account lookup and before inventory reads, then repeats that timing with
+a reward claim. Before the fix, the first profile showed 1,000 coins
+alongside the new Serum and the pending reward. The expected progression
+is 1,000 coins with no Serum, then 750 with one Serum and a pending reward,
+then 950 with the same Serum after the 200-coin claim. The fixture also
+checks rollback and connection release after a failed stock query.
+
+The paired --shop-preview check requests a profile alongside each of the
+eight enabled purchases. The wallet and inventory must both match the
+state before the transaction or both match its receipt. The final reload
+must show the complete inventory and zero remaining coins and coupons.
+
 ## Isolated tests
 
 Use Node 24 and Docker. From pocket_mortys_nodejs run

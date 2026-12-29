@@ -234,3 +234,44 @@ test('default Node crafting keeps its legacy response using the shared Android c
     assert.deepEqual(await reply.json(),{owned_items:[{item_id:'ItemBattery',quantity:0},{item_id:'ItemFleeb',quantity:1}],
         result:{type:'ITEM',item_id:'ItemSerum',quantity:1,amount:1,amount_received:1}});
 });
+
+test('profile rejects stale and ambiguous identities without returning account data',async ()=>{
+    const denied = async session_id=>{
+        const response = await fetch(origin+'/session/player-details',{
+            method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session_id})
+        });
+        assert.equal(response.status,401);
+        assert.deepEqual(await response.json(),{error:{code:'NOT_AUTHENTICATED'}});
+    };
+    await denied('expired');
+    await denied('S');
+    await pool.query("INSERT INTO users(secret,session_id,player_id) VALUES ('second','s','q')");
+    await denied('s');
+    await pool.query("UPDATE users SET session_id='t',player_id='p' WHERE secret='second'");
+    await denied('s');
+});
+
+test('profile read errors roll back and release the connection before the next purchase',async t=>{
+    const acquire = pool.getConnection.bind(pool);
+    const calls = [];
+    t.mock.method(pool,'getConnection',async ()=>{
+        const db = await acquire();
+        for (const method of ['rollback','release']) {
+            const original = db[method].bind(db);
+            t.mock.method(db,method,()=>{ calls.push(method); return original(); });
+        }
+        const execute = db.execute.bind(db);
+        t.mock.method(db,'execute',async (statement,params)=>{
+            if (statement.includes('FROM owned_items')) throw Error('fixture stock failure');
+            return execute(statement,params);
+        });
+        return db;
+    },{times:1});
+    const response = await fetch(origin+'/session/player-details',{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session_id:'s'})
+    });
+    assert.equal(response.status,500);
+    assert.deepEqual(await response.json(),{error:{code:'SERVER_ERROR'}});
+    assert.deepEqual(calls,['rollback','release']);
+    assert.equal((await post('ItemSerum')).body.coins,750);
+});
