@@ -25,4 +25,12 @@ node --test test/shop.test.js test/evolution.test.js test/growth.test.js
 
 The tests use the real Express routes, synthetic room entities and private SSE callbacks. They apply each migration twice to a disposable MariaDB 10.11 schema. SQL errors injected by rollback tests are expected. The legacy tests also run against a database without migrations.
 
-A level 5 starter with 200 XP defeating a level 5 MortyDefault receives 35 wild XP or 53 bot XP. The level 6 snapshot unlocks AttackCry. At 80 trainer XP the bot award reaches level 2 with 133 XP and bounds 100 and 300. Check both paths on Android after user review of the terms and isolated Node routing. Verify the level display, move prompt, reconnect and persisted HP. See [attack eligibility and AP persistence](node-attack-ap.md). See [wild encounter and SSE coverage](node-wild.md). Remaining work includes bot combat effects and item rewards.
+A level 5 starter with 200 XP defeating a level 5 MortyDefault receives 35 wild XP or 53 bot XP. The level 6 snapshot unlocks AttackCry. At 80 trainer XP the bot award reaches level 2 with 133 XP and bounds 100 and 300. Check both paths on Android after user review of the terms and isolated Node routing. Verify the level display, move prompt, reconnect and persisted HP. See [attack eligibility and AP persistence](node-attack-ap.md). See [wild encounter and SSE coverage](node-wild.md). See [bot combat and rewards](node-bots.md) for the current encounter rules and unresolved loot.
+
+## Multiple levels and simultaneous challenge completion
+
+Run `node --test --test-name-pattern="one bot victory crosses" test/growth.test.js`. This deliberately extreme fixture uses a level-100 MortyDefault bot, a level-5 starter at 200 XP and a trainer at 80 XP. The test enters the campaign battle through HTTP and races two uses of one Mr. Meeseeks Box.
+
+The final hit grants 1,071 XP to each. Android receives one rewardless trainer snapshot at level 5 with 1,151 XP, following the [trainer presentation trace](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/trainer-progression.md). Morty snapshots show 216, 343, 512, 729 and 1,271 XP at levels 6 through 10. Cry, Flail and Belch become available together.
+
+The two preassigned level challenges start at 1 of 5 and 15 of 20. Both complete with one private notification. After a fresh login the test equips all three attacks, claims both rewards for 1,750 coins total and checks duplicate rejection. Bot completion and win counters each advance once. The bot roster and starting counters are synthetic. The run checks server behavior and leaves Unity animation and menu verification open.

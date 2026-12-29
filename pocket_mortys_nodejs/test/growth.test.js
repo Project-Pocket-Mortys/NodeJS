@@ -739,3 +739,60 @@ test('full heal repairs stale equipped AP maxima and refuses malformed verified 
     const profile = await post('/session/player-details',{session_id:f.session_id});
     assert.deepEqual(profile.body.owned_morties,[healed]);
 });
+
+test('one bot victory crosses four trainer and five Morty levels with two claimable goals after login',async t=>{
+    const f = await campaignBot(t,[100],async ()=>{
+        await assign('daily','ChallengeLevelMorty','ChallengePvPComplete');
+        await assign('weekly','ChallengeLevelPlayer','ChallengePvPWin');
+        await query("UPDATE challenge_assignments SET progress=15 WHERE tag='MortyLevelUp'");
+        await query("UPDATE challenge_assignments SET progress=1 WHERE tag='PlayerLevelUp'");
+        await query("INSERT INTO owned_items(player_id,item_id,quantity) SELECT player_id,'ItemMrMeeseek',1 FROM users");
+    });
+    assert.equal((await f.ready()).status,200);
+    const replies = await Promise.all([f.use('ItemMrMeeseek'),f.use('ItemMrMeeseek')]);
+    assert.equal(replies.filter(r=>r.status===200).length,1);
+    assert.equal(f.turns().length,1);
+    const result = f.turns()[0].player_datas.player;
+    const final = {level:5,xp:1151,xp_lower:1000,xp_upper:1500};
+    assert.deepEqual(result.player_xp_datas.player_datas,[final]);
+    assert.equal(result.player_xp_datas.xp_earned,1071);
+    const [award] = result.xp_datas;
+    assert.equal(award.xp_earned,1071);
+    assert.deepEqual(award.owned_morty_datas.map(m=>[m.level,m.xp]),[[6,216],[7,343],[8,512],[9,729],[10,1271]]);
+    const learned = ['AttackCry','AttackFlail','AttackBelch'];
+    assert.deepEqual(result.attacks_to_learn,[{owned_morty_id:f.owned_morty_id,attacks_available:learned.map(attack_id=>({attack_id}))}]);
+    assert.deepEqual(await credits(),{MortyLevelUp:20,PlayerLevelUp:5,BattleCompletePvP:1,BattleWinPvP:1});
+    assert.equal(f.events.filter(([key])=>key==='challenge:complete').length,1);
+    assert.deepEqual(f.foreign,[]);
+
+    const [{secret,player_id}] = await query('SELECT secret,player_id FROM users');
+    env.world.activeSseConnections.delete(player_id);
+    const login = await post('/user/login',{secret,consent_identifier:randomUUID()});
+    const url = new URL(login.body.session_url);
+    const live = await openStream(env,t,url.pathname+url.search);
+    const {session_id} = live.messages.find(([name])=>name==='session:start')[1];
+    const profile = async ()=>(await post('/session/player-details',{session_id})).body;
+    const saved = await profile();
+    for (const [key,value] of Object.entries(final)) assert.equal(saved[key],value);
+    assert.deepEqual(saved.owned_morties,award.owned_morty_datas.slice(-1));
+    assert.equal(saved.challenge_reward,true);
+    assert.equal((await post('/session/join-room',{session_id,world_id:'1'})).status,200);
+    const selected = ['AttackOutburst',...learned];
+    assert.equal((await learn({...f,session_id},selected)).status,200);
+    const board = (await post('/session/challenge/list',{session_id})).body;
+    const completed = board.filter(r=>r.progress===r.target);
+    assert.equal(completed.length,2);
+    const claim = challenge_id=>post('/session/challenge/claim-reward',{session_id,challenge_id});
+    for (const [i,row] of completed.entries()) {
+        const paid = await claim(row.challenge_id);
+        assert.equal(paid.status,200);
+        assert.equal(paid.body.challenge_reward,i===0);
+        assert.equal((await claim(row.challenge_id)).status,409);
+    }
+    const after = await profile();
+    assert.equal(after.coins,saved.coins+1750);
+    assert.equal(after.challenge_reward,false);
+    assert.deepEqual(after.owned_morties[0].owned_attacks.map(a=>a.attack_id),selected);
+    await live.close();
+    await until(()=>!env.world.activeSseConnections.has(player_id));
+});
