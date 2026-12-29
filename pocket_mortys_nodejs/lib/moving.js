@@ -87,9 +87,15 @@ async function purchase(db,user,body,busy,actions) {
             reward_morty_id:id,variant:variant(mode,crypto.randomInt(10000)),reward_json:null};
         await db.query('INSERT INTO moving_passes SET ?',saved);
     }
-    const at = await timestamp(db);
-    if (at>=(pass?event.event_end:event.grace_start)) fail('EVENT_INACTIVE');
-    return {coins:user.coins,coupons:user.coupons,shard_id:saved.shard_id,update_data:location(event,saved,at,next)};
+    // Project the location after challenge writes so the response follows a
+    // teleport during payment. Existing pass holders may still retry in grace.
+    const payload = {coins:user.coins,coupons:user.coupons,shard_id:saved.shard_id};
+    const beforeCommit = async ()=>{
+        const at = await timestamp(db);
+        if (at>=(pass?event.event_end:event.grace_start)) fail('EVENT_INACTIVE');
+        payload.update_data = location(event,saved,at,next);
+    };
+    return {payload,beforeCommit};
 }
 
 async function admit(db,user,body,team) {
@@ -121,7 +127,7 @@ async function admit(db,user,body,team) {
             pass.remaining_hp>0 && pass.remaining_hp<=enemy.hp_stat);
         enemy.hp = pass.remaining_hp;
     }
-    return {enemy,update,userId:user.id,kickout:update.timestamp*1000,response:{success:true}};
+    return {enemy,update,userId:user.id,closes:update.timestamp*1000,kickout:update.timestamp*1000,response:{success:true}};
 }
 async function stillHere(db,battle) {
     const {event,list} = await state(db,battle.huntUser);
@@ -253,8 +259,9 @@ function install(app,pool,start,busy) {
                 const user = await lockAccount(db,session);
                 if (user.player_id!==player) fail('NO_SUCH_PLAYER',403);
                 const actions = {};
-                const payload = list ? (await state(db,user.id)).list : await purchase(db,user,req.body,busy,actions);
-                await challenges.commit(db,user,actions);
+                const {payload,beforeCommit} = list ? {payload:(await state(db,user.id)).list}
+                    : await purchase(db,user,req.body,busy,actions);
+                await challenges.commit(db,user,actions,beforeCommit);
                 return res.json(payload);
             } catch (err) {
                 if (db) {

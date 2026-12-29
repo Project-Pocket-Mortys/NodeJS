@@ -8,7 +8,7 @@ const arena = require('./arena');
 const challenges = require('./challenges');
 const crypto = require('node:crypto');
 const {isDeepStrictEqual:equal} = require('node:util');
-const {lockAccount} = require('./shop');
+const {lockAccount,Rejection} = require('./shop');
 const {inBattle} = require('./evolution');
 const {slots} = require('./attacks');
 const {awardMorty,awardTrainer} = require('./battle-xp');
@@ -30,7 +30,7 @@ async function transaction(pool,session,player,room,action,beforeCommit) {
         check(user.player_id === player && user.room_id === room);
         const actions = {};
         const result = await action(db,user,actions);
-        await challenges.commit(db,user,actions,()=>beforeCommit?.(result));
+        await challenges.commit(db,user,actions,()=>beforeCommit?.(result,db));
         return result;
     } catch (error) {
         try { await db.rollback(); } catch { db.destroy(); }
@@ -172,7 +172,17 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
                         player_avatar_id:bot ? spawn.player_avatar_id : 'NOAVATAR'}),
                     owned_morties:enemies,active_owned_morty:enemy.owned_morty_id,streak:0,shiny_if_potion:!!spawn.shiny_if_potion,
                     _meta:{isPlayerInDB:false,isControlledByAI:true,isRaidBoss:!!raidRequest}}};
-        },()=>check(canReceiveBattle(player,session)));
+        },async (_,db)=>{
+            // Cleanup and challenge writes may outlast the entry window. Grace
+            // allows existing battles to continue, never a new paid admission.
+            if (pit || raidRequest || hunt) {
+                const now = await arena.clock(db);
+                if (now>=admission.closes) {
+                    throw new Rejection(409,pit ? 'ARENA_NOT_ACTIVE' : hunt ? 'EVENT_INACTIVE' : 'FAILED');
+                }
+            }
+            check(canReceiveBattle(player,session));
+        });
         Battles.set(payload.battle_id,{...payload,player_id:player,room_id:room,state:'ACTIVE',
             ...(hunt ? {huntEvent:admission.update.event_id,huntUser:admission.userId,huntDimension:admission.update.dimension} : {}),
             ...(scheduled ? {eventSpawn:spawn,kickout:admission.kickout} : {}),

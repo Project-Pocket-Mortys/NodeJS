@@ -646,3 +646,15 @@ test('raid payout survives login, frees '+blocked+' space through HTTP and reloa
     await live.close();
     await until(()=>!env.world.activeSseConnections.has(a.player_id));
 });
+
+test('raid entry crossing close before commit rolls back permit and admission',async t=>{
+    const a = await trainer('Red');
+    require('./late-entry')(t,Math.ceil(now/1000)+60);
+    assert.equal((await a.start()).status,409);
+    assert.deepEqual(await sql('SELECT * FROM asteroid_matches'),[]);
+    assert.deepEqual(await sql('SELECT * FROM asteroid_players'),[]);
+    assert.equal(env.battles.size,0);
+    assert.equal(a.battle(),undefined);
+    assert.equal((await a.start()).status,200);
+    assert.equal(a.battle().player.permits,49);
+});

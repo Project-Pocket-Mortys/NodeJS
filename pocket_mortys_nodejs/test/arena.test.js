@@ -584,3 +584,14 @@ test('a player leaving during Fight Pit settlement cancels the stale snapshot',a
     assert.equal((await claim()).status,200);
     assert.equal((await claim()).body.error.code,'ALREADY_CLAIMED');
 });
+
+test('Fight Pit entry crossing close before commit rolls back energy and admission',async t=>{
+    require('./late-entry')(t,Math.ceil(now/1000)+60);
+    assert.equal((await enter()).status,409);
+    assert.equal(await energy(),5);
+    assert.deepEqual(await sql('SELECT * FROM pit_matches'),[]);
+    assert.equal(env.battles.size,0);
+    assert.equal(last('battle:start'),undefined);
+    assert.equal((await enter()).status,200);
+    assert.equal(await energy(),4);
+});

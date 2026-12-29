@@ -60,6 +60,22 @@ Node keeps one current SSE response per player. A replacement registers before e
 
 After a successful room write the server moves the listener and UDP registration together. Leave detaches room delivery while preserving the private stream. A failed database write must preserve the subscription and must not announce a departure. Run `node --test test/wild.test.js` to exercise two accounts over HTTP and SSE. The room emote sequence expects Before, Back and Final only. AfterLeave, Elsewhere and Transferred belong to the other account's room. In the overlapping stream test the old response ends and only the replacement receives the capture result and challenge notification. Android's reconnect timing still needs direct verification.
 
+## Event entry deadlines
+
+The isolated server checks MariaDB time after encounter cleanup and challenge accounting, immediately before requesting commit. Earlier checks alone allowed an admission to pass its deadline while database writes were pending. A late request returns HTTP 409 and rolls back the entry, payment and challenge changes together. The server publishes no battle start for that request.
+
+| Operation | Last eligible instant is before | Error code |
+| --- | --- | --- |
+| Fight Pit bot entry | Entry close | `ARENA_NOT_ACTIVE` |
+| Killer Asteroid entry | Entry close | `FAILED` |
+| Moving Mortys battle | Next jump or event end, whichever comes first | `EVENT_INACTIVE` |
+| New Moving Mortys pass | Grace start | `EVENT_INACTIVE` |
+| Existing pass lookup via purchase | Event end | `EVENT_INACTIVE` |
+
+An existing pass survives a rejected battle start. Purchases that cross a jump within the sales window return the new stop. The check uses the local replacement schedule. It cannot guarantee that the database acknowledges commit or the device receives the frame before the deadline.
+
+Run `node --test --test-name-pattern=crossing test/arena.test.js test/raid.test.js test/moving.test.js` from the server directory. The helper advances only the test transaction's MariaDB clock during challenge accounting and restores it before releasing the connection. Normal-time retries and the next scheduled stop are checked separately.
+
 ## Event entry and private stream loss
 
 The Fight Pit, Killer Asteroid and Moving Mortys battle entry responses omit the battle ID. The client needs the private `battle:start` frame to submit readiness and moves. Before this fix a missing stream could leave an inaccessible ACTIVE encounter and consume a payment. A prior login's stream could also receive a new battle.

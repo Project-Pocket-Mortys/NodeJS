@@ -599,3 +599,44 @@ for (const change of ['teleport','replacement','overlap','maintenance','calendar
         assert.deepEqual(foreign,[]);
     });
 }
+
+test('a new pass crossing grace during challenge accounting leaves no charge or board',async t=>{
+    require('./late-entry')(t,now+3600);
+    const result = await buy();
+    assert.equal(result.status,409);
+    assert.equal(result.body.error.code,'EVENT_INACTIVE');
+    assert.deepEqual(await sql('SELECT coins FROM users'),[{coins:1000}]);
+    assert.deepEqual(await sql('SELECT * FROM moving_passes'),[]);
+    assert.deepEqual(await sql('SELECT * FROM challenge_assignments JOIN users ON users.id=user_id'),[]);
+    assert.deepEqual(events,[]);
+    assert.equal((await buy()).status,200);
+});
+
+test('a hunt crossing teleport during admission keeps the paid pass for a retry',async t=>{
+    const {update_data} = (await buy()).body;
+    await world(update_data.dimension);
+    require('./late-entry')(t,update_data.timestamp);
+    assert.equal((await start()).status,409);
+    assert.deepEqual(await sql('SELECT enemy_json,remaining_hp FROM moving_passes'),[{enemy_json:null,remaining_hp:null}]);
+    assert.deepEqual(await sql('SELECT * FROM moving_matches'),[]);
+    assert.equal(env.battles.size,0);
+    assert.equal(last('battle:start'),undefined);
+    await sql('UPDATE moving_events SET active_start=active_start-600');
+    const next = (await list({session_id})).body.update_data;
+    assert.equal(next.shard_id,update_data.shard_id);
+    await world(next.dimension);
+    assert.equal((await start()).status,200);
+});
+
+test('pass purchase crossing a teleport before commit returns the new location',async t=>{
+    require('./late-entry')(t,now+570);
+    const paid = await buy();
+    assert.equal(paid.status,200);
+    assert.equal(paid.body.update_data.previous_timestamp,now+570);
+    await sql('UPDATE moving_events SET active_start=active_start-600');
+    const live = (await list({session_id})).body.update_data;
+    assert.equal(paid.body.update_data.dimension,live.dimension);
+    assert.deepEqual(paid.body.update_data.location,live.location);
+    assert.equal(paid.body.update_data.shard_id,live.shard_id);
+    assert.deepEqual(await sql('SELECT coins FROM users'),[{coins:0}]);
+});

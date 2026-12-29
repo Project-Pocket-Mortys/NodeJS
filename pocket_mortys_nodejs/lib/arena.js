@@ -142,7 +142,7 @@ async function admit(db,user,request,battle,actions) {
     await db.execute('INSERT INTO pit_matches (battle_id,event_id,user_id,tutorial,payment,start_hash) VALUES (?,?,?,?,?,?)',
         [battle,id,user.id,is_tutorial,payment,snapshotHash(entry)]);
     check(await clock(db)<event.closes_at,'ARENA_NOT_ACTIVE');
-    return {kickout:event.kickout_at,response:{event_id:id,shard_id:1,target_trophy_count:score,
+    return {closes:event.closes_at,kickout:event.kickout_at,response:{event_id:id,shard_id:1,target_trophy_count:score,
         attacker_score:score,defender_score:score,found_opponent:true,used_energy:payment==='ENERGY',
         energy:amount,attacker_rank:index<0 ? rows.length+1 : index+1}};
 }
