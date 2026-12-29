@@ -18,6 +18,7 @@ async function stop(code) {
     const server = runtime.android;
     server?.listener?.close();
     server?.listener?.closeAllConnections();
+    await runtime.stopIntervals();
     try { server?.udpServer?.close(); } catch {}
     const cleanup = await Promise.allSettled([emulator?.close(),database?.close()]);
     if (cleanup.some(result=>result.status==='rejected')) {

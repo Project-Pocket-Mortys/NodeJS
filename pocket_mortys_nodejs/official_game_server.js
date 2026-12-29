@@ -1,4 +1,4 @@
-const {android} = require('./lib/runtime');
+const {android,serverInterval} = require('./lib/runtime');
 if (!android) require('dotenv').config();
 const protocol = android ? 'http' : process.env.PROTOCOL
 const domain = android ? 'localhost:8087' : process.env.SERVER_DOMAIN
@@ -490,7 +490,7 @@ async function requireUserBySession(sessionId) {
 }
 
 // Clean stale database sessions (Players who haven't pinged or seen in 60 seconds)
-setInterval(async () => {
+serverInterval(async () => {
     try {
         // 1. Fetch all players who are inside a valid room but haven't updated 'last_seen' in 60 seconds
         const [stalePlayers] = await pool.execute(`
@@ -9889,7 +9889,7 @@ const MAX_STRIKES_BEFORE_KICK   = 8;        // was 2 — needs room for network 
 const STRIKE_RESET_MS           = 30000;    // 30s clean play resets count
 
 // ── Stale UDP session cleanup — runs every 30 seconds ──────────────────────
-setInterval(() => {
+serverInterval(() => {
     const now = Date.now();
     for (const [sessionHex, player] of udpPlayers) {
         if (now - player.lastSeen > STALE_TIMEOUT_MS) {
@@ -9902,7 +9902,7 @@ setInterval(() => {
 }, 30000);
 
 // ── Clean up ancillary maps every 60 seconds ───────────────────────────────
-setInterval(() => {
+serverInterval(() => {
     const now = Date.now();
     for (const [hex, ts] of unknownSessionLog) {
         if (now - ts > 60000) unknownSessionLog.delete(hex);
@@ -10088,7 +10088,7 @@ udpServer.on('message', (msg, rinfo) => {
 });
 
 // ── HEARTBEAT: keep idle players visible on other screens ──────────────────
-setInterval(() => {
+serverInterval(() => {
     const now = Date.now();
     for (const roomPlayers of playersByRoom.values()) {
         for (const player of roomPlayers.values()) {
@@ -10105,7 +10105,7 @@ setInterval(() => {
 }, HEARTBEAT_INTERVAL_MS);
 
 // ── NAT KEEPALIVE: prevent router from dropping idle UDP mappings ───────────
-setInterval(() => {
+serverInterval(() => {
     const now = Date.now();
     for (const roomPlayers of playersByRoom.values()) {
         for (const player of roomPlayers.values()) {
