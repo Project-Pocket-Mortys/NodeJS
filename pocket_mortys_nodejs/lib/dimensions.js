@@ -1,5 +1,6 @@
 'use strict';
 const {accountAction,inBattle} = require('./evolution');
+const {checkEventParty} = require('./encounter-windows');
 const avatars = require('./avatars');
 const {randomUUID} = require('node:crypto');
 const {readReceipt} = require('./commit-receipt');
@@ -121,6 +122,7 @@ async function advance(db,user,id,item,battles,parkEnabled,onUncertainCommit) {
         if (row.completed_at && !item) return {rewards:[]};
     }
     check(user.state==='WORLD' && user.level>=minimumLevel(String(id)) && !inBattle(battles,player));
+    await checkEventParty(db,player);
     const [rooms] = await db.execute('SELECT room_id,world_id FROM room_ids WHERE room_id=? LIMIT 2 FOR UPDATE',[user.room_id]);
     check(rooms.length===1 && rooms[0].room_id===user.room_id && String(rooms[0].world_id)===String(id));
 

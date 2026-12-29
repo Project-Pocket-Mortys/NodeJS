@@ -6,6 +6,7 @@ const raid = require('../lib/raid');
 const env = require('./fixture').setupServer({growth:true,challenges:true,raidSeasons:true,beforeLoad(){
     require('../lib/runtime').gachaDraw = require('../tools/gacha-fixture').draw;
 }});
+process.env.PM_NODE_DIMENSIONS='quests-v1';
 process.env.PM_NODE_RAID='asteroid-v1';
 process.env.PM_NODE_SHINY_POTION='fixtures-v1';
 process.env.PM_NODE_STORAGE_TUTORIAL='peer-fixture';
@@ -53,9 +54,7 @@ for (const [route,fields] of [
     const before=await snapshot(), count=events.length;
     const live=await use();
     assert.equal(live.status,409);
-    const {battle_id}=events.find(([name])=>name==='battle:start')[1];
-    clearTimeout(env.battles.get(battle_id).timeoutId);
-    env.battles.delete(battle_id);
+    loseWorker();
     assert.deepEqual(await use(),live);
     assert.deepEqual(await snapshot(),before);
     assert.equal(events.length,count);
@@ -73,4 +72,41 @@ for (const [route,fields] of [
     assert.equal(stock('ItemSerum'),route==='recipe/use'?1:0);
     assert.equal(stock('ItemBattery'),route==='recipe/use'?9:route==='morty/slots/ftue'?0:10);
     assert.deepEqual(await sql('SELECT outcome FROM wild_encounters'),[{outcome:'ACTIVE'}]);
+});
+
+function loseWorker() {
+    const {battle_id}=events.find(([name])=>name==='battle:start')[1];
+    clearTimeout(env.battles.get(battle_id).timeoutId);
+    env.battles.delete(battle_id);
+}
+
+for (const complete of [false,true]) test('saved raid blocks dimension '+(complete?'completion':'item'),async()=>{
+    await sql("UPDATE room_ids SET world_id='5'");
+    await sql('UPDATE users SET level=5,xp=1000,xp_lower=1000,xp_upper=1500');
+    const items=['ItemDragonsTear','ItemDragonsSweat'];
+    if (complete) for (const id of items)
+        await sql('INSERT INTO owned_items(player_id,item_id,quantity) SELECT player_id,?,1 FROM users',[id]);
+    const claim=()=>complete ? post('session/dimensions/dispense-dimension-ftue-rewards',{dimension_id:5})
+        : post('session/dispense-item',{item_id:items[0]});
+    const snapshot=()=>Promise.all(['dimension_progress','owned_items','owned_avatars','asteroid_players']
+        .map(table=>sql('SELECT * FROM '+table)));
+    const before=await snapshot(), count=events.length;
+    const live=await claim();
+    assert.equal(live.status,409);
+    loseWorker();
+    assert.deepEqual(await claim(),live);
+    assert.deepEqual(await snapshot(),before);
+    assert.equal(events.length,count);
+    await sql('UPDATE asteroid_events SET total_damage=?',[raid.health]);
+    const first=await claim(), repeat=await claim();
+    assert.equal(first.status,200);
+    if (complete) {
+        assert.deepEqual(first.body.rewards.map(r=>r.player_avatar_id),['AvatarFrank']);
+        assert.deepEqual(repeat,{status:200,body:{rewards:[]}});
+    } else assert.deepEqual(repeat,first);
+    const profile=(await post('session/player-details')).body;
+    assert.equal(profile.owned_avatars.filter(a=>a.player_avatar_id==='AvatarFrank').length,complete?1:0);
+    assert.deepEqual(profile.owned_items.filter(i=>items.includes(i.item_id)).map(i=>i.quantity),complete?[1,1]:[1]);
+    assert.deepEqual(await sql('SELECT step,completed_at IS NOT NULL AS done FROM dimension_progress'),
+        [{step:complete?2:1,done:Number(complete)}]);
 });

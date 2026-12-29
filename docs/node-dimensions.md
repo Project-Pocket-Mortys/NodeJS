@@ -414,3 +414,13 @@ The database tests cover a commit, rollback, failed confirmation read
 and migration replay over an existing completion. The transport check
 uses isolated peer teams for Anatomy Park and checks all three grants,
 selection, ownership, balances and empty retries.
+
+## Quest progress during interrupted event battles
+
+While a saved event battle reserves the party, tracked quest item grants
+and first completions return the same 409 FAILED as a live fight. Checking
+an existing completion still returns an empty reward list on replay.
+Run `node --test test/event-inventory.test.js` in pocket_mortys_nodejs.
+The world 5 cases verify rollback of the new checkpoint, no inventory
+or avatar changes, and a single grant after shared boss defeat and retry.
+The compatibility path without a checkpoint table is unchanged.
