@@ -3555,6 +3555,18 @@ app.post('/session/battle-wild-morty', async (req, res) => {
 // ============================================================================
 // ⏱️ BATTLE READY & INITIALIZATION
 // ============================================================================
+// Android supplies a battle ID but no turn number. Bind the request before
+// the first asynchronous lookup so a delayed duplicate cannot use a later turn.
+function campaignWindow(id) {
+    const battle = Battles.get(id);
+    if (battle?.campaign) return {battle,turn:battle.turn,deadline:battle.deadline};
+}
+
+function sameCampaignWindow(window,battle) {
+    return window?.battle===battle && window.turn===battle.turn && window.deadline===battle.deadline &&
+        Battles.get(battle.battle_id)===battle;
+}
+
 function waitForCampaignReady(battle) {
     battle.readyBy = Math.min(battle.kickout ?? Infinity,Date.now()+180000);
     battle.timeoutId = setTimeout(expireCampaignBattle,Math.max(1,battle.readyBy-Date.now()),battle).unref();
@@ -3659,6 +3671,7 @@ app.post('/session/battle/ready', async (req, res) => {
         return res.status(400).json({ success: false, error: "Missing session_id or battle_id" });
     }
 
+    const arrival = campaignWindow(battleId);
     try {
         // 1. Authenticate user context via session
         const [userRows] = await pool.execute(
@@ -3716,7 +3729,8 @@ app.post('/session/battle/ready', async (req, res) => {
             const release = reserveParty(playerId);
             if (!release) return res.status(409).json({success:false});
             try {
-                if (battle.deadline || battle.state !== 'ACTIVE') return res.status(409).json({success:false});
+                if (!sameCampaignWindow(arrival,battle) || battle.deadline || battle.state !== 'ACTIVE')
+                    return res.status(409).json({success:false});
                 if (battle.readyBy && battle.readyBy<=Date.now()) {
                     await expireCampaignBattle(battle,'timer',true);
                     return res.status(409).json({success:false});
@@ -4249,6 +4263,7 @@ app.post('/session/battle/move', async (req, res) => {
         });
     }
 
+    const arrival = campaignWindow(battleId);
     let releaseMove;
     try {
         // ========================
@@ -4457,6 +4472,7 @@ app.post('/session/battle/move', async (req, res) => {
 
         if (battle.campaign) {
             if (battle.player._meta.session_id !== sessionId) return res.status(403).json({success:false});
+            if (!sameCampaignWindow(arrival,battle)) return res.status(409).json({success:false});
             const spawn = campaignSpawn(battle);
             if (!spawn || roomId !== battle.room_id) return res.status(409).json({success:false});
             if ((battle.deadline ?? battle.readyBy ?? Infinity)<=Date.now()) {

@@ -1176,3 +1176,70 @@ test('full storage preserves a ready capture through a paid expansion and duplic
     const saved = (await post('/session/player-details')).body;
     assert.deepEqual([saved.morty_slots,saved.coupons,saved.owned_morties.length],[101,0,2]);
 });
+
+// Delay only the first authentication result. The next requests use the real pool.
+async function holdBattleLookup(t,action,run) {
+    const execute = env.pool.execute.bind(env.pool);
+    const pending = Promise.withResolvers(), resume = Promise.withResolvers();
+    let armed = true;
+    t.mock.method(env.pool,'execute',async (sql,args)=>{
+        const result = await execute(sql,args);
+        if (armed && sql.startsWith('SELECT player_id,') && sql.includes('FROM users WHERE session_id = ?')) {
+            armed = false;
+            pending.resolve();
+            await resume.promise;
+        }
+        return result;
+    });
+    const delayed = action();
+    try {
+        await Promise.race([pending.promise,delayed.then(()=>assert.fail('Expected delayed lookup'))]);
+        await run();
+    } finally { resume.resolve(); }
+    return delayed;
+}
+
+test('a delayed duplicate chip cannot spend the next ready turn',async t=>{
+    const f = await encounter(t);
+    await query("UPDATE owned_items SET quantity=2 WHERE item_id='ItemMortyChip'");
+    await f.roll(254);
+    await f.ready();
+    const delayed = await holdBattleLookup(t,()=>f.move(),async ()=>{
+        assert.equal((await f.move()).status,200);
+        await f.roll(0);
+        assert.equal((await f.ready()).status,200);
+    });
+    assert.equal(delayed.status,409);
+    assert.equal(await f.stock(),1);
+    assert.equal((await f.record()).turn_number,1);
+    assert.deepEqual(f.turns().map(e=>e.outcome),['CONTINUE']);
+    assert.equal((await f.move()).status,200);
+    assert.equal(await f.stock(),0);
+    assert.deepEqual(f.turns().map(e=>e.outcome),['CONTINUE','CAUGHT']);
+});
+
+test('delayed READY cannot start the next decision window',async t=>{
+    const f = await encounter(t);
+    await f.roll(254);
+    const delayed = await holdBattleLookup(t,()=>f.ready(),async ()=>{
+        assert.equal((await f.ready()).status,200);
+        assert.equal((await f.move()).status,200);
+    });
+    assert.equal(delayed.status,409);
+    const battle = env.battles.get(f.battle_id);
+    assert.equal(battle.deadline,null);
+    assert.ok(battle.readyBy>Date.now());
+    assert.equal((await f.ready()).status,200);
+});
+
+test('an early chip delayed until READY stays rejected',async t=>{
+    const f = await encounter(t);
+    await f.roll(0);
+    const delayed = await holdBattleLookup(t,()=>f.move(),async ()=>{
+        assert.equal((await f.ready()).status,200);
+    });
+    assert.equal(delayed.status,409);
+    assert.equal(await f.stock(),1);
+    assert.equal((await f.record()).turn_number,0);
+    assert.equal((await f.move()).status,200);
+});
