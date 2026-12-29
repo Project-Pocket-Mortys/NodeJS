@@ -53,7 +53,12 @@ function reversePorts(run) {
     return {map,routeApp,release};
 }
 
-async function bridge(adb,serial) {
+function fixturePorts(checkOnly) {
+    return checkOnly ? {port:8172,udpPort:13002} : {port:8171,udpPort:13001};
+}
+
+async function bridge(adb,serial,checkOnly=false) {
+    const {port:hostPort,udpPort} = fixturePorts(checkOnly);
     assert.match(serial,/^emulator-[0-9]+$/);
     const args = ['-P','5038','-s',serial];
     const run = async (...params)=>(await exec(adb,[...args,...params],
@@ -67,10 +72,10 @@ async function bridge(adb,serial) {
     const connections = new Set();
     // Each check connection travels through a device TCP socket and its own ADB reverse.
     async function http(port) {
-        assert.equal(port,8171);
+        assert.ok(checkOnly && port===hostPort);
         await map(port,port);
         listener = require('node:net').createServer(socket=>{
-            const tunnel = spawn(adb,[...args,'shell','-T',remote,'http'],
+            const tunnel = spawn(adb,[...args,'shell','-T',remote,'http',String(port)],
                 {windowsHide:true,stdio:['pipe','pipe','inherit']});
             connections.add(socket);
             tunnel.once('error',()=>socket.destroy());
@@ -136,14 +141,14 @@ async function bridge(adb,serial) {
         await run('push',join(dir,'movement'),remote);
         pushed = true;
         await run('shell','chmod','700',remote);
-        udp.connect(13001,'127.0.0.1');
+        udp.connect(udpPort,'127.0.0.1');
         await once(udp,'connect');
-        child = await start([],frame=>udp.send(frame));
+        child = await start(['relay',String(udpPort)],frame=>udp.send(frame));
         udp.on('message',packet=>{
             if (!closing && packet.length===24) child.stdin.write(packet.toString('hex'));
         });
         return {http,routeApp,close,child,serial,probe:async receive=>{
-            probe = await start(['probe'],receive);
+            probe = await start(['probe',String(udpPort)],receive);
             return probe;
         }};
     } catch (error) {
@@ -151,4 +156,4 @@ async function bridge(adb,serial) {
         throw error;
     }
 }
-module.exports = {bridge,reversePorts};
+module.exports = {bridge,reversePorts,fixturePorts};

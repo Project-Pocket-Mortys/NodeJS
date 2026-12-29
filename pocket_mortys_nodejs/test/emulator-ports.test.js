@@ -34,3 +34,19 @@ test('cleanup preserves a replaced app reverse and unrelated mappings',async ()=
     await release();
     assert.deepEqual([...ports],[['tcp:8087','tcp:8149'],['tcp:9090','tcp:8171']]);
 });
+
+test('shell checks keep both app routes and their movement port separate',async ()=>{
+    const {ports,map,release} = fixture();
+    const {fixturePorts} = require('../tools/emulator-movement');
+    const app = fixturePorts(false), check = fixturePorts(true);
+    assert.deepEqual(app,{port:8171,udpPort:13001});
+    assert.deepEqual(check,{port:8172,udpPort:13002});
+    for (const target of [8149,app.port]) {
+        const existing = [['tcp:8087','tcp:'+target],['tcp:8089','tcp:'+target]];
+        for (const [from,to] of existing) ports.set(from,to);
+        await map(check.port,check.port);
+        assert.equal(ports.get('tcp:8172'),'tcp:8172');
+        await release();
+        assert.deepEqual([...ports],existing);
+    }
+});

@@ -1,6 +1,6 @@
 # Isolated Android bootstrap
 
-Run from pocket_mortys_nodejs with Node 24, installed npm dependencies, Git and Docker running Linux containers. Reserve loopback TCP 8171 and UDP 13001. The launcher skips dotenv, uses a temporary MariaDB 10.11 container, imports only table definitions, applies all sixteen migrations twice, seeds rooms and enables the seven test policies. Stop with Ctrl+C to discard the database. Use synthetic profiles only.
+Run from pocket_mortys_nodejs with Node 24, installed npm dependencies, Git and Docker running Linux containers. Interactive sessions use loopback TCP 8171 and UDP 13001. Automated --check runs use TCP 8172 and UDP 13002 on both host and participating emulators. The launcher skips dotenv, uses a temporary MariaDB 10.11 container, imports only table definitions, applies migrations 001 through 018 twice, seeds rooms and enables the seven test policies. Stop with Ctrl+C to discard the database. Use synthetic profiles only.
 
 The UDP transfer fixture raises only a new level-1 RoomPeer to level 5 before login so it can visit world 2. In shop preview the level-10 peer stays unchanged. The Froopyland check expects rejection at 14 and joins after reaching 15. When a Moving Mortys destination is above the trainer's level, the launcher advances the disposable event start by one ten-minute interval per jump and waits for the next location over SSE. The pass and trainer level stay intact.
 
@@ -10,7 +10,15 @@ node tools/android-server.js --check --emulator ../../pocket-mortys-php-server/.
 node tools/android-server.js
 ```
 
-The first command verifies all 155 bundle responses, registration, login, session:start, profile, friends, dimensions, room population, ping and loopback UDP. The second routes the first trainer's HTTP, SSE and UDP through an Android shell and verifies the entire Android manifest and bundle set through that shell. The second trainer stays on host loopback. Supply the local adb path and serial on ADB server port 5038. It temporarily reverses TCP 8171 with no rebinding and removes that mapping on completion. Neither command redirects the app.
+The first command verifies all 155 bundle responses, registration, login, session:start, profile, friends, dimensions, room population, ping and loopback UDP. The second routes the first trainer's HTTP, SSE and UDP through an Android shell and verifies the entire Android manifest and bundle set through that shell. The second trainer stays on host loopback. Supply the local adb path and serial on ADB server port 5038. It temporarily reverses TCP 8172 with no rebinding and removes that mapping on completion. Neither command redirects the app.
+
+The automated check can run alongside one interactive fixture. Each process
+creates its own temporary database. The device relay and its probe use the
+same UDP port as their host fixture. The check temporarily maps only TCP
+8172 with ADB --no-rebind. Confirm the preexisting 8087 and 8089 targets
+with `adb -P 5038 -s SERIAL reverse --list` before and after a run. Leave
+an occupied check port alone. An interactive session still needs its own
+8087 and 8089 routes when using --route-app.
 
 The third command keeps the fixture alive. Append the same --emulator arguments to enable the movement relay for that session. For a dedicated test installation already configured for localhost ports 8087 and 8089, both TCP ports would need to reach host 8171. Check existing mappings first. The PHP fixture uses host 8149. Leave existing installations and their saves untouched. The local connectivity probe returns 503 once then 204. ADB reverse carries TCP only. The isolated emulator had no route to the advertised UDP host 10.0.2.2. With --emulator the server advertises 127.0.0.1 instead. Unity movement and gameplay remain unverified.
 
@@ -58,7 +66,7 @@ On a cold start the app requested /time and /is-gdpr/ and received 404s before t
 
 Each `--check` run fetches the manifest from host loopback and again through every requested emulator. Each connection must return the exact prepared manifest bytes with the expected manifest, mpdata and spdata versions. The driver verifies the localhost origin, rejects duplicate bundle paths and compares every response with the prepared bundle bytes. It then repeats the manifest request with the returned ETag in If-None-Match and requires HTTP 304 with no body. A per-device summary includes the serial and total bundle bytes.
 
-The driver sends each manifest path through the temporary 8171 test mapping. The app's 8087 and 8089 mappings stay unchanged. A successful check establishes transport integrity and HTTP cache validation. It cannot confirm Unity's cache decisions, rendering or displayed prices.
+The driver sends each manifest path through the temporary 8172 test mapping. The app's 8087 and 8089 mappings stay unchanged. A successful check establishes transport integrity and HTTP cache validation. It cannot confirm Unity's cache decisions, rendering or displayed prices.
 
 ## Asset provenance
 
@@ -72,13 +80,13 @@ The check opens two synthetic accounts with live session streams. By default bot
 
 ## Isolated emulator movement
 
-The emulator option requires a dedicated x86_64 Android emulator with shell access and UDP 13001 free on device. Tested on API 30. Docker uses a pinned Go 1.24.6 Alpine image to build tools/movement.go for Linux amd64 without libc. The build runs with networking disabled after the image is pulled. Only the Go source and temporary output directory are mounted. The launcher pushes the temporary executable to a unique path in /data/local/tmp, runs it as the shell user and removes it on shutdown. No root, firewall changes, or app installation are required.
+The emulator option requires a dedicated x86_64 Android emulator with shell access and the chosen UDP port free on device. Tested on API 30. Docker uses a pinned Go 1.24.6 Alpine image to build tools/movement.go for Linux amd64 without libc. The build runs with networking disabled after the image is pulled. Only the Go source and temporary output directory are mounted. The launcher pushes the temporary executable to a unique path in /data/local/tmp, runs it as the shell user and removes it on shutdown. No root, firewall changes, or app installation are required.
 
-The helper accepts exactly 24-byte datagrams on device loopback. It forwards them over a binary ADB shell stream to a dedicated host UDP socket connected to the Node fixture on 127.0.0.1:13001. Replies go to the latest valid sender on device. Use one synthetic client per emulator. This is a test transport. It does not simulate internet UDP packet loss or timing.
+The helper accepts exactly 24-byte datagrams on device loopback. It forwards them over a binary ADB shell stream to a dedicated host UDP socket connected to the Node fixture on 127.0.0.1 at the selected UDP port. Replies go to the latest valid sender on device. Use one synthetic client per emulator. This is a test transport. It does not simulate internet UDP packet loss or timing.
 
 ## Paired Android transport check
 
-Start two dedicated x86_64 API 30 emulators on the same ADB server. Check the serials with adb -P 5038 devices. Both must have device loopback UDP 13001 and reverse TCP 8171 available. Use distinct serials for the two arguments.
+Start two dedicated x86_64 API 30 emulators on the same ADB server. Check the serials with adb -P 5038 devices. Both must have device loopback UDP 13002 and reverse TCP 8172 available. Use distinct serials for the two arguments.
 
 ```powershell
 node tools/android-server.js --check --events --shop-preview --trading --emulator ../../pocket-mortys-php-server/.research/emulator/sdk/platform-tools/adb.exe emulator-5616 --peer-emulator emulator-5618
@@ -89,6 +97,29 @@ The host driver registers one disposable trainer per emulator. A temporary host 
 Both devices and the host independently fetch the manifest and all 155 bundles. Verify movement in both directions, isolation after transfer, pickup and leave, then bring the observer back and replace its stream to discard prior snapshots. During capture the owner opens a new stream before closing the old one. The test requires the previous connection to end, the new one to receive the private result and both trainers to see the same public replacement. The observer must receive no private battle frames through that update.
 
 The launcher removes its own temporary reverse and helper on shutdown. Check adb reverse --list per device after an interruption. The check leaves the game app, app saves and the existing 8087 and 8089 routes alone. Real Android client rendering, controls, reconnect strategy and purchase price display remain open.
+
+### Concurrent run on 2026-12-29
+
+The paired command above used emulator-5616 and emulator-5620 with the
+shop preview, events and trading enabled. Both emulator shells and the
+host verified 155 bundles totaling 90,039,787 bytes per transport and a
+conditional manifest response. The run checked movement in both
+directions, room isolation, interrupted and resumed encounters, capture,
+evolution, trading, weekly challenge payout and the three synthetic Park
+battles. Fight Pit, raid and Moving Mortys checks included paid entries,
+disconnects, reward retries and persisted balances.
+
+Before and after the check, both app ports on emulator-5616 pointed to
+host 8149 and both on emulator-5620 pointed to host 8171. During the
+check, the temporary TCP 8172 mapping coexisted with those routes.
+After cleanup the original Node process still owned TCP 8171 and UDP
+13001. A separate host check verified that join-room and room-details
+advertise the same movement endpoint. Run
+`node --test test/emulator-ports.test.js` for mapping preservation checks.
+
+The live Unity client on emulator-5620 remained at the terms screen.
+No terms were accepted. The paired run used shell clients with synthetic
+accounts and did not exercise Unity menus or battle animations.
 
 ## Optional event rehearsal
 

@@ -2317,7 +2317,7 @@ app.post('/session/join-room', async (req, res) => {
         const responseData = {
             room_id: room.room_id,
             room_udp_host: publicIp,
-            room_udp_port: "13001",
+            room_udp_port: String(android?.udpPort ?? 13001),
             world_id: String(room.world_id),
             zone_id: room.zone_id,
             incentive: {
@@ -5405,7 +5405,7 @@ app.post('/session/room-details', async (req, res) => {
         return res.json({
             room_id: roomId,
             room_udp_host: publicIp,
-            room_udp_port: "13001",
+            room_udp_port: String(android?.udpPort ?? 13001),
             world_id: String(room.world_id || "1"),
             zone_id: room.zone_id,
             users: usersPayload,
@@ -7994,8 +7994,8 @@ serverInterval(() => {
 }, NAT_KEEPALIVE_INTERVAL_MS);
 
 const HOST = android ? '127.0.0.1' : '0.0.0.0';
-udpServer.bind(13001, HOST, () => {
-    console.log("UDP Movement Engine listening on 13001");
+udpServer.bind(android?.udpPort ?? 13001, HOST, () => {
+    console.log("UDP Movement Engine listening on "+(android?.udpPort ?? 13001));
 });
 
 

@@ -11,7 +11,7 @@ const routeApp = process.argv.includes('--route-app');
 const events = process.argv.includes('--events') ? require('./android-events') : null;
 const preview = process.argv.includes('--shop-preview') ? require('./shop-preview') : null;
 const trading = process.argv.includes('--trading');
-const port = 8171;
+const {port,udpPort} = require('./emulator-movement').fixturePorts(checkOnly);
 const origin = 'http://127.0.0.1:'+port;
 let database,stopping;
 const devices = [];
@@ -67,7 +67,7 @@ async function movement(session,signal,post,openSession,read) {
         const udp = dgram.createSocket('udp4');
         signal.addEventListener('abort',()=>udp.close(),{once:true});
         udp.on('message',msg=>messages.push(msg));
-        return {messages,send:(msg,done)=>udp.send(msg,13001,'127.0.0.1',done)};
+        return {messages,send:(msg,done)=>udp.send(msg,udpPort,'127.0.0.1',done)};
     }
     const positions = require('../lib/world').livePlayerPositions;
     const bytes = id=>Buffer.from(id.replaceAll('-',''),'hex');
@@ -277,6 +277,11 @@ async function verify(content) {
         const room = await post('/session/join-room',{...auth,world_id:'1'});
         assert.equal(room.world_id,'1');
         assert.equal(room.room_udp_host,udpHost);
+        assert.equal(room.room_udp_port,String(udpPort));
+        const refreshed = await post('/session/room-details',auth);
+        assert.equal(refreshed.room_id,room.room_id);
+        assert.equal(refreshed.room_udp_host,udpHost);
+        assert.equal(refreshed.room_udp_port,String(udpPort));
         assert.ok(room.wild_morties.length && room.bots.length);
         await post('/session/ping-dynamic',auth);
         const {peer,moveTo,checkRotatedMovement} = await movement(session,controller.signal,post,openSession,streams.get(session));
@@ -379,13 +384,13 @@ async function main() {
     if (preview) await preview.prepare(database.pool);
     for (let world=1;world<=7;world++) {
         await database.pool.execute('INSERT INTO room_ids (room_id,room_udp_host,room_udp_port,world_id,zone_id) VALUES (?,?,?,?,?)',
-            [randomUUID(),udpHost,'13001',String(world),'1']);
+            [randomUUID(),udpHost,String(udpPort),String(world),'1']);
     }
     Object.assign(process.env,{PM_NODE_TRADING:trading?'exchange-v1':'',PM_NODE_GROWTH:'campaign-v1',PM_NODE_CHALLENGES:'rotate-v1',
         PM_NODE_BOTS:'campaign-v1',PM_NODE_ARENA:'encounter-v1',PM_NODE_RAID:'asteroid-v1',
         PM_NODE_STORAGE_TUTORIAL:'',PM_NODE_SHINY_POTION:events && checkOnly?'fixtures-v1':'',
         PM_NODE_MOVING:'hunt-v1',PM_NODE_DIMENSIONS:'quests-v1',JWT_SECRET:randomUUID()});
-    runtime.android = {pool:database.pool,port,udpHost,
+    runtime.android = {pool:database.pool,port,udpHost,udpPort,
         parkTeams,install(app) {
         if (routeApp) app.use((req,res,next)=>{
             const asset = content.files.has(req.path) && req.path.split('/').pop();
@@ -406,7 +411,7 @@ async function main() {
     assert.equal(listener.address().address,'127.0.0.1');
     assert.equal(udpServer.address().address,'127.0.0.1');
     for (const serial of serials) {
-        launching = require('./emulator-movement').bridge(process.argv[index+1],serial);
+        launching = require('./emulator-movement').bridge(process.argv[index+1],serial,checkOnly);
         const emulator = await launching;
         devices.push(emulator);
         if (routeApp) {
@@ -427,7 +432,7 @@ async function main() {
     if (checkOnly) {
         await verify(content);
         await stop(0);
-    } else console.log('Isolated Android fixture ready at '+origin+' with loopback UDP 13001. Ctrl+C discards the temporary database.');
+    } else console.log('Isolated Android fixture ready at '+origin+' with loopback UDP '+udpPort+'. Ctrl+C discards the temporary database.');
 }
 main().catch(err=>{
     console.error('Isolated launch failed',err.code ?? err.name,err.message.split('?')[0],err.cause?.code??'',err.stack?.split('\n').find(line=>line.includes('android-server.js'))??'');

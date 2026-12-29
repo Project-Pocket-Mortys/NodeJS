@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"strconv"
 	"sync/atomic"
 )
 
@@ -15,8 +16,16 @@ func main() {
 	// Windows adb shell can translate CR/LF and EOF bytes in both directions.
 	input := hex.NewDecoder(os.Stdin)
 	output := hex.NewEncoder(os.Stdout)
-	if len(os.Args) == 2 && os.Args[1] == "http" {
-		conn, err := net.Dial("tcp4", "127.0.0.1:8171")
+	if len(os.Args) != 3 {
+		os.Exit(2)
+	}
+	mode := os.Args[1]
+	port, err := strconv.Atoi(os.Args[2])
+	if err != nil || port < 1 || port > 65535 {
+		os.Exit(2)
+	}
+	if mode == "http" {
+		conn, err := net.Dial("tcp4", "127.0.0.1:"+strconv.Itoa(port))
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -30,8 +39,11 @@ func main() {
 		return
 	}
 	// In check mode a separate process acts as the client on the device.
-	probe := len(os.Args) == 2 && os.Args[1] == "probe"
-	relay := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 13001}
+	probe := mode == "probe"
+	if !probe && mode != "relay" {
+		os.Exit(2)
+	}
+	relay := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}
 	bind := *relay
 	if probe {
 		bind.Port = 0
