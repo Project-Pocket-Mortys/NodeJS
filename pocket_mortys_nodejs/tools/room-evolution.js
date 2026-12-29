@@ -173,5 +173,59 @@ async function verifyEvolution(db,{session_id,player_id},post,reconnect) {
     }
     console.log('Verified equipped AP maximum repair and full HP after evolution and reconnect');
     console.log('Verified partial absorption, evolved lead, wild level-up, unlock, damage and XP after reconnect');
+    await verifyInheritedSlot(db,player_id,call,reconnect);
+}
+// Strawberry knows Red Mist, which Orange cannot reselect at level 35.
+async function verifyInheritedSlot(db,player_id,call,reconnect) {
+    const {generate}=require('../lib/wild-combat');
+    const store=require('../lib/store-morty');
+    const prior=await call('player-details');
+    const deck=prior.decks.find(d=>d.deck_id===prior.active_deck_id);
+    const setDeck=owned_morty_ids=>call('deck/edit',{deck_id:deck.deck_id,owned_morty_ids});
+    const inputs=growth.initial('MortyStrawberry',()=>12);
+    const target=generate('MortyStrawberry','Normal',34,inputs);
+    target.xp=35**3-1;
+    target.owned_attacks[3].pp=0;
+    const {row,id}=await store(db,{player_id},target,inputs);
+    const donors=[];
+    for (let i=0;i<3;i++) {
+        const donor=generate('MortyStrawberry','Normal',5,inputs);
+        donors.push((await store(db,{player_id},donor,inputs)).row.owned_morty_id);
+    }
+    await setDeck([row.owned_morty_id]);
+    const {created}=await call('owned_morties/absorb',{owned_morty_id:row.owned_morty_id,absorb_owned_morty_ids:donors});
+    const {owned_morty_id}=created;
+    assert.equal(created.morty_id,'MortyOrange');
+    assert.deepEqual(created.owned_attacks,target.owned_attacks);
+    const original=created.owned_attacks.map(m=>m.attack_id);
+    const edit=(attack_ids,status)=>call('owned_morties/learn-attacks',{owned_morties:[{owned_morty_id,attack_ids}]},status);
+    assert.deepEqual((await edit(original)).owned_morties,[created]);
+    const move_id='ItemMrMeeseek';
+    await db.execute('UPDATE owned_items SET quantity=1 WHERE player_id=? AND item_id=?',[player_id,move_id]);
+    const room=await call('join-room',{world_id:'1'});
+    const read=await reconnect();
+    await call('battle-wild-morty',{wild_morty_id:room.wild_morties[0].wild_morty_id});
+    const {battle_id,player}=await read('battle:start');
+    assert.equal(player.active_owned_morty,owned_morty_id);
+    await call('battle/ready',{battle_id});
+    await call('battle/move',{battle_id,owned_morty_id,type:'ITEM',move_id});
+    const win=await read('battle:turn-result');
+    assert.deepEqual([win.battle_id,win.outcome],[battle_id,'WIN']);
+    const {attacks_to_learn,xp_datas}=win.player_datas.player;
+    assert.equal(xp_datas[0].owned_morty_datas.at(-1).level,35);
+    assert.ok(attacks_to_learn.some(m=>m.owned_morty_id===owned_morty_id &&
+        m.attacks_available.some(a=>a.attack_id==='AttackDinnerTime')));
+    const next=[...original.slice(0,3),'AttackDinnerTime'];
+    const [saved]=(await edit(next)).owned_morties;
+    assert.deepEqual(saved.owned_attacks.map(m=>m.attack_id),next);
+    await edit(original,409);
+    await reconnect();
+    const profile=await call('player-details');
+    assert.deepEqual(profile.owned_morties.find(m=>m.owned_morty_id===owned_morty_id),saved);
+    const [history]=await db.execute('SELECT attack_id,pp FROM morty_attack_ap WHERE owned_row_id=?',[id]);
+    assert.deepEqual(history,[{attack_id:'AttackRedMist',pp:0}]);
+    await setDeck(deck.owned_morty_ids);
+    assert.deepEqual((await call('player-details')).decks,prior.decks);
+    console.log('Verified inherited Red Mist, Orange level 35, Dinner Time and rejected reselection after reconnect');
 }
 module.exports = {verifyEvolution};

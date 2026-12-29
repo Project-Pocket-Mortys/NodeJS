@@ -197,3 +197,36 @@ or availability on a default installation.
 See the [paid hunt progression test](node-moving-mortys.md#paid-hunts-through-evolution)
 for all 11 families collected through battles. The comparison also checks
 that the launcher's opt-in hunt choices match these missing roots exactly.
+
+## Battle progression after every transformation
+
+Run `node --test test/evolution-unlocks.test.js` in the server directory.
+This complements the level-5 chain calculation with 191 separate saved
+victories. For each transformation, the fixture stages a Normal target
+one donor short, two HP below maximum and one XP short of a real attack
+unlock for the destination. It starts with exhausted source moves and
+selects the highest unlock from level 6 onward absent from those slots.
+
+The test sends the final absorb, starts a same-level wild MortyDefault
+battle, uses one Meeseeks Box through the battle endpoint, and accepts
+the unlocked move in the last occupied slot. It checks the active deck,
+private turn snapshot, saved XP and bounds, missing HP, IVs, EVs,
+equipped AP, attack history and 191 distinct XP awards. These are
+synthetic accounts and private stream callbacks in the isolated server.
+The test does not estimate donor availability or encounter rates.
+
+In 189 cases the displaced move is eligible at the new level. Selecting
+it again restores zero AP. Two cases retain the inherited move until
+replacement, then reject reselection while preserving its saved balance.
+
+| Evolution | New level | Removed move | Newly selected move |
+| --- | ---: | --- | --- |
+| Purple Shirt to Rainbow Shirt | 39 | Stare Down | Unleash |
+| Strawberry to Orange | 35 | Red Mist | Dinner Time |
+
+The Android launcher check repeats the Orange case with three actual
+donors provisioned on the disposable account, a generated room opponent
+and a profile reload after reconnect. Run
+`node tools/android-server.js --check --emulator "$adb" emulator-5616`.
+The shell transport check leaves the original deck selected. Unity menu
+behavior still requires a client session past the terms screen.
