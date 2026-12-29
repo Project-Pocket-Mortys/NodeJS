@@ -67,6 +67,10 @@ function definition(id) {
 function exhausted(actor) {
     return actor.owned_attacks.length > 0 && actor.owned_attacks.every(a => a.pp === 0);
 }
+function canAttack(id,moves) {
+    return Object.hasOwn(species,id) && (exhausted({owned_attacks:moves}) ||
+        moves.some(slot=>slot.pp>0 && definition(slot.attack_id)));
+}
 function select(actor,id) {
     if (id === 'AttackStruggle') {
         check(exhausted(actor));
@@ -168,4 +172,4 @@ function strike(actor,target,slot,from,to,random = draw,actorStages={},targetSta
         attacker_morty_datas,defender_morty_datas:[],effect_datas};
 }
 
-module.exports = {generate,caught,damage,choose,select,strike,check,model,modifier};
+module.exports = {generate,canAttack,caught,damage,choose,select,strike,check,model,modifier};

@@ -889,3 +889,24 @@ for (const mode of [moving.easy,moving.hard]) {
         });
     }
 }
+
+test('event entry protects both pass prices and preserves an existing pass during lead repair',async()=>{
+    const [{attacks_array}]=await sql('SELECT attacks_array FROM owned_morties');
+    await sql("UPDATE owned_morties SET attacks_array='[]'");
+    for (const mode of [moving.easy,moving.hard]) assert.equal((await buy(mode.mode_id)).status,409);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:1000,coupons:5}]);
+    assert.deepEqual(await sql('SELECT * FROM moving_passes'),[]);
+    assert.deepEqual(await sql('SELECT * FROM challenge_assignments'),[]);
+    await sql('UPDATE owned_morties SET attacks_array=?',[attacks_array]);
+    const pass=await buy();
+    assert.equal(pass.status,200);
+    await world(pass.body.update_data.dimension);
+    await sql('UPDATE owned_morties SET attack_stat=attack_stat+1');
+    assert.equal((await buy()).body.shard_id,pass.body.shard_id);
+    assert.equal((await start()).status,409);
+    assert.equal(last('battle:start'),undefined);
+    assert.deepEqual(await sql('SELECT enemy_json FROM moving_passes'),[{enemy_json:null}]);
+    await sql('UPDATE owned_morties SET attack_stat=attack_stat-1');
+    assert.equal((await start()).status,200);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
+});

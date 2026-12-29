@@ -985,3 +985,41 @@ test('ranked payout commit recovery never attributes another winning claim to th
     assert.equal((await sql('SELECT * FROM ranked_payout_receipts')).length,1);
     assert.deepEqual(await sql('SELECT coins FROM users WHERE player_id=?',[player_id]),[{coins:11500}]);
 });
+
+test('event entry refuses damaged lead slots before tutorial, energy or coupon use',async()=>{
+    assert.equal(await energy(),5);
+    await sql('UPDATE owned_morties SET attacks_array=?',[JSON.stringify([{attack_id:'AttackOutburst',pp:1,pp_stat:12}])]);
+    assert.equal((await enter(true,true)).status,409);
+    assert.equal((await enter()).status,409);
+    assert.equal(await energy(),5);
+    await sql('UPDATE pit_players SET energy=0,due=?',[now+1800000]);
+    assert.equal((await enter(false)).status,409);
+    assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:3}]);
+    assert.deepEqual(await sql('SELECT * FROM pit_matches'),[]);
+    assert.deepEqual(await sql('SELECT * FROM wild_encounters'),[]);
+    assert.equal(last('battle:start'),undefined);
+    await sql('DELETE FROM morty_growth');
+    assert.equal((await enter(false)).status,200);
+    assert.equal((await ready()).status,200);
+    assert.equal((await move('ATTACK','AttackOutburst')).status,200);
+    assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:1}]);
+});
+
+test('event entry follows the first living member of the selected deck before charging',async()=>{
+    const damaged=randomUUID();
+    await sql("INSERT INTO owned_morties (player_id,owned_morty_id,morty_id,level,hp,hp_stat,attack_stat,defence_stat,speed_stat,attacks_array) "+
+        "VALUES (?,?,'MortyDefault',5,1,21,11,11,10,'[]')",[player_id,damaged]);
+    await sql("INSERT INTO decks (player_id,deck_id,owned_morty_ids) VALUES (?,1,?)",
+        [player_id,JSON.stringify([damaged,owned_morty_id])]);
+    await sql('UPDATE users SET active_deck_id=1,decks_owned=2');
+    assert.equal((await enter()).status,409);
+    assert.equal(await energy(),5);
+    assert.equal(last('battle:start'),undefined);
+    await sql('UPDATE owned_morties SET hp=0 WHERE owned_morty_id=?',[damaged]);
+    assert.equal((await enter()).status,200);
+    assert.equal(last('battle:start').player.active_owned_morty,owned_morty_id);
+    assert.equal(await energy(),4);
+    assert.equal((await move()).status,200);
+    assert.deepEqual(await sql('SELECT hp,attacks_array FROM owned_morties WHERE owned_morty_id=?',[damaged]),
+        [{hp:0,attacks_array:'[]'}]);
+});

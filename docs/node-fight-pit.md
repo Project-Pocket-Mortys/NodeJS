@@ -146,3 +146,5 @@ retrying.
 
 See [ranked payout recovery](node-integration.md#ranked-payout-recovery)
 for optional migration 021 and the checks after a lost database commit acknowledgement.
+
+See [event entry with damaged saves](node-integration.md#event-entry-with-damaged-saves) for lead validation before payment and the isolated recovery checks.

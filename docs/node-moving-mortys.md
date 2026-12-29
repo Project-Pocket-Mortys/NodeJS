@@ -169,3 +169,5 @@ Run `node --test --test-name-pattern=pass.commit.recovery test/moving.test.js`
 for both prices, connection loss before and after commit, an unavailable
 second connection, wallet and challenge progress, private alerts and
 public location privacy.
+
+See [event entry with damaged saves](node-integration.md#event-entry-with-damaged-saves) for lead validation before payment and the isolated recovery checks.

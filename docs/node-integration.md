@@ -233,3 +233,13 @@ or after commit, fail the second connection, race a separate claimant request
 on the same account and exercise an older schema. The successful responses
 are compared with saved grant JSON, including the raid reward Morty's ID.
 Run both files without the filter for full inventory and expiry checks.
+
+## Event entry with damaged saves
+
+The isolated server now validates the first living member of the active deck before admitting a Fight Pit, Killer Asteroid or Moving Mortys battle. It also checks before charging for a new Moving Mortys pass. Previously the first attack could fail after payment because entry checked only for a living member. This is a replacement safeguard derived from the existing campaign turn checks.
+
+The server locks the saved party and validates the lead's level, health, combat stats, growth record where present, and attack slots. A usable move or an exhausted set eligible for Struggle is required. Older fighters keep the [legacy attack position and AP rules](node-attack-ap.md#missing-attack-positions-in-older-saves). Entry never repairs a save. Damaged reserves do not change eligibility unless they become the lead.
+
+A rejected lead returns HTTP 409 before entry or pass payment. No new battle starts, the free tutorial remains available, and no spending challenge advances. Buying the same mode again on an existing pass still returns its shard while the party needs repair. A subsequent battle rechecks the party. The check neither refunds earlier purchases nor changes the event clock.
+
+From pocket_mortys_nodejs run `node --test --test-name-pattern=event.entry test/arena.test.js test/raid.test.js test/moving.test.js`. The isolated Android launcher with `--check --events` temporarily stages an empty attack list, checks all three denials and unchanged balances, then restores the exact saved JSON before normal admission. This checks server traffic independently of the in-game UI.

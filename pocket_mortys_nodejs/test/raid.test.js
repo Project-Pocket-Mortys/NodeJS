@@ -834,3 +834,21 @@ test('ranked payout commit recovery remains optional on a pre-021 raid schema',a
         assert.equal((await owner.claim()).body.error.code,'ALREADY_CLAIMED');
     } finally { await sql('RENAME TABLE hidden_receipts TO ranked_payout_receipts'); }
 });
+
+test('event entry protects raid permits and coupons when a lead cannot attack',async t=>{
+    deterministic(t);
+    const a=await trainer('Red');
+    await sql("UPDATE owned_morties SET attacks_array='[]'");
+    assert.equal((await a.start()).status,409);
+    assert.equal((await a.call('session/player-details')).body.permits,50);
+    await sql('INSERT INTO asteroid_players(event_id,user_id,permits) VALUES (?,?,0) ON DUPLICATE KEY UPDATE permits=0',[event_id,a.id]);
+    assert.equal((await a.start('coupons')).status,409);
+    assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:3}]);
+    assert.deepEqual(await sql('SELECT * FROM asteroid_matches'),[]);
+    assert.equal(a.battle(),undefined);
+    await sql('UPDATE owned_morties SET attacks_array=?',[JSON.stringify([{attack_id:'AttackOutburst',position:0,pp:0,pp_stat:12}])]);
+    assert.equal((await a.start('coupons')).status,200);
+    assert.equal((await a.ready()).status,200);
+    assert.equal((await a.move('ATTACK','AttackStruggle')).status,200);
+    assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:1}]);
+});

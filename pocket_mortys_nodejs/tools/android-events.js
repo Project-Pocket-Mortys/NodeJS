@@ -60,6 +60,25 @@ async function verifyEvents(db,session,post,read,reconnect) {
     }
     const boss = {raid_boss_id:raid.boss_id,currency:'permits'};
     const arena = {event_id:pit.event_id,use_energy:true,is_tutorial:false};
+    const purchase = {player_id,event_id:hunt.event_id,mode_id:hunt.easy_mode.mode_id};
+    const prior = await call('/session/player-details');
+    const active = prior.decks.find(deck=>deck.deck_id===prior.active_deck_id);
+    const lead = active.owned_morty_ids.find(id=>prior.owned_morties.some(m=>m.owned_morty_id===id && m.hp>0));
+    const [[saved]] = await db.execute('SELECT id,attacks_array FROM owned_morties WHERE player_id=? AND owned_morty_id=?',
+        [player_id,lead]);
+    await db.execute("UPDATE owned_morties SET attacks_array='[]' WHERE id=?",[saved.id]);
+    try {
+        await post('/session/battle-boss',{session_id,...boss},409);
+        await post('/arena/battle/bot',{session_id,...arena},409);
+        await post('/moving-mortys/purchase-pass',{session_id,...purchase},409);
+        const after = await call('/session/player-details');
+        assert.deepEqual([after.coins,after.coupons,after.permits],[prior.coins,prior.coupons,prior.permits]);
+        assert.equal((await call('/arena/energy/fetch',{event_id:pit.event_id})).energy_amount,5);
+        assert.equal((await call('/moving-mortys/events/list',{player_id})).update_data,null);
+    } finally {
+        await db.execute('UPDATE owned_morties SET attacks_array=? WHERE id=?',[saved.attacks_array,saved.id]);
+    }
+    console.log('Verified unusable lead preserves permits, energy and wallet before paid event entry');
     await read.disconnect();
     await post('/session/battle-boss',{session_id,...boss},409);
     await post('/arena/battle/bot',{session_id,...arena},409);
@@ -69,7 +88,6 @@ async function verifyEvents(db,session,post,read,reconnect) {
     await battle('/session/battle-boss',boss,'PvRB');
     await battle('/arena/battle/bot',arena,'PvA');
     assert.equal((await call('/arena/energy/fetch',{event_id:pit.event_id})).energy_amount,4);
-    const purchase = {player_id,event_id:hunt.event_id,mode_id:hunt.easy_mode.mode_id};
     const paid = await call('/moving-mortys/purchase-pass',purchase);
     assert.deepEqual(await call('/moving-mortys/purchase-pass',purchase),paid);
     for (const phase of ['pre-teleport','teleport','post-teleport']) {

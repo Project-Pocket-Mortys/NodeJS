@@ -1,5 +1,5 @@
 'use strict';
-const {parseDeckArray} = require('./party');
+const {party,validateEventLead} = require('./campaign-party');
 const moving = require('./moving');
 const dimensions = require('./dimensions');
 const potion = require('./shiny-potion');
@@ -64,21 +64,6 @@ async function transaction(pool,session,player,room,action,beforeCommit,previous
     } finally { db?.release(); }
 }
 
-async function party(db,user) {
-    const [decks] = await db.execute('SELECT owned_morty_ids FROM decks WHERE player_id=? AND deck_id=? FOR UPDATE',
-        [user.player_id,user.active_deck_id]);
-    check(decks.length === 1);
-    let ids;
-    try { ids = parseDeckArray(decks[0].owned_morty_ids); } catch { throw new Rejection(409,'FAILED'); }
-    check(Array.isArray(ids) && ids.length && ids.every(id => typeof id === 'string' && id.length) &&
-        new Set(ids).size === ids.length);
-    const [rows] = await db.query('SELECT * FROM owned_morties WHERE player_id=? AND owned_morty_id IN (?) FOR UPDATE',
-        [user.player_id,ids]);
-    const members = new Map(rows.map(row => [row.owned_morty_id,row]));
-    check(rows.length === ids.length && ids.every(id => members.get(id)?.player_id === user.player_id));
-    return ids.map(id => members.get(id));
-}
-
 // Room previews retain the generated inputs privately for the lifetime of each member.
 const roomInputs = new WeakMap();
 function previewBotMember(member,level) {
@@ -118,6 +103,7 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
             const team = await party(db,user);
             const lead = team.find(m => m.hp > 0);
             check(lead);
+            if (pit || raidRequest || hunt) await validateEventLead(db,lead);
             if (pit) {
                 spawn.level = lead.level;
                 spawn.owned_morties = [{morty_id:'MortyGunk'}];
