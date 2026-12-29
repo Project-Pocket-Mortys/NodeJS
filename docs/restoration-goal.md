@@ -25,3 +25,4 @@ See [Node Fight Pit](node-fight-pit.md) for isolated schedules, pricing, combat 
 See [Node Killer Asteroid raids](node-raids.md) for shared health, entry, rewards and device checks.
 See [Node Moving Mortys](node-moving-mortys.md) for passes, teleports, combat and reward checks.
 See [Node dimension checkpoints](node-dimensions.md) for ordered quest items and first completion rewards.
+See [combined Node verification](node-integration.md) for the full test command, configuration and remaining acceptance checks.

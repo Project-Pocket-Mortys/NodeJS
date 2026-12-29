@@ -1,0 +1,38 @@
+# Verifying the combined Node restoration
+
+The local hayward/node-integration branch includes the stacked feature commits through dimension quests. The upstream comparison is [Node main at 3c3709c](https://github.com/Project-Pocket-Mortys/NodeJS/tree/3c3709ccc1097bc4bf8d1301d201a07e59c11bb9). See the [baseline comparison](node-comparison.md) and [restoration goal](restoration-goal.md).
+
+## Reproduce the server checks
+
+Use Node 24.20.0 and Docker with Linux containers. From the Node repository root run the following in a disposable checkout.
+
+```powershell
+Set-Location pocket_mortys_nodejs
+npm.cmd ci
+npm.cmd test
+node --test test/integration.test.js
+```
+
+The fixture creates temporary MariaDB 10.11 containers with loopback ports and in-memory data directories. It imports schema definitions from the Node dump and applies migrations 001 through 012 twice in campaign fixtures. It replaces startup network calls, UDP sockets, background intervals and production listeners. Tests exercise the Express routes on loopback. Some cases deliberately trigger SQL exceptions to prove rollback. Use the test runner totals to distinguish those from failures.
+
+The combined scenario uses a single registered account with synthetic starting XP and funds, four forced successful capture rolls, seeded challenge and event schedules, and fixture room changes. It checks three purchases, four captures, evolution, challenge payout, bot and event entry conflicts, energy, permits, a pass, quest completion and a final player-details reload. It retreats from the trainer and event encounters. The dedicated fixtures test combat, earnings and claims separately.
+
+## Isolated configuration
+
+| Switch | Value | Evidence and checks |
+| --- | --- | --- |
+| PM_NODE_GROWTH | campaign-v1 | [Progression](node-growth.md), [wild battles](node-wild.md), [items](node-items.md) |
+| PM_NODE_CHALLENGES | rotate-v1 | [Challenges](node-challenges.md) |
+| PM_NODE_BOTS | campaign-v1 | [Bot combat](node-bots.md) |
+| PM_NODE_ARENA | encounter-v1 | [Fight Pit](node-fight-pit.md) |
+| PM_NODE_RAID | asteroid-v1 | [Killer Asteroid](node-raids.md) |
+| PM_NODE_MOVING | hunt-v1 | [Moving Mortys](node-moving-mortys.md) |
+| PM_NODE_DIMENSIONS | quests-v1 | [Dimension checkpoints](node-dimensions.md) |
+
+These are server process settings. The fixtures set them automatically. The opt-in profiles require an isolated database and newly enrolled campaign saves. Migrations install no live event schedules. Keep production settings, old saves and live purchases outside the test environment.
+
+## Remaining acceptance checks
+
+* Verify Android 2.41.0 startup and asset loading against Node, then repeat the seven gameplay areas using the isolated emulator. Check displayed prices before enabling Sensational Serum. The automated scenarios do not verify client UI or UDP movement.
+* Exercise two devices for room privacy, reconnects, battle animations and event timers. Test a process restart separately from an SSE reconnect. Live battle state resides in the Node process and cannot resume on a different worker.
+* Review guessed multiplayer rules and original-server gaps in the linked feature notes. Retain the tested replacement rules unless stronger evidence becomes available. The feature branches remain local pending write access.
