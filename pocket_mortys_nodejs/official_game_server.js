@@ -505,115 +505,63 @@ async function requireUserBySession(sessionId) {
     return rows[0];
 }
 
-// Clean stale database sessions (Players who haven't pinged or seen in 60 seconds)
-serverInterval(async () => {
+// A scan is only a candidate list. Recheck the same session and room under the
+// account lock before releasing a spawn, removing a position or closing a stream.
+async function evictIdlePlayer({id,player_id,session_id,room_id}) {
+    const release = reserveParty(player_id);
+    if (!release) return; // Let the next sweep recheck activity after the party write.
+    const stream = activeSseConnections.get(player_id);
+    const revision = stream?.roomRevision;
+    const hex = session_id?.replaceAll('-','').toLowerCase();
+    const udp = udpPlayers.get(hex);
+    const expired = [];
     try {
-        // 1. Fetch all players who are inside a valid room but haven't updated 'last_seen' in 60 seconds
-        const [stalePlayers] = await pool.execute(`
-            SELECT player_id, room_id 
-            FROM users 
-            WHERE room_id IS NOT NULL 
-              AND room_id != '0' 
-              AND room_id != '' 
-              AND last_seen < NOW() - INTERVAL 60 SECOND
-        `);
-
-        for (const player of stalePlayers) {
-            const player_id = String(player.player_id);
-            const room_id   = String(player.room_id);
-			
-			// ============================================================
-			// REMOVE PLAYER FROM LIVE UDP POSITION TRACKING
-			// ============================================================
-			if (
-                typeof livePlayerPositions !== 'undefined' &&
-                    livePlayerPositions instanceof Map
-            ) {
-               livePlayerPositions.delete(player_id);
+        const db = await pool.getConnection();
+        try {
+            await db.beginTransaction();
+            const [removed] = await db.execute(
+                "UPDATE users SET room_id='',state=NULL WHERE id=? AND player_id=? AND session_id <=> ? "+
+                "AND room_id=? AND last_seen < NOW() - INTERVAL 60 SECOND",
+                [id,player_id,session_id,room_id]);
+            if (!removed.affectedRows) return await db.rollback();
+            for (const battle of Battles.values()) {
+                if (!battle.campaign || battle.player_id!==player_id || battle.player._meta.session_id!==session_id) continue;
+                const [result] = await db.execute(
+                    "UPDATE wild_encounters SET outcome='ABANDONED' WHERE battle_id=? AND player_id=? "+
+                    "AND turn_number=? AND outcome='ACTIVE'",[battle.battle_id,player_id,battle.turn]);
+                if (result.affectedRows!==1) throw new Error('Idle encounter changed during cleanup');
+                expired.push(battle);
             }
+            await db.commit();
+        } catch (err) {
+            try { await db.rollback(); } catch { db.destroy(); }
+            throw err;
+        } finally { db.release(); }
 
-            if (typeof Battles !== 'undefined' && Battles instanceof Map) {
+        for (const battle of expired) finishAbandonedBattle(battle,'stale');
+        if (activeSseConnections.get(player_id)!==stream || stream?.roomRevision!==revision ||
+            (stream?.sessionHex && stream.sessionHex!==hex) || udpPlayers.get(hex)!==udp) return;
+        livePlayerPositions.delete(player_id);
+        if (hex) unregisterPlayerUdpSession(hex);
+        broadcastRoomSSE(room_id,'room:user-removed',{room_id,player_id},player_id);
+        if (stream?.kick) stream.kick('session_expired');
+        else if (stream) activeSseConnections.delete(player_id);
+    } finally { release(); }
+}
 
-                for (const [bid, b] of Battles.entries()) {
-                    if (!b || typeof b !== "object") continue;
-                    if (b.campaign && b.player_id === player_id) {
-                        await expireCampaignBattle(b,'stale');
-                        continue;
-                    }
-					/*
-                    // ── PvP — award the win to whoever is still connected ────
-                    if (b.battle_type === "PvP") {
-                        const p1 = String(b.player?.player_id || "");
-                        const p2 = String(b.opponent?.player_id || "");
-                        if (p1 !== player_id && p2 !== player_id) continue;
-
-                        if (b.turnTimeout) clearTimeout(b.turnTimeout);
-                        b.state = "ENDED";
-
-                        const survivorId = (p1 === player_id) ? p2 : p1;
-
-                        await sendPrivateSSE(survivorId, "battle:turn-result", {
-                            battle_id:  bid,
-                            outcome:    "WIN",
-                            turn_datas: [],
-                            player_datas: { player: { attacks_to_learn: [] }, opponent: {} },
-                            battle_abandoned: true
-                        });
-
-                        const bRoomId = String(b.room_id || room_id);
-                        await broadcastRoomSSE(bRoomId, "room:user-state-changed", { player_id: p1, state: "WORLD" });
-                        await broadcastRoomSSE(bRoomId, "room:user-state-changed", { player_id: p2, state: "WORLD" });
-
-                        console.log(`[Timeout] PvP battle ${bid} abandoned by ${player_id}, win to ${survivorId}`);
-                        Battles.delete(bid);
-                        continue;
-                    }
-					*/
-                }
-            }
-
-            // ============================================================
-            // 2. REMOVE THE PLAYER'S ROOM MAPPING / STATE
-            // ============================================================
-
-            await pool.execute(`
-                UPDATE users 
-                SET room_id = '', 
-                    state = NULL 
-                WHERE player_id = ?
-            `, [player_id]);
-
-            // ============================================================
-            // 3. TELL OTHER PLAYERS THAT THIS PLAYER LEFT
-            // ============================================================
-
-            await broadcastRoomSSE(
-                String(room_id),
-                "room:user-removed",
-                {
-                    room_id: String(room_id),
-                    player_id: String(player_id)
-                },
-                player_id
-            );
-
-            // ============================================================
-            // 4. CLEAN UP SSE CONNECTION
-            // ============================================================
-            const staleConn = activeSseConnections.get(player_id);
-            if (staleConn) {
-                if (typeof staleConn.kick === "function") {
-                    staleConn.kick("session_expired");
-                } else {
-                    activeSseConnections.delete(player_id);
-                }
-            }
-        }
-
-    } catch (err) {
-        console.error("[Timeout Worker Error]:", err.message);
+async function sweepSessions() {
+    const [players] = await pool.execute(
+        "SELECT id,player_id,session_id,room_id FROM users WHERE room_id IS NOT NULL AND room_id NOT IN ('0','') "+
+        "AND last_seen < NOW() - INTERVAL 60 SECOND");
+    for (const player of players) {
+        try { await evictIdlePlayer(player); }
+        catch (err) { console.error('[Timeout Worker Error]',err.code ?? err.name); }
     }
-}, 15000);
+}
+serverInterval(async function cleanupIdleSessions() {
+    try { await sweepSessions(); }
+    catch (err) { console.error('[Timeout Worker Error]',err.code ?? err.name); }
+},15000);
 
 // ---------------- 2. UTILITIES & AUTHENTICATION HELPERS ----------------
 
@@ -1175,15 +1123,13 @@ app.post('/session/ping-dynamic', async (req, res) => {
         if (user) {
             const player_id = String(user.player_id);
 
-            // 2. Keep database timestamp fresh
-            await pool.execute(
-                "UPDATE users SET last_seen = NOW() WHERE player_id = ? LIMIT 1",
-                [player_id]
+            // Login may rotate the session between the lookup, write and notification.
+            const [updated] = await pool.execute(
+                "UPDATE users SET last_seen=NOW() WHERE player_id=? AND session_id=? LIMIT 1",
+                [player_id,session_id]
             );
-
-            // 3. Extract the active stream and push the session:keep-alive event directly down the pipe
             const conn = activeSseConnections.get(player_id);
-            if (conn) {
+            if (updated.affectedRows && conn && (!conn.sessionHex || conn.sessionHex===session_id.replaceAll('-',''))) {
                 const sseSend = typeof conn === "function" ? conn : conn.sseSend;
                 sseSend("session:keep-alive", "0");
             }
@@ -3685,6 +3631,15 @@ function deliverCampaignFrame(battle,name,data) {
     return wild.canReceiveBattle(player_id,_meta.session_id) && sendPrivateSSE(player_id,name,data);
 }
 
+function finishAbandonedBattle(battle,reason) {
+    const {battle_id} = battle;
+    const spawn = campaignSpawn(battle);
+    finishCampaignBattle(battle,spawn ?? {wild_morty_id:battle.meta?.wild_morty_id},false);
+    if (reason === 'undelivered' || reason === 'login') return;
+    deliverCampaignFrame(battle,'battle:turn-result',{battle_id,outcome:'ABANDONED',battle_abandoned:false,
+        turn_datas:[],player_datas:{player:{},opponent:{}}});
+}
+
 async function expireCampaignBattle(battle,reason='timer',partyReserved=false) {
     const {battle_id,player_id,room_id} = battle;
     const deadline = battle.deadline ?? battle.readyBy;
@@ -3711,11 +3666,7 @@ async function expireCampaignBattle(battle,reason='timer',partyReserved=false) {
             "UPDATE wild_encounters SET outcome='ABANDONED' WHERE battle_id=? AND turn_number=? AND outcome='ACTIVE'",
             [battle_id,battle.turn]);
         if (!result.affectedRows) return;
-        const spawn = campaignSpawn(battle);
-        finishCampaignBattle(battle,spawn ?? {wild_morty_id:battle.meta.wild_morty_id},false);
-        if (reason === 'undelivered' || reason === 'login') return;
-        deliverCampaignFrame(battle,'battle:turn-result',{battle_id,outcome:'ABANDONED',battle_abandoned:false,
-            turn_datas:[],player_datas:{player:{},opponent:{}}});
+        finishAbandonedBattle(battle,reason);
     } catch (err) {
         console.error('Wild timeout failed',err.code);
         if (Battles.has(battle_id)) retry(2000);

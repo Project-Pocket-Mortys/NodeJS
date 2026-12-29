@@ -35,6 +35,9 @@ function setupServer({growth = false,challenges = false} = {}) {
                 Object.assign(new EventEmitter(), { bind() {} }));
             mock.method(globalThis, 'fetch', async () => ({ok:true,json:async () => ({ip:'127.0.0.1'})}));
             mock.method(globalThis, 'setInterval', () => ({}));
+            mock.method(require('../lib/runtime'),'serverInterval',callback=>{
+                if (callback.name==='cleanupIdleSessions') env.sweepSessions = callback;
+            });
             mock.method(express.application, 'listen', function () { app = this; });
             env.world = require('../lib/world');
             env.battles = env.world.Battles;

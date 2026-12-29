@@ -693,3 +693,138 @@ test('a committed turn delayed across login never reaches the replacement stream
     assert.equal(await f.stock(),0);
     assert.equal((await f.record()).outcome,'CAUGHT');
 });
+
+async function markIdle() {
+    await query('UPDATE users SET last_seen=NOW()-INTERVAL 61 SECOND WHERE session_id=?',[session]);
+}
+
+test('a ping between timeout discovery and removal preserves the room, position and active turn',async t=>{
+    const f = await encounter(t);
+    const position = {x:1,y:2};
+    env.world.livePlayerPositions.set(f.player_id,position);
+    await markIdle();
+    const execute = env.pool.execute.bind(env.pool);
+    let refreshed = false;
+    t.mock.method(env.pool,'execute',async (sql,args)=>{
+        const result = await execute(sql,args);
+        if (!refreshed && sql.trimStart().startsWith('SELECT') && sql.includes('INTERVAL 60 SECOND')) {
+            refreshed = true;
+            assert.equal((await post('/session/ping-dynamic')).status,200);
+        }
+        return result;
+    });
+    await env.sweepSessions();
+    assert.ok(refreshed);
+    assert.equal((await f.record()).outcome,'ACTIVE');
+    assert.deepEqual(await query('SELECT room_id FROM users WHERE session_id=?',[session]),[{room_id:room}]);
+    assert.equal(env.world.livePlayerPositions.get(f.player_id),position);
+    assert.equal((await f.move({type:'RUN'})).status,200);
+    assert.equal(f.publicEvents.filter(([name])=>name==='room:user-removed').length,0);
+});
+
+test('idle cleanup waits for the party, rolls back failed eviction and allows a clean rejoin',async t=>{
+    const f = await encounter(t);
+    await markIdle();
+    const release = require('../lib/evolution').reserveParty(f.player_id);
+    assert.ok(release);
+    const stillPlaying = async ()=>{
+        assert.equal((await f.record()).outcome,'ACTIVE');
+        assert.equal(f.spawn.state,'BATTLE');
+        assert.equal(env.world.activeSseConnections.has(f.player_id),true);
+        assert.deepEqual(await query('SELECT room_id FROM users WHERE session_id=?',[session]),[{room_id:room}]);
+        assert.deepEqual(f.turns(),[]);
+    };
+    try {
+        await env.sweepSessions();
+        await stillPlaying();
+    } finally { release(); }
+    await query("CREATE TRIGGER fail_idle BEFORE UPDATE ON wild_encounters FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try {
+        await env.sweepSessions();
+        await stillPlaying();
+    } finally { await query('DROP TRIGGER fail_idle'); }
+    await Promise.all([env.sweepSessions(),env.sweepSessions()]);
+    assert.equal((await f.record()).outcome,'ABANDONED');
+    assert.equal(f.spawn.state,'WORLD');
+    assert.equal(env.world.activeSseConnections.has(f.player_id),false);
+    assert.equal(f.turns().length,1);
+    assert.equal(f.turns()[0].outcome,'ABANDONED');
+    assert.equal(f.publicEvents.filter(([name])=>name==='room:user-removed').length,1);
+    assert.deepEqual(await query('SELECT room_id,state FROM users WHERE session_id=?',[session]),[{room_id:'',state:null}]);
+    assert.equal((await post('/session/join-room',{world_id:'1'})).status,200);
+    env.world.activeSseConnections.set(f.player_id,()=>{});
+    assert.equal((await f.start()).status,200);
+    assert.equal((await f.move()).status,404);
+    assert.equal(await f.stock(),1);
+});
+
+test('idle timeout closes the owner stream after abandonment and the neighbor sees one public departure',async t=>{
+    const f = await encounter(t);
+    env.world.activeRoomSseConnections.clear();
+    const owner = await stream(t,session);
+    const neighbor = await stream(t,other);
+    await until(()=>env.world.activeRoomSseConnections.get(room)?.size===2);
+    await markIdle();
+    await env.sweepSessions();
+    await until(()=>neighbor.messages.some(([name])=>name==='room:user-removed'));
+    await owner.done;
+    assert.deepEqual(owner.messages.filter(([n])=>n==='battle:turn-result'||n==='error')
+        .map(([n,data])=>[n,data.outcome??data.error]),[['battle:turn-result','ABANDONED'],['error','session_expired']]);
+    assert.deepEqual(neighbor.messages.filter(([n])=>n==='room:user-removed'),
+        [['room:user-removed',{room_id:room,player_id:f.player_id}]]);
+    assert.ok(!neighbor.messages.some(([n])=>n.startsWith('battle:')||n==='error'));
+    assert.equal((await f.record()).outcome,'ABANDONED');
+    assert.equal(await f.stock(),1);
+});
+
+test('a replacement login and battle survive an overlapping stale sweep',async t=>{
+    const f = await encounter(t);
+    const [{secret}] = await query('SELECT secret FROM users WHERE session_id=?',[session]);
+    await markIdle();
+    let replacement;
+    const execute = env.pool.execute.bind(env.pool);
+    t.mock.method(env.pool,'execute',async (sql,args)=>{
+        const result = await execute(sql,args);
+        if (!replacement && sql.trimStart().startsWith('SELECT') && sql.includes('INTERVAL 60 SECOND')) {
+            assert.equal((await post('/user/login',{secret})).status,200);
+            const [{session_id}] = await query('SELECT session_id FROM users WHERE player_id=?',[f.player_id]);
+            replacement = await stream(t,session_id);
+            assert.equal((await post('/session/battle-wild-morty',{session_id,wild_morty_id:f.spawn.wild_morty_id})).status,200);
+        }
+        return result;
+    });
+    await env.sweepSessions();
+    assert.ok(replacement);
+    await until(()=>replacement.messages.some(([n])=>n==='battle:start'));
+    assert.equal((await f.record()).outcome,'ABANDONED');
+    const [[,start]] = replacement.messages.filter(([n])=>n==='battle:start');
+    assert.ok(env.battles.has(start.battle_id));
+    assert.equal(f.spawn.state,'BATTLE');
+    assert.ok(!replacement.messages.some(([n])=>n==='error'||n==='battle:turn-result'));
+    const [[,login]] = replacement.messages.filter(([n])=>n==='session:start');
+    assert.equal((await post('/session/battle/move',{session_id:login.session_id,battle_id:start.battle_id,
+        type:'RUN',owned_morty_id:f.owned_morty_id})).status,200);
+});
+
+test('a ping delayed across login cannot refresh or notify the new session',async t=>{
+    const f = await encounter(t);
+    const [{secret}] = await query('SELECT secret FROM users WHERE session_id=?',[session]);
+    const execute = env.pool.execute.bind(env.pool);
+    let replacement;
+    t.mock.method(env.pool,'execute',async (sql,args)=>{
+        const result = await execute(sql,args);
+        if (!replacement && sql.startsWith('SELECT player_id FROM users WHERE session_id')) {
+            assert.equal((await post('/user/login',{secret})).status,200);
+            const [{session_id}] = await query('SELECT session_id FROM users WHERE player_id=?',[f.player_id]);
+            replacement = await stream(t,session_id);
+            await query('UPDATE users SET last_seen=NOW()-INTERVAL 61 SECOND WHERE player_id=?',[f.player_id]);
+        }
+        return result;
+    });
+    assert.equal((await post('/session/ping-dynamic')).status,200);
+    assert.ok(replacement);
+    assert.deepEqual(await query('SELECT last_seen<NOW()-INTERVAL 60 SECOND AS idle FROM users WHERE player_id=?',
+        [f.player_id]),[{idle:1}]);
+    await replacement.close();
+    assert.ok(!replacement.messages.some(([n])=>n==='session:keep-alive'));
+});
