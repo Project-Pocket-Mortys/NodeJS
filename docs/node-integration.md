@@ -203,7 +203,9 @@ Run `node --test test/legacy-capture.test.js test/legacy-bots.test.js` with Dock
 Migration `021-ranked-payout-receipts.sql` creates an optional InnoDB table
 on the disposable schema. It records a fresh attempt UUID, account ID,
 event kind and event ID inside each successful Fight Pit or Killer Asteroid
-claim. Deleting the account removes its receipts. Existing grants stay
+claim. [Challenge claims](node-challenges.md#challenge-claim-recovery)
+use the same receipt table with a daily or weekly kind and the assignment
+UUID in event_id. Deleting the account removes its receipts. Existing grants stay
 unchanged. No historical payouts are inferred or imported.
 
 Both /arena/rewards/claim and /event/claimRewards still rely on the locked

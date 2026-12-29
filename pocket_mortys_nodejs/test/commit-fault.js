@@ -21,9 +21,8 @@ module.exports = function interruptCommit(t,persist,unavailablePool) {
 // Intercept only the payout transaction. The real grants and capacity checks still run.
 module.exports.payout = function interruptPayout(t,mode,pool) {
     const grant = require('../lib/grant');
-    const ranked = grant.rankedPayout;
-    t.mock.method(grant,'rankedPayout',async (db,...args)=>{
-        const payload = await ranked(db,...args);
+    const finish = grant.commitPayout;
+    t.mock.method(grant,'commitPayout',async (source,db,staged)=>{
         const commit = db.commit.bind(db);
         t.mock.method(db,'commit',async ()=>{
             if (mode!=='rollback') await commit();
@@ -32,6 +31,6 @@ module.exports.payout = function interruptPayout(t,mode,pool) {
             },{times:1});
             throw Object.assign(new Error('Synthetic lost payout acknowledgement'),{code:'ECONNRESET'});
         },{times:1});
-        return payload;
+        return finish(source,db,staged);
     },{times:1});
 };

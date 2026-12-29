@@ -165,6 +165,7 @@ test('a full stack keeps the grant pending and a later retry credits exactly one
     const id = await seed('ChallengeWildMorty',5);
     await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p','ItemSerum',10)");
     assert.equal((await claim(id)).status,409);
+    assert.deepEqual(await sql('SELECT * FROM ranked_payout_receipts'),[]);
     await sql('UPDATE owned_items SET quantity=0');
     assert.deepEqual((await claim(id)).body.reward,{type:'ITEM',item_id:'ItemSerum',amount:1,amount_received:1,quantity:1});
     assert.equal((await claim(id)).status,409);
@@ -599,3 +600,33 @@ test('shop receipt read outage leaves a committed coupon purchase visible on rel
     assert.equal((await claim(id)).status,200);
     assert.equal((await claim(id)).status,409);
 });
+
+for (const [kind,template_id] of [['daily','ChallengeWildMorty'],['weekly','ChallengeSpendGrind']]) {
+    for (const outcome of ['persisted','rollback','outage']) {
+        test('challenge claim recovery '+kind+' '+outcome,async t=>{
+            const id = await seed(template_id,catalog[kind].templates[template_id].target,kind);
+            require('./commit-fault').payout(t,outcome,env.pool);
+            let result = await claim(id);
+            assert.equal(result.status,outcome==='persisted' ? 200 : 500);
+            if (outcome==='rollback') {
+                assert.equal((await post('player-details')).body.challenge_reward,true);
+                assert.deepEqual(await sql('SELECT * FROM owned_items'),[]);
+                assert.deepEqual(await sql('SELECT coupons FROM users WHERE id=?',[user_id]),[{coupons:5}]);
+                result = await claim(id);
+                assert.equal(result.status,200);
+            }
+            if (outcome!=='outage') {
+                assert.equal(result.body.challenge_reward,false);
+                assert.equal(result.body.reward.quantity,kind==='daily' ? 1 : 7);
+                assert.equal(result.body.challenge.challenge_id,id);
+                assert.ok(!('receipt' in result.body));
+            }
+            assert.equal((await claim(id)).status,409);
+            assert.equal((await post('player-details')).body.challenge_reward,false);
+            assert.deepEqual(await sql('SELECT user_id,kind,event_id FROM ranked_payout_receipts'),[{user_id,kind,event_id:id}]);
+            assert.deepEqual(await sql('SELECT coupons FROM users WHERE id=?',[user_id]),[{coupons:kind==='daily' ? 5 : 7}]);
+            assert.deepEqual(await sql('SELECT item_id,quantity FROM owned_items'),kind==='daily' ? [{item_id:'ItemSerum',quantity:1}] : []);
+            assert.deepEqual(events,[]);
+        });
+    }
+}

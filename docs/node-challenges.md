@@ -71,3 +71,24 @@ The run tests the isolated assignment and payout rules over HTTP and SSE. Androi
 ## Disabled board verification
 
 Run `node --test test/disabled-challenges.test.js test/challenges.test.js` from pocket_mortys_nodejs. The baseline fixture supplies a completed, unexpired shared challenge and two trainers without campaign migrations. It checks the default profile and each switch alone, including expired sessions, repeated claims through body and header session IDs, unchanged balances and shared rows, and silent SSE connections. The rotating fixture checks account-specific claims and rollback. Android rendering of the disabled board remains unverified.
+
+## Challenge claim recovery
+
+The optional [payout receipt migration](node-integration.md#ranked-payout-recovery)
+also covers /session/challenge/claim-reward. The receipt kind is daily or
+weekly and event_id holds the assignment UUID. The transaction updates
+claimed_at, records the attempt, pays the reward and checks the deadline.
+A full stack or an expired assignment rolls everything back.
+
+After a lost database acknowledgement, Node checks the exact receipt
+under a fresh lock. A confirmed claim returns the original challenge,
+reward and challenge_reward flag. If verification is unavailable, reload
+the profile and board before retrying. The assignment's claimed_at field
+still prevents duplicate rewards even without migration 021. No claim
+attempt emits a second challenge:complete notification.
+
+Run `node --test --test-name-pattern=challenge.claim.recovery test/challenges.test.js`
+with Docker running for daily item and weekly coupon claims. The tests
+cover a failed commit, a lost acknowledgement and an unavailable second
+connection. They compare the resulting balance, assignment state and
+receipt owner and check that a second claim fails.

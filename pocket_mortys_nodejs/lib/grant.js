@@ -10,20 +10,26 @@ module.exports = function grant(db,user,type,amount,item_id,fullCode='FAILED') {
     return applyGrant(db,user,type,amount,item_id,fullCode,false);
 };
 
+// Stage before the last deadline check. For challenge claims eventId is the assignment UUID.
+async function stageReceipt(db,user,kind,eventId) {
+    const [[table]] = await db.query("SELECT ENGINE FROM information_schema.TABLES "+
+        "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='ranked_payout_receipts'");
+    let receipt;
+    if (table) {
+        if (table.ENGINE!=='InnoDB') throw new Error('Payout receipts require InnoDB');
+        receipt = {receipt_id:randomUUID(),user_id:user.id,kind,event_id:eventId};
+        await db.query('INSERT INTO ranked_payout_receipts SET ?',receipt);
+    }
+    return receipt;
+}
+module.exports.stageReceipt = stageReceipt;
+
 // A first direct claim can settle standings. On a capacity error, commit
 // those places but undo every grant and return the rejection to the route.
 module.exports.rankedPayout = async function rankedPayout(db,user,kind,eventId,pay) {
     await db.query('SAVEPOINT ranked_payout');
     try {
-        const [[table]] = await db.query("SELECT ENGINE FROM information_schema.TABLES "+
-            "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='ranked_payout_receipts'");
-        let receipt;
-        if (table) {
-            if (table.ENGINE!=='InnoDB') throw new Error('Ranked payout receipts require InnoDB');
-            receipt = {receipt_id:randomUUID(),user_id:user.id,kind,event_id:eventId};
-            // Stage before pay so the final window check still follows every write.
-            await db.query('INSERT INTO ranked_payout_receipts SET ?',receipt);
-        }
+        const receipt = await stageReceipt(db,user,kind,eventId);
         return {receipt,payload:await pay()};
     } catch (err) {
         if (!(err instanceof Rejection) || err.message!=='NOT_ENOUGH_SPACE') throw err;
@@ -33,7 +39,7 @@ module.exports.rankedPayout = async function rankedPayout(db,user,kind,eventId,p
 };
 
 // Takes ownership of the connection only for a complete payout. A competing
-// retry can fill the same player's grants column, so verify this attempt's UUID.
+// retry can pay the same player, so verify this attempt's UUID.
 module.exports.commitPayout = async function commitPayout(pool,db,{receipt,payload}) {
     try {
         await db.commit();

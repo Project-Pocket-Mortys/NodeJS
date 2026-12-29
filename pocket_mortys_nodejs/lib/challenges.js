@@ -1,5 +1,6 @@
 'use strict';
 const {createHash,randomUUID} = require('node:crypto');
+const payout = require('./grant');
 const catalog = require('./challenge-boards.json');
 const {Rejection,lockAccount} = require('./account');
 const enabled = () => process.env.PM_NODE_GROWTH === 'campaign-v1' &&
@@ -132,7 +133,7 @@ async function grant(db,user,row) {
     const template = catalog[row.is_daily?'daily':'weekly'].templates[row.template_id];
     check(template && template.tag === row.tag && template.target === row.target &&
         template.reward_type === type && template.reward_amount === amount && template.reward_id === item_id);
-    return require('./grant')(db,user,type,amount,item_id);
+    return payout(db,user,type,amount,item_id);
 }
 
 async function claim(db,user,id) {
@@ -143,11 +144,12 @@ async function claim(db,user,id) {
         'WHERE user_id=? AND challenge_id=? AND claimed_at IS NULL AND progress=target AND ends_at>UNIX_TIMESTAMP()',
         [user.id,id]);
     check(updated.affectedRows === 1);
+    const receipt = await payout.stageReceipt(db,user,row.is_daily ? 'daily' : 'weekly',id);
     const reward = await grant(db,user,row);
     const challenge_reward = await available(db,user.id);
     // A grant can wait for an inventory lock across daily or weekly rollover.
     check(await timestamp(db) < row.ends_at);
-    return {challenge_reward,challenge:wire({...row,claimed_at:true}),reward};
+    return {receipt,payload:{challenge_reward,challenge:wire({...row,claimed_at:true}),reward}};
 }
 
 function install(app,pool,privateSend) {
@@ -175,7 +177,10 @@ function install(app,pool,privateSend) {
                 if (action === 'list') result = rotating ? (await boards(db,user)).map(wire) : [];
                 else {
                     check(rotating,404);
-                    result = await claim(db,user,challenge_id);
+                    const staged = await claim(db,user,challenge_id);
+                    const payoutDb = db;
+                    db = null;
+                    return res.json(await payout.commitPayout(pool,payoutDb,staged));
                 }
                 await db.commit();
                 return res.json(result);
