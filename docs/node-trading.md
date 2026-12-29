@@ -1,0 +1,28 @@
+# Friend trades on the isolated Node server
+
+Run from pocket_mortys_nodejs with the prerequisites in [Android bootstrap](node-android-bootstrap.md).
+
+```sh
+node --test test/trading.test.js
+node tools/android-server.js --check --trading
+node tools/android-server.js --check --trading --events --shop-preview
+```
+
+The launcher uses PM_NODE_TRADING=exchange-v1 together with PM_NODE_GROWTH=campaign-v1. Existing tables and the growth migration suffice. Outside this profile the original trading handlers remain in place. The friend response fix applies in both modes. Only the recipient can consume a pending invitation. Approval updates the row and decline deletes it.
+
+## POST workflow
+
+1. Login sets an HttpOnly session_id cookie scoped to /trading/. Send session_id in the JSON body for get-trades, request-morty and offer-morty. For decisions and cancellations send the cookie or the current session as a Bearer token. Conflicting credentials fail.
+2. /trading/config retains Node's displayed three coupons, three open requests and 1,440 minutes. The isolated profile accepts only free requests pending a pricing decision. Creation starts the cooldown even when cancelled. No coupon debit is enabled.
+3. /trading/request-morty takes player_id, owned_morty_id, requested_morty_id, request_variant and is_free_trade alongside the session. /trading/offer-morty takes player_id, offered_morty_id and trade_request_id. A specific request matches species and variant. The any request accepts any variant.
+4. /trading/get-trades shows personal requests and optionally confirmed friends' listings. Only the requester sees all incoming offers. Bidders see their own offers. Participant history returns the same last 20 entries under completed_trades and competed_trades.
+5. /trading/offer-response binds trade_request_id, trade_offer_id and boolean request_accepted to the requester. Success returns [null,null]. Rejection leaves the request open. /trading/cancel-trade takes trade_id and /trading/cancel-trade-offer takes trade_offer_id.
+6. After commit the requester receives trade:offer-submit for submissions and withdrawals. Bidders receive trade:offer-accepted or trade:offer-rejected for decisions, including rejection of outstanding alternatives on closure. These private events carry {}. Refresh the board on reconnect because there is no durable event replay.
+
+## Evidence and limits
+
+Android 2.41.0 [request creation](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/native-trade-creation-contract.md), [offers](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/native-trade-offer-contract.md) and [decisions](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/native-trade-decisions.md) inform the payloads. The [PHP settlement](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/trade-response-implementation.md) and [refresh events](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/trade-refresh-implementation.md) are replacement references. Cookie transport in the Android app, UI refresh, paid listings and original server policy remain unverified.
+
+Node locks participant accounts in sorted order and rechecks both spares at settlement. Active party members, locked instances, conflicting reservations and in-battle accounts cannot trade. The profile projects listing locks on reload. Exchange retains physical IDs, stats, attacks, damage and available growth records. It removes outgoing references from inactive decks, updates both collections and writes one completion in the same transaction. Original capture history remains intact. These integrity and visibility rules are local policy.
+
+The HTTP suite checks duplicate decisions, competing bidders, unauthorized requests, deck edits, post-transfer wild XP and forced late rollback. The launcher uses two synthetic accounts, actual capture settlement with controlled rolls and live private streams. The optional emulator check exercises shell HTTP and UDP. The host drives gameplay requests. Android UI and two-device acceptance remain open.

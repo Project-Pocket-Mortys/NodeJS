@@ -9,6 +9,7 @@ const runtime = require('../lib/runtime');
 const checkOnly = process.argv.includes('--check');
 const events = process.argv.includes('--events') ? require('./android-events') : null;
 const preview = process.argv.includes('--shop-preview') ? require('./shop-preview') : null;
+const trading = process.argv.includes('--trading');
 const port = 8171;
 const origin = 'http://127.0.0.1:'+port;
 let database,stopping,emulator;
@@ -125,8 +126,8 @@ async function movement(session,content,post,openSession,read) {
 }
 
 async function verify(content) {
-    async function post(path,fields,expected=200) {
-        const response = await fetch(origin+path,{method:'POST',headers:{'Content-Type':'application/json'},
+    async function post(path,fields,expected=200,headers={}) {
+        const response = await fetch(origin+path,{method:'POST',headers:{...headers,'Content-Type':'application/json'},
             body:JSON.stringify(fields),signal:AbortSignal.timeout(10000)});
         assert.equal(response.status,expected,path);
         return response.json();
@@ -202,6 +203,7 @@ async function verify(content) {
             const path = new URL(manifest.mpdata.url).pathname;
             await preview.compareOffers(content.files.get(path),database.pool,peer,post);
         }
+        if (trading) await require('./room-trade').verifyTrade(database.pool,post,session,peer,streams);
         console.log('Verified registration, login, SSE, player details, friends, dimensions, room entry and ping');
     } finally { controller.abort(); }
 }
@@ -220,7 +222,7 @@ async function main() {
         await database.pool.execute('INSERT INTO room_ids (room_id,room_udp_host,room_udp_port,world_id,zone_id) VALUES (?,?,?,?,?)',
             [randomUUID(),udpHost,'13001',String(world),'1']);
     }
-    Object.assign(process.env,{PM_NODE_GROWTH:'campaign-v1',PM_NODE_CHALLENGES:'rotate-v1',
+    Object.assign(process.env,{PM_NODE_TRADING:trading?'exchange-v1':'',PM_NODE_GROWTH:'campaign-v1',PM_NODE_CHALLENGES:'rotate-v1',
         PM_NODE_BOTS:'campaign-v1',PM_NODE_ARENA:'encounter-v1',PM_NODE_RAID:'asteroid-v1',
         PM_NODE_MOVING:'hunt-v1',PM_NODE_DIMENSIONS:'quests-v1',JWT_SECRET:randomUUID()});
     runtime.android = {pool:database.pool,port,udpHost,install(app) {

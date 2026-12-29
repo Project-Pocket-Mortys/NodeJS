@@ -1,0 +1,46 @@
+'use strict';
+const assert = require('node:assert/strict');
+const growth = require('../lib/growth');
+
+async function verifyTrade(db,post,first,second,streams) {
+    const call = (s,path,fields={})=>post('/'+path,{session_id:s.session_id,...fields});
+    const details = s=>call(s,'session/player-details');
+    const read = streams.get(second);
+    await call(first,'session/friend/request',{player_id:second.player_id});
+    await call(second,'session/friend/response',{player_id:first.player_id,approve:true});
+    const room = await call(second,'session/join-room',{world_id:'1'});
+    await call(second,'session/battle-wild-morty',{wild_morty_id:room.wild_morties[0].wild_morty_id});
+    const {battle_id,player} = await read('battle:start');
+    await db.execute('UPDATE wild_encounters SET next_roll=0 WHERE battle_id=? AND player_id=?',[battle_id,second.player_id]);
+    await call(second,'session/battle/ready',{battle_id});
+    await call(second,'session/battle/move',{battle_id,owned_morty_id:player.active_owned_morty,type:'ITEM',move_id:'ItemMortyChip'});
+    assert.equal((await read('battle:turn-result')).outcome,'CAUGHT');
+    function spare(profile) {
+        const active = profile.decks.find(d=>d.deck_id===profile.active_deck_id);
+        return profile.owned_morties.find(m=>!active.owned_morty_ids.includes(m.owned_morty_id));
+    }
+    const a = spare(await details(first)),b = spare(await details(second));
+    const request = await call(first,'trading/request-morty',{player_id:first.player_id,owned_morty_id:a.owned_morty_id,
+        requested_morty_id:b.morty_id,request_variant:b.variant,is_free_trade:true});
+    const trade_request_id = request.trade.trade_id;
+    const board = await call(second,'trading/get-trades',{use_friends:true});
+    assert.equal(board.trade_requests[0].trade_id,trade_request_id);
+    const {offer} = await call(second,'trading/offer-morty',{player_id:second.player_id,
+        offered_morty_id:b.owned_morty_id,trade_request_id});
+    assert.deepEqual(await streams.get(first)('trade:offer-submit'),{});
+    assert.ok(spare(await details(second)).is_trading_locked);
+    const decision = {trade_request_id,trade_offer_id:offer.trade_offer_id,request_accepted:true};
+    assert.deepEqual(await post('/trading/offer-response',decision,200,{authorization:'Bearer '+first.session_id}),[null,null]);
+    assert.deepEqual(await read('trade:offer-accepted'),{});
+    for (const [recipient,received] of [[first,b],[second,a]]) {
+        const history = await call(recipient,'trading/get-trades');
+        assert.deepEqual(history.competed_trades,history.completed_trades);
+        assert.equal(history.completed_trades[0].trade_offer_id,offer.trade_offer_id);
+        assert.deepEqual(spare(await details(recipient)),received);
+        const [[saved]] = await db.execute('SELECT * FROM owned_morties WHERE player_id=? AND owned_morty_id=?',
+            [recipient.player_id,received.owned_morty_id]);
+        assert.ok(await growth.read(db,saved));
+    }
+    console.log('Verified friend request, two captured spares, trade acceptance, private stream updates and retained growth');
+}
+module.exports = {verifyTrade};

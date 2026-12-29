@@ -22,6 +22,7 @@ The combined scenario uses a single registered account with synthetic starting X
 | Switch | Value | Evidence and checks |
 | --- | --- | --- |
 | PM_NODE_GROWTH | campaign-v1 | [Progression](node-growth.md), [wild battles](node-wild.md), [items](node-items.md) |
+| PM_NODE_TRADING | exchange-v1 | [Friend trades](node-trading.md), requires campaign growth |
 | PM_NODE_CHALLENGES | rotate-v1 | [Challenges](node-challenges.md) |
 | PM_NODE_BOTS | campaign-v1 | [Bot combat](node-bots.md) |
 | PM_NODE_ARENA | encounter-v1 | [Fight Pit](node-fight-pit.md) |

@@ -36,9 +36,12 @@ From pocket_mortys_nodejs run the following with the same prerequisites as the b
 
 ```powershell
 node tools/android-server.js --check --events
+node tools/android-server.js --check --trading --events --shop-preview
 node tools/android-server.js --check --events --emulator ../../pocket-mortys-php-server/.research/emulator/sdk/platform-tools/adb.exe emulator-5616
 node tools/android-server.js --events
 ```
+
+Add --trading to exercise [friend trades](node-trading.md) with two synthetic accounts and live streams.
 
 Only --events sets up Fight Pit, Killer Asteroid and a MortyBacterium hunt on the launcher's disposable database. It gives new synthetic accounts 1,000 coins and five coupons by changing column defaults inside that database. These are fixture funds. Standard registration, migration defaults and existing saves stay unchanged. Events start at database time and take entries for one hour. Fight Pit and the raid then allow five minutes of grace, a minute for cleanup and one hour for claims. Moving Mortys allows an hour of grace after the first hour. Stop the launcher to discard the fixture.
 
