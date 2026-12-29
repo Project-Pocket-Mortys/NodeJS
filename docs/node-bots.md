@@ -18,4 +18,12 @@ Use Node's one to three preview species and trainer level capped at 100, ignorin
 
 Run the [full isolated suite](node-challenges.md) or run `node --test test/growth.test.js` from pocket_mortys_nodejs with Docker running. The HTTP fixtures check trainer-shaped starts, competing players, duplicate moves, team switching, chip refusal, item debits, timeout, retreat, defeat and a failed victory write followed by retry. The tests inspect private event callbacks and persisted rows.
 
-Still verify Android entry, AI switch animation, forced player switch, timed disconnect and the returning room snapshot. Check real bot streams with two devices. Original multiplayer AI, respawn schedule and item payouts remain unknown.
+Still verify Android entry, AI switch animation, forced player switch, timed disconnect and the returning room snapshot. The paired shell check below covers live bot streams through two emulator transports. Original multiplayer AI, respawn schedule and item payouts remain unknown.
+
+## Weekly win and claim
+
+The [paired Android check](node-android-bootstrap.md) uses one disposable trainer and one same-room observer. It stages the weekly ChallengePvPWin template at 49 of 50 and gives the trainer one Meeseeks Box for each member of the largest generated team in world 1. The normal UDP probe sends a fresh position at the bot after returning from other dimensions. Without a current position the server can reject the start with 403.
+
+Each intermediate knockout must switch opponents without a trainer XP award or win credit. The final knockout completes the weekly goal. Verify one XP receipt, the trainer XP delta, spent boxes, the private challenge alert and the observer's BATTLE and WORLD transitions. The observer cannot claim the reward. After replacing the owner's SSE stream, the pending reward is claimable once. A duplicate claim fails and the inventory grows by one speed seed. Rejoining exposes the bot in WORLD state.
+
+This scenario exercises real HTTP, UDP, MariaDB and SSE via scripted shell transports. It stages earlier progress and does not establish how Unity renders switches or claims.

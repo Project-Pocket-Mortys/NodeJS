@@ -36,4 +36,4 @@ node --test test/shop.test.js test/evolution.test.js test/growth.test.js test/wi
 
 The isolated fixtures exercise concurrent list and claim requests, expiry, shop rollback, stack retry, private notification across real SSE reconnects, chip and capture credit, bot rollback and wild progression. The [crafting fixture](node-crafting.md) verifies progress on a successful recipe. A party heal can complete both daily and weekly item objectives in one action, with one alert. A no-effect heal earns nothing. Partial absorption earns no evolution credit. The species change earns one. Forced progress failures restore the consumed stock, HP, donors, deck references and growth records in the corresponding tests.
 
-Still verify the board, claim UI, reward reload and expiry on Android 2.41.0.
+The [paired bot check](node-bots.md#weekly-win-and-claim) covers the weekly win, reconnect and reward reload through emulator transports. Still verify the board, claim UI, reward display and expiry in Unity on Android 2.41.0.

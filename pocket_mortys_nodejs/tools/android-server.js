@@ -44,7 +44,7 @@ async function stop(code) {
     process.exit(code);
 }
 
-async function movement(session,content,post,openSession,read) {
+async function movement(session,signal,post,openSession,read) {
     const packet = Buffer.alloc(24);
     Buffer.from(session.session_id.replaceAll('-',''),'hex').copy(packet);
     packet.writeUInt16LE(1,16);
@@ -57,7 +57,7 @@ async function movement(session,content,post,openSession,read) {
     const join = world_id=>post('/session/join-room',{...auth,world_id});
     await join('1');
     const dgram = require('node:dgram');
-    const sockets = [];
+
     async function endpoint(device) {
         const messages = [];
         if (device) {
@@ -65,7 +65,7 @@ async function movement(session,content,post,openSession,read) {
             return {messages,send:(msg,done)=>proc.stdin.write(msg.toString('hex'),done)};
         }
         const udp = dgram.createSocket('udp4');
-        sockets.push(udp);
+        signal.addEventListener('abort',()=>udp.close(),{once:true});
         udp.on('message',msg=>messages.push(msg));
         return {messages,send:(msg,done)=>udp.send(msg,13001,'127.0.0.1',done)};
     }
@@ -91,31 +91,29 @@ async function movement(session,content,post,openSession,read) {
         assert.equal(seen(),expected,'Unexpected relay result at x='+x);
         return msg;
     }
-    try {
-        const receiver = await endpoint(devices[1]);
-        const sender = await endpoint(devices[0]);
-        await send(receiver,peer,20);
-        await relay(sender,session,receiver,37,true);
-        await relay(receiver,peer,sender,19,true);
-        await join('2');
-        const isolated = await relay(sender,session,receiver,38,false);
-        assert.ok(!positions.has(peer.player_id));
-        const room = await join('1');
-        await send(receiver,peer,21);
-        const pickup = room.pickups[0];
-        await send(receiver,peer,...pickup.placement);
-        await require('./room-encounters').checkPickup(auth,room,post,read);
-        // The pickup reload rejoins the room, so register the UDP address again.
-        await send(receiver,peer,22);
-        await relay(sender,session,receiver,39,true);
-        await relay(receiver,peer,sender,23,true);
-        assert.ok(!receiver.messages.some(frame=>frame.equals(isolated)),'Late cross-room delivery');
-        assert.equal((await post('/session/leave-room',auth)).success,true);
-        await relay(sender,session,receiver,40,false);
-        assert.ok(!positions.has(peer.player_id));
-        console.log('Verified bidirectional UDP relay and isolation after transfer, rejoin and leave with',devices.length,'emulators');
-    } finally { for (const socket of sockets) socket.close(); }
-    return peer;
+    const receiver = await endpoint(devices[1]);
+    const sender = await endpoint(devices[0]);
+    await send(receiver,peer,20);
+    await relay(sender,session,receiver,37,true);
+    await relay(receiver,peer,sender,19,true);
+    await join('2');
+    const isolated = await relay(sender,session,receiver,38,false);
+    assert.ok(!positions.has(peer.player_id));
+    const room = await join('1');
+    await send(receiver,peer,21);
+    const pickup = room.pickups[0];
+    await send(receiver,peer,...pickup.placement);
+    await require('./room-encounters').checkPickup(auth,room,post,read);
+    // The pickup reload rejoins the room, so register the UDP address again.
+    await send(receiver,peer,22);
+    await relay(sender,session,receiver,39,true);
+    await relay(receiver,peer,sender,23,true);
+    assert.ok(!receiver.messages.some(frame=>frame.equals(isolated)),'Late cross-room delivery');
+    assert.equal((await post('/session/leave-room',auth)).success,true);
+    await relay(sender,session,receiver,40,false);
+    assert.ok(!positions.has(peer.player_id));
+    console.log('Verified bidirectional UDP relay and isolation after transfer, rejoin and leave with',devices.length,'emulators');
+    return {peer,moveTo:(x,y)=>send(sender,session,x,y)};
 }
 
 async function verify(content) {
@@ -203,6 +201,8 @@ async function verify(content) {
         routes.set(session.session_id,base);
         read.assertNoBattle = ()=>assert.ok(!queued.some(frame=>frame.name.startsWith('battle:')),
             'Private battle event reached the neighbor');
+        read.assertNoChallenge = ()=>assert.ok(!queued.some(frame=>frame.name==='challenge:complete'),
+            'Private challenge alert reached the neighbor');
         const owner = previous ?? session;
         assert.equal(session.session_id,owner.session_id);
         assert.equal(session.player_id,owner.player_id);
@@ -231,7 +231,7 @@ async function verify(content) {
         assert.equal(room.room_udp_host,udpHost);
         assert.ok(room.wild_morties.length && room.bots.length);
         await post('/session/ping-dynamic',auth);
-        const peer = await movement(session,content,post,openSession,streams.get(session));
+        const {peer,moveTo} = await movement(session,controller.signal,post,openSession,streams.get(session));
         await post('/session/join-room',{session_id:peer.session_id,world_id:'1'});
         // Drop snapshots queued while visiting the other dimension.
         await reconnect.get(peer)();
@@ -246,6 +246,7 @@ async function verify(content) {
         if (preview) await require('./room-avatars').verifyAvatars(database.pool,session,post);
         if (events) await require('./event-settlement').settle(database.pool,session,post,streams.get(session),reconnect.get(session),peer);
         await require('./room-evolution').verifyEvolution(database.pool,session,post,reconnect.get(session));
+        await require('./room-bot-challenge').verifyBotChallenge(database.pool,session,peer,post,reconnect,moveTo);
         assert.equal(routes.size,2);
         for (const endpoint of endpoints) assert.ok([...routes.values()].includes(endpoint));
         console.log('Verified session HTTP and SSE via',endpoints.length,'emulators');
