@@ -47,3 +47,9 @@ node --test test/shop.test.js test/evolution.test.js test/growth.test.js test/wi
 The fixtures cover competing final hits, zero damage, late write rollback, stale payments, timeout, score ties, base and bonus claims, full inventory and real SSE across rooms. Remaining checks include emulator discovery at 37,58, the boss model and animations, permit display after reconnect and reward presentation. The shard health endpoint remains unverified. Multiple scheduled instances and other bosses remain open.
 
 See [event entry and private stream loss](node-integration.md#event-entry-and-private-stream-loss) for payment rollback, disconnects during commit and retry behavior.
+
+### Storage recovery
+
+Run `node --test test/raid.test.js` from pocket_mortys_nodejs. The storage test keeps the starter and adds 349 synthetic legacy rows without growth records. It defeats the boss at one remaining HP, attempts a full-storage claim, buys the normal 100-slot expansion and forces a database failure on the final claim receipt. The expansion remains committed. The reward transaction must roll back entirely, leaving the claim available. Two competing retries must give one success and one ALREADY_CLAIMED. Verify all prior collection entries and decks, the exact new Morty projection, zero EVs and the final wallet.
+
+The [paired launcher](node-android-bootstrap.md#event-victory-and-claim-checks) covers stack and storage failures in succession with a stream replacement after each failure. Only the isolated test database receives filler rows.

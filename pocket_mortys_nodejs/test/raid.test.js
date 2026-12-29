@@ -309,3 +309,52 @@ test('missing raid stream leaves permits intact until a connected entry',async (
     assert.equal((await a.start()).status,200);
     assert.equal(a.battle().player.permits,49);
 });
+
+test('full Morty storage keeps the raid pending through expansion and failed settlement',async t=>{
+    deterministic(t);
+    const a = await trainer('Full');
+    await sql('UPDATE users SET coupons=5');
+    await sql('UPDATE asteroid_events SET total_damage=?',[raid.health-1]);
+    assert.equal((await a.start()).status,200);
+    assert.equal((await a.ready()).status,200);
+    assert.equal((await a.move()).status,200);
+    await rewardPhase();
+    await require('../tools/fill-storage').fillStorage(env.pool,a.player_id);
+    const profile = async ()=>(await a.call('session/player-details')).body;
+    const pending = async ()=>(await a.call('event/pendingRewards')).body.result;
+    const original = await profile();
+    assert.equal(original.owned_morties.length,350);
+    assert.equal((await a.claim()).body.error.code,'NOT_ENOUGH_SPACE');
+    assert.deepEqual(await profile(),original);
+    assert.equal((await pending()).length,1);
+    const upgrade = await a.call('session/morty/slots/buy');
+    assert.deepEqual(upgrade.body,{morty_slots:450,coupons:0});
+    const expanded = {...original,...upgrade.body};
+    assert.deepEqual(await profile(),expanded);
+
+    // Fail the receipt write after all reward components have been processed.
+    await sql("CREATE TRIGGER reject_grant BEFORE UPDATE ON asteroid_players FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try { assert.equal((await a.claim()).status,500); }
+    finally { await sql('DROP TRIGGER reject_grant'); }
+    assert.deepEqual(await profile(),expanded);
+    assert.equal((await pending()).length,1);
+    assert.equal((await sql('SELECT owned_row_id FROM morty_growth')).length,1);
+
+    const responses = await Promise.all([a.claim(),a.claim()]);
+    assert.deepEqual(responses.map(r=>r.status).sort(),[200,409]);
+    assert.equal(responses.find(r=>r.status===409).body.error.code,'ALREADY_CLAIMED');
+    const paid = responses.find(r=>r.status===200).body.result;
+    const rewards = paid.filter(row=>row.type==='MORTY');
+    assert.equal(rewards.length,1);
+    const saved = await profile();
+    assert.deepEqual([saved.morty_slots,saved.owned_morties.length,saved.coins,saved.coupons],[450,351,2000,36]);
+    assert.deepEqual(saved.decks,original.decks);
+    const added = rewards[0].owned_morty;
+    assert.deepEqual(saved.owned_morties.filter(m=>m.owned_morty_id!==added.owned_morty_id),original.owned_morties);
+    assert.deepEqual(saved.owned_morties.find(m=>m.owned_morty_id===added.owned_morty_id),added);
+    const [row] = await sql('SELECT * FROM owned_morties WHERE owned_morty_id=?',[added.owned_morty_id]);
+    const inputs = await require('../lib/growth').read(env.pool,row);
+    assert.deepEqual(inputs.evs,{hp:0,attack:0,defence:0,speed:0});
+    assert.equal(row.morty_id,'MortyNoDinos');
+    assert.deepEqual(await pending(),[]);
+});

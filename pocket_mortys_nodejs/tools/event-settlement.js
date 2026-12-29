@@ -138,6 +138,16 @@ async function settle(pool,{session_id,player_id},post,read,reconnect,peer) {
     const use = await call('session/use-item',{owned_morty_id:lead,item_id:rock});
     assert.equal(use.owned_items[0].quantity,8);
     before.set(rock,8);
+
+    await require('./fill-storage').fillStorage(pool,player_id);
+    const full = await profile();
+    assert.equal(full.owned_morties.length,350);
+    assert.equal((await claimRaid(409)).error.code,'NOT_ENOUGH_SPACE');
+    await reconnect();
+    assert.deepEqual(await profile(),full);
+    assert.equal((await pendingRaid()).length,1);
+    const expansion = await call('session/morty/slots/buy');
+    assert.deepEqual(expansion,{morty_slots:450,coupons:full.coupons-5});
     const bracket = (await claimRaid()).result;
     assert.equal(bracket.length,12);
     for (const claim of [claimPit,claimRaid]) assert.equal((await claim(409)).error.code,'ALREADY_CLAIMED');
@@ -147,9 +157,12 @@ async function settle(pool,{session_id,player_id},post,read,reconnect,peer) {
     assert.deepEqual([bossReward.morty_id,bossReward.variant],['MortyNoDinos','Normal']);
     rewards.push(bossReward);
     const saved = await profile();
-    assert.deepEqual([saved.coins,saved.coupons,saved.xp],[initial.coins+12500-1800+2000,initial.coupons+36,initial.xp+gained]);
+    assert.deepEqual([saved.coins,saved.coupons,saved.xp],[initial.coins+12500-1800+2000,initial.coupons-5+36,initial.xp+gained]);
     assert.deepEqual(saved.decks,initial.decks);
-    assert.equal(saved.owned_morties.length,initial.owned_morties.length+2);
+    assert.deepEqual([saved.morty_slots,saved.owned_morties.length],[450,351]);
+    const grantId = bossReward.owned_morty.owned_morty_id;
+    assert.deepEqual(saved.owned_morties.filter(m=>m.owned_morty_id!==grantId),full.owned_morties);
+    assert.deepEqual(saved.owned_morties.find(m=>m.owned_morty_id===grantId),bossReward.owned_morty);
     for (const reward of rewards) {
         assert.equal(reward.added_to_active_deck,false);
         const owned = saved.owned_morties.find(m=>m.owned_morty_id===reward.owned_morty.owned_morty_id);
@@ -170,7 +183,7 @@ async function settle(pool,{session_id,player_id},post,read,reconnect,peer) {
     for (const [id,n] of before) assert.equal(after.get(id)??0,n,id);
     assert.equal(after.get('ItemMrMeeseek')??0,0);
     assert.equal(after.get(rock),10);
-    console.log('Verified full-stack rejection and successful raid retry after spending one Plutonic Rock');
+    console.log('Verified raid retry after clearing a full item stack and expanding 350 occupied slots to 450');
     console.log('Verified Pit and raid victories, claims, repeats, XP, wallet, inventory and both storage grants');
 }
 module.exports = {settle};
