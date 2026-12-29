@@ -123,3 +123,20 @@ delay a duplicate chip across a failed capture and the next READY, a
 duplicate READY across the turn, and an early chip across READY. The
 Fight Pit test holds the encounter row with a separate MariaDB connection
 and advances the clock while the retreat is queued.
+
+## Expiry after turn writes
+
+The isolated campaign checks the current move deadline or pre-READY cutoff
+again immediately before asking MariaDB to commit. Party, item and challenge
+writes may have waited on locks after the encounter check. Expiry at this
+point rolls the transaction back. While the party remains reserved, the
+server settles the original turn as ABANDONED and returns HTTP 409. Event
+window checks run first so teleport and event cleanup retain their own
+retry behavior. The check cannot cancel a COMMIT already sent to MariaDB.
+
+The wild and Fight Pit HTTP tests above also force expiry with a successful
+capture or a pre-READY retreat already staged in MariaDB. Check for a single
+private abandonment, no captured Morty or extra growth row, unchanged chip
+stock, a released wild spawn and a rejected retry. In Fight Pit the score
+stays at 25 instead of falling to 15 and the entry still costs one energy.
+The Moving Mortys teleport regression is in test/moving.test.js.

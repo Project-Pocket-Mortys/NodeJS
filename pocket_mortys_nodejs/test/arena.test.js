@@ -742,3 +742,25 @@ test('Fight Pit retreat waiting on a locked turn cannot score after timeout',asy
     assert.deepEqual(await sql('SELECT score,energy FROM pit_players'),[{score:0,energy:4}]);
     assert.deepEqual(await sql('SELECT turn_number,outcome FROM wild_encounters'),[{turn_number:0,outcome:'ABANDONED'}]);
 });
+
+test('Fight Pit retreat before READY rolls back a staged penalty when readiness expires',async t=>{
+    assert.equal((await enter()).status,200);
+    const battle = env.battles.get(last('battle:start').battle_id);
+    await sql('UPDATE pit_players SET score=25,achieved_at=?,last_battle_at=?,team=?',[now,now,'[]']);
+    const challenges = require('../lib/challenges');
+    const commit = challenges.commit;
+    let staged;
+    t.mock.method(challenges,'commit',async (db,...args)=>{
+        const [[row]] = await db.execute('SELECT score_after FROM pit_matches');
+        staged = row.score_after;
+        battle.readyBy = Date.now();
+        return commit(db,...args);
+    },{times:1});
+    const response = await move('RUN');
+    assert.equal(staged,15);
+    assert.equal(response.status,409);
+    assert.equal(last('battle:turn-result').outcome,'ABANDONED');
+    assert.deepEqual(await sql('SELECT score_after FROM pit_matches'),[{score_after:null}]);
+    assert.deepEqual(await sql('SELECT score,energy FROM pit_players'),[{score:25,energy:4}]);
+    assert.deepEqual(await sql('SELECT turn_number,outcome FROM wild_encounters'),[{turn_number:0,outcome:'ABANDONED'}]);
+});

@@ -4499,6 +4499,11 @@ app.post('/session/battle/move', async (req, res) => {
             releaseMove = reserveParty(playerId);
             if (!releaseMove) return res.status(409).json({success:false});
             const result = await wild.move(pool,sessionId,battle,req.body,spawn,projectOwnedMorty);
+            if (result.turnExpired) {
+                // The resolver rolled back. Settle the original turn under the party reservation.
+                await expireCampaignBattle(battle,'timer',true);
+                return res.status(409).json({success:false});
+            }
             if (result.abandoned) {
                 finishCampaignBattle(battle,spawn,false);
                 deliverCampaignFrame(battle,'battle:turn-result',{battle_id:battleId,outcome:'ABANDONED',battle_abandoned:false,

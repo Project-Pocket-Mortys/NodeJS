@@ -210,6 +210,8 @@ async function applyChip(db,user,enemy,inputs,roll) {
     return {...result,...await require('./store-morty')(db,user,enemy,inputs)};
 }
 
+class TurnExpired extends Error {}
+
 async function move(pool,session,battle,request,spawn,project) {
     const {battle_id,player_id,room_id,turn} = battle;
     const {type,owned_morty_id,move_id} = request;
@@ -400,9 +402,16 @@ async function move(pool,session,battle,request,spawn,project) {
     },async (result,db)=>{
         // Hold the event lock through challenge writes. A shortened schedule can
         // end combat before the original timer. Abandonment must still commit.
-        if (result.abandoned || result.eventDeadline===undefined) return;
-        const deadline = Math.min(result.eventDeadline,battle.kickout);
-        check(await arena.clock(db)<deadline && Date.now()<deadline);
+        if (result.abandoned) return;
+        if (result.eventDeadline!==undefined) {
+            const deadline = Math.min(result.eventDeadline,battle.kickout);
+            check(await arena.clock(db)<deadline && Date.now()<deadline);
+        }
+        // Inventory, party and challenge locks can also outlast the turn.
+        if (Date.now() >= (battle.deadline ?? battle.readyBy ?? Infinity)) throw new TurnExpired();
+    }).catch(error=>{
+        if (error instanceof TurnExpired) return {turnExpired:true};
+        throw error;
     });
 }
 module.exports = {start,move,canReceiveBattle,previewBotMember};

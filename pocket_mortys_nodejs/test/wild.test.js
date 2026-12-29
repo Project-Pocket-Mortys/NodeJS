@@ -1305,3 +1305,34 @@ test('captured Egg versus Egg reaches Struggle on both sides, persists recoil an
     assert.equal(after.hp,egg.hp_stat);
     assert.deepEqual(after.owned_attacks,egg.owned_attacks);
 });
+
+test('capture reaching the deadline after writes rolls back before abandonment',async t=>{
+    const f = await encounter(t);
+    await f.roll(0);
+    assert.equal((await f.ready()).status,200);
+    const battle = env.battles.get(f.battle_id);
+    const stock = await f.stock();
+    const challenges = require('../lib/challenges');
+    const commit = challenges.commit;
+    let staged;
+    t.mock.method(challenges,'commit',async (db,...args)=>{
+        const [[row]] = await db.execute('SELECT outcome FROM wild_encounters WHERE battle_id=?',[f.battle_id]);
+        staged = row.outcome;
+        battle.deadline = Date.now();
+        return commit(db,...args);
+    },{times:1});
+    const reply = await f.move();
+    assert.equal(staged,'CAUGHT');
+    assert.equal(reply.status,409);
+    assert.equal(await f.stock(),stock);
+    assert.equal((await query('SELECT * FROM owned_morties')).length,1);
+    assert.equal((await query('SELECT * FROM morty_growth')).length,1);
+    const record = await f.record();
+    assert.equal(record.outcome,'ABANDONED');
+    assert.equal(record.turn_number,0);
+    assert.equal(f.spawn.state,'WORLD');
+    assert.deepEqual(f.turns().map(turn=>turn.outcome),['ABANDONED']);
+    assert.equal(env.battles.has(f.battle_id),false);
+    assert.equal((await f.move()).status,404);
+    assert.equal(await f.stock(),stock);
+});
