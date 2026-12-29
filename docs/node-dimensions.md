@@ -1,6 +1,6 @@
 # Dimension quest checkpoints
 
-Apply migration 012 after the other Node migrations in an isolated database and enable PM_NODE_DIMENSIONS=quests-v1. The migration adds an empty per-user progress table. With the switch off, dimension ownership and completion requests still reach the original handlers. The default item route uses the compatibility rules below. Existing items and avatars are never bulk converted.
+For dimension quests alone, apply migrations/012-dimensions.sql to the isolated Node baseline and enable PM_NODE_DIMENSIONS=quests-v1. The migration adds an empty per-user progress table. With the switch off, dimension ownership and completion requests still reach the original handlers. The default item route uses the compatibility rules below. Existing items and avatars are never bulk converted.
 
 The [Android callback analysis](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/dimension-progress-native.md) and [quest data](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/dimension-progress-data.md) establish the request shapes and shipped objectives. The [isolated PHP implementation](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/dimension-progress.md) supplies the inferred avatar mapping and replacement eligibility rules.
 
@@ -30,15 +30,21 @@ Run `node --test --test-name-pattern="default quest" test/shop.test.js` from poc
 
 ## Avatar ownership and selection
 
-With PM_NODE_GROWTH=campaign-v1, POST /session/player-avatar/buy and /session/player-avatar/set-active accept session_id and player_avatar_id. Both share an account lock and the same ownership reader as dimension grants. Corrupt JSON, repeated IDs or multiple inventory rows reject the operation without replacing the save. Existing ownership lists are preserved. New campaign registrations and imports use the checks below.
+With PM_NODE_GROWTH=campaign-v1 or PM_NODE_DIMENSIONS=quests-v1, POST /session/player-avatar/buy and /session/player-avatar/set-active accept session_id and player_avatar_id. Both share an account lock and the same ownership reader as dimension grants. Corrupt JSON, repeated IDs or multiple inventory rows reject the operation without replacing the save. Existing ownership lists are preserved. New registrations and imports in either profile use the checks below.
 
 * Buy appends a new catalog ID once, selects it and returns absolute coins and coupons, coins_deducted 0 and the existing AVATAR result. No external payment is involved. Repeating a grant retains one copy. A failed selection rolls back the new ownership entry.
 * Set-active requires prior ownership and returns success true. Unknown catalog IDs return PLAYER_AVATAR_ID_INVALID. An unowned selection returns PLAYER_AVATAR_NOT_OWNED.
 * Pending a policy decision, the quests-v1 fixture blocks a new shop grant for the three rewards above with INVALID_PLAYER_AVATAR. Existing owners may select them. This safeguard is local policy. The client may still present these as free selections. Ownership does not complete the quest and completing it does not change the selected avatar.
 
+### Standalone dimension quests
+
+Run `node --test test/standalone-quests.test.js` from pocket_mortys_nodejs with Docker running. The fixture applies only migration 012 twice to the baseline schema. It enables quests-v1 and leaves campaign growth off. This lets developers test first visits without changing the starter, trainer XP or battles.
+
+The test registers a trainer, sets level 5, signs in through HTTP and SSE and enters Anime. Frank cannot be bought or selected before ownership. After the two quest items, the test races completion against a single-player avatar import. Both grants must survive. Selection, the Android completion Boolean and wallet balances persist through a second login. With both profiles off, the original completion handlers return fixed responses and do not save first visits.
+
 ### Registration and single-player imports
 
-With campaign growth enabled, POST `/user/register` requires a nonempty array of distinct catalog IDs in `player_avatar_ids`. The first ID becomes active. Malformed lists return HTTP 400 `PLAYER_AVATAR_IDS_INVALID` before account creation. The [Android bootstrap capture](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/account-bootstrap.md) shows AvatarRickDefault. The native constructor also supports several avatars.
+With campaign growth or dimension quests enabled, POST `/user/register` requires a nonempty array of distinct catalog IDs in `player_avatar_ids`. The first ID becomes active. Malformed lists return HTTP 400 `PLAYER_AVATAR_IDS_INVALID` before account creation. The [Android bootstrap capture](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/account-bootstrap.md) shows AvatarRickDefault. The native constructor also supports several avatars.
 
 POST `/session/player-avatar/migrate` takes `session_id` and `player_avatar_ids`. The account lock protects the merge with shop and quest grants. It leaves the active avatar, balances and quest checkpoints unchanged. For example, importing AvatarRickKarate returns the following JSON array, including on retry.
 

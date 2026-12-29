@@ -1,6 +1,8 @@
 'use strict';
 const {accountAction} = require('./evolution');
 const {Rejection} = require('./account');
+// Quest grants and other avatar writes must share the same account lock.
+const enabled = ()=>process.env.PM_NODE_DIMENSIONS==='quests-v1' || require('./growth').enabled();
 const catalog = new Set(require('./avatars.json'));
 const check = ok=>{ if (!ok) throw new Rejection(409,'FAILED'); };
 
@@ -69,7 +71,7 @@ function install(app,pool,questRewards) {
             return {coins:user.coins,coupons:user.coupons,coins_deducted:0,result:{type:'AVATAR',player_avatar_id:avatar}};
         },{unauthorized:'FAILED'});
         app.post('/session/player-avatar/'+action,(req,res,next)=>
-            require('./growth').enabled()?handle(req,res):next());
+            enabled()?handle(req,res):next());
     }
 }
-module.exports = {install,award,validList,migration};
+module.exports = {enabled,install,award,validList,migration};
