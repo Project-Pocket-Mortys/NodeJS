@@ -435,3 +435,61 @@ test('raid seed bonus stays on the same fighter across trade and cannot change d
     assert.deepEqual(await sql('SELECT quantity FROM owned_items WHERE player_id=? AND item_id=?',[b.player_id,item_id]),
         [{quantity:1}]);
 });
+
+test('trade slots preserve legacy attacks, sparse positions and physical saves through acceptance',async()=>{
+    await sql('DELETE FROM trades');
+    const rawA=JSON.stringify({attack_id:'AttackOutburst',pp:0,pp_stat:2});
+    const rawB=JSON.stringify([{attack_id:'AttackSlam',pp:7,position:3},{attack_id:'AttackNoEscape',pp:1}]);
+    for (const [user,raw] of [[a,rawA],[b,rawB]]) {
+        await sql('DELETE FROM morty_growth WHERE owned_row_id=?',[user.id]);
+        await sql('UPDATE owned_morties SET attacks_array=? WHERE id=?',[raw,user.id]);
+    }
+    const request=await create();
+    assert.equal(request.status,200);
+    parent=request.body.trade.trade_id;
+    const shown=[{net_id:a.key,attack_id:'AttackOutburst',position:0,pp:0,pp_stat:12}];
+    assert.deepEqual((await board(b)).trade_attacks,shown);
+    const submitted=await offer();
+    assert.equal(submitted.status,200);
+    shown.push({net_id:b.key,attack_id:'AttackSlam',position:3,pp:7,pp_stat:12},
+        {net_id:b.key,attack_id:'AttackNoEscape',position:1,pp:1,pp_stat:7});
+    for (const viewer of [a,b]) assert.deepEqual((await board(viewer)).trade_attacks,shown);
+    assert.equal((await decide(submitted.body.offer.trade_offer_id)).status,200);
+    for (const [from,to,raw] of [[a,b,rawA],[b,a,rawB]]) {
+        assert.deepEqual(await sql('SELECT player_id,attacks_array FROM owned_morties WHERE id=?',[from.id]),
+            [{player_id:to.player_id,attacks_array:raw}]);
+        const received=(await to.details()).owned_morties.find(m=>m.owned_morty_id===from.key);
+        assert.deepEqual(received.owned_attacks.map(m=>[m.position,m.pp]),
+            shown.filter(m=>m.net_id===from.key).map(m=>[m.position,m.pp]));
+    }
+});
+
+test('trade slots reject conflicting legacy positions before cooldown or reservation',async()=>{
+    await sql('DELETE FROM trades');
+    await sql('DELETE FROM morty_growth WHERE owned_row_id=?',[a.id]);
+    await sql('UPDATE owned_morties SET attacks_array=? WHERE id=?',[JSON.stringify([
+        {attack_id:'AttackSlam',position:1,pp:5},{attack_id:'AttackNoEscape',pp:1}]),a.id]);
+    const before=await snapshot();
+    assert.equal((await create()).status,409);
+    assert.deepEqual(await snapshot(),before);
+    assert.deepEqual(events,[]);
+});
+
+test('trade slots keep cancellation reachable when a verified offer becomes unreadable',async()=>{
+    const key=(await offer()).body.offer.trade_offer_id;
+    await sql('UPDATE owned_morties SET attacks_array=? WHERE id=?',
+        [JSON.stringify({attack_id:'AttackSlam',pp:2,pp_stat:12}),b.id]);
+    const before=await snapshot();
+    for (const viewer of [a,b]) {
+        const result=await board(viewer);
+        assert.equal(result.trade_offers[0].trade_offer_id,key);
+        assert.ok(result.trade_attacks.length);
+        assert.ok(result.trade_attacks.every(m=>m.net_id===a.key));
+    }
+    assert.equal((await decide(key)).status,409);
+    assert.deepEqual(await snapshot(),before);
+    assert.deepEqual(events,[['First','trade:offer-submit',{}]]);
+    assert.equal((await post('trading/cancel-trade-offer',{trade_offer_id:key},{cookie:b.cookie})).status,200);
+    assert.equal((await offer()).status,409);
+    assert.equal((await b.details()).owned_morties.find(m=>m.owned_morty_id===b.key).is_trading_locked,false);
+});

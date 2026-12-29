@@ -2,6 +2,10 @@
 const {Rejection,lockAccount} = require('./account');
 const {slots} = require('./attacks');
 
+function tradeSlots(m,legacy) {
+    return slots(m,{legacyPositions:legacy,repairMaxima:legacy});
+}
+
 async function friends(db,player) {
     const [rows] = await db.execute("SELECT player_id_a,player_id_b FROM friend_list "+
         "WHERE pending IN ('false','0') AND (player_id_a=? OR player_id_b=?)",[player,player]);
@@ -40,7 +44,9 @@ async function board(db,user,includeFriends) {
         (o.player_id===player || visible.get(o.trade_id).player_id===player));
     const owners = new Map([...visible.values()].map(t=>[t.morty_trade_id,t.player_id]));
     for (const o of offers) owners.set(o.morty_offer_id,o.player_id);
-    const [morties] = owners.size ? await db.query('SELECT * FROM owned_morties WHERE owned_morty_id IN (?) ORDER BY id',
+    const [morties] = owners.size ? await db.query(
+        'SELECT m.*,g.owned_row_id AS growth_id FROM owned_morties m '+
+        'LEFT JOIN morty_growth g ON g.owned_row_id=m.id WHERE m.owned_morty_id IN (?) ORDER BY m.id',
         [[...owners.keys()]]) : [[]];
     const trade_mortys = [],trade_attacks = [],species = new Map();
     for (const m of morties) {
@@ -51,7 +57,14 @@ async function board(db,user,includeFriends) {
         const {morty_id,xp,level,hp,hp_stat,attack_stat,defence_stat,speed_stat,xp_lower,xp_upper} = m;
         trade_mortys.push({net_id,morty_id,xp,level,level_confirmed:level,hp,hp_stat,attack_stat,defence_stat,
             speed_stat,variant:m.variant??'Normal',xp_lower,xp_upper});
-        for (const {attack_id,position,pp,pp_stat} of slots(m)) trade_attacks.push({net_id,attack_id,position,pp,pp_stat});
+        // Old reservations must remain cancellable even if one loadout cannot be displayed.
+        let moves;
+        try { moves = tradeSlots(m,m.growth_id===null); }
+        catch (error) {
+            if (!(error instanceof Rejection) || error.status!==409) throw error;
+            continue;
+        }
+        for (const {attack_id,position,pp,pp_stat} of moves) trade_attacks.push({net_id,attack_id,position,pp,pp_stat});
     }
     const trade_offers = offers.map(o=>{
         const parent = visible.get(o.trade_id);
@@ -90,4 +103,4 @@ function installBoard(app,pool,enabled) {
         } finally { db?.release(); }
     });
 }
-module.exports = {installBoard,friends,request,cooldown};
+module.exports = {installBoard,tradeSlots,friends,request,cooldown};

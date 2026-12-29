@@ -65,15 +65,16 @@ async function spare(db,user,key) {
             affected.push([deck.id,ids.filter(value=>value!==key)]);
         }
     }
-    return {m,affected};
+    const inputs = await growth.read(db,m);
+    board.tradeSlots(m,!inputs);
+    return {m,affected,inputs};
 }
 function criteria(parent,offered) {
     const species = parent.requested_morty_id || 'any';
     check(species==='any' || (species===offered.morty_id && (parent.request_variant||'Normal')===(offered.variant??'Normal')),
         409,'TRADE_MORTY_NOT_MATCH_CRITERIA');
 }
-async function transfer(db,{m,affected},recipient) {
-    const inputs = await growth.read(db,m);
+async function transfer(db,{m,affected,inputs},recipient) {
     for (const [key,remaining] of affected) {
         await db.execute('UPDATE decks SET owned_morty_ids=? WHERE id=?',[JSON.stringify(remaining),key]);
     }

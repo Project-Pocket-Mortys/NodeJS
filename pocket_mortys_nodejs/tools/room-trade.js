@@ -127,6 +127,27 @@ async function verifyTrade(db,post,first,second,streams) {
     assert.deepEqual(reloaded.decks,preview.decks);
     await release(second,a,404);
     assert.deepEqual((await call(second,'trading/get-trades')).completed_trades[0].trade_offer_id,offer.trade_offer_id);
+    // Stage an older save with one unnumbered, exhausted attack and a stale maximum.
+    const legacy = {owned_morty_id:require('node:crypto').randomUUID(),player_id:second.player_id,
+        morty_id:'MortyDefault',level:5,xp:125,xp_lower:125,xp_upper:216,hp:21,hp_stat:21,
+        attack_stat:11,defence_stat:11,speed_stat:10,variant:'Normal',is_locked:0,is_trading_locked:'false',
+        attacks_array:JSON.stringify({attack_id:'AttackOutburst',pp:0,pp_stat:2})};
+    await db.query('INSERT INTO owned_morties SET ?',[legacy]);
+    const listing = await call(second,'trading/request-morty',{player_id:second.player_id,
+        owned_morty_id:legacy.owned_morty_id,requested_morty_id:'any',request_variant:'Normal',is_free_trade:true});
+    for (const actor of [first,second]) {
+        const view = await call(actor,'trading/get-trades',{use_friends:true});
+        assert.deepEqual(view.trade_attacks,[{net_id:legacy.owned_morty_id,attack_id:'AttackOutburst',
+            position:0,pp:0,pp_stat:12}]);
+    }
+    await release(second,legacy,409);
+    await post('/trading/cancel-trade',{trade_id:listing.trade.trade_id},200,{authorization:'Bearer '+second.session_id});
+    const [[original]] = await db.execute('SELECT attacks_array FROM owned_morties WHERE owned_morty_id=?',
+        [legacy.owned_morty_id]);
+    assert.equal(original.attacks_array,legacy.attacks_array);
+    await release(second,legacy);
+    assert.equal((await details(second)).owned_morties.length,1);
+    console.log('Verified legacy attack display on both trade boards, cancellation and release without AP refill');
     const friends = async s=>(await call(s,'session/friend/list')).friends.map(row=>row.player_id);
     assert.deepEqual(await friends(second),[first.player_id]);
     const removed = await call(second,'session/friend/remove',{player_id:first.player_id});
