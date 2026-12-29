@@ -2695,8 +2695,15 @@ app.post('/session/leave-room', async (req, res) => {
 			
 			//console.log("room id: ", String(room_id), "room:user-removed", {  room_id: String(room_id), player_id: String(player_id) }, player_id);
             
-            // Optional: If you want to explicitly wipe their room status in the DB upon leaving:
-            await pool.execute("UPDATE users SET room_id = NULL, state = NULL WHERE player_id = ?", [player_id]);
+            const [left] = await pool.execute(
+                "UPDATE users SET room_id = NULL, state = NULL WHERE player_id = ? AND session_id = ? AND room_id = ?",
+                [player_id, session_id, room_id]
+            );
+            if (left.affectedRows) {
+                const key = session_id.replaceAll("-", "").toLowerCase();
+                if (udpPlayers.get(key)?.roomId === room_id) unregisterPlayerUdpSession(key);
+                if (livePlayerPositions.get(player_id)?.roomId === room_id) livePlayerPositions.delete(player_id);
+            }
         }
 
         // 3. Send clean success response
@@ -9998,6 +10005,9 @@ function registerPlayerUdpSession(playerId, sessionHex, roomId) {
         lastSequence: undefined
     };
 
+    // A direct world transfer does not always include leave-room.
+    unregisterPlayerUdpSession(sessionHex);
+    if (livePlayerPositions.get(playerId)?.roomId !== roomId) livePlayerPositions.delete(playerId);
     udpPlayers.set(sessionHex, player);
     sessionHexToPlayerId.set(sessionHex, playerId); // reverse map for SSE kick
 

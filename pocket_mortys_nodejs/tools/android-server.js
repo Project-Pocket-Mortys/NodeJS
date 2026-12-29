@@ -21,7 +21,7 @@ async function stop(code) {
     finally { process.exit(code); }
 }
 
-async function movement(session,content) {
+async function movement(session,content,post,openSession) {
     const packet = Buffer.alloc(24);
     Buffer.from(session.session_id.replaceAll('-',''),'hex').copy(packet);
     packet.writeUInt16LE(1,16);
@@ -44,15 +44,48 @@ async function movement(session,content) {
             console.log('Verified emulator shell HTTP download of mpdata over temporary ADB reverse');
         } finally { await run('reverse','--remove',reverse); }
     }
-    const socket = require('node:dgram').createSocket('udp4');
-    try {
-        await new Promise((ok,fail)=>socket.send(packet,13001,'127.0.0.1',err=>err?fail(err):ok()));
-    } finally { socket.close(); }
+    const peer = await openSession('RoomPeer');
+    const auth = {session_id:peer.session_id};
+    const join = world_id=>post('/session/join-room',{...auth,world_id});
+    await join('1');
+    const dgram = require('node:dgram');
+    const sender = dgram.createSocket('udp4');
+    const receiver = dgram.createSocket('udp4');
+    const received = [];
+    receiver.on('message',msg=>received.push(msg));
     const positions = require('../lib/world').livePlayerPositions;
-    for (let i=0;i<80 && !positions.has(session.player_id);i++) await new Promise(resolve=>setTimeout(resolve,25));
-    const saved = positions.get(session.player_id);
-    assert.ok(saved && saved.x===37 && saved.y===58,'UDP position was not recorded');
-    console.log('Verified synthetic UDP position from host loopback');
+    const bytes = id=>Buffer.from(id.replaceAll('-',''),'hex');
+    const delay = require('node:timers/promises').setTimeout;
+    async function send(socket,user,x) {
+        const msg = Buffer.from(packet);
+        bytes(user.session_id).copy(msg);
+        msg[18] = x;
+        msg.writeUInt16LE(x,16);
+        await new Promise((ok,fail)=>socket.send(msg,13001,'127.0.0.1',err=>err?fail(err):ok()));
+        for (let i=0;i<80 && positions.get(user.player_id)?.x!==x;i++) await delay(25);
+        assert.equal(positions.get(user.player_id)?.x,x);
+        return Buffer.concat([bytes(user.player_id),msg.subarray(16)]);
+    }
+    async function relay(x,expected) {
+        const msg = await send(sender,session,x);
+        const seen = ()=>received.some(data=>data.equals(msg));
+        for (let i=0;i<(expected?80:8) && !seen();i++) await delay(25);
+        assert.equal(seen(),expected,'Unexpected relay result at x='+x);
+    }
+    try {
+        await send(receiver,peer,20);
+        await relay(37,true);
+        await join('2');
+        await relay(38,false);
+        assert.ok(!positions.has(peer.player_id));
+        await join('1');
+        await send(receiver,peer,21);
+        await relay(39,true);
+        assert.equal((await post('/session/leave-room',auth)).success,true);
+        await relay(40,false);
+        assert.ok(!positions.has(peer.player_id));
+        console.log('Verified same-room UDP relay and isolation after transfer, rejoin and leave');
+    } finally { sender.close(); receiver.close(); }
 }
 
 async function verify(content) {
@@ -77,13 +110,13 @@ async function verify(content) {
     }
     assert.equal(count,155);
     console.log('Verified all 155 local Android bundle responses');
-    const registered = await post('/user/register',{username:'DeviceCheck',player_avatar_ids:['AvatarRickDefault']});
-    assert.ok(registered.secret);
-    const login = await post('/user/login',{secret:registered.secret,consent_identifier:randomUUID()});
-    const url = new URL(login.session_url);
-    assert.equal(url.origin,'http://localhost:8087');
     const controller = new AbortController();
-    try {
+    async function openSession(username) {
+        const registered = await post('/user/register',{username,player_avatar_ids:['AvatarRickDefault']});
+        assert.ok(registered.secret);
+        const login = await post('/user/login',{secret:registered.secret,consent_identifier:randomUUID()});
+        const url = new URL(login.session_url);
+        assert.equal(url.origin,'http://localhost:8087');
         const response = await fetch(origin+url.pathname+url.search,
             {signal:AbortSignal.any([controller.signal,AbortSignal.timeout(15000)])});
         assert.equal(response.status,200);
@@ -97,6 +130,10 @@ async function verify(content) {
         assert.ok(text.startsWith('event: session:start\n'));
         const session = JSON.parse(text.split('\n')[1].slice(6));
         assert.equal(session.ping_url,'http://localhost:8087/session/ping-dynamic');
+        return session;
+    }
+    try {
+        const session = await openSession('DeviceCheck');
         const auth = {session_id:session.session_id};
         const profile = await post('/session/player-details',auth);
         assert.equal(profile.player_id,session.player_id);
@@ -108,7 +145,7 @@ async function verify(content) {
         assert.equal(room.room_udp_host,'10.0.2.2');
         assert.ok(room.wild_morties.length && room.bots.length);
         await post('/session/ping-dynamic',auth);
-        await movement(session,content);
+        await movement(session,content,post,openSession);
         console.log('Verified registration, login, SSE, player details, friends, dimensions, room entry and ping');
     } finally { controller.abort(); }
 }

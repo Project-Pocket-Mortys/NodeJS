@@ -17,3 +17,7 @@ The third command keeps the fixture alive. For a dedicated test installation alr
 The launcher requires NodeJS commit 3c3709ccc1097bc4bf8d1301d201a07e59c11bb9. It checks local and sibling pocket-mortys-php-server bytes against that Git tree and reads missing blobs with git show. Partial clones may fetch objects. Of 155 Android bundles compared, 154 matched PHP. Node spdata uses 350 starting slots and a slot cost of 10 where PHP uses 750 and 0. Node bytes take precedence.
 
 Only the in-memory manifest changes URLs and cache versions. Manifest/mpdata/spdata move from 1014/1050/1046 to 1015/1053/1047 to distinguish the PHP diagnostic cache (mpdata 1052). Keep later test releases distinct. The original Node mpdata provides no verified 1,000-coin Serum display. Keep that purchase disabled.
+
+## Movement regression
+
+The check opens two synthetic accounts with live session streams and two host UDP sockets. The receiver registers its address with a 24-byte movement packet. The sender moves at four distinct coordinates. The check verifies the sender player UUID and eight movement bytes in relays at x=37 and x=39. It checks for no matching packet after a direct world transfer at x=38 and after leave-room at x=40, with the sender position recorded in both cases. It also checks that the receiver's old position disappears. Before the fix, x=38 reached the previous room member. This exercises Node on loopback. Two-device UDP routing still needs a separate test.
