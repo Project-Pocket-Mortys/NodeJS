@@ -153,3 +153,25 @@ The same Android build restores three local flags. MPAnatomyParkFTUEInfo's const
 The server has no verified way to read those local flags. In the disposable check, migration 016 creates an empty park_wins table with unique first victories per account and stage. The account lock serializes admission, victory and the separate first-visit reward request. Each victory commits with the last turn, its item debit and encounter outcome. Retreat, loss and disconnect do not advance the stage. A local reset can replay an earlier stage before the avatar claim. Replays retain the first victory and still spend any items used. The claim requires three consecutive wins. Existing completed visits return the usual empty reward on retry even without win rows. No other dimension or normal launcher uses this gate.
 
 Run `node --test test/park.test.js` in the server folder. The test forces a failed victory insert, verifies rollback, reconnects, replays stage one, checks isolation between two trainers and races two final claims. The isolated database loader applies the additive migration twice. The Android transport rehearsal disconnects before the first READY and reconnects after every win, comparing each stored battle ID against a committed WIN before the final award.
+
+### Lost item and completion responses
+
+Run `node --test test/dimension-restart.test.js` with Docker available.
+The three-worker test uses the [Android callback order](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/dimension-progress-native.md)
+and a disposable level-15 trainer. Two workers exit after MariaDB commits
+and before Express sends the response.
+
+* After the first Dragon's Tear, sign in again. The previous session fails
+  authentication. Early completion, an item request in another world and
+  a scanner request before the blade all fail. Repeating the Tear request
+  in Anime succeeds without increasing its quantity.
+* After the Anime completion, sign in again. The completion check is true
+  and a repeat request returns an empty rewards array. The reloaded trainer
+  still has the original avatar selected and can select Frank.
+* Complete Anatomy Park and Froopyland, then sign in again. Verify all
+  completion flags, one copy of each item and avatar, unchanged balances
+  and Frank still selected. All three completion retries return no rewards.
+
+This exercises the standard quests-v1 profile without the optional park
+battle fixtures. The native dialogue and local save transitions remain
+unverified against Node.

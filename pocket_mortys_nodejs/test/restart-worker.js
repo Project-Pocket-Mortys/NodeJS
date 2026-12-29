@@ -5,13 +5,14 @@ const {mock} = require('node:test');
 const {EventEmitter} = require('node:events');
 const assert = require('node:assert/strict');
 const world = require('../lib/world');
-process.once('message',async ({connection,room,player,spawn,crash,raid,hunt,pit,advanceSeconds})=>{
+process.once('message',async ({connection,room,player,spawn,crash,raid,hunt,pit,quests,advanceSeconds})=>{
     assert.equal(connection.host,'127.0.0.1');
     assert.equal(connection.database,'shop_test');
     process.env.PM_NODE_GROWTH = 'campaign-v1';
     for (const mode of ['BOTS','ARENA','RAID','MOVING','DIMENSIONS']) delete process.env['PM_NODE_'+mode];
     if (raid) process.env.PM_NODE_RAID = 'asteroid-v1';
     if (hunt) process.env.PM_NODE_MOVING = 'hunt-v1';
+    if (quests) process.env.PM_NODE_DIMENSIONS = 'quests-v1';
     if (pit) process.env.PM_NODE_ARENA = 'encounter-v1';
     if (raid || hunt || pit) {
         mock.method(require('node:crypto'),'randomInt',n=>Math.floor(n/2));
@@ -44,11 +45,14 @@ process.once('message',async ({connection,room,player,spawn,crash,raid,hunt,pit,
         });
         world.activeSseConnections.set(player,()=>true);
     }
-    const boundary = pit ? {
+    const boundaries = {
         entry:['INSERT INTO pit_matches ',77],
         victory:['UPDATE pit_matches SET score_after=',78],
-        payout:['UPDATE pit_players SET grants=',79]
-    }[crash] : raid && crash==='payout' ? ['UPDATE asteroid_players SET grants=',73] : null;
+        payout:pit ? ['UPDATE pit_players SET grants=',79] : ['UPDATE asteroid_players SET grants=',73],
+        checkpoint:['UPDATE dimension_progress SET step=? WHERE',80],
+        completion:['UPDATE dimension_progress SET step=?,completed_at=',81]
+    };
+    const boundary = boundaries[crash];
     if (boundary) {
         const [statement,exitCode] = boundary;
         if (pit) world.activeSseConnections.set(player,()=>true);
@@ -81,7 +85,7 @@ process.once('message',async ({connection,room,player,spawn,crash,raid,hunt,pit,
     const delay = require('node:timers/promises').setTimeout;
     for (let i=0;i<200 && !world.SpawnedMorties.has(room);i++) await delay(10);
     assert.ok(world.SpawnedMorties.has(room));
-    if (!raid && !hunt && !pit) world.SpawnedMorties.set(room,[{wild_morty_id:spawn,state:'WORLD',morty_id:'MortyScruffy',
+    if (spawn) world.SpawnedMorties.set(room,[{wild_morty_id:spawn,state:'WORLD',morty_id:'MortyScruffy',
         is_shiny:'Shiny',placement:[1,2]}]);
     if (['before','after'].includes(crash)) world.activeSseConnections.set(player,event=>{
         if (event!=='battle:move-timer-started') return;
