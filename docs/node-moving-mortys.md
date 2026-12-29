@@ -30,6 +30,10 @@ Tests cover concurrent debits, replay, privacy, failed writes, damage across def
 
 ## Delayed battle cleanup
 
+Scheduling a future hunt updates `next_event_active` in the list response. Previously, comparing the complete update object caused that calendar change to send all three teleport frames again during the current battle. Node now compares the current event, shard, stop timestamps, dimension and waypoint. The next genuine jump and reconnect still include the latest calendar value. This is a replacement consistency rule. Android animation behavior remains unverified.
+
+The future hunt scheduling regression in `test/moving.test.js` uses a level-5 trainer, both easy-mode rooms and an open SSE connection. It adds a future event, enters grace and checks that the same fight still accepts an attack without a duplicate teleport. Advancing the disposable schedule by one cycle then abandons the first battle. After joining the new room the trainer can replay the purchase and retry with the same opponent ID and remaining HP. Only one pass and one debit persist.
+
 If a party operation holds the lock at teleport time, the server defers the abandonment. The stream must poll again with fresh event state and wait for the old encounter to close before announcing the new location. The busy-party regression in test/moving.test.js holds the lock for one poll and verifies the abandonment, grace frame, teleport sequence and final end frame on one connection. See [event rehearsal](node-android-bootstrap.md#optional-event-rehearsal) for the combined launcher check.
 
 A delayed calendar poll can finish after the player buys a pass and starts a battle in the next hunt. Before abandoning a mismatched battle, the stream checks the live event, shard, dimension, claim and teleport deadline again. If the battle is current, the server discards the stale poll. The delayed calendar test exercises two separate passes and verifies that the level-100 Pulsing opponent remains playable after the old poll returns.

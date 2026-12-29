@@ -189,6 +189,61 @@ async function stream(t,session_id) {
 }
 
 
+test('future hunt scheduling leaves combat alone until a real jump preserves damage and pass',async t=>{
+    fixed(t);
+    process.env.PM_NODE_DIMENSIONS='quests-v1';
+    t.after(()=>{delete process.env.PM_NODE_DIMENSIONS;});
+    await sql('UPDATE users SET level=5,xp=1000,xp_lower=1000,xp_upper=1500');
+    await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('other','2','1')");
+    const join = dimension=>post('session/join-room',{session_id,world_id:String(dimension)});
+    const paid = (await buy()).body;
+    const initial = paid.update_data;
+    assert.equal(initial.next_event_active,null);
+    const live = await stream(t,session_id);
+    assert.deepEqual(await live.wait('moving-mortys:post-teleport'),initial);
+    assert.equal((await join(initial.dimension)).status,200);
+    assert.equal((await start()).status,200);
+    const first = await live.wait('battle:start');
+    const turn = {session_id,battle_id:first.battle_id};
+    const nextStart = now+8000;
+    await sql('INSERT INTO moving_events SET ?',{event_id:randomUUID(),reward_morty_id:'MortyBacterium',
+        active_start:nextStart,grace_start:nextStart+3600,event_end:nextStart+7200});
+    await sql('UPDATE moving_events SET grace_start=? WHERE event_id=?',[now,event_id]);
+    await live.wait('moving-mortys:grace');
+    const calendar = (await list({session_id})).body.update_data;
+    assert.deepEqual(calendar,{...initial,next_event_active:new Date(nextStart*1000).toISOString()});
+    assert.equal((await post('session/battle/ready',turn)).status,200);
+    await live.wait('battle:move-timer-started');
+    const jumps = ()=>live.messages.filter(([name])=>name.endsWith('teleport')).map(([name])=>name);
+    const sequence = ['moving-mortys:pre-teleport','moving-mortys:teleport','moving-mortys:post-teleport'];
+    assert.deepEqual(jumps(),sequence);
+    assert.equal((await post('session/battle/move',{...turn,owned_morty_id,type:'ATTACK',move_id:'AttackOutburst'})).status,200);
+    assert.equal((await live.wait('battle:turn-result')).outcome,'CONTINUE');
+    const [{remaining_hp}] = await sql('SELECT remaining_hp FROM moving_passes');
+    assert.ok(remaining_hp>0 && remaining_hp<first.opponent.owned_morties[0].hp);
+    await sql('UPDATE moving_events SET active_start=active_start-600 WHERE event_id=?',[event_id]);
+    const location = await live.wait('moving-mortys:post-teleport',2);
+    assert.equal(location.shard_id,paid.shard_id);
+    assert.equal(location.next_event_active,calendar.next_event_active);
+    assert.notEqual(location.dimension,initial.dimension);
+    assert.deepEqual(jumps(),[...sequence,...sequence]);
+    assert.equal((await live.wait('battle:turn-result',2)).outcome,'ABANDONED');
+    assert.equal((await post('session/battle/ready',turn)).status,404);
+    assert.equal((await join(location.dimension)).status,200);
+    assert.equal((await buy()).body.shard_id,paid.shard_id);
+    assert.equal((await start()).status,200);
+    const retry = await live.wait('battle:start',2);
+    assert.notEqual(retry.battle_id,first.battle_id);
+    assert.equal(retry.opponent.owned_morties[0].hp,remaining_hp);
+    assert.equal(retry.opponent.active_owned_morty,first.opponent.active_owned_morty);
+    assert.equal((await post('session/battle/move',{session_id,battle_id:retry.battle_id,owned_morty_id,type:'RUN'})).status,200);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
+    assert.deepEqual(await sql('SELECT shard_id,remaining_hp FROM moving_passes'),[{shard_id:paid.shard_id,remaining_hp}]);
+    assert.equal((await live.wait('battle:turn-result',3)).outcome,'RUN');
+    await live.close();
+    await require('./stream').until(()=>!env.world.activeSseConnections.has(player_id));
+});
+
 test('real moving stream reconnects, abandons before teleport and sends end once',async t=>{
     const paid = await buy();
     await world(paid.body.update_data.dimension);

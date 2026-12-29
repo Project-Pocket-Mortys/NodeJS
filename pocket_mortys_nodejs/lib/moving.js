@@ -174,6 +174,13 @@ function credentials(req,list) {
     if (values.some(v=>typeof v!=='string' || !v || v!==values[0])) fail('NO_SUCH_PLAYER',401);
     return values[0];
 }
+// Scheduling the next hunt changes next_event_active without moving this target.
+function sameStop(a,b) {
+    return b && a.event_id===b.event_id && a.shard_id===b.shard_id &&
+        a.previous_timestamp===b.previous_timestamp && a.timestamp===b.timestamp &&
+        a.dimension===b.dimension && a.location.x===b.location.x && a.location.z===b.location.z;
+}
+
 function subscribe(pool,user,send,drain) {
     if (!enabled()) return ()=>{};
     let closed = false,timer,old,previous;
@@ -195,7 +202,7 @@ function subscribe(pool,user,send,drain) {
                 if (event.maintenance || old?.maintenance) emit('maintenance',event);
             }
             if (update && !update.has_claimed_reward && !event.maintenance &&
-                JSON.stringify(update)!==JSON.stringify(previous)) {
+                !sameStop(update,previous)) {
                 for (const part of ['pre-teleport','teleport','post-teleport']) emit(part,update);
             }
             old = event;
