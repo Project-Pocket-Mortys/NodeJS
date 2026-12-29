@@ -20,8 +20,13 @@ async function verifyTrade(db,post,first,second,streams) {
         return profile.owned_morties.find(m=>!active.owned_morty_ids.includes(m.owned_morty_id));
     }
     const a = spare(await details(first)),b = spare(await details(second));
+    const release = (user,m,expected=200,preview=false)=>post('/session/owned_morties/'+
+        (preview?'attempt-release-multiple':'release-multiple'),
+        {session_id:user.session_id,owned_morty_ids:[m.owned_morty_id]},expected);
+    await release(first,a,200,true);
     const request = await call(first,'trading/request-morty',{player_id:first.player_id,owned_morty_id:a.owned_morty_id,
         requested_morty_id:b.morty_id,request_variant:b.variant,is_free_trade:true});
+    await release(first,a,409);
     const trade_request_id = request.trade.trade_id;
     const board = await call(second,'trading/get-trades',{use_friends:true});
     assert.equal(board.trade_requests[0].trade_id,trade_request_id);
@@ -42,5 +47,16 @@ async function verifyTrade(db,post,first,second,streams) {
         assert.ok(await growth.read(db,saved));
     }
     console.log('Verified friend request, two captured spares, trade acceptance, private stream updates and retained growth');
+    await release(first,a,404);
+    const preview = await release(second,a,200,true);
+    assert.deepEqual(spare(await details(second)),a);
+    assert.deepEqual(await release(second,a),preview);
+    const reloaded = await details(second);
+    assert.equal(spare(reloaded),undefined);
+    assert.equal(reloaded.owned_morties.length,1);
+    assert.deepEqual(reloaded.decks,preview.decks);
+    await release(second,a,404);
+    assert.deepEqual((await call(second,'trading/get-trades')).completed_trades[0].trade_offer_id,offer.trade_offer_id);
+    console.log('Verified release reservations, transferred ownership, party reload and retained trade history');
 }
 module.exports = {verifyTrade};
