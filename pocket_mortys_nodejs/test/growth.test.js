@@ -217,6 +217,57 @@ test('bot start, rollback, retry and reload keep trainer and Morty progression t
     assert.equal((await query('SELECT * FROM bot_xp_awards')).length,1);
     assert.deepEqual(await credits(),{BattleCompletePvP:1,BattleWinPvP:1,PlayerLevelUp:1,MortyLevelUp:1});
 });
+test('unenrolled bot turns on a growth server persist counters and roll back a failed legacy victory',async()=>{
+    const f=await botFixture([{owned_morty_id:randomUUID(),morty_id:'MortyDefault',level:5,hp:30}],async()=>{
+        await query('DELETE FROM trainer_growth');
+        await query('DELETE FROM morty_growth');
+    });
+    assert.equal((await f.move()).status,200);
+    const [first]=await query('SELECT hp,xp FROM owned_morties');
+    assert.ok(first.hp<21);
+    assert.equal((await persistedAttacks())[0].pp,11);
+    assert.equal((await post('/session/battle/ready',{session_id:f.session_id,battle_id:f.battle_id})).status,200);
+    await query("CREATE TRIGGER no_legacy BEFORE UPDATE ON users FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try {
+        assert.equal((await f.move()).status,500);
+        assert.deepEqual(await query('SELECT hp,xp FROM owned_morties'),[first]);
+        assert.equal((await persistedAttacks())[0].pp,11);
+        assert.equal(f.events.filter(([name])=>name==='battle:turn-result').length,1);
+    } finally { await query('DROP TRIGGER no_legacy'); }
+    assert.equal((await f.move()).status,200);
+    assert.equal((await persistedAttacks())[0].pp,10);
+    const result=f.events.at(-1)[1].player_datas.player;
+    assert.deepEqual(result.rewards,[]);
+    assert.equal(result.player_xp_datas.streak,3);
+    assert.equal((await query('SELECT xp FROM owned_morties'))[0].xp,first.xp+result.xp_datas[0].xp_earned);
+    assert.deepEqual(await query('SELECT * FROM bot_xp_awards'),[]);
+});
+
+test('expiry after a bot XP receipt rolls back the award, challenges and AP on a growth server',async t=>{
+    const f=await botFixture();
+    await assign('weekly','ChallengePvPWin');
+    const battle=env.battles.get(f.battle_id);
+    const get=env.pool.getConnection.bind(env.pool);
+    t.mock.method(env.pool,'getConnection',async()=>{
+        const db=await get();
+        const execute=db.execute.bind(db);
+        db.execute=async(sql,args)=>{
+            const rows=await execute(sql,args);
+            if (sql.startsWith('INSERT INTO bot_xp_awards')) battle.deadline=Date.now()-1;
+            return rows;
+        };
+        return db;
+    });
+    assert.equal((await f.move()).status,409);
+    assert.deepEqual(await query('SELECT * FROM bot_xp_awards'),[]);
+    assert.deepEqual(await credits(),{});
+    assert.equal((await persistedAttacks())[0].pp,12);
+    assert.equal((await query('SELECT xp FROM users'))[0].xp,80);
+    assert.equal((await query('SELECT xp FROM owned_morties'))[0].xp,200);
+    assert.deepEqual(f.events.map(([,event])=>event.outcome),['ABANDONED']);
+    assert.equal(env.battles.has(f.battle_id),false);
+});
+
 test('bot retreats award neither trainer nor Morty XP',async () => {
     const {move} = await botFixture();
     assert.equal((await move('RUN')).status,200);

@@ -1,4 +1,5 @@
 'use strict';
+const {Battles,SpawnedBots} = require('./world');
 const challenges = require('./challenges');
 const growth = require('./growth');
 const {spend} = require('./attacks');
@@ -34,7 +35,7 @@ async function awardTrainer(db,user,row,enemy,result) {
     return false;
 }
 
-async function resolveAttack(pool,battle,session,active,enemy,project,moveId,won,lost=false) {
+async function resolveAttack(pool,battle,session,active,enemy,project,moveId,won,bot) {
     const db = await pool.getConnection();
     try {
         await db.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
@@ -55,17 +56,28 @@ async function resolveAttack(pool,battle,session,active,enemy,project,moveId,won
             row.morty_id !== active.morty_id || row.level !== active.level || row.xp !== active.xp ||
             !(active.hp > 0 && active.hp <= row.hp)) throw new Rejection(409,'FAILED');
         const inputs = await growth.read(db,row);
-        const attacks = inputs ? await spend(db,row,active,moveId) : null;
-        if (!inputs && moveId === 'AttackStruggle') throw new Rejection(409,'FAILED');
+        const validateBot = wild ? undefined : ()=>{
+            if (Battles.get(battle.battle_id)!==battle || !(battle.deadline>Date.now()) ||
+                bot.spawn.state!=='BATTLE' || !SpawnedBots.get(battle.room_id)?.includes(bot.spawn))
+                throw new Rejection(409,'FAILED');
+        };
+        if (!wild && row.hp!==active.hp) throw new Rejection(409,'FAILED');
+        const attacks = inputs || !wild ? await spend(db,row,active,moveId,{repairMaxima:!inputs}) : null;
+        if (!wild && bot.hp!==row.hp)
+            await db.execute('UPDATE owned_morties SET hp=? WHERE id=?',[bot.hp,row.id]);
+        if (wild && !inputs && moveId === 'AttackStruggle') throw new Rejection(409,'FAILED');
         if (!won) {
-            await challenges.commit(db,user,!wild && lost && inputs ? {BattleCompletePvP:1} : {});
+            await challenges.commit(db,user,!wild && bot.hp===0 && inputs ? {BattleCompletePvP:1} : {},validateBot);
             return {attacks};
         }
         const result = {xp_datas:[],attacks_to_learn:[]};
         if (!wild && !await awardTrainer(db,user,row,enemy,result)) {
+            // Pre-enrollment accounts keep legacy progression inside this same turn.
             if (inputs) throw new Rejection(409,'FAILED');
-            await db.rollback();
-            return {};
+            const reward = await bot.award(db,user);
+            validateBot();
+            await db.commit();
+            return {reward,attacks};
         }
         if (inputs) Object.assign(result,await awardMorty(db,row,active,inputs,enemy,wild,project));
         if (wild && !inputs) {
@@ -84,7 +96,7 @@ async function resolveAttack(pool,battle,session,active,enemy,project,moveId,won
             BattleCompletePvP:1,BattleWinPvP:1,
             PlayerLevelUp:(result.player_xp_datas?.player_datas[0]?.level ?? user.level)-user.level,
             MortyLevelUp:(result.xp_datas[0]?.owned_morty_datas.at(-1)?.level ?? row.level)-row.level
-        });
+        },validateBot);
         return {reward:result,attacks};
     } catch (err) {
         try { await db.rollback(); } catch { db.destroy(); }

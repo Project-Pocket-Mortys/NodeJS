@@ -4111,9 +4111,9 @@ function recordReplacement(battle,side,other,incoming) {
     }
 }
 
-async function legacyBotMortyXp(ownedMortyId,playerId,botTeam,wildOwnedMortyId,playerHp,db=pool) {
+async function legacyBotMortyXp(ownedMortyId,playerId,botTeam,wildOwnedMortyId,playerHp,db) {
     const [mortyRows] = await db.execute(
-        `SELECT level, xp, hp_stat, attack_stat, defence_stat, speed_stat
+        `SELECT level, xp, variant, hp_stat, attack_stat, defence_stat, speed_stat
          FROM owned_morties WHERE owned_morty_id = ? AND player_id = ? LIMIT 1`,
         [ownedMortyId, playerId]
     );
@@ -4176,7 +4176,7 @@ async function legacyBotMortyXp(ownedMortyId,playerId,botTeam,wildOwnedMortyId,p
         attack_stat:  newAttackStat,
         defence_stat: newDefenceStat,
         speed_stat:   newSpeedStat,
-        variant:      "Normal",
+        variant:      row.variant || "Normal",
         xp_lower:     updatedMortyProgress.xp_lower,
         xp_upper:     updatedMortyProgress.xp_upper
     };
@@ -4198,7 +4198,7 @@ async function legacyBotMortyXp(ownedMortyId,playerId,botTeam,wildOwnedMortyId,p
     }];
 }
 
-async function legacyBotTrainerXp(user,botPayload,playerId,db=pool) {
+async function legacyBotTrainerXp(user,botPayload,playerId,db) {
     // Calculate dynamic Trainer XP earned matching original game mechanics
     const playerLevel = parseInt(user.level, 10);
     const botLevel = botPayload.level;
@@ -4223,8 +4223,8 @@ async function legacyBotTrainerXp(user,botPayload,playerId,db=pool) {
         [newLevel, newXp, newXpLower, newXpUpper, playerId]
     );
     return {
-        streak: 0,
-        streak_old: 0,
+        streak: user.streak ?? 0,
+        streak_old: user.streak ?? 0,
         xp_earned: XP_EARNED_PVB,
         xp_multiplier: 0,
         player_datas: [{
@@ -5128,20 +5128,19 @@ if (battle.battle_type == "PvB") {
             String(m.owned_morty_id) !== String(wildOwnedMortyId) && Number(m.hp || 0) > 0);
         const enemy = botTeam.find(m => m.owned_morty_id === wildOwnedMortyId);
         const won = enemyHpAfter===0 && !nextBotMorty;
+        const hp = enemyHpAfter>0 ? playerHpAfter : playerHp;
+        const award = won ? async (db,user)=>{
+            const [[{xp,streak}]] = await db.execute('SELECT xp,streak FROM users WHERE id=?',[user.id]);
+            return {
+                xp_datas:await legacyBotMortyXp(ownedMortyId,playerId,botTeam,wildOwnedMortyId,playerHp,db),
+                player_xp_datas:await legacyBotTrainerXp({...user,xp,streak},botPayload,playerId,db)
+            };
+        } : undefined;
         const resolved = growth.enabled() ? await resolveAttack(pool,battle,sessionId,
-            {...battle.growth_actor,hp:playerHp},enemy,projectOwnedMorty,moveId,
-            won,enemyHpAfter > 0 && playerHpAfter === 0) :
+            battle.growth_actor,enemy,projectOwnedMorty,moveId,won,{hp,award,spawn:botPayload}) :
             await legacyTurn(pool,sessionId,battle,botPayload,battle.growth_actor,{
-                hp:enemyHpAfter>0 ? playerHpAfter : playerHp,
-                moveId,
-                item:usingItem ? {id:moveId,target,damage:knockout ? 0 : aiDamage} : undefined,
-                award:won ? async (db,user)=>{
-                    const [[{xp}]] = await db.execute('SELECT xp FROM users WHERE id=?',[user.id]);
-                    return {
-                        xp_datas:await legacyBotMortyXp(ownedMortyId,playerId,botTeam,wildOwnedMortyId,playerHp,db),
-                        player_xp_datas:await legacyBotTrainerXp({...user,xp},botPayload,playerId,db)
-                    };
-                } : undefined
+                hp,moveId,award,
+                item:usingItem ? {id:moveId,target,damage:knockout ? 0 : aiDamage} : undefined
             });
         campaignReward = resolved.reward;
 
@@ -5254,8 +5253,7 @@ if (battle.battle_type == "PvB") {
                 // No living bot Morties remain -> Process the actual victory.
                 outcome = "WIN";
 
-                xpDatas = campaignReward?.xp_datas ?? await legacyBotMortyXp(
-                    ownedMortyId,playerId,botTeam,wildOwnedMortyId,playerHp);
+                xpDatas = campaignReward.xp_datas;
             }
         }
     }
@@ -5287,8 +5285,7 @@ if (battle.battle_type == "PvB") {
 
 
     } else if (outcome === "WIN") {
-        const trainer = campaignReward ? campaignReward.player_xp_datas :
-            await legacyBotTrainerXp(userRows[0],botPayload,playerId);
+        const trainer = campaignReward.player_xp_datas;
         battle.state = 'ENDED';
 
         deliverCampaignFrame(battle, "battle:turn-result", {
@@ -5299,13 +5296,7 @@ if (battle.battle_type == "PvB") {
                 player: {
                     ...(trainer ? {player_xp_datas:trainer} : {}),
                     xp_datas: xpDatas,
-                    rewards: usingItem ? [] : [{
-                        type: "ITEM",
-                        item_id: "ItemCircuitBoard",
-                        quantity: 10,
-                        amount_received: 0,
-                        amount: 1
-                    }],
+                    rewards: [],
                     attacks_to_learn: campaignReward?.attacks_to_learn ?? [],
                     ...moveSummary()
                 },

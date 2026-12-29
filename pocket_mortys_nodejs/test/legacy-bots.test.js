@@ -371,3 +371,19 @@ test('a rejected counterattack write restores the item and the reserve for retry
     assert.ok((await saved()).hp<20);
     assert.equal(turns()[0].turn_datas[1].effect_datas[0].defender_morty_datas[0].owned_morty_id,'lead');
 });
+
+test('bot victory reports the saved variant, streak and only granted loot',async()=>{
+    await sql("UPDATE users SET streak=4 WHERE player_id='p'");
+    await sql("UPDATE owned_morties SET variant='Shiny',xp=200 WHERE player_id='p'");
+    await give('ItemCircuitBoard',3);
+    spawn.owned_morties[0].hp=10;
+    await begin();
+    await ready();
+    assert.equal((await move()).status,200);
+    const result=turns()[0].player_datas.player;
+    assert.equal(await stock('ItemCircuitBoard'),3);
+    assert.deepEqual(result.rewards,[]);
+    assert.deepEqual(result.xp_datas[0].owned_morty_datas.map(m=>m.variant),['Shiny','Shiny']);
+    assert.deepEqual([result.player_xp_datas.streak_old,result.player_xp_datas.streak],[4,4]);
+    assert.equal((await sql("SELECT streak FROM users WHERE player_id='p'"))[0].streak,4);
+});

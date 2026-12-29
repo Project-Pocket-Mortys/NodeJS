@@ -83,8 +83,8 @@ award leaves the turn open for retry within its deadline. Expiry rolls
 back the writes and releases the bot. The tests inject both failures.
 
 This uses existing Node damage and XP formulas. Default combat
-tuning remains open. The separate growth-enabled fallback
-for unenrolled saves still needs review. No migration or Android UI
+tuning remains open. The growth-enabled fallback
+for unenrolled saves is covered below. No migration or Android UI
 verification accompanies this change.
 
 ## Default party switches
@@ -126,11 +126,33 @@ distinguishes capture from damage items. Following the campaign bot
 replacement policy, a Meeseeks Box uses the active actor ID, defeats
 one opposing member and allows the next member to enter without a
 counterattack. Only the last knockout awards victory XP. The item result
-reports no additional loot. The older attack victory still includes an
-unverified Circuit Board entry. Original server payouts remain unknown.
+reports no additional loot. Attack victories also report no extra loot.
+Original server payouts remain unknown.
 
 Run `node --test test/legacy-bots.test.js` from the server directory.
 The tests inspect MariaDB and private events for duplicate healing,
 half revival, AP refill, invalid targets and multi-member knockouts.
 Injected failures during counterattack and trainer XP writes verify
 rollback and retry. Android playback remains unverified.
+
+## Default bot victory results
+
+The [Android completion analysis](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/battle-completion-contract.md#win-with-empty-xp-and-rewards)
+shows that IsRewardStateRequired at 0x1586248 skips empty reward lists.
+Default attacks previously announced a Circuit Board with quantity ten
+without writing any inventory change. The private WIN now carries
+`rewards: []` and retains the separate earned XP fields. Legacy level
+snapshots use the saved variant. Both streak fields reflect the existing
+trainer streak because this handler does not change it.
+
+With campaign growth enabled and campaign bots disabled, default bot
+attacks now save counter damage and AP in the same transaction as the
+award. When both growth receipts are absent the existing legacy XP rules
+apply without creating campaign enrollment. The server rechecks the
+encounter, room bot and turn deadline immediately before commit.
+The fallback still supports only attacks and retreat in this configuration.
+
+Run `node --test test/legacy-bots.test.js test/growth.test.js` to check
+inventory and Shiny level snapshots, retry after a failed legacy award,
+and expiry after a staged campaign award. These are server-side checks.
+Android rendering of this default trainer result remains unverified.
