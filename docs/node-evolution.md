@@ -53,3 +53,22 @@ Run `node tools/android-server.js --check` from pocket_mortys_nodejs. The [emula
 The disposable fixture provisions four normal level-5 Scruffy specimens with verified inputs and one battle item. The target starts at 215 XP with four HP missing and 7 of 12 Slam AP. The check uses the live deck editor, absorbs one donor then two, retries the transformation and verifies that only the new Unkempt ID remains on the active deck. Its HP is 18 of 22. Learning Fixer Upper early must fail.
 
 The evolved lead wins a generated wild encounter with Mr. Meeseeks. The turn result must include a level-up and Fixer Upper for the new ID. A repeated finishing move fails. After replacing the stream, the profile must match the final XP snapshot. Learning the new move then grants 18 AP while Slam stays at 7. The original numeric row must retain its IVs, gain the defeated species' EVs and have exactly one award for that battle.
+
+## From pickups to a wild victory
+
+Run `node --test test/capture-journey.js` from pocket_mortys_nodejs with Docker running. This opt-in test uses the disposable MariaDB fixture and the login-issued SSE URL on loopback. It inserts room definitions and supplies movement coordinates through the in-memory position map. Registration, inventory, rolls, captures, deck changes, absorption and combat all use the game server. The account starts with one starter, one chip and zero coins.
+
+1. Inspect the 56 generated encounters in seven rooms for a family requiring two or three donors and having an inherited damaging move. Collect pickups and follow their replacement events. Craft a supercharged battery and a chip. Spend 500 earned coins per purchased chip and reconcile stock with successful and failed capture attempts.
+2. Capture enough matching wild opponents at full health. After an unsuccessful throw, retreat if the fight continues and retry after healing. Replay successful throws and require HTTP 404. Check the number of durable captures against the collected group.
+3. Put the group in deck 1. Absorb one donor, check the partial point, then absorb the remaining donors. Verify the removed IDs and inherited attacks. A repeated transformation must fail. Log in again and compare the entire created Morty with the profile and the replacement ID with the active deck.
+4. Win a wild battle using an inherited attack. A repeated finishing move must fail. Sign in again and compare the complete saved Morty with its final XP snapshot. Trainer XP stays zero. The wallet and chip count must still match the pickup and purchase records.
+
+The fixture allows 1,000 pickups, 24 post-evolution battles and two minutes. Room composition, items, IVs and combat rolls vary. A missing compatible family or an exhausted test limit fails the run. The test does not exercise Android movement or the evolution animation.
+
+| Observed evolution | Pickups | Chips bought | Chips used | Captures | Final Morty XP |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Spoon to Fork | 79 | 4 | 11 | 4 | 157 |
+| Spoon to Fork | 67 | 5 | 12 | 4 | 155 |
+| Birdosaur to Volcan | 196 | 9 | 20 | 4 | 170 |
+
+These are examples from three independent runs of the Node replacement server.
