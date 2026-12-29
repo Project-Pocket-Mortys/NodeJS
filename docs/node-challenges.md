@@ -46,31 +46,34 @@ POST /session/challenge/list with session_id returns an array of challenge_id, t
 
 POST /session/challenge/claim-reward also takes challenge_id. It returns challenge_reward, challenge and reward with type, amount, amount_received, absolute quantity and item_id for items. Missing inputs return 400, invalid sessions 401, unknown or foreign IDs 404 and expired, incomplete, duplicate or blocked claims 409. The account lock and conditional claim update protect the grant. A stack exceeding ten rolls back the claim so the owner can retry before expiry.
 
-### Completion alerts across UTC reset
+### Completion alerts across claims and UTC reset
 
-The board timestamp determines which assignments receive progress. After
-commit, Node compares database time with the latest expiry among
-the objectives completed by this action. If all have expired it suppresses
-the private `challenge:complete` alert. An older unclaimed reward alone
-does not justify another notification. The purchase or friend approval
-still commits, and no credit transfers to the next day.
+The [Android handler at 0x17a6670](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/challenge-list-native.md)
+sets the reward indicator on receipt of `challenge:complete`. It does not
+inspect the payload for a challenge ID. A late alert after a successful
+claim could turn the indicator back on.
+
+Node records the assignment IDs completed by this action. After commit,
+one database query checks the owners, completion, claim status and UTC
+expiry of those IDs. Each owner with at least one remaining reward gets
+one private alert. An unrelated unclaimed reward cannot trigger the alert.
+A friendship can therefore notify only the player who has yet to claim.
 
 A purchase completing both daily and weekly objectives still sends one
 alert on a weekday reset while the weekly reward remains available. At
-Monday midnight UTC both expire. Friendship approval uses one timestamp
-to assign credit to both players and a second shared timestamp to check
-their new completions after commit. When a receipt confirms a lost commit
-acknowledgement, the clock read uses the pool because the original connection
-was discarded. If that read fails, the server suppresses the alert and
-returns the committed action's normal response. Reload the profile to check
-for a pending reward. Network delivery can still cross a deadline.
+Monday midnight UTC both expire. Progress stays on the original board.
+When recovery confirms a lost commit acknowledgement, the check uses
+the pool. If the read fails, the server suppresses the alert and returns
+the committed action's normal response. Claims and resets can still happen
+after this check. Purchase replies describe their own transaction. Reload
+the profile to reconcile later changes to balances and pending rewards.
 
-Run `node --test test/challenges.test.js`
-from the server directory. The tests move a disposable MariaDB session to
-midnight on the first progress write or at commit acknowledgement. They
-also simulate a failed clock read after a purchase. They verify private notifications,
-the pending flag, claim eligibility, next-day assignments and the original
-transaction's persistent effects. This is a Node consistency rule.
+Run `node --test test/challenges.test.js` from the server directory. The
+reset tests move a disposable MariaDB session to midnight during progress
+or commit. The `claimed before challenge alert` tests complete an HTTP
+claim between the first transaction's commit and acknowledgement. They
+verify both friendship participants, daily and weekly overlap, unrelated
+pending rewards, single payment, private alerts and reloaded balances.
 
 ### Claims across UTC reset
 

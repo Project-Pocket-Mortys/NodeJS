@@ -83,10 +83,10 @@ async function available(db,id) {
     return rows.length > 0;
 }
 
-async function advanceAndGetExpiry(db,user,actions,now) {
-    if (!enabled() || !Object.values(actions).some(n => n>0)) return 0;
+async function advanceAndGetCompletions(db,user,actions,now) {
+    if (!enabled() || !Object.values(actions).some(n => n>0)) return [];
     const rows = await boards(db,user,now);
-    let latestExpiry = 0;
+    const ids = [];
     for (const row of rows) {
         if (row.claimed_at !== null || row.progress >= row.target || !Object.hasOwn(actions,row.tag)) continue;
         const amount = actions[row.tag];
@@ -96,27 +96,33 @@ async function advanceAndGetExpiry(db,user,actions,now) {
         const [result] = await db.execute('UPDATE challenge_assignments SET progress=? WHERE challenge_id=? AND user_id=? AND progress=?',
             [next,row.challenge_id,user.id,row.progress]);
         check(result.affectedRows === 1);
-        if (next === row.target) latestExpiry = Math.max(latestExpiry,row.ends_at);
+        if (next === row.target) ids.push(row.challenge_id);
     }
-    return latestExpiry;
+    return ids;
 }
 
-// Read the database clock only after settlement. A clock outage must
-// neither report a committed debit as failed nor advertise a stale claim.
+// Android sets the reward flag on receipt. A claim or reset can finish
+// before COMMIT returns, so only signal still-pending completions from this action.
 async function notifyCompleted(db,completed) {
     if (!completed.length) return;
-    let at;
-    try { at = await timestamp(db); }
-    catch (error) {
-        console.error('Challenge notification clock unavailable',error.code ?? error.name);
+    let pending;
+    try {
+        const ids = completed.flatMap(entry=>entry.ids);
+        [pending] = await db.query('SELECT user_id,challenge_id FROM challenge_assignments '+
+            'WHERE challenge_id IN (?) AND ends_at>UNIX_TIMESTAMP() AND claimed_at IS NULL AND progress=target',[ids]);
+    } catch (error) {
+        // The original action is durable even when this read is unavailable.
+        console.error('Challenge notification check unavailable',error.code ?? error.name);
         return;
     }
-    for (const {member,until} of completed) if (at<until) alertOwner(member);
+    for (const {member,ids} of completed) {
+        if (pending.some(row=>row.user_id===member.id && ids.includes(row.challenge_id))) alertOwner(member);
+    }
 }
 
 // A failed write or failed commit must never notify the client.
 async function commit(db,user,actions={},beforeCommit,verifyCommit) {
-    const until = await advanceAndGetExpiry(db,user,actions);
+    const ids = await advanceAndGetCompletions(db,user,actions);
     if (beforeCommit) await beforeCommit();
     try {
         await db.commit();
@@ -125,7 +131,7 @@ async function commit(db,user,actions={},beforeCommit,verifyCommit) {
         // Receipt verification discards the uncertain transaction connection.
         db = recoveryPool;
     }
-    if (until) await notifyCompleted(db,[{member:user,until}]);
+    if (ids.length) await notifyCompleted(db,[{member:user,ids}]);
 }
 
 // Evaluate both boards against one UTC instant even if the second write crosses midnight.
@@ -133,8 +139,8 @@ async function commitFriendship(db,members) {
     const now = await timestamp(db);
     const completed = [];
     for (const member of members) {
-        const until = await advanceAndGetExpiry(db,member,{FriendAdd:1},now);
-        if (until) completed.push({member,until});
+        const ids = await advanceAndGetCompletions(db,member,{FriendAdd:1},now);
+        if (ids.length) completed.push({member,ids});
     }
     await db.commit();
     await notifyCompleted(db,completed);

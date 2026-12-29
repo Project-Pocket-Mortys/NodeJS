@@ -914,3 +914,51 @@ test('completion alert crossing reset during '+boundary+': '+scenario,async t=>{
         assert.deepEqual(await sql('SELECT item_id,quantity FROM owned_items'),[{item_id:'ItemSerum',quantity:1}]);
     }
 });
+
+// A second HTTP request can claim the reward after the server commits
+// progress but before the first connection receives its acknowledgement.
+for (const scenario of ['last reward','unrelated reward','weekly still due','friend sender','friend recipient'])
+test('claimed before challenge alert: '+scenario,async t=>{
+    const friend=scenario.startsWith('friend');
+    const recipient=scenario==='friend recipient';
+    let id;
+    if (friend) {
+        const pair=await friendshipBoards();
+        id=pair[Number(recipient)];
+        assert.equal((await invite()).status,200);
+    } else {
+        id=await seed('ChallengeItemPurchaseNumber',2);
+        if (scenario==='unrelated reward') await seed('ChallengeWildMorty75',75,'weekly');
+        else await seed('ChallengeSpendGrind',scenario==='weekly still due'?4750:0,'weekly');
+    }
+    events.length=0;
+    const session=recipient?'t':'s';
+    const acquire=env.pool.getConnection.bind(env.pool);
+    let receipt;
+    t.mock.method(env.pool,'getConnection',async ()=>{
+        const db=await acquire();
+        const commit=db.commit.bind(db);
+        t.mock.method(db,'commit',async ()=>{
+            await commit();
+            receipt=await claim(id,session);
+        },{times:1});
+        return db;
+    },{times:1});
+    const result=await (friend?respond(true):buy());
+    assert.equal(result.status,200);
+    assert.equal(receipt.status,200);
+    const pending=['unrelated reward','weekly still due'].includes(scenario);
+    assert.equal(receipt.body.challenge_reward,pending);
+    const expected=friend ? [recipient?'p':'q'] : scenario==='weekly still due'?['p']:[];
+    assert.deepEqual(events,expected.map(player=>[player,'challenge:complete','[]']));
+    assert.equal((await claim(id,session)).status,409);
+    const profile=(await post('player-details',{},session)).body;
+    assert.equal(profile.challenge_reward,pending);
+    if (friend) {
+        assert.equal(profile.owned_items.find(row=>row.item_id==='ItemGreatSerum').quantity,2);
+        assert.deepEqual(await progress(),[{progress:1},{progress:1}]);
+    } else {
+        assert.equal(profile.coins,950);
+        assert.equal(profile.owned_items.find(row=>row.item_id==='ItemSerum').quantity,1);
+    }
+});
