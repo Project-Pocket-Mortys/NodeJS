@@ -1,6 +1,6 @@
 'use strict';
 const {checkEventParty} = require('./encounter-windows');
-const {parseDeckArray,tradeLocked:locked,requireUnreserved} = require('./party');
+const {parseDeckArray,profileDeck,tradeLocked:locked,requireUnreserved} = require('./party');
 const {readReceipt} = require('./commit-receipt');
 const challenges = require('./challenges');
 
@@ -285,6 +285,7 @@ function installEvolution(app,pool,battles,project,projectLockProfile) {
             [user.id]);
         const [decks] = await db.execute('SELECT deck_id,owned_morty_ids FROM decks WHERE player_id=? ORDER BY id',
             [user.player_id]);
+        for (const d of decks) d.owned_morty_ids = await profileDeck(db,user.player_id,d.owned_morty_ids ?? []);
         return projectLockProfile(profile,decks);
     }));
 }

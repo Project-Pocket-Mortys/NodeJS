@@ -35,7 +35,7 @@ if (android) android.install(app);
 // Helper functions (assuming defined in scope)
 const mortyReward = require('./lib/morty-reward');
 const legacyTurn = require('./lib/legacy-turn');
-const {parseIdList, activeParty, parseDeckArray, legacyBattleParty} = require('./lib/party');
+const {parseIdList, activeParty, parseDeckArray, profileDeck, legacyBattleParty} = require('./lib/party');
 const toBool = (val) => val === true || val === 1 || String(val).toLowerCase() === 'true';
 
 // ---------------- 1. DATABASE CONFIGURATION ----------------
@@ -1401,9 +1401,7 @@ function projectLockProfile(user, deckRows) {
     // Format decks list
     const formattedDecks = deckRows.map(d => ({
         deck_id: parseInt(d.deck_id, 10),
-        owned_morty_ids: typeof d.owned_morty_ids === 'string'
-            ? parseDeckArray(d.owned_morty_ids)
-            : (d.owned_morty_ids || [])
+        owned_morty_ids: d.owned_morty_ids
     }));
 
     // Parse tags safely
@@ -1469,6 +1467,7 @@ async function loadPlayerSnapshot(session_id, currencyOnly) {
             db.execute(`SELECT morty_id, caught FROM mortydex WHERE player_id = ?`, [player_id])
         ]);
 
+        for (const d of deckRows) d.owned_morty_ids = await profileDeck(db,player_id,d.owned_morty_ids || []);
         await trading.projectReservations(db,player_id,mortyRows);
         const permits = await raid.permits(db,user);
         const challenge_reward = await challenges.available(db,user.id);
@@ -1501,7 +1500,7 @@ app.post('/session/player-details', async (req, res) => {
         }
 
         const activeDeckRow = deckRows.find(d => d.deck_id === user.active_deck_id);
-        const deckIds = activeDeckRow ? parseDeckArray(activeDeckRow.owned_morty_ids || "[]") : [];
+        const deckIds = activeDeckRow?.owned_morty_ids ?? [];
         
         const ownedMorties = [];
         const processedIds = new Set();
@@ -1518,7 +1517,7 @@ app.post('/session/player-details', async (req, res) => {
 
         const decks = deckRows.map(d => ({
             deck_id: parseInt(d.deck_id, 10),
-            owned_morty_ids: parseDeckArray(d.owned_morty_ids || "[]")
+            owned_morty_ids: d.owned_morty_ids
         }));
 
         let avatars = [];

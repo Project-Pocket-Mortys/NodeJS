@@ -451,3 +451,49 @@ for (const role of ['target','donor']) test('evolution deck integrity rejects a 
     assert.equal(result.status,200);
     assert.deepEqual(result.body.decks,updatedDecks(result.body.created.owned_morty_id));
 });
+
+test('profile, currency, favorite and deck responses preserve older UUID lists without rewriting them',async ()=>{
+    const raw=[' '+spare+', '+target+' ',JSON.stringify(donor),target];
+    const decks=[[spare,target],[donor],[target]].map((owned_morty_ids,deck_id)=>({deck_id,owned_morty_ids}));
+    for (const [i,text] of raw.entries()) await query('UPDATE decks SET owned_morty_ids=? WHERE deck_id=?',[text,i]);
+    const profile=await details();
+    assert.deepEqual(profile.decks,decks);
+    assert.deepEqual(profile.owned_morties.map(m=>m.owned_morty_id),[spare,target,donor]);
+    const currency=await post('player-details',{include:['currency']});
+    assert.deepEqual(currency.body.decks,decks);
+    assert.ok(!Object.hasOwn(currency.body,'owned_morties'));
+    const favorite=await post('owned_morties/lock',{owned_morty_id:target,is_locked:false});
+    assert.deepEqual(favorite.body.decks,decks);
+    assert.equal((await details()).owned_morties[1].is_locked,false);
+    await rejectDeck(()=>activate(1));
+    await reject(409);
+    assert.deepEqual((await query('SELECT owned_morty_ids FROM decks ORDER BY deck_id')).map(d=>d.owned_morty_ids),raw);
+    const updated=await edit([target,donor],1);
+    decks[1].owned_morty_ids=[target,donor];
+    assert.deepEqual(updated.body.decks,decks);
+    assert.deepEqual((await details()).decks,decks);
+    assert.deepEqual((await query('SELECT owned_morty_ids FROM decks ORDER BY deck_id')).map(d=>d.owned_morty_ids),
+        [raw[0],JSON.stringify([target,donor]),raw[2]]);
+    await reject(409);
+    assert.equal((await edit([spare,target],0)).status,200);
+    assert.equal((await edit([target],2)).status,200);
+    const result=await absorb();
+    assert.equal(result.status,200);
+    const evolved=result.body.created.owned_morty_id;
+    assert.deepEqual((await details()).decks.map(d=>d.owned_morty_ids),[[spare,evolved],[evolved],[evolved]]);
+});
+
+test('legacy profile fallback rejects ambiguous, unowned and malformed lists without a partial favorite write',async ()=>{
+    const alias='abcdefab-1234-4321-abcd-000000000001';
+    await query('UPDATE owned_morties SET owned_morty_id=? WHERE owned_morty_id=?',[alias,spare]);
+    for (const raw of [other,randomUUID(),alias.toUpperCase(),target+','+target,target+',',','+target,
+        JSON.stringify(target+','+spare),JSON.stringify(JSON.stringify(target)),[target,spare,donor,other,randomUUID(),randomUUID()].join(',')]) {
+        await query('UPDATE decks SET owned_morty_ids=? WHERE deck_id=2',[raw]);
+        const before=await snapshot();
+        for (const response of [await post('player-details'),await post('player-details',{include:['currency']}),
+            await post('owned_morties/lock',{owned_morty_id:target,is_locked:false})]) {
+            assert.deepEqual(response,{status:409,body:{error:{code:'FAILED'}}});
+        }
+        assert.deepEqual(await snapshot(),before);
+    }
+});

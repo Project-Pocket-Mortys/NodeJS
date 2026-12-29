@@ -99,6 +99,23 @@ module.exports = async function verify(pool,session,post,read,login) {
     assert.equal(caught.hp,hp);
     for (const key of Object.keys(bounds[0])) assert.equal(caught[key],enemy[key]);
     assert.deepEqual(caught.owned_attacks,enemy.owned_attacks.map(a=>a.attack_id===counter.attack_id ? {...a,pp:a.pp-1} : a));
+    // Simulate an older TEXT slot only after verifying the capture really added the reserve.
+    const deck_id = initial.active_deck_id;
+    const owned_morty_ids = [lead.owned_morty_id,caught.owned_morty_id];
+    const slot = async ()=> {
+        const [[row]] = await pool.execute('SELECT owned_morty_ids FROM decks WHERE player_id=? AND deck_id=?',[player_id,deck_id]);
+        return row.owned_morty_ids;
+    };
+    assert.deepEqual(JSON.parse(await slot()),owned_morty_ids);
+    const legacy = owned_morty_ids.join(', ');
+    await pool.execute('UPDATE decks SET owned_morty_ids=? WHERE player_id=? AND deck_id=?',[legacy,player_id,deck_id]);
+    const older = await call('player-details');
+    assert.deepEqual(older.decks.find(d=>d.deck_id===deck_id).owned_morty_ids,owned_morty_ids);
+    assert.deepEqual(older.owned_morties.map(m=>m.owned_morty_id),owned_morty_ids);
+    assert.equal(await slot(),legacy);
+    await call('deck/edit',{deck_id,owned_morty_ids});
+    assert.deepEqual(JSON.parse(await slot()),owned_morty_ids);
+    console.log('Verified older two-member profile and explicit deck repair after capture');
     // Exercise Struggle against a second spawn on this disposable account.
     // Recoil should force a switch before the opponent can counterattack.
     const exhausted = lead.owned_attacks.map(a=>({...a,pp:0}));

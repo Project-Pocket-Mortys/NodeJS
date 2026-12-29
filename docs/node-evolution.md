@@ -96,6 +96,31 @@ Collection mutations still reject repeated encoding, mixed escapes, scalar IDs, 
 
 Run `node --test test/release.test.js test/evolution.test.js test/wild.test.js` with the isolated MariaDB setup. The fixtures cover profile order, lock profile, release preview, confirmation, rollback on invalid decks, evolution across three decks, and a wild encounter ending in retreat. They use synthetic saves. Original player saves and Android presentation remain unverified.
 
+### Loading and repairing older single-ID and comma-separated slots
+
+Node's legacy battle reader accepts these TEXT forms, but a profile reload
+previously returned HTTP 500. Full and currency-only player details, favorite
+responses and the deck editor now display a bare UUID, a JSON-quoted UUID,
+or a comma-separated list of up to five UUIDs in saved order. The fallback
+checks distinct IDs, exact spelling and one owned row per ID in the same
+transaction. An invalid fallback returns 409 FAILED on profile and favorite
+requests. The editor continues to omit unreadable slots from its response
+so the player can correct another slot. Valid JSON arrays use the existing
+reader.
+
+This compatibility choice does not establish an original Android storage
+format. Reading never converts a deck. Explicitly save each affected slot
+with `/session/deck/edit` to store normal JSON. Activation of legacy text
+and collection rewrites remain subject to the strict decoder. The evolution
+tests check that absorption stays blocked until all affected slots are
+saved and then replaces the target across all three slots.
+
+Run `node tools/android-server.js --check --default-capture --emulator "$adb" emulator-5616`
+on the disposable launcher. After the starter catches a reserve, the check
+stages the two IDs as comma-separated text, reloads the ordered profile,
+checks that storage is unchanged, saves the deck explicitly and exercises
+a forced switch into the captured reserve.
+
 ## Interrupted collection changes
 
 Optional migration 022 adds collection_receipts. The isolated campaign fixture applies it twice to verify repeatability. Each successful absorb (partial or complete) and confirmed campaign release records a private UUID, user and operation in the same transaction as the collection edits. Preview requests write nothing. Account deletion cascades to receipts. No receipt field crosses the Android interface.

@@ -1,6 +1,6 @@
 'use strict';
 const {checkEventParty} = require('./encounter-windows');
-const {parseDeckArray,maxPartySize} = require('./party');
+const {profileDeck,maxPartySize} = require('./party');
 const {lockAccount,Rejection} = require('./account');
 const {reserveParty,inBattle,tradeLocked,decodeDeck,requireUnreserved} = require('./evolution');
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -24,7 +24,11 @@ async function snapshot(db,user,editing) {
     const decks = [];
     for (const row of rows) {
         let ids;
-        try { ids = parseDeckArray(row.owned_morty_ids); } catch { continue; }
+        try { ids = await profileDeck(db,user.player_id,row.owned_morty_ids); }
+        catch (err) {
+            if (err instanceof Rejection) continue;
+            throw err;
+        }
         if (Array.isArray(ids) && ids.length) decks.push({deck_id:row.deck_id,owned_morty_ids:ids});
     }
     let tags = [];
