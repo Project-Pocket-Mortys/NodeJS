@@ -111,6 +111,40 @@ test('coupon tutorial, insufficient funds, stale choice and admission rollback',
     assert.equal((await move()).status,200);
 });
 
+test('paid tutorial and spending credit roll back together before one concurrent admission',async ()=>{
+    const [{id:user_id}] = await sql('SELECT id FROM users');
+    const template_id = 'ChallengeSpendPremium';
+    const template = require('../lib/challenge-boards.json').weekly.templates[template_id];
+    const challenge_id = randomUUID();
+    await sql('INSERT INTO challenge_assignments SET ?',{user_id,template_id,challenge_id,
+        is_daily:0,ends_at:require('../lib/challenges').periods(Math.floor(now/1000)).weekly,
+        ...template,progress:template.target-2});
+    assert.equal(await energy(),5);
+    await sql('UPDATE pit_players SET energy=0,due=?',[now+1800000]);
+    const snapshot = async ()=> (await sql('SELECT coupons,progress FROM users JOIN challenge_assignments '+
+        'ON users.id=user_id WHERE challenge_id=?',[challenge_id]))[0];
+    await sql("CREATE TRIGGER fail_paid_progress BEFORE UPDATE ON challenge_assignments FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try {
+        assert.equal((await enter(false,true)).status,500);
+        assert.deepEqual(await snapshot(),{coupons:3,progress:template.target-2});
+        assert.deepEqual(await sql('SELECT payment FROM pit_matches'),[]);
+        assert.deepEqual(await sql('SELECT battle_id FROM wild_encounters'),[]);
+        assert.equal(last('challenge:complete'),undefined);
+        assert.equal(last('battle:start'),undefined);
+    } finally { await sql('DROP TRIGGER fail_paid_progress'); }
+    const attempts = await Promise.all([enter(false,true),enter(false,true)]);
+    assert.deepEqual(attempts.map(r=>r.status).sort(),[200,409]);
+    assert.deepEqual(await snapshot(),{coupons:1,progress:template.target});
+    assert.deepEqual(await sql('SELECT payment FROM pit_matches'),[{payment:'COUPONS'}]);
+    for (const name of ['challenge:complete','battle:start']) {
+        assert.equal(events.filter(([event])=>event===name).length,1);
+        assert.ok(!foreign.includes(name));
+    }
+    assert.equal((await move()).status,200);
+    assert.equal((await enter(false,true)).body.error.code,'NOT_ENOUGH_COUPONS');
+    assert.deepEqual(await snapshot(),{coupons:1,progress:template.target});
+});
+
 test('real win during grace, trainer XP, standings, atomic full tier and duplicate-safe claims',async ()=>{
     await sql("DELETE FROM owned_items");
     await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemMrMeeseek',1)",[player_id]);

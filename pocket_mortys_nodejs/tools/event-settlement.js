@@ -225,10 +225,51 @@ async function settle(pool,{session_id,player_id},post,read,reconnect,peer,peerR
     assert.deepEqual(await pendingPit(),[]);
     const refreshed = await reconnect();
     assert.equal((await refreshed('arena:event-started')).event_id,next.event_id);
-    await verifyHardcorePass(pool,call,refreshed,reconnect,hunt.update_data,saved,player_id);
+    const paid = await verifyPitPayments(pool,call,refreshed,reconnect,next,saved,peer);
+    await verifyHardcorePass(pool,call,paid.read,reconnect,hunt.update_data,paid.profile,player_id);
     console.log('Verified Fight Pit rollover, fresh energy and standings, expired claim and reconnect');
     console.log('Verified raid retry after clearing a full item stack and expanding 350 occupied slots to 450');
     console.log('Verified Pit and raid victories, claims, repeats, XP, wallet, inventory and both storage grants');
+}
+
+// Drive the second season using the actual energy and wallet from settlement.
+async function verifyPitPayments(pool,call,read,reconnect,event,saved,peer) {
+    const enter = (use_energy,status=200)=>call('arena/battle/bot',
+        {...event,use_energy,is_tutorial:true},status);
+    const energy = async fields=>(await call('arena/energy/fetch',{...event,...fields})).energy_amount;
+    await enter(false,409);
+    for (const remaining of [5,4,3,2,1,0]) {
+        const receipt = await enter(true);
+        assert.deepEqual([receipt.energy,receipt.used_energy],[remaining,remaining!==5]);
+        const start = await read('battle:start');
+        assert.equal(start.battle_type,'PvA');
+        await call('session/battle/move',{battle_id:start.battle_id,type:'RUN',
+            owned_morty_id:start.player.active_owned_morty});
+        const result = await read('battle:turn-result');
+        assert.deepEqual([result.battle_id,result.outcome],[start.battle_id,'RUN']);
+    }
+    assert.equal(await energy(),0);
+    assert.equal((await enter(true,409)).error.code,'NOT_ENOUGH_ENERGY');
+    assert.equal((await call('session/player-details')).coupons,saved.coupons);
+    const receipt = await enter(false);
+    assert.deepEqual([receipt.energy,receipt.used_energy],[0,false]);
+    const start = await read('battle:start');
+    assert.equal(start.battle_type,'PvA');
+    assert.ok(!Object.hasOwn(start.player,'coupons'));
+    await enter(false,409);
+    await read.disconnect();
+    const fresh = await reconnect();
+    assert.equal((await fresh('arena:event-started')).event_id,event.event_id);
+    await call('session/battle/ready',{battle_id:start.battle_id},404);
+    const profile = await call('session/player-details');
+    assert.deepEqual([profile.coins,profile.coupons],[saved.coins,saved.coupons-2]);
+    assert.equal(await energy(),0);
+    assert.equal(await energy({session_id:peer.session_id}),5);
+    const [rows] = await pool.execute('SELECT payment,score_after FROM pit_matches WHERE event_id=?',[event.event_id]);
+    assert.deepEqual(rows.map(row=>row.payment).sort(),['COUPONS',...Array(5).fill('ENERGY'),'TUTORIAL']);
+    assert.ok(rows.every(row=>row.score_after===(row.payment==='COUPONS'?null:0)));
+    console.log('Verified one free Pit tutorial, five energy debits and one paid entry retained after disconnect');
+    return {read:fresh,profile};
 }
 
 // Close the completed easy hunt and spend only coupons already in the settled profile.

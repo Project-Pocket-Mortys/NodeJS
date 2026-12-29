@@ -59,3 +59,15 @@ The tests use a temporary MariaDB 10.11 instance with loopback HTTP, real SSE an
 Pending reward discovery reads a list of candidate IDs. After locking each event, the server rechecks the database clock against that event's current reward window. Expired, removed or postponed candidates are skipped so other eligible seasons remain claimable. Direct claims for expired events still return HTTP 404. The two schedule-change tests in `test/arena.test.js` commit an update on a second connection between discovery and locking. They also verify that energy resets per event while the free tutorial remains account-wide.
 
 See [event entry and private stream loss](node-integration.md#event-entry-and-private-stream-loss) for payment rollback, disconnects during commit and retry behavior.
+
+## Tutorial payments after rollover
+
+Run `node --test test/arena.test.js` from pocket_mortys_nodejs. The paid tutorial test stages a weekly SpendPremium assignment two coupons below target and an exhausted energy meter. A MariaDB trigger rejects the progress write. The wallet, progress and admission records must roll back without private notifications. Two simultaneous retries then produce one paid match and one private completion alert. The next attempt after retreat fails with insufficient coupons.
+
+With a disposable Android emulator, set `$adb` to the SDK executable and replace the serial as needed.
+
+```powershell
+node tools/android-server.js --check --events --shop-preview --trading --emulator $adb emulator-5616
+```
+
+After the first season settles, the scripted trainer uses the new season's full meter. The first tutorial uses no energy. Repeating the tutorial flag spends the remaining five energy units over five entries. The check rejects premature coupon use and energy use at zero, then spends two earned coupons. A second request during that match must fail. Disconnect before READY and reconnect to verify the debit, the old battle ID's rejection, the other account's untouched energy and all seven payment records. This exercises the emulator shell transport and isolated server. Unity's tutorial screen and displayed wallet still need direct verification.
