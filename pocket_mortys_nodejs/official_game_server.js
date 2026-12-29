@@ -1568,15 +1568,7 @@ app.post('/session/player-details', async (req, res) => {
 // -------------------- 9. AVATAR MIGRATION --------------------
 
 const avatarImports = require('./lib/avatars');
-const migrateAvatars = avatarImports.migration(pool);
-app.post('/session/player-avatar/migrate', (req, res) => {
-    if (avatarImports.enabled()) return migrateAvatars(req,res);
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('X-Powered-By', 'Express');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-
-    return res.json({ success: true });
-});
+app.post('/session/player-avatar/migrate',avatarImports.migration(pool));
 
 // -------------------- 10. FRIEND LIST MANAGEMENT --------------------
 
@@ -5688,7 +5680,7 @@ app.post('/user/register', async (req, res) => {
         }
 
         const player_avatar_ids = data.player_avatar_ids || [];
-        if (avatarImports.enabled() && !avatarImports.validList(player_avatar_ids)) {
+        if (avatarImports.validateRegistration() && !avatarImports.validList(player_avatar_ids)) {
             return res.status(400).json({error:{code:'PLAYER_AVATAR_IDS_INVALID'}});
         }
         const avatar = player_avatar_ids[0] || null;
@@ -5853,134 +5845,6 @@ for (let morty of mortyRows) {
     }
 });
 challenges.install(app,pool,sendPrivateSSE);
-
-// POST /session/player-avatar/set-active
-app.post('/session/player-avatar/set-active', async (req, res) => {
-    // Set headers
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-
-    try {
-        const body = req.body || {};
-        const session_id = String(body.session_id || '');
-        const player_avatar_id = String(body.player_avatar_id || '');
-
-        // Parameter validation
-        if (!session_id || !player_avatar_id) {
-            return res.status(400).json({ success: false, error: "Missing parameters" });
-        }
-
-        // Update active avatar by session_id
-        const [result] = await pool.execute(`
-            UPDATE users
-            SET player_avatar_id = ?
-            WHERE session_id = ?
-            LIMIT 1
-        `, [player_avatar_id, session_id]);
-
-        // Check if any row was actually updated
-        if (result.affectedRows === 0) {
-            return res.status(401).json({ success: false, error: "Invalid session" });
-        }
-
-        // Respond
-        return res.status(200).json({ success: true });
-
-    } catch (e) {
-        console.error(e);
-        return res.status(500).json({ success: false, error: "Server error", detail: e.message });
-    }
-});
-
-// POST /session/player-avatar/buy
-app.post('/session/player-avatar/buy', async (req, res) => {
-    // Set headers
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-
-    try {
-        const body = req.body || {};
-        const session_id = String(body.session_id || '');
-        const player_avatar_id = String(body.player_avatar_id || '');
-
-        // Parameter validation
-        if (!session_id || !player_avatar_id) {
-            return res.status(400).json({ error: "Missing parameters" });
-        }
-
-        // Get player by session_id
-        const [rows] = await pool.execute(`
-            SELECT 
-                u.player_id,
-                u.coins,
-                u.player_avatar_id AS current_avatar,
-                oa.player_avatar_id AS owned_avatars
-            FROM users u
-            JOIN owned_avatars oa ON oa.player_id = u.player_id
-            WHERE u.session_id = ?
-            LIMIT 1
-        `, [session_id]);
-
-        const player = rows[0];
-
-        if (!player) {
-            return res.status(401).json({ error: "Invalid session" });
-        }
-
-        // Parse owned_avatars JSON array safely
-        let owned_avatars = [];
-        try {
-            if (typeof player.owned_avatars === 'string') {
-                owned_avatars = JSON.parse(player.owned_avatars);
-            } else if (Array.isArray(player.owned_avatars)) {
-                // mysql2 auto-parses JSON columns into native JS arrays/objects
-                owned_avatars = player.owned_avatars; 
-            }
-        } catch (e) {
-            owned_avatars = [];
-        }
-
-        if (!Array.isArray(owned_avatars)) {
-            owned_avatars = [];
-        }
-
-        // Add avatar if not already owned
-        if (!owned_avatars.includes(player_avatar_id)) {
-            owned_avatars.push(player_avatar_id);
-        }
-
-        // Write JSON array back to DB
-        await pool.execute(`
-            UPDATE owned_avatars
-            SET player_avatar_id = ?
-            WHERE player_id = ?
-        `, [JSON.stringify(owned_avatars), player.player_id]);
-
-        // Equip avatar if different from current
-        if (player.current_avatar !== player_avatar_id) {
-            await pool.execute(`
-                UPDATE users
-                SET player_avatar_id = ?
-                WHERE player_id = ?
-            `, [player_avatar_id, player.player_id]);
-        }
-
-        // Respond
-        return res.status(200).json({
-            coins: Number(player.coins),
-            coins_deducted: 0,
-            result: {
-                type: "AVATAR",
-                player_avatar_id: player_avatar_id
-            }
-        });
-
-    } catch (e) {
-        console.error(e);
-        return res.status(500).json({ error: "Server error", detail: e.message });
-    }
-});
-
 
 installShop(app, pool);
 require('./lib/storage-tutorial').install(app,pool,Battles);

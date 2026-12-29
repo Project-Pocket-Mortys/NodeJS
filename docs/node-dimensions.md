@@ -30,11 +30,23 @@ Run `node --test --test-name-pattern="default quest" test/shop.test.js` from poc
 
 ## Avatar ownership and selection
 
-With PM_NODE_GROWTH=campaign-v1 or PM_NODE_DIMENSIONS=quests-v1, POST /session/player-avatar/buy and /session/player-avatar/set-active accept session_id and player_avatar_id. Both share an account lock and the same ownership reader as dimension grants. Corrupt JSON, repeated IDs or multiple inventory rows reject the operation without replacing the save. Existing ownership lists are preserved. New registrations and imports in either profile use the checks below.
+On the baseline schema and in both isolated profiles, POST /session/player-avatar/buy and /session/player-avatar/set-active accept session_id and player_avatar_id. Both share an account lock and the same ownership reader as dimension grants. Corrupt JSON, repeated IDs or multiple inventory rows reject the operation without replacing the save. Existing ownership lists are preserved. All imports use the checks below. New registration validation remains specific to campaign growth and dimension quests.
 
 * Buy appends a new catalog ID once, selects it and returns absolute coins and coupons, coins_deducted 0 and the existing AVATAR result. No external payment is involved. Repeating a grant retains one copy. A failed selection rolls back the new ownership entry.
 * Set-active requires prior ownership and returns success true. Unknown catalog IDs return PLAYER_AVATAR_ID_INVALID. An unowned selection returns PLAYER_AVATAR_NOT_OWNED.
 * Pending a policy decision, the quests-v1 fixture blocks a new shop grant for the three rewards above with INVALID_PLAYER_AVATAR. Existing owners may select them. This safeguard is local policy. The client may still present these as free selections. Ownership does not complete the quest and completing it does not change the selected avatar.
+
+### Baseline avatar verification
+
+Run `node --test test/baseline-avatars.test.js` from pocket_mortys_nodejs.
+No migration or profile switch is required. The fixture races two imports
+against a free avatar purchase, verifies the exact acknowledgement array,
+checks both balances and reloads the selected avatar. It also checks
+session isolation, unowned selections and malformed ownership lists.
+The baseline keeps the existing zero-cost policy for catalog avatars.
+The three quest rewards remain restricted in the quests-v1 shop only.
+Importing an avatar supplies no evidence of completing a quest. Unity
+menu behavior remains unverified.
 
 ### Standalone dimension quests
 

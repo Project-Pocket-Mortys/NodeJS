@@ -49,7 +49,7 @@ again. A confirmed transaction can still lose its HTTP response. Android
 supplies no purchase ID to deduplicate a later HTTP request.
 
 Run `node --test test/shop.test.js test/challenges.test.js` in the server
-directory. The baseline tests omit the migration. The campaign fixture
+directory. The baseline tests run without the migration and then apply it twice to an existing save. The campaign fixture
 applies it twice and tests interrupted purchases before and after COMMIT,
 two simultaneous identical requests, failed receipt writes, failed
 challenge writes and a lost confirmation followed by an unavailable
