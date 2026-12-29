@@ -233,6 +233,7 @@ async function verify(content) {
         }
         if (trading) await require('./room-trade').verifyTrade(database.pool,post,session,peer,streams);
         if (preview) await require('./room-avatars').verifyAvatars(database.pool,session,post);
+        if (events) await require('./event-settlement').settle(database.pool,session,post,streams.get(session),reconnect.get(session),peer);
         assert.equal(routes.size,2);
         for (const endpoint of endpoints) assert.ok([...routes.values()].includes(endpoint));
         console.log('Verified session HTTP and SSE via',endpoints.length,'emulators');
