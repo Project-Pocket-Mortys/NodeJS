@@ -130,7 +130,7 @@ async function movement(session,signal,post,openSession,read) {
         const stale = Buffer.concat([bytes(session.player_id),retired.subarray(16)]);
         assert.ok(!receiver.messages.some(frame=>frame.equals(stale)));
     }
-    return {peer,moveTo:(x,y)=>send(sender,session,x,y),checkRotatedMovement};
+    return {peer,moveTo:(x,y,user=session)=>send(sender,user,x,y),checkRotatedMovement};
 }
 
 async function verifyBundles(content,base,label) {
@@ -356,6 +356,9 @@ async function verify(content,wildFixture,parkTeams) {
         console.log('Verified fresh login, retained collection, released opponent and retired UDP session');
         assert.equal(routes.size,2);
         for (const endpoint of endpoints) assert.ok([...routes.values()].includes(endpoint));
+        if (process.argv.includes('--craft-journey')) {
+            await require('./room-crafting')(database.pool,current,post,(x,y)=>moveTo(x,y,current),read);
+        }
         if (wildFixture) {
             // Reuse the primary test account after its ordinary progression checks.
             await database.pool.execute('UPDATE users SET level=30,xp=43500,xp_lower=43500,xp_upper=46500 WHERE player_id=?',

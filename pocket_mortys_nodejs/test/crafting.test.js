@@ -118,3 +118,32 @@ test('Quick Craft replays the sanitized Android 2.41 Serum exchange with the PHP
     assert.deepEqual(await craft(fixture.recipe_id),{status:200,body:fixture.response});
     assert.deepEqual(await sql('SELECT item_id,quantity FROM owned_items ORDER BY id'),fixture.response.owned_items);
 });
+
+test('craft every reachable recipe from room drops alone and identify missing ingredients',async ()=>{
+    const {coverage,fromPickups,required} = require('../tools/craft-coverage');
+    const {sources,reachable,missing} = coverage();
+    assert.deepEqual([sources.size,reachable.size],[17,18]);
+    assert.deepEqual(Object.fromEntries(missing),{
+        RecipeBreakfastMedley:['ItemChickenBiscuit','ItemIcedCoffee','ItemBreakfastBurger'],
+        RecipeSpicyBBQPizza:['ItemPizzaSlice','ItemBBQSauce','ItemJalapeno'],
+        RecipeToxicBundle:['ItemBenzene','ItemAcetaldehyde','ItemFormaldehyde'],
+        RecipeVapeIncineratingRocket:['ItemBigTube','ItemTrafficCone','ItemRocketFuel']
+    });
+    for (const id of missing.keys()) assert.throws(()=>fromPickups(id),/No pickup route/);
+    assert.deepEqual(Object.fromEntries(required(['RecipeSuperchargedBattery','RecipeSerum','RecipeSensationalSerum'])),
+        {ItemBattery:2,ItemTurbulentJuiceTube:1,ItemFleeb:1});
+    for (const id of reachable) {
+        await sql('DELETE FROM owned_items');
+        const plan = fromPickups(id);
+        for (const [item,n] of plan.stock) {
+            assert.ok(sources.has(item) && n<=10,item);
+            await stock(item,n);
+        }
+        for (const key of plan.sequence) {
+            const result = await craft(key);
+            assert.equal(result.status,200,key);
+            assert.equal(result.body.result.item_id,recipes[key].result.item_id);
+        }
+        assert.deepEqual(await sql('SELECT item_id,quantity FROM owned_items WHERE quantity>0'),[recipes[id].result],id);
+    }
+});

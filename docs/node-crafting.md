@@ -38,3 +38,43 @@ Campaign crafting and world item use now save a unique receipt in the same trans
 A new request can spend again. After losing a response, read session/player-details and reconcile stacks, target HP and pending rewards before deciding whether to repeat the action. A worker restart requires a fresh login and room entry. Receipts are internal and retained until account deletion.
 
 Run `node --test test/challenges.test.js test/collection-restart.test.js` from pocket_mortys_nodejs. The fault tests start with two sets of ingredients and two Serums and check both balances and challenge claims. The restart scenario evolves a Morty, crafts one Serum, then uses it on that Morty. Each commit is followed by process exit before the HTTP response.
+
+## Crafting from room pickups
+
+Run from the Node server directory. The first command reads local game
+tables only. The others use the disposable MariaDB setup.
+
+```sh
+node tools/craft-coverage.js RecipeFullRecover RecipeSensationalSerum
+node --test test/crafting.test.js
+node tools/android-server.js --check --craft-journey
+node tools/android-server.js --check --craft-journey --shop-preview --emulator "$adb" emulator-5616
+```
+
+The shared room and crate pool in `lib/pickup-pool.js` contains 17 item IDs
+with positive drop weights. With repeat collection, 18 of 22 Android recipes
+can be made from those drops. The planner prefers a direct drop when one
+exists. It prints an ordered sequence and the required stock. The HTTP
+test seeds each sequence with just its pickup ingredients, crafts all the
+intermediate parts and checks the sole remaining stack in MariaDB.
+
+| Recipe | Ingredients absent from room drops and recipe outputs |
+| --- | --- |
+| Breakfast Medley | Chicken Biscuit, Iced Coffee, Breakfast Burger |
+| Spicy BBQ Pizza | Pizza Slice, BBQ Sauce, Jalapeno |
+| Toxic Bundle | Benzene, Acetaldehyde, Formaldehyde |
+| Vape Incinerating Rocket | Big Tube, Traffic Cone, Rocket Fuel |
+
+These four recipes still accept existing stock. The coverage calculation
+excludes previous saves, shop purchases and event rewards. No new distribution
+rules are inferred from the recipe list.
+
+The optional launcher journey uses UDP movement and collects generated
+pickups until it has gained two Batteries, a Fleeb and a Turbulent Juice
+Tube. The check stops with a diagnostic after 200 collections. Each pickup
+must disappear and be replaced on the room stream. The trainer crafts a
+Supercharged Battery and a Serum, then combines them into Sensational Serum.
+The sale remains disabled pending Android price verification. Using it at
+full health must fail without charge. The fixture then stages an injury at
+one HP, uses the crafted item and checks saved HP, inventory and both
+balances. Coins found in crates count toward the final balance.
