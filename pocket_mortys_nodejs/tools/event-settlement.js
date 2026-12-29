@@ -275,6 +275,7 @@ async function settle(pool,{session_id,player_id},post,read,reconnect,peer,peerR
     await claimPit(404);
     assert.deepEqual(await pendingPit(),[]);
     await verifyRaidRollover(pool,call,reconnect,peer);
+    await require('./raid-status')(pool,player_id,call,await reconnect());
     const refreshed = await reconnect();
     assert.equal((await refreshed('arena:event-started')).event_id,next.event_id);
     const paid = await verifyPitPayments(pool,call,refreshed,reconnect,next,saved,peer);

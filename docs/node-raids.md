@@ -210,3 +210,35 @@ to advance a disposable MariaDB connection to the exact deadline during
 commit. The Android launcher with `--check --events` verifies a live
 pending reward's `event_state_next_timestamp` against the saved end time.
 These checks cover server timing and transport. Unity display remains open.
+
+## Damaging status attacks and forced replacements
+
+The isolated server uses the approved Killer Asteroid immunity rule.
+A level-5 MortyBandanaJerry learns AttackFanArt and AttackSoCold in the
+campaign catalog. In the Android effect definitions both start with a hit.
+The second effect attempts poison or paralysis. Against the boss that
+second effect reports `is_accurate: false` with no defender update. The
+first hit still consumes one AP and credits exactly its damage to the shard.
+
+Run from the Node server directory with the isolated database prerequisites.
+
+```sh
+node --test --test-name-pattern=raid.status.chains test/raid.test.js
+node tools/android-server.js --check --events --shop-preview --trading --emulator "$adb" emulator-5616
+```
+
+The HTTP tests cover both hits, a player miss and a boss miss. The emulator
+check uses the second synthetic shard. It adds a generated fighter to the
+disposable account, stages the lead at one HP, and keeps the original lead
+as a healthy reserve. After a knockout it verifies a single SWITCH action,
+retreats, reloads HP and AP, and compares the hit ledger with the score.
+A miss can require another attempt, capped at ten per attack. Each entry
+spends one test permit. The driver heals and restores the original deck.
+This exercises HTTP and SSE independently of Unity animation playback.
+
+An unusable reserve remains an open case. With an empty move list on
+the only living reserve, a one-HP lead was knocked out in a disposable
+raid. Entry consumed one permit and the server sent FORCE_SWITCH.
+Both the living reserve and a fainted member returned HTTP 409 on switch.
+A valid exhausted attack still supports AttackStruggle. The empty list
+does not. The replacement policy for that save condition is pending.

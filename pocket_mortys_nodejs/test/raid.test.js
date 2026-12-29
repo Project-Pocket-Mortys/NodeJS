@@ -1323,3 +1323,29 @@ test('raid pending list drops a reward expiring during rank settlement commit',a
     assert.deepEqual(await sql('SELECT final_rank,grants FROM asteroid_players'),[{final_rank:1,grants:null}]);
     assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:3}]);
 });
+
+for (const miss of ['neither','player','boss'])
+test('raid status chains credit direct hits and force one replacement, first miss by '+miss,async t=>{
+    let missed=false;
+    t.mock.method(require('node:crypto'),'randomInt',n=>{
+        if (!missed && ((miss==='player' && n===16777216) || (miss==='boss' && n===1000000))) {
+            missed=true;
+            return n-1;
+        }
+        return Math.floor(n/2);
+    });
+    const owner=await trainer('Immune');
+    const call=async (path,fields)=>{
+        const result=await owner.call(path,fields);
+        assert.equal(result.status,200,path+' '+JSON.stringify(result.body.error));
+        return result.body;
+    };
+    await require('../tools/raid-status')(env.pool,owner.player_id,call,owner.last);
+    const expected=miss==='neither'?2:3;
+    assert.deepEqual(await sql('SELECT permits FROM asteroid_players'),[{permits:50-expected}]);
+    const hits=await sql('SELECT credited FROM asteroid_hits');
+    assert.equal(hits.length,expected);
+    assert.equal(hits.filter(h=>h.credited===0).length,miss==='player'?1:0);
+    assert.deepEqual(await sql('SELECT total_damage FROM asteroid_events'),
+        [{total_damage:hits.reduce((sum,h)=>sum+h.credited,0)}]);
+});
