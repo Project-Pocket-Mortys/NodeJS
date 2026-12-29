@@ -12,6 +12,7 @@ module.exports = async function verify(pool,session,post,read,login,profile) {
     const {owned_morty_id} = profile.owned_morties[0];
     await pool.execute('DELETE FROM trainer_growth WHERE user_id=?',[user_id]);
     await pool.execute('DELETE FROM morty_growth WHERE owned_row_id IN (SELECT id FROM owned_morties WHERE player_id=?)',[player_id]);
+    await pool.execute('UPDATE owned_morties SET xp=215 WHERE player_id=? AND owned_morty_id=?',[player_id,owned_morty_id]);
     await pool.execute('DELETE FROM challenge_assignments WHERE user_id=?',[user_id]);
     const challenge_id = randomUUID();
     for (const template_id of ['ChallengePvPWin','ChallengePvPComplete50']) {
@@ -36,6 +37,11 @@ module.exports = async function verify(pool,session,post,read,login,profile) {
         await call('battle/move',move);
         const turn = await read('battle:turn-result');
         assert.equal(turn.outcome,i===bot.owned_morties.length-1?'WIN':'CONTINUE');
+        if (turn.outcome==='WIN') {
+            assert.deepEqual(turn.player_datas.player.attacks_to_learn,[
+                {owned_morty_id,attacks_available:[{attack_id:'AttackCry'}]}
+            ]);
+        }
     }
     await read('challenge:complete');
     await call('battle/move',move,404);
@@ -44,12 +50,19 @@ module.exports = async function verify(pool,session,post,read,login,profile) {
     assert.equal(rows.find(r=>!r.is_daily && r.tag==='BattleCompletePvP').progress,1);
     await call('challenge/claim-reward',{challenge_id});
     await call('challenge/claim-reward',{challenge_id},409);
+    await call('owned_morties/learn-attacks',{owned_morties:[
+        {owned_morty_id,attack_ids:['AttackOutburst',null,'AttackCry']}
+    ]});
     const fresh = await login();
     const saved = await post('/session/player-details',{session_id:fresh.session_id});
+    const starter = saved.owned_morties.find(m=>m.owned_morty_id===owned_morty_id);
+    assert.equal(starter.level,6);
+    assert.deepEqual(starter.owned_attacks.map(a=>[a.attack_id,a.position,a.pp]),
+        [['AttackOutburst',0,12],['AttackCry',2,2]]);
     const seeds = p=>p.owned_items.find(i=>i.item_id==='ItemMegaSeedSpeed')?.quantity ?? 0;
     assert.equal(seeds(saved),seeds(profile)+1);
     const [[receipt]] = await pool.execute('SELECT trainer_xp FROM bot_xp_awards WHERE battle_id=?',[battle_id]);
     assert.equal(saved.xp,profile.xp+receipt.trainer_xp);
     assert.deepEqual((await pool.execute('SELECT user_id FROM trainer_growth WHERE user_id=?',[user_id]))[0],[]);
-    console.log('Verified older trainer bot win, completion alert, single claim, victory receipt and reload');
+    console.log('Verified older trainer bot win, completion alert, single claim, victory receipt, Cry prompt, slot edit and reload');
 };

@@ -651,3 +651,42 @@ test('room bot poison persists until a committed cure and Meeseeks settles the f
     assert.equal(turns()[2].turn_datas[0].effect_value,6);
     assert.ok((await saved()).xp>125);
 });
+
+test('older bot win offers Cry privately and leaves move selection to the player',async()=>{
+    await sql("UPDATE owned_morties SET xp=200 WHERE player_id='p'");
+    spawn.owned_morties[0].hp=10;
+    await begin();
+    await ready();
+    assert.equal((await move()).status,200);
+    const player=turns()[0].player_datas.player;
+    assert.deepEqual(player.attacks_to_learn,[{owned_morty_id:'lead',attacks_available:[{attack_id:'AttackCry'}]}]);
+    assert.equal(neighbor.some(([key])=>key==='battle:turn-result'),false);
+    const before=await post('player-details');
+    assert.deepEqual(before.body.owned_morties[0].owned_attacks.map(a=>[a.attack_id,a.pp]),[['AttackOutburst',1]]);
+    const result=await post('owned_morties/learn-attacks',{owned_morties:[
+        {owned_morty_id:'lead',attack_ids:['AttackOutburst',null,'AttackCry']}
+    ]});
+    assert.equal(result.status,200);
+    const after=await post('player-details');
+    assert.deepEqual(after.body.owned_morties[0].owned_attacks.map(a=>[a.attack_id,a.position,a.pp]),
+        [['AttackOutburst',0,1],['AttackCry',2,2]]);
+});
+
+test('multi-level legacy victory reports every crossed threshold and skips equipped attacks',async()=>{
+    await sql("UPDATE owned_morties SET xp=200,attack_stat=11,defence_stat=10,speed_stat=10,attacks_array=? WHERE player_id='p'",
+        [JSON.stringify([{attack_id:'AttackOutburst',position:0,pp:2,pp_stat:12},
+            {attack_id:'AttackFlail',position:3,pp:0,pp_stat:require('../lib/attack-ap.json').AttackFlail}])]);
+    spawn.owned_morties[0].level=100;
+    await give('ItemMrMeeseek');
+    await begin();
+    await ready();
+    assert.equal((await use('ItemMrMeeseek')).status,200);
+    const player=turns()[0].player_datas.player;
+    assert.deepEqual(player.attacks_to_learn,[{owned_morty_id:'lead',attacks_available:[
+        {attack_id:'AttackCry'},{attack_id:'AttackBelch'}]}]);
+    const steps=player.xp_datas[0].owned_morty_datas;
+    assert.deepEqual(steps.map(m=>[m.level,m.xp,m.hp_stat,m.attack_stat]),[
+        [6,216,22,15],[7,343,24,19],[8,512,26,23],[9,729,28,27],[10,1000,30,31],[10,1114,30,31]]);
+    assert.deepEqual(await sql("SELECT level,xp,hp_stat,attack_stat FROM owned_morties WHERE player_id='p'"),
+        [{level:10,xp:1114,hp_stat:30,attack_stat:31}]);
+});

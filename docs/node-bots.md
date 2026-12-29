@@ -203,6 +203,28 @@ without writing any inventory change. The private WIN now carries
 snapshots use the saved variant. Both streak fields reflect the existing
 trainer streak because this handler does not change it.
 
+### Learning attacks after a legacy victory
+
+Default room bots now offer the active Morty's newly unlocked attacks in
+the private WIN result when the legacy XP award increases its level.
+The same rule applies on a migrated server when both growth records are
+absent. The source is the [multiplayer learnset](node-growth.md#evidence-and-choices).
+Node filters the levels crossed in this victory, sorts moves by level and
+omits equipped attacks even when their AP is zero. A species missing from
+the catalog yields no suggestions. Winning does not edit attack slots.
+
+The legacy XP calculation and stored final stats stay unchanged. Each
+crossed level now contributes a threshold snapshot using the existing
+additive stats. The last entry retains the final XP including carry-over.
+This extends the existing one-level response convention. The exact
+original multiplayer snapshot sequence remains unverified.
+
+Run `node --test test/legacy-bots.test.js`. At 200 XP the level-five
+starter wins 45 XP, unlocks Cry and keeps Outburst at one AP. A separate
+fixture uses a level-100 opponent and Meeseeks Box to reach 1,114 XP.
+Its thresholds are 216, 343, 512, 729 and 1,000. The starter already has
+Flail equipped, so only Cry and Belch appear in attacks_to_learn.
+
 With campaign growth enabled and campaign bots disabled, default bot
 attacks now save counter damage and AP in the same transaction as the
 award. When both growth receipts are absent the existing legacy XP rules
@@ -341,9 +363,11 @@ node --test --test-name-pattern="older bot victory" test/growth.test.js
 The check uses a fresh migrated database with default room bots. It removes
 the synthetic trainer and starter growth records, stages a weekly goal at
 49 wins, places the trainer beside a generated bot and supplies one
-Meeseeks Box per opponent. It verifies the private completion alert,
+Meeseeks Box per opponent. The starter begins at 215 XP. It verifies the private completion alert,
 one completion and one win, stale move rejection, one Speed Mega Seed
-after two claim attempts and trainer XP against the receipt after login.
+after two claim attempts and trainer XP against the receipt after login. It also checks the Cry prompt at level
+six, selects Cry in slot three and verifies two AP on Cry and twelve
+on Outburst after login.
 This checks HTTP and SSE from the emulator shell. Unity playback remains
 open. The database tests interrupt the commit reply both before and after
 persistence and race two claims. Neither path enrolls the older save.

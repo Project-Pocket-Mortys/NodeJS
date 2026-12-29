@@ -123,6 +123,11 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
                 result.reward = win.reward;
                 recorded = win.recorded;
             } else result.reward = {xp_datas:await award.morty(db),player_xp_datas:await award.trainer(db,user)};
+            const final = result.reward.xp_datas[0]?.owned_morty_datas.at(-1);
+            if (!inputs && final && final.level>row.level) {
+                const moves = growth.levelUnlocks(row.morty_id,row.level,final.level);
+                result.reward.attacks_to_learn = growth.attacksToLearn(row.owned_morty_id,active.owned_attacks,moves);
+            }
         } else if (mixed && hp===0) {
             // Completion belongs to the trainer even when the last fighter predates growth records.
             const reserve = battle.player.owned_morties.some(m=>m!==active &&

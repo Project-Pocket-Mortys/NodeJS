@@ -3631,64 +3631,31 @@ async function legacyBotMortyXp(ownedMortyId,playerId,botTeam,wildOwnedMortyId,p
 
     const updatedMortyProgress = calculateMortyLevelAndBounds(currentMortyLevel, currentMortyXp, xpEarned);
 
-    const levelDiff      = updatedMortyProgress.level - currentMortyLevel;
-    // Grow stats additively from current values — never reset to base
-    const newHpStat      = currentHpStat      + (levelDiff * 2);
-    const newAttackStat  = currentAttackStat  + (levelDiff * 4);
-    const newDefenceStat = currentDefenceStat + (levelDiff * 2);
-    const newSpeedStat   = currentSpeedStat   +  levelDiff;
+    // Keep the original additive legacy stats and the final carry-over snapshot.
+    const snapshot = (level,xp) => {
+        const gained = level-currentMortyLevel;
+        return {...growth.startingXp(level),level,xp,hp:playerHp,
+            hp_stat:currentHpStat+2*gained,attack_stat:currentAttackStat+4*gained,
+            defence_stat:currentDefenceStat+2*gained,speed_stat:currentSpeedStat+gained,
+            variant:row.variant || 'Normal'};
+    };
+    const steps = [];
+    for (let level=currentMortyLevel+1;level<=updatedMortyProgress.level;level++)
+        steps.push(snapshot(level,level**3));
+    const final = snapshot(updatedMortyProgress.level,updatedMortyProgress.xp);
+    steps.push(final);
 
     await db.execute(
        `UPDATE owned_morties
        SET level = ?, xp = ?, xp_lower = ?, xp_upper = ?, hp_stat = ?, attack_stat = ?, defence_stat = ?, speed_stat = ?
        WHERE owned_morty_id = ? AND player_id = ?`,
         [
-            updatedMortyProgress.level,
-            updatedMortyProgress.xp,
-            updatedMortyProgress.xp_lower,
-            updatedMortyProgress.xp_upper,
-            newHpStat,
-            newAttackStat,
-            newDefenceStat,
-            newSpeedStat,
-            ownedMortyId,
-            playerId
+            final.level,final.xp,final.xp_lower,final.xp_upper,
+            final.hp_stat,final.attack_stat,final.defence_stat,final.speed_stat,
+            ownedMortyId,playerId
         ]
     );
-
-    // 3. Construct response `xpDatas` array matching client expectations
-    if (updatedMortyProgress.didLevelUp) {
-        //console.log(`[PvB LEVEL UP] Morty ${ownedMortyId} reached level ${updatedMortyProgress.level}`);
-    }
-
-    const mortyDataEntry = {
-        level:        updatedMortyProgress.level,
-        xp:           updatedMortyProgress.xp,
-        hp:           playerHp,
-        hp_stat:      newHpStat,
-        attack_stat:  newAttackStat,
-        defence_stat: newDefenceStat,
-        speed_stat:   newSpeedStat,
-        variant:      row.variant || "Normal",
-        xp_lower:     updatedMortyProgress.xp_lower,
-        xp_upper:     updatedMortyProgress.xp_upper
-    };
-
-    return [{
-        owned_morty_id: ownedMortyId,
-        xp_earned:      xpEarned,
-        owned_morty_datas: updatedMortyProgress.didLevelUp
-            ? [
-                // First entry: snapshot at the exact level-up threshold
-                {
-                    ...mortyDataEntry,
-                    xp: updatedMortyProgress.xp_lower  // exactly level³
-                },
-                // Second entry: actual final XP after carry-over
-                mortyDataEntry
-            ]
-            : [ mortyDataEntry ]
-    }];
+    return [{owned_morty_id:ownedMortyId,xp_earned:xpEarned,owned_morty_datas:steps}];
 }
 
 // Apply the committed balance to the live party and the private turn payload.

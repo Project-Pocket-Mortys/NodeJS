@@ -64,6 +64,11 @@ function rebase(row,inputs,name,level) {
     const hp = row.hp === 0 ? 0 : Math.max(1,next.hp_stat - (row.hp_stat-row.hp));
     return {...next,hp};
 }
+function levelUnlocks(name,previous,level) {
+    // Legacy saves may contain species outside the shipped catalog.
+    const moves = catalog.get(name)?.learnset ?? [];
+    return moves.filter(m=>m.level>previous && m.level<=level).sort((a,b)=>a.level-b.level);
+}
 function attacksToLearn(owned_morty_id,equipped,unlocks) {
     const known = new Set(equipped.map(a => a.attack_id));
     const available = [...new Set(unlocks.map(a => a.attack_id))].filter(id => !known.has(id));
@@ -97,8 +102,7 @@ function victory(row,inputs,enemy,wild) {
         if (level < 100 && xp >= (level+1)**3) steps.push(snapshot(level,level**3));
     }
     steps.push(snapshot(level,xp));
-    const unlocks = species(row.morty_id).learnset.filter(m => m.level > row.level && m.level <= level)
-        .sort((a,b) => a.level-b.level);
+    const unlocks = levelUnlocks(row.morty_id,row.level,level);
     return {steps,evs,unlocks};
 }
 async function record(db,id,player,name,{ivs,evs}) {
@@ -124,4 +128,4 @@ async function evolve(db,row,name) {
     await db.execute('UPDATE morty_growth SET species=? WHERE owned_row_id=?',[name,row.id]);
     Object.assign(row,next);
 }
-module.exports = {enabled,startingXp,seedLevel,attacksToLearn,initial,stats,earned,victory,record,read,evolve};
+module.exports = {enabled,startingXp,seedLevel,levelUnlocks,attacksToLearn,initial,stats,earned,victory,record,read,evolve};
