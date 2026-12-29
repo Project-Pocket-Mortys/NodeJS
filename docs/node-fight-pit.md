@@ -71,3 +71,11 @@ node tools/android-server.js --check --events --shop-preview --trading --emulato
 ```
 
 After the first season settles, the scripted trainer uses the new season's full meter. The first tutorial uses no energy. Repeating the tutorial flag spends the remaining five energy units over five entries. The check rejects premature coupon use and energy use at zero, then spends two earned coupons. A second request during that match must fail. Disconnect before READY and reconnect to verify the debit, the old battle ID's rejection, the other account's untouched energy and all seven payment records. This exercises the emulator shell transport and isolated server. Unity's tutorial screen and displayed wallet still need direct verification.
+
+## Combat cutoff changes
+
+An earlier kickout can arrive while a player is choosing an action or waiting for readiness. The readiness endpoint checks the current event. The move endpoint locks the event and checks combat eligibility before applying effects. An expired encounter becomes `ABANDONED`, releases the party and sends the owner one private turn result. The original payment remains spent. No loss, score, XP or item use is recorded. The client may still finish a match during the grace period before kickout.
+
+The event stream also checks for interrupted matches so an idle player can recover before the original timer fires. When a poll suggests a match should end, cleanup rechecks the schedule under the party reservation. If a newer match is still valid or cleanup must wait, the stream discards the stale projection and retries with a fresh calendar. This prevents an erroneous `ENDED` between `ACTIVE` and `GRACE_NO_NEW_BATTLES`.
+
+Run `node --test test/arena.test.js` from the server folder. The shortened-schedule cases check readiness, a move and an idle SSE connection, including a heal after party release. A separate test injects an empty poll while the schedule stays active and checks that the next legitimate phase change arrives without a false expiry. These are isolated server tests. Unity presentation remains unverified.

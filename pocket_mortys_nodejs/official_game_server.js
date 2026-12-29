@@ -1202,7 +1202,17 @@ app.get('/sse', async (req, res) => {
     };
 
     sseSend("session:start", JSON.stringify(sessionPayload));
-    req.once("close",arena.subscribe(pool,sseSend));
+    req.once("close",arena.subscribe(pool,sseSend,async (rows,now)=>{
+        for (const battle of Battles.values()) {
+            if (battle.player_id!==player_id || battle.battle_type!=='PvA') continue;
+            const event = rows.find(row=>row.event_id===battle.meta.event_id);
+            if (!event || now<event.starts_at || now>=event.kickout_at) {
+                await expireCampaignBattle(battle,'pit');
+                if (Battles.has(battle.battle_id)) return false;
+            }
+        }
+        return true;
+    }));
     req.once("close",moving.subscribe(pool,user,sseSend,async (event,update)=>{
         for (const battle of Battles.values()) {
             if (battle.player_id!==player_id || !battle.huntEvent) continue;
@@ -3624,6 +3634,7 @@ async function expireCampaignBattle(battle,reason='timer',partyReserved=false) {
     if (!partyReserved && !release) return retry(200);
     try {
         // A pre-start poll or a deferred cleanup can run after a paid admission.
+        if (reason==='pit' && await arena.combatWindow(pool,battle.meta.event_id)) return;
         if (reason==='raid') {
             const {wire} = await raid.event(pool);
             if (['active','grace'].includes(wire?.current_state)) return;
@@ -3689,6 +3700,10 @@ app.post('/session/battle/ready', async (req, res) => {
         if (battle?.campaign) {
             if (battle.player_id !== playerId || battle.room_id !== roomId ||
                 battle.player._meta.session_id !== sessionId) return res.status(403).json({success:false});
+            if (battle.battle_type==='PvA' && !await arena.combatWindow(pool,battle.meta.event_id)) {
+                await expireCampaignBattle(battle,'pit');
+                return res.status(409).json({success:false});
+            }
             if (battle.huntEvent && !await moving.stillHere(pool,battle)) {
                 await expireCampaignBattle(battle,'teleport');
                 return res.status(409).json({success:false});

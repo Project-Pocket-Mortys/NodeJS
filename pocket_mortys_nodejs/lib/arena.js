@@ -28,14 +28,15 @@ async function visible(db,now) {
         'FROM pit_events WHERE visible_at<=? AND ends_at>? ORDER BY starts_at,event_id',[now,now]))[0];
 }
 // Each stream starts with a fresh projection. A slow database cannot overlap polls.
-function subscribe(pool,send) {
+function subscribe(pool,send,drain) {
     if (!enabled()) return ()=>{};
     let seen = new Map(),timer,closed = false;
     async function poll() {
         try {
             const now = await clock(pool);
             const rows = await visible(pool,now);
-            if (closed) return;
+            // Retry a stale calendar or a busy party without changing seen.
+            if (closed || (drain && !await drain(rows,now)) || closed) return;
             const current = new Map();
             for (const row of rows) {
                 const data = wire(row,now);
@@ -52,7 +53,9 @@ function subscribe(pool,send) {
             }
             seen = current;
         } catch (err) { if (!closed) console.error('Fight Pit stream',err.code ?? err.name); }
-        if (!closed) timer = setTimeout(poll,1000).unref();
+        finally {
+            if (!closed) timer = setTimeout(poll,1000).unref();
+        }
     }
     void poll();
     return ()=>{ closed = true; clearTimeout(timer); };
@@ -146,10 +149,15 @@ async function admit(db,user,request,battle,actions) {
         attacker_score:score,defender_score:score,found_opponent:true,used_energy:payment==='ENERGY',
         energy:amount,attacker_rank:index<0 ? rows.length+1 : index+1}};
 }
-async function record(db,user,battle,outcome,actions,entry) {
-    const id = battle.meta.event_id;
-    const {event,now} = await lock(db,id);
-    check(!event.settled_rewards && now>=event.starts_at && now<event.kickout_at,'ARENA_NOT_ACTIVE');
+async function combatWindow(db,id,forUpdate=false) {
+    const [[event]] = await db.execute('SELECT event_id,starts_at,kickout_at,settled_rewards IS NOT NULL AS settled '+
+        'FROM pit_events WHERE event_id=?'+(forUpdate?' FOR UPDATE':''),[id]);
+    const now = await clock(db);
+    if (!event || event.settled || now<event.starts_at || now>=event.kickout_at) return null;
+    return {event,now};
+}
+async function record(db,user,battle,outcome,actions,entry,{event,now}) {
+    const id = event.event_id;
     const [[match]] = await db.execute('SELECT score_after,start_hash FROM pit_matches WHERE battle_id=? AND event_id=? AND user_id=? FOR UPDATE',
         [battle.battle_id,id,user.id]);
     check(match && match.score_after===null && match.start_hash===snapshotHash(entry));
@@ -273,4 +281,4 @@ function install(app,pool,start,busy) {
         });
     }
 }
-module.exports = {wire,clock,snapshotHash,subscribe,playable,admit,record,install};
+module.exports = {wire,clock,snapshotHash,subscribe,playable,admit,combatWindow,record,install};

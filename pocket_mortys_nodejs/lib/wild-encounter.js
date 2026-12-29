@@ -242,13 +242,14 @@ async function move(pool,session,battle,request,spawn,project) {
         check(enemy && enemy.owned_morty_id === battle.opponent.active_owned_morty &&
             equal(enemies,battle.opponent.owned_morties));
         const pass = hunt ? await moving.validate(db,user,entry,enemy) : null;
+        const shard = raiding ? await raid.refresh(db,user,entry,battle) : null;
+        const window = pit ? await arena.combatWindow(db,battle.meta.event_id,true) : null;
+        if ((special && !shard && !pass) || (pit && !window)) {
+            await db.execute("UPDATE wild_encounters SET outcome='ABANDONED' WHERE battle_id=?",[battle_id]);
+            return {abandoned:true};
+        }
         let eventDeadline;
         if (special) {
-            const shard = raiding ? await raid.refresh(db,user,entry,battle) : null;
-            if (!shard && !pass) {
-                await db.execute("UPDATE wild_encounters SET outcome='ABANDONED' WHERE battle_id=?",[battle_id]);
-                return {abandoned:true};
-            }
             enemy.hp = raiding ? shard.hp : pass.remaining_hp;
             eventDeadline = raiding ? shard.cleanup : battle.kickout;
         }
@@ -378,7 +379,7 @@ async function move(pool,session,battle,request,spawn,project) {
         if (bot && earnsProgress && ['WIN','LOSE'].includes(outcome)) actions.BattleCompletePvP = 1;
         if (park && outcome==='WIN') await dimensions.recordParkWin(db,user,spawn.parkStage,battle_id);
         if (hunt) await moving.save(db,user,pass,enemy,player,project,battle.kickout);
-        if (pit) eventDeadline = await arena.record(db,user,battle,outcome,actions,entry);
+        if (pit) eventDeadline = await arena.record(db,user,battle,outcome,actions,entry,window);
         const [saved] = await db.execute('UPDATE wild_encounters SET current_json=?,outcome=?,captured_row_id=?,'+
             'turn_number=turn_number+1,next_roll=? WHERE battle_id=? AND turn_number=? AND outcome=\'ACTIVE\'',
             [JSON.stringify(currentRoster),['CONTINUE','FORCE_SWITCH'].includes(outcome) ? 'ACTIVE' : outcome,captured,crypto.randomInt(255),battle_id,turn]);

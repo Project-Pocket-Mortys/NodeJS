@@ -613,3 +613,54 @@ test('Fight Pit turn crossing kickout rolls back the finishing item, score and X
     assert.equal((await move('ITEM','ItemMrMeeseek')).status,200);
     assert.deepEqual(await sql('SELECT score,energy FROM pit_players'),[{score:25,energy:4}]);
 });
+
+for (const stage of ['ready','move','stream'])
+test('shortened Pit schedule releases the party at kickout during '+stage,async t=>{
+    const {stream,until} = require('./stream');
+    const live = stage==='stream' ? await stream(env,t,session_id) : null;
+    assert.equal((await enter()).status,200);
+    if (live) await until(()=>live.messages.some(([name])=>name==='battle:start'));
+    const [battle_id] = env.battles.keys();
+    if (stage==='move') assert.equal((await ready()).status,200);
+    await sql('UPDATE pit_events SET closes_at=?,kickout_at=?',[now-2000,now-1000]);
+    if (stage==='ready') assert.equal((await ready()).status,409);
+    if (stage==='move') assert.equal((await move('ATTACK','AttackOutburst')).status,409);
+    const messages = live?.messages ?? events;
+    if (live) await until(()=>messages.some(([name])=>name==='battle:turn-result'));
+    assert.equal(env.battles.has(battle_id),false);
+    assert.deepEqual(messages.filter(([key])=>key==='battle:turn-result').map(([,data])=>data.outcome),['ABANDONED']);
+    assert.equal((await post('/session/battle/ready',{battle_id})).status,404);
+    assert.deepEqual(await sql('SELECT outcome,turn_number FROM wild_encounters'),[{outcome:'ABANDONED',turn_number:0}]);
+    assert.deepEqual(await sql('SELECT score,energy,achieved_at FROM pit_players'),[{score:0,energy:4,achieved_at:null}]);
+    assert.equal((await post('/session/heal')).status,200);
+    if (live) {
+        await live.close();
+        await until(()=>!env.world.activeSseConnections.has(player_id));
+    }
+});
+
+test('a stale Fight Pit poll cannot end a live match or announce a false expiry',async t=>{
+    const {stream,until} = require('./stream');
+    const live = await stream(env,t,session_id);
+    await until(()=>live.messages.some(([key])=>key==='arena:event-started'));
+    assert.equal((await enter()).status,200);
+    const execute = env.pool.execute.bind(env.pool);
+    let stale = false;
+    t.mock.method(env.pool,'execute',async (statement,args)=>{
+        if (!stale && statement.includes('FROM pit_events WHERE visible_at')) {
+            stale = true;
+            return [[],[]];
+        }
+        return execute(statement,args);
+    });
+    await until(()=>stale);
+    await sql('UPDATE pit_events SET closes_at=?',[now]);
+    await until(()=>live.messages.some(([key,data])=>key.startsWith('arena:') && data.current_phase==='GRACE_NO_NEW_BATTLES'));
+    assert.deepEqual(live.messages.filter(([key])=>key.startsWith('arena:')).map(([,data])=>data.current_phase),
+        ['ACTIVE','GRACE_NO_NEW_BATTLES']);
+    assert.equal(env.battles.size,1);
+    const [battle_id] = env.battles.keys();
+    assert.equal((await post('/session/battle/ready',{battle_id})).status,200);
+    await live.close();
+    await until(()=>!env.world.activeSseConnections.has(player_id) && !env.battles.size);
+});
