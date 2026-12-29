@@ -201,6 +201,42 @@ From the Node server folder run `node tools/android-server.js --check --shop-pre
 
 The test pairs labels in numerical order with MortyBacterium and MortyMutantFlu at the lead's level. It spends six staged Meeseeks Boxes, rejects capture, stale results and concurrent starts, checks unchanged XP, collection and wallets, and verifies that completion still requires the separate avatar callback. The encounter ledger and regular item-use counters apply. The test supplies no trainer win credit, XP, dex progress or extra payout. These fixtures establish neither original balance nor Unity playback. Before enabling gameplay, resolve team selection, reward policy and how to reconcile an existing partial client save with an empty server history. Verify native starts, results, retry and the final avatar screen.
 
+### Optional peer roster rehearsal
+
+Use `--park-peer-fixture` on the disposable launcher to try the three teams
+described in [RE Online's pinned Park notes](https://github.com/molnarnoah/Pocket-Mortys-RE-Online/blob/f7b2a96aaaa134555790ff053660d2599c624de4/src/routes/pm.ts#L1565-L1598).
+Keep this separate from `--park-fixture`, which retains its two opponents
+per stage. The ordinary server has neither roster enabled.
+
+| Invitation | Species in encounter order | Android label suffix | Level relative to best party member |
+| --- | --- | --- | --- |
+| AnatomyParkFTUE1 | Flu | 1 | ?1 |
+| AnatomyParkFTUE2 | Default, Hobo | 2, 3 | ?1, ?1 |
+| AnatomyParkFTUE3 | Shadow, Blob, Pale | 4, 6, 5 | 0, ?1, ?1 |
+
+UnityPy inspection of the Android 1011 text bundle identified suffixes
+1 through 6 as Hepatitis A, Gonorrhea, Hepatitis C, Tuberculosis, Bubonic
+Plague and E. Coli in the English label fields. That ordering puts Blob
+before Pale under the peer mapping. Android confirms the labels only.
+The peer attributes species choices to video observations, explicitly
+guesses Default and infers scaling from a level-81 party. The rehearsal
+uses the highest level in the locked active deck, including reserves,
+and clamps results to levels 1 through 100. Requests cannot supply teams.
+The existing checkpoint and avatar rules apply without extra rewards.
+
+From the server folder, with Docker and the Android assets available, run
+
+```sh
+node --test test/park.test.js test/park-peer.test.js
+node tools/android-server.js --check --shop-preview --park-peer-fixture --events --emulator "$adb" emulator-5616
+```
+
+The tests check opening attacks at all 100 levels and a level-5 lead with
+a level-81 reserve. The emulator shell check exercises HTTP and SSE, an
+interrupted invitation, six Meeseeks knockouts, reconnects, three stored
+wins and the separate first-visit award. Unity rendering, actual sprite
+matches, ordinary combat balance and old partial quest saves remain open.
+
 ### Interactive Park rehearsal
 
 The isolated launcher accepts `--park-fixture` for a disposable test account

@@ -168,7 +168,7 @@ async function verifyBundles(content,base,label) {
     return manifest;
 }
 
-async function verify(content,wildFixture) {
+async function verify(content,wildFixture,parkTeams) {
     const routes = new Map();
     const endpoints = [];
     for (const device of devices) endpoints.push(await device.http(port));
@@ -296,7 +296,7 @@ async function verify(content,wildFixture) {
             await preview.compareOffers(content.files.get(path),database.pool,peer,post);
         }
         if (trading) await require('./room-trade').verifyTrade(database.pool,post,session,peer,streams);
-        if (preview) await require('./room-avatars').verifyAvatars(database.pool,session,post,reconnect.get(session),moveTo);
+        if (preview) await require('./room-avatars').verifyAvatars(database.pool,session,post,reconnect.get(session),moveTo,parkTeams);
         if (events) await require('./event-settlement').settle(database.pool,session,post,streams.get(session),reconnect.get(session),peer,streams.get(peer));
         await require('./room-evolution').verifyEvolution(database.pool,session,post,reconnect.get(session));
         await require('./room-bot-challenge').verifyBotChallenge(database.pool,session,peer,post,reconnect,moveTo);
@@ -390,9 +390,10 @@ async function main() {
         console.log('Peer wild rosters and experimental division weights enabled for this disposable fixture only.');
     }
     const parkTeams = require('./park-fixture').launcherTeams({
-        checkOnly,preview:!!preview,requested:process.argv.includes('--park-fixture')
+        checkOnly,preview:!!preview,requested:process.argv.includes('--park-fixture'),
+        peer:process.argv.includes('--park-peer-fixture')
     });
-    if (parkTeams) console.log('Synthetic Anatomy Park teams enabled for this disposable database only.');
+    if (parkTeams) console.log('Anatomy Park fixture enabled:',process.argv.includes('--park-peer-fixture')?'peer':'synthetic');
     const content = assets(resolve(__dirname,'../../../pocket-mortys-php-server'),!!preview);
     database = await createDatabase();
     let launching;
@@ -450,7 +451,7 @@ async function main() {
         process.stdin.on('data',data=>{if (data.trim()==='stop') void stop(0);});
     }
     if (checkOnly) {
-        await verify(content,wildFixture);
+        await verify(content,wildFixture,parkTeams);
         await stop(0);
     } else console.log('Isolated Android fixture ready at '+origin+' with loopback UDP '+udpPort+'. Ctrl+C discards the temporary database.');
 }

@@ -7,13 +7,28 @@ const teams = new Map([1,2,3].map(n=>['AnatomyParkFTUE'+n,
         custom_morty_name_localisation_id:'DimensionFTUEQuests | label | ANATOMYPARK_DIMENSION_FTUE_DISEASEDMORTY'+(2*n-1+i)
     }))]));
 
-function launcherTeams({checkOnly,preview,requested}) {
-    if (checkOnly && requested && !preview)
+// RE Online f7b2a96, src/routes/pm.ts lines 1565-1576. Sprite matches are hypotheses.
+// The Android 1011 label numbers for E. coli and Bubonic Plague run in reverse order.
+const peerTeams = new Map([
+    [[1,'MortyFlu',-1]],
+    [[2,'MortyDefault',-1],[3,'MortyHobo',-1]],
+    [[4,'MortyShadow',0],[6,'MortyBlob',-1],[5,'MortyPale',-1]]
+].map((rows,index)=>['AnatomyParkFTUE'+(index+1),party=>{
+    const best = Math.max(...party.map(m=>m.level));
+    return rows.map(([label,morty_id,offset])=>({morty_id,level:Math.max(1,Math.min(100,best+offset)),
+        custom_morty_name_localisation_id:'DimensionFTUEQuests | label | ANATOMYPARK_DIMENSION_FTUE_DISEASEDMORTY'+label
+    }));
+}]));
+
+function launcherTeams({checkOnly,preview,requested,peer}) {
+    if (peer && requested) throw new Error('Choose only one Park fixture');
+    if (peer && (!checkOnly || preview)) return peerTeams;
+    if (checkOnly && (requested || peer) && !preview)
         throw new Error('The automated Park rehearsal requires --shop-preview');
     return (checkOnly ? preview : requested) ? teams : null;
 }
 
-async function verify(pool,call,reconnect,playerId) {
+async function verify(pool,call,reconnect,playerId,rosters=teams) {
     let read = await reconnect();
     const request = battle_config_id=>({battle_config_id});
     const path = 'battle-custom-battle';
@@ -30,17 +45,21 @@ async function verify(pool,call,reconnect,playerId) {
     const item = 'ItemMrMeeseek';
     const [fixture] = await pool.execute('INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,?,6)',[playerId,item]);
     const victories = [];
-    for (const [id,team] of teams) {
+    for (const [id,roster] of rosters) {
         await call('dimensions/dispense-dimension-ftue-rewards',{dimension_id:6},409);
         await call(path,request(id));
         const {battle_id,battle_type,player,opponent} = await read('battle:start');
         assert.equal(battle_type,'PvCB');
         assert.equal(opponent.type,8);
-        assert.deepEqual(opponent.owned_morties.map(({morty_id,custom_morty_name_localisation_id})=>
-            ({morty_id,custom_morty_name_localisation_id})),team);
+        const expected = typeof roster==='function' ? roster(player.owned_morties) : roster;
+        assert.equal(opponent.owned_morties.length,expected.length);
+        for (const [i,member] of expected.entries()) {
+            for (const [key,value] of Object.entries(member)) assert.equal(opponent.owned_morties[i][key],value);
+        }
         await call(path,request(id),409);
         const move = {battle_id,type:'ITEM',owned_morty_id:player.active_owned_morty};
-        for (const outcome of ['CONTINUE','WIN']) {
+        for (let i=0;i<expected.length;i++) {
+            const outcome = i===expected.length-1 ? 'WIN' : 'CONTINUE';
             await call('battle/ready',{battle_id});
             await call('battle/move',{...move,move_id:'ItemMortyChip'},409);
             await call('battle/move',{...move,move_id:item});
@@ -62,6 +81,6 @@ async function verify(pool,call,reconnect,playerId) {
     const [removed] = await pool.execute('DELETE FROM owned_items WHERE id=? AND player_id=? AND item_id=? AND quantity=0',
         [fixture.insertId,playerId,item]);
     assert.equal(removed.affectedRows,1);
-    console.log('Verified three synthetic PvCB encounters, custom names, six knockouts and separate first-visit reward');
+    console.log('Verified three isolated PvCB encounters, custom names, six knockouts and separate first-visit reward');
 }
 module.exports = {teams,launcherTeams,verify};

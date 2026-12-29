@@ -114,9 +114,11 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
                 check(user.state==='WORLD' && user.level>=dimensions.minimumLevel('6') &&
                     rooms.length===1 && String(rooms[0].world_id)==='6');
                 await dimensions.checkParkStage(db,user,park.stage);
-                Object.assign(spawn,{parkStage:park.stage,bot_id:crypto.randomUUID(),level:lead.level,placement:[0,0],owned_morties:park.team});
+                // Only server-injected rehearsal rosters can select opponents from the locked party.
+                const roster = typeof park.team==='function' ? park.team(team) : park.team;
+                Object.assign(spawn,{parkStage:park.stage,bot_id:crypto.randomUUID(),level:lead.level,placement:[0,0],owned_morties:roster});
                 ({enemies,inputs} = botRoster(spawn));
-                enemies.forEach((m,i)=>m.custom_morty_name_localisation_id=park.team[i].custom_morty_name_localisation_id);
+                enemies.forEach((m,i)=>m.custom_morty_name_localisation_id=roster[i].custom_morty_name_localisation_id);
                 admission = {kickout:Infinity,response:{success:true}};
             } else if (hunt) {
                 admission = await moving.admit(db,user,hunt,team);

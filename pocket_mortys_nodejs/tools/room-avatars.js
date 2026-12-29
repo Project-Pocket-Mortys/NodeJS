@@ -1,7 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 
-async function verifyAvatars(pool,{session_id,player_id},post,reconnect,moveTo) {
+async function verifyAvatars(pool,{session_id,player_id},post,reconnect,moveTo,parkTeams) {
     const call = (path,fields={},status=200)=>post('/session/'+path,{session_id,...fields},status);
     const select = (player_avatar_id,status)=>call('player-avatar/set-active',{player_avatar_id},status);
     const profile = ()=>call('player-details');
@@ -37,7 +37,7 @@ async function verifyAvatars(pool,{session_id,player_id},post,reconnect,moveTo) 
         assert.equal(await check(),false);
         assert.equal((await select(avatar,409)).error.code,'PLAYER_AVATAR_NOT_OWNED');
         if (dimension_id===5) await call('battle-custom-battle',{battle_config_id:'AnatomyParkFTUE1'},409);
-        if (dimension_id===6) await require('./park-fixture').verify(pool,call,reconnect,player_id);
+        if (dimension_id===6) await require('./park-fixture').verify(pool,call,reconnect,player_id,parkTeams);
         if (dimension_id===7) {
             assert.equal((await call('dispense-item',{item_id:items[0]},409)).error.code,'FAILED');
             // Stage the final XP gap only. The battle must actually unlock the quest.
