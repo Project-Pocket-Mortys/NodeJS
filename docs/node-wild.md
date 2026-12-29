@@ -263,3 +263,6 @@ In default wild and bot battles the locked incoming row must have a nonempty, va
 A rejected switch returns HTTP 409 without retaliation or a new private turn result. The original deadline still applies. In the campaign capture fixture the same ready window retains its capture roll and chip, and a subsequent successful capture consumes exactly one chip. In the trainer fixture a forced switch retry reaches a healthy reserve and a victory grants trainer XP once.
 
 Run `node --test --test-name-pattern=reserve.validation test/wild.test.js test/growth.test.js test/legacy-capture.test.js test/legacy-bots.test.js`. The isolated Android transport rehearsal also stages an empty reserve move list on the second deck and verifies that the captured lead can retreat after rejection. It restores the original JSON and active deck before comparing both fighters. The Android client's handling of a 409 during selection remains a UI check.
+
+For growth-enabled wild fights on the older resolver, see
+[victory confirmation after a lost database reply](node-bots.md#victory-confirmation-after-a-lost-database-reply).

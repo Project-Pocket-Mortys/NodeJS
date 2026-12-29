@@ -460,3 +460,23 @@ test('reserve validation rejects an empty bot reserve without consuming the move
     assert.equal(turns()[0].turn_datas[0].attack_id,'AttackOutburst');
     assert.deepEqual(neighbor,[]);
 });
+
+for (const persisted of [false,true]) test('bot victory confirmation without a ledger retires an uncertain turn '+persisted,async t=>{
+    spawn.owned_morties[0].hp=10;
+    await begin();
+    assert.equal((await ready()).status,200);
+    const saved = ()=>sql("SELECT u.xp AS trainer,m.xp,m.attacks_array FROM users u JOIN owned_morties m USING(player_id) WHERE u.player_id='p'");
+    const [before] = await saved();
+    require('./commit-fault')(t,persisted);
+    assert.equal((await move()).status,500);
+    assert.equal(spawn.state,'WORLD');
+    assert.equal((await move()).status,404);
+    assert.deepEqual(turns(),[]);
+    const [after] = await saved();
+    if (persisted) {
+        assert.equal(JSON.parse(after.attacks_array)[0].pp,1);
+        assert.ok(after.trainer>before.trainer);
+        assert.ok(after.xp>before.xp);
+    } else assert.deepEqual(after,before);
+    assert.equal((await start('t')).status,200);
+});

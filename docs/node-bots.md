@@ -237,3 +237,35 @@ weekly claim at 50 wins. A duplicate claim fails. These are replacement-server
 checks. Android playback remains outstanding.
 
 See [rejecting unusable reserves](node-wild.md#rejecting-unusable-reserves) for switch validation and forced replacement tests.
+
+## Victory confirmation after a lost database reply
+
+With campaign growth enabled and the older bot or wild resolver selected,
+a finishing move can commit in MariaDB even if the connection drops before
+Node receives confirmation. Node discards the original connection and locks
+the XP award row for the battle on a new connection. A matching owned row,
+Morty XP and applicable trainer XP confirm the transaction. Only then can
+the private result and any challenge completion alert be sent. A confirmed
+rollback leaves the same turn available for retry. The unique insertion
+must succeed before this recovery path can run.
+
+The existing bot_xp_awards and wild_xp_awards tables suffice. A bot victory
+with neither trainer nor fighter growth records has no such receipt, as
+does a win on the original schema. If the commit reply is lost in those
+cases, or the confirmation connection fails, Node closes the battle,
+releases the opponent and returns HTTP 500 without announcing a win.
+Reload the profile and challenge board to see what persisted. This rule
+prevents replaying an uncertain finishing move. It leaves the separate
+campaign encounter ledger and ordinary reward calculations unchanged.
+
+From the Node server directory with Docker running, run
+
+```sh
+node --test --test-name-pattern=victory.confirmation test/growth.test.js test/legacy-bots.test.js
+```
+
+The tests interrupt commits before and after persistence. They check attack
+AP, Meeseeks Boxes, trainer and Morty XP, private SSE delivery, fresh login
+and a weekly PvP challenge at 49 wins. Two simultaneous claims after win 50
+award one Speed Mega Seed. The wild cases verify a single 35 XP award and
+one AP debit. These are replacement-server recovery tests.

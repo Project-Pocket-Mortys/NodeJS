@@ -1,5 +1,6 @@
 'use strict';
 const challenges = require('./challenges');
+const {readReceipt,UnknownCommit} = require('./commit-receipt');
 const growth = require('./growth');
 const {spend} = require('./attacks');
 const {lockAccount,Rejection} = require('./shop');
@@ -125,7 +126,7 @@ async function settleBot(db,user,row,active,inputs,battle,enemy,project,award,ac
         result.player_xp_datas = await award.trainer(db,user);
         if (!inputs) {
             result.xp_datas = await award.morty(db);
-            return result;
+            return {reward:result,recorded:false};
         }
     }
     if (inputs) Object.assign(result,await awardMorty(db,row,active,inputs,enemy,false,project));
@@ -136,11 +137,26 @@ async function settleBot(db,user,row,active,inputs,battle,enemy,project,award,ac
         PlayerLevelUp:(result.player_xp_datas?.player_datas[0]?.level ?? user.level)-user.level
     });
     actions.MortyLevelUp = (result.xp_datas[0]?.owned_morty_datas.at(-1)?.level ?? row.level)-row.level;
-    return result;
+    return {reward:result,recorded:true};
+}
+
+// A successful unique INSERT precedes COMMIT. A retry that encounters the
+// same battle ID fails at INSERT and cannot borrow this confirmation.
+async function confirmAward(pool,battle,row,reward) {
+    const bot = battle.battle_type==='PvB';
+    const saved = await readReceipt(pool,bot
+        ? 'SELECT owned_row_id,xp_earned,trainer_xp FROM bot_xp_awards WHERE battle_id=?'
+        : 'SELECT owned_row_id,xp_earned FROM wild_xp_awards WHERE battle_id=?',battle.battle_id,!bot);
+    if (!saved) return false;
+    if (saved.owned_row_id!==row.id || saved.xp_earned!==(reward.xp_datas[0]?.xp_earned ?? 0) ||
+        (bot && saved.trainer_xp!==(reward.player_xp_datas?.xp_earned ?? 0))) {
+        throw new UnknownCommit(new Error('Victory receipt mismatch'),!bot);
+    }
+    return true;
 }
 
 async function resolveAttack(pool,battle,session,active,enemy,project,moveId,won) {
-    const db = await pool.getConnection();
+    let db = await pool.getConnection();
     try {
         await db.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
         await db.beginTransaction();
@@ -171,14 +187,18 @@ async function resolveAttack(pool,battle,session,active,enemy,project,moveId,won
         const reward = await awardMorty(db,row,active,inputs,enemy,true,project);
         await db.execute('INSERT INTO wild_xp_awards (battle_id,owned_row_id,xp_earned) VALUES (?,?,?)',
             [battle.battle_id,row.id,reward.xp_datas[0].xp_earned]);
-        await challenges.commit(db,user);
+        await challenges.commit(db,user,{},null,async ()=>{
+            db.destroy();
+            db = null;
+            return confirmAward(pool,battle,row,reward);
+        });
         return {reward,attacks};
     } catch (err) {
-        try { await db.rollback(); } catch { db.destroy(); }
+        try { await db?.rollback(); } catch { db.destroy(); }
         if (err.code === 'ER_DUP_ENTRY') throw new Rejection(409,'FAILED');
         throw err;
     } finally {
-        db.release();
+        db?.release();
     }
 }
 
@@ -194,4 +214,4 @@ async function awardMorty(db,row,active,inputs,enemy,wild,project) {
     return {xp_datas:[{owned_morty_id,xp_earned,owned_morty_datas}],attacks_to_learn};
 }
 
-module.exports = {legacyBotTrainerXp,resolveAttack,settleBot,trainerStep,awardMorty,awardTrainer};
+module.exports = {legacyBotTrainerXp,resolveAttack,settleBot,confirmAward,trainerStep,awardMorty,awardTrainer};

@@ -65,7 +65,8 @@ async function battleFixture() {
     await query('UPDATE owned_morties SET xp=200');
     const active = {...row,xp:200,hp:17,owned_attacks:JSON.parse(row.attacks_array)};
     const enemy = {owned_morty_id:randomUUID(),morty_id:'MortyDefault',level:5,hp:5,hp_stat:20};
-    const battle = {battle_id,battle_type:'PvWM',room_id,state:'ACTIVE',
+    const battle = {battle_id,battle_type:'PvWM',room_id,player_id,state:'ACTIVE',
+        meta:{player_id,room_id,wild_morty_id:enemy.owned_morty_id},
         player:{player_id,_meta:{session_id},owned_morties:[active],active_owned_morty:owned_morty_id},
         opponent:{player_id:randomUUID(),owned_morties:[enemy]}};
     const events = [], foreign = [];
@@ -1418,4 +1419,99 @@ test('reserve validation preserves a trainer knockout window and credits the val
     assert.equal(award.owned_morty_id,valid);
     assert.ok(award.trainer_xp>0);
     assert.equal(f.foreign.length,0);
+});
+
+for (const mode of ['rollback','commit','outage']) for (const box of [false,true])
+test('bot victory confirmation with '+(box?'Meeseeks Box':'attack')+' after '+mode,async t=>{
+    const f = await botFixture(undefined,async()=>{
+        if (box) await query("INSERT INTO owned_items(player_id,item_id,quantity) SELECT player_id,'ItemMrMeeseek',2 FROM users");
+    });
+    await assign('daily','ChallengeLevelMorty','ChallengeItemUseNumber3');
+    await assign('weekly','ChallengePvPWin','ChallengePvPComplete50','ChallengeLevelPlayer');
+    await query("UPDATE challenge_assignments SET progress=target-1 WHERE tag='BattleWinPvP'");
+    const use = box ? ()=>post('/session/battle/move',{session_id:f.session_id,battle_id:f.battle_id,
+        owned_morty_id:f.owned_morty_id,type:'ITEM',move_id:'ItemMrMeeseek'}) : ()=>f.move();
+    const stock = async()=>box ? (await query("SELECT quantity FROM owned_items WHERE item_id='ItemMrMeeseek'"))[0].quantity :
+        (await persistedAttacks())[0].pp;
+    require('./commit-fault')(t,mode!=='rollback',mode==='outage'?env.pool:null);
+    assert.equal((await use()).status,mode==='commit'?200:500);
+    if (mode==='rollback') {
+        assert.deepEqual(f.events,[]);
+        assert.equal(await stock(),box?2:12);
+        assert.deepEqual(await credits(),{BattleWinPvP:49});
+        assert.equal((await use()).status,200);
+    }
+    assert.equal((await use()).status,404);
+    assert.equal(env.battles.has(f.battle_id),false);
+    assert.equal(env.world.SpawnedBots.get('test')[0].state,'WORLD');
+    assert.equal(await stock(),box?1:11);
+    assert.deepEqual(await query('SELECT battle_id,xp_earned,trainer_xp FROM bot_xp_awards'),
+        [{battle_id:f.battle_id,xp_earned:53,trainer_xp:53}]);
+    assert.deepEqual(await credits(),{BattleWinPvP:50,BattleCompletePvP:1,PlayerLevelUp:1,MortyLevelUp:1,
+        ...(box?{UseItemNumber:1}:{})});
+    const {body} = await post('/session/player-details',{session_id:f.session_id});
+    assert.deepEqual([body.xp,body.owned_morties[0].xp],[133,253]);
+    assert.deepEqual(f.foreign,[]);
+    const turns = f.events.filter(([name])=>name==='battle:turn-result').map(([,data])=>data.outcome);
+    assert.deepEqual(turns,mode==='outage'?[]:['WIN']);
+    assert.equal(f.events.filter(([name])=>name==='challenge:complete').length,mode==='outage'?0:1);
+    const [{challenge_id}] = await query("SELECT challenge_id FROM challenge_assignments WHERE tag='BattleWinPvP'");
+    const claim = ()=>post('/session/challenge/claim-reward',{session_id:f.session_id,challenge_id});
+    assert.deepEqual((await Promise.all([claim(),claim()])).map(r=>r.status).sort(),[200,409]);
+    assert.deepEqual(await query("SELECT quantity FROM owned_items WHERE item_id='ItemMegaSeedSpeed'"),[{quantity:1}]);
+});
+
+for (const persisted of [false,true]) test('wild victory confirmation after lost commit reply '+persisted,async t=>{
+    const f = await battleFixture();
+    require('./commit-fault')(t,persisted);
+    assert.equal((await f.move()).status,persisted?200:500);
+    if (!persisted) {
+        assert.deepEqual(f.events,[]);
+        assert.equal((await persistedAttacks())[0].pp,12);
+        assert.equal((await f.move()).status,200);
+    }
+    assert.equal((await f.move()).status,404);
+    assert.deepEqual(await query('SELECT xp_earned FROM wild_xp_awards'),[{xp_earned:35}]);
+    assert.deepEqual(await query('SELECT xp FROM owned_morties'),[{xp:235}]);
+    assert.equal((await persistedAttacks())[0].pp,11);
+    assert.deepEqual(f.events.map(([name])=>name),['battle:turn-result']);
+    assert.deepEqual(f.foreign,[]);
+});
+
+test('bot victory confirmation delivers a private win on SSE and survives a new login',async t=>{
+    const f = await botFixture();
+    await assign('weekly','ChallengePvPWin');
+    await query("UPDATE challenge_assignments SET progress=target-1 WHERE tag='BattleWinPvP'");
+    const [{secret}] = await query('SELECT secret FROM users');
+    const live = await require('./stream').stream(env,t,f.session_id);
+    require('./commit-fault')(t,true);
+    assert.equal((await f.move()).status,200);
+    await until(()=>live.messages.some(([name])=>name==='battle:turn-result'));
+    assert.equal((await f.move()).status,404);
+    const wins = live.messages.filter(([name])=>name==='battle:turn-result');
+    assert.equal(wins.length,1);
+    assert.equal(wins[0][1].outcome,'WIN');
+    assert.equal(wins[0][1].player_datas.player.player_xp_datas.xp_earned,53);
+    assert.equal(live.messages.filter(([name])=>name==='challenge:complete').length,1);
+    assert.deepEqual(f.foreign,[]);
+    await live.close();
+    const {body} = await post('/user/login',{secret,consent_identifier:randomUUID()});
+    const url = new URL(body.session_url);
+    const next = await openStream(env,t,url.pathname+url.search);
+    const session_id = next.messages.find(([name])=>name==='session:start')[1].session_id;
+    assert.notEqual(session_id,f.session_id);
+    const profile = (await post('/session/player-details',{session_id})).body;
+    assert.deepEqual([profile.xp,profile.owned_morties[0].xp],[133,253]);
+    assert.ok(!next.messages.some(([name])=>name==='battle:turn-result'));
+    await next.close();
+});
+
+test('wild victory confirmation retires the encounter on a second database outage',async t=>{
+    const f = await battleFixture();
+    require('./commit-fault')(t,true,env.pool);
+    assert.equal((await f.move()).status,500);
+    assert.equal((await f.move()).status,404);
+    assert.deepEqual(f.events,[]);
+    assert.equal((await persistedAttacks())[0].pp,11);
+    assert.deepEqual(await query('SELECT xp_earned FROM wild_xp_awards'),[{xp_earned:35}]);
 });

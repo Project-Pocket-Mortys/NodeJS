@@ -1,8 +1,8 @@
 'use strict';
 const challenges = require('./challenges');
-const {readReceipt} = require('./commit-receipt');
+const {readReceipt,UnknownCommit} = require('./commit-receipt');
 const growth = require('./growth');
-const {settleBot} = require('./battle-xp');
+const {settleBot,confirmAward} = require('./battle-xp');
 const {randomUUID} = require('node:crypto');
 const {lockAccount,Rejection} = require('./account');
 const {activeParty} = require('./party');
@@ -105,10 +105,13 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
             const [updated] = await db.execute('UPDATE owned_morties SET hp=? WHERE id=?',[hp,row.id]);
             check(updated.affectedRows===1);
         }
+        let recorded = false;
         if (award) {
-            result.reward = mixed
-                ? await settleBot(db,user,row,active,inputs,battle,enemy,project,award,actions)
-                : {xp_datas:await award.morty(db),player_xp_datas:await award.trainer(db,user)};
+            if (mixed) {
+                const win = await settleBot(db,user,row,active,inputs,battle,enemy,project,award,actions);
+                result.reward = win.reward;
+                recorded = win.recorded;
+            } else result.reward = {xp_datas:await award.morty(db),player_xp_datas:await award.trainer(db,user)};
         } else if (mixed && hp===0) {
             // Completion belongs to the trainer even when the last fighter predates growth records.
             const reserve = battle.player.owned_morties.some(m=>m!==active &&
@@ -126,14 +129,20 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
         };
         // The default schema has no turn ledger. A successful capture does
         // have a new row with both a database key and a server-generated UUID.
-        const verifyCapture = async ()=>{
+        const verify = async ()=>{
             db.destroy();
             db = null;
+            if (award) {
+                // Fully legacy wins have no durable identifier. Never replay a
+                // possibly paid turn or announce an unconfirmed victory.
+                if (!recorded) throw new UnknownCommit(new Error('No victory receipt'),false);
+                return confirmAward(pool,battle,row,result.reward);
+            }
             const saved = await readReceipt(pool,
                 'SELECT player_id,owned_morty_id FROM owned_morties WHERE id=?',result.capturedRowId,true);
             return saved?.player_id===user.player_id && saved.owned_morty_id===result.newMorty.owned_morty_id;
         };
-        await challenges.commit(db,user,actions,validate,result.newMorty ? verifyCapture : undefined);
+        await challenges.commit(db,user,actions,validate,result.newMorty || award ? verify : undefined);
         return result;
     } catch (err) {
         try { await db?.rollback(); } catch { db.destroy(); }
