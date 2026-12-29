@@ -209,6 +209,46 @@ test('wild and bot party selection reads the evolved owner deck even at index ze
     assert.deepEqual(await activeParty(env.pool,player,2),[]);
 });
 
+test('legacy learning retains inherited AP across sparse reordering and retry',async () => {
+    const {body:{created}} = await absorb();
+    const owned_morty_id = created.owned_morty_id;
+    const entry = {owned_morty_id,attack_ids:['AttackFlail',null,'AttackCry','AttackLick']};
+    const expected = [
+        {attack_id:'AttackFlail',position:0,pp:0,pp_stat:10},
+        {attack_id:'AttackCry',position:2,pp:2,pp_stat:18},
+        {attack_id:'AttackLick',position:3,pp:3,pp_stat:18}
+    ];
+    for (let attempt=0;attempt<2;attempt++) {
+        const result = await post('owned_morties/learn-attacks',{owned_morties:[entry]});
+        assert.equal(result.status,200);
+        assert.deepEqual(result.body.owned_morties[0].owned_attacks,expected);
+        const saved = (await details()).owned_morties.find(m=>m.owned_morty_id===owned_morty_id);
+        assert.deepEqual(saved.owned_attacks,expected);
+    }
+});
+
+test('legacy learning accepts a single saved attack and an empty roster',async () => {
+    await query('UPDATE owned_morties SET attacks_array=? WHERE owned_morty_id=?',
+        [JSON.stringify({attack_id:'AttackCry',pp:0}),target]);
+    await query('UPDATE owned_morties SET attacks_array=? WHERE owned_morty_id=?',['[]',spare]);
+    const result = await post('owned_morties/learn-attacks',{owned_morties:
+        [target,spare].map(owned_morty_id=>({owned_morty_id,attack_ids:['AttackCry']}))});
+    assert.equal(result.status,200);
+    assert.deepEqual(result.body.owned_morties.map(m=>m.owned_attacks[0].pp),[0,2]);
+});
+
+test('legacy learning rolls back ambiguous or invalid retained balances',async () => {
+    for (const bad of [[{attack_id:'AttackCry',pp:19}],
+        [{attack_id:'AttackCry',pp:3},{attack_id:'AttackCry',pp:0}]]) {
+        await query('UPDATE owned_morties SET attacks_array=? WHERE owned_morty_id=?',[JSON.stringify(bad),spare]);
+        const before = await snapshot();
+        const result = await post('owned_morties/learn-attacks',{owned_morties:
+            [target,spare].map(owned_morty_id=>({owned_morty_id,attack_ids:['AttackCry']}))});
+        assert.equal(result.status,409);
+        assert.deepEqual(await snapshot(),before);
+    }
+});
+
 test('legacy learning rejects repeated moves per member and rolls back earlier edits',async () => {
     const path = 'owned_morties/learn-attacks';
     const first = {owned_morty_id:target,attack_ids:['AttackCry']};

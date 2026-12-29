@@ -10,7 +10,7 @@ The [Android 2.41.0 slot trace](https://github.com/Project-Pocket-Mortys/PHP/blo
 * For the [growth profile](node-growth.md), verified instances require WORLD state and distinct moves. New selections must be available to the current species at its level. An inherited move can stay in its existing slot. New moves start full. Equipped moves use attacks_array. Migration 005 stores unequipped balances against the numeric growth row. Re-equipping preserves spent AP including zero. Evolution retains this row and consuming a donor deletes its balances through cascading foreign keys.
 * POST /session/battle/move on verified wild and bot attacks checks the active identity and compares live slots with the locked database row. One AP is spent per executed attack. On victory the debit, XP and EVs commit together. The private battle:turn-result attacker_morty_datas carries the remaining pp. AttackStruggle requires all slots at zero and returns no slot change. This covers AP handling only. See [wild combat](node-wild.md) for damage, recoil and enemy AP. PvP and other modes still need verification.
 * POST /session/heal restores equipped AP and HP for the active deck only. It leaves unequipped balances intact. Active battles block healing and attack edits.
-* Legacy edits keep Node's two starting AP capped at the Android maximum and now preserve sparse slots. Default wild battles spend saved AP even without growth records. Other legacy battle modes retain their earlier AP behavior. No old attack rows are rewritten on startup.
+* Legacy edits preserve current AP by attack ID across sparse slot changes, including zero. Newly equipped moves start at two AP capped at the Android maximum. Default wild battles spend saved AP even without growth records. Other legacy battle modes retain their earlier AP behavior. No old attack rows are rewritten on startup.
 
 ## Default wild turns
 
@@ -19,6 +19,10 @@ The [default wild route](node-wild.md#default-node-chip-handling) checks move ID
 Run `node --test test/legacy-capture.test.js` without growth migrations. Fixtures cover a missed chip and an attack followed by retreat and healing, two simultaneous attacks, exhaustion and Struggle, a fainted lead with a sparse slot, and rollback on an HP write failure.
 
 ## Legacy attack edits and AP recovery
+
+The locked legacy row supplies the balance for each retained attack, including inherited attacks after evolution. The editor accepts an array or a single saved attack and refreshes pp_stat from Android data. Duplicate copies of a retained attack or an out-of-range balance reject the batch. A player can remove a damaged entry. Legacy saves have no unequipped balance history, so removing a move and adding it in a later request still grants the opening allowance. This is a replacement rule.
+
+The evolution fixture reorders exhausted Flail and partially spent Lick after transformation, adds Cry, retries the edit and reloads player details. It also checks single-object saves and rollback for invalid balances.
 
 The editor previously returned HTTP 200 for a legacy member with AttackCry in slots 1 and 3. Plutonic Rock validation in lib/items.js rejects repeated attacks, leaving that member unable to restore AP with a rock. Both editing paths now enforce distinct non-null moves within each member's first four slots. A duplicate returns HTTP 409 FAILED and rolls back the entire batch. This is a Node consistency rule. Existing saves stay intact and a legacy member can submit a corrected selection.
 

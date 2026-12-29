@@ -31,6 +31,33 @@ function slots(row,{repairMaxima=false}={}) {
     return moves;
 }
 
+function editLegacy(row,ids) {
+    let saved = row.attacks_array;
+    if (typeof saved === 'string') {
+        try { saved = JSON.parse(saved || '[]'); }
+        catch { throw new Rejection(409,'FAILED'); }
+    }
+    // Older player details also accept a single attack object.
+    if (saved == null) saved = [];
+    if (!Array.isArray(saved)) {
+        check(typeof saved.attack_id === 'string');
+        saved = [saved];
+    }
+    const next = [];
+    ids.forEach((attack_id,position) => {
+        if (attack_id === null) return;
+        const pp_stat = maxima.get(attack_id);
+        check(pp_stat > 0);
+        // Only newly equipped moves receive the legacy opening allowance.
+        const retained = saved.filter(move => move?.attack_id === attack_id);
+        check(retained.length <= 1);
+        const pp = retained.length ? retained[0].pp : Math.min(2,pp_stat);
+        validate(attack_id,pp);
+        next.push({attack_id,position,pp,pp_stat});
+    });
+    return next;
+}
+
 async function editVerified(db,row,ids) {
     const eligible = new Set(species.get(row.morty_id).learnset.filter(m => m.level <= row.level)
         .map(m => m.attack_id));
@@ -85,14 +112,7 @@ function installAttacks(app,pool,battles,project,{raid,trading}) {
                 check(user.state === 'WORLD');
                 attacks = await editVerified(db,row,ids);
             } else {
-                // Preserve Node's opening allowance for legacy saves, bounded by Android maxima.
-                attacks = [];
-                ids.forEach((attack_id,position) => {
-                    if (attack_id === null) return;
-                    const pp_stat = maxima.get(attack_id);
-                    check(pp_stat > 0);
-                    attacks.push({attack_id,position,pp:Math.min(2,pp_stat),pp_stat});
-                });
+                attacks = editLegacy(row,ids);
             }
             row.attacks_array = JSON.stringify(attacks);
             await db.execute('UPDATE owned_morties SET attacks_array=? WHERE id=?',[row.attacks_array,row.id]);
