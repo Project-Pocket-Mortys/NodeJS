@@ -7,10 +7,10 @@ const evolutions = require('../lib/evolutions.json');
 const {attacks} = require('../lib/single-hits.json');
 const env = require('./fixture').setupServer({growth:true,challenges:true});
 
-test('earned chips fund captures, partial absorption and a playable evolution after login',{timeout:120000},async t=>{
-    for (let i=1;i<=7;i++) await env.pool.execute(
+test('earned chips fund captures, partial absorption and a playable evolution after login',{timeout:360000},async t=>{
+    await env.pool.execute(
         'INSERT INTO room_ids(room_id,room_udp_host,room_udp_port,world_id,zone_id) VALUES (?,?,?,?,?)',
-        [randomUUID(),'127.0.0.1','13001',String(i),'1']);
+        [randomUUID(),'127.0.0.1','13001','1','1']);
     let live,session_id;
     async function post(path,body,expected=200) {
         const res = await fetch(env.origin+'/'+path,{method:'POST',headers:{'Content-Type':'application/json'},
@@ -41,29 +41,17 @@ test('earned chips fund captures, partial absorption and a playable evolution af
     const chip = 'ItemMortyChip';
     const stock = (p,id)=>p.owned_items.find(i=>i.item_id===id)?.quantity??0;
     assert.deepEqual([initial.coins,stock(initial,chip),initial.owned_morties.length],[0,1,1]);
-    const join = world_id=>call('join-room',{world_id});
+    const join = ()=>call('join-room',{world_id:'1'});
     const position = ([x,y])=>env.world.livePlayerPositions.set(player_id,{x,y});
-    const rooms = [];
-    for (let i=1;i<=7;i++) rooms.push(await join(String(i)));
-    const wild = rooms.flatMap(room=>room.wild_morties.map(m=>({...m,world:room.world_id})));
-    const groups = Object.groupBy(wild,m=>m.morty_id);
-    const options = Object.entries(groups).filter(([id,group])=>{
-        const need = evolutions[id]?.[0];
-        return need>=2 && need<=3 && group.length>need &&
-            require('../lib/growth.json')[id].learnset.some(a=>a.level<=5 && attacks[a.attack_id]);
-    });
-    assert.ok(options.length,'No compatible family among the 56 room spawns');
-    const [species,group] = options.sort((a,b)=>b[1].length-a[1].length)[0];
-    const [points,destination] = evolutions[species];
     let coins=0,chips=1,pickups=0,purchased=0,spent=0;
     const ingredients = ['ItemBattery','ItemTurbulentJuiceTube','ItemCircuitBoard','ItemTinCan'];
-    async function supplies(world,craft=false) {
-        const room = await join(world);
+    async function supplies(craft=false) {
+        const room = await join();
         let next = room.pickups[0];
         const found = new Set();
         live.messages.length=0;
         while (coins<500 || (craft && found.size<ingredients.length)) {
-            assert.ok(++pickups<=1000,'Pickup budget exceeded');
+            assert.ok(++pickups<=2500,'Pickup budget exceeded');
             position(next.placement);
             const receipt = await call('collect-pickup',{pickup_id:next.pickup_id});
             for (const r of receipt.contents) {
@@ -86,7 +74,7 @@ test('earned chips fund captures, partial absorption and a playable evolution af
             assert.deepEqual([bought.coins,bought.result.quantity],[coins,++chips]);
         }
     }
-    await supplies(group[0].world,true);
+    await supplies(true);
     async function encounter(target) {
         position(target.placement);
         await call('battle-wild-morty',{wild_morty_id:target.wild_morty_id});
@@ -101,11 +89,22 @@ test('earned chips fund captures, partial absorption and a playable evolution af
         assert.equal(turn.battle_id,battle.battle_id);
         return turn;
     }
-    const caught = [];
-    for (const target of group.slice(0,points+1)) {
-        await join(target.world);
+    const collection = [];
+    let caught,species;
+    while (!caught) {
+        assert.ok(collection.length<60,'No complete family after 60 captures');
+        const {wild_morties} = await join();
+        const groups = Object.groupBy([...collection,...wild_morties],m=>m.morty_id);
+        const priority = ({morty_id:id})=>{
+            const need = evolutions[id]?.[0];
+            if (!(need>=2 && need<=3) ||
+                !require('../lib/growth.json')[id].learnset.some(a=>a.level<=5 && attacks[a.attack_id])) return 0;
+            return groups[id].length/(need+1);
+        };
+        const [target] = wild_morties.sort((a,b)=>priority(b)-priority(a));
+
         for (;;) {
-            if (!chips) await supplies(target.world);
+            if (!chips) await supplies();
             await call('heal');
             const battle = await encounter(target);
             const turn = await play(battle,'ITEM',chip);
@@ -119,12 +118,18 @@ test('earned chips fund captures, partial absorption and a playable evolution af
             if (turn.outcome==='LOSE') continue;
             assert.equal(turn.outcome,'CAUGHT');
             const grant = delta.rewards[0].owned_morty;
-            assert.equal(grant.morty_id,species);
-            caught.push(grant);
+            assert.equal(grant.morty_id,target.morty_id);
+            collection.push(grant);
+            const family = collection.filter(m=>m.morty_id===grant.morty_id);
+            if (priority(target)>0 && family.length===evolutions[grant.morty_id][0]+1) {
+                species = grant.morty_id;
+                caught = family;
+            }
             await call('battle/move',{...battle,type:'ITEM',move_id:chip},404);
             break;
         }
     }
+    const [points,destination] = evolutions[species];
     const [target,first,...rest] = caught.map(m=>m.owned_morty_id);
     assert.equal(new Set([target,first,...rest]).size,points+1);
     await call('deck/edit',{deck_id:1,owned_morty_ids:[target,first,...rest]});
@@ -139,12 +144,15 @@ test('earned chips fund captures, partial absorption and a playable evolution af
     await live.close();
     await until(()=>!env.world.activeSseConnections.has(player_id));
     const saved = await login();
-    assert.deepEqual([saved.coins,stock(saved,chip),saved.owned_morties.length],[coins,chips,2]);
+    assert.deepEqual([saved.coins,stock(saved,chip),saved.owned_morties.length],[coins,chips,collection.length-points+1]);
+    for (const other of collection.filter(m=>m.morty_id!==species)) {
+        assert.deepEqual(saved.owned_morties.find(m=>m.owned_morty_id===other.owned_morty_id),other);
+    }
     assert.equal(saved.active_deck_id,1);
     assert.deepEqual(saved.decks.find(d=>d.deck_id===1).owned_morty_ids,[created.owned_morty_id]);
     assert.deepEqual(saved.owned_morties.find(m=>m.owned_morty_id===created.owned_morty_id),created);
     const move = created.owned_attacks.find(a=>attacks[a.attack_id]);
-    const room = await join('1');
+    const room = await join();
     let snapshot;
     for (let i=0;i<24 && !snapshot;i++) {
         await call('heal');
@@ -171,8 +179,8 @@ test('earned chips fund captures, partial absorption and a playable evolution af
     assert.deepEqual(final.owned_morties.find(m=>m.owned_morty_id===created.owned_morty_id),snapshot);
     assert.deepEqual([final.coins,stock(final,chip),final.xp],[coins,chips,0]);
     const [[row]] = await env.pool.execute("SELECT COUNT(*) AS captures FROM wild_encounters WHERE outcome='CAUGHT'");
-    assert.equal(row.captures,caught.length);
-    console.log({species,destination,pickups,purchased,spent,captures:caught.length,xp:snapshot.xp});
+    assert.equal(row.captures,collection.length);
+    console.log({species,destination,pickups,purchased,spent,captures:collection.length,family:caught.length,xp:snapshot.xp});
     await live.close();
     await until(()=>!env.world.activeSseConnections.has(player_id));
 });

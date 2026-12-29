@@ -113,7 +113,19 @@ test('two automatic boards fund a hunt through private completion, login and sin
     const [pass,retry] = await Promise.all([buy(),buy()]);
     assert.equal(pass.coins,0);
     assert.equal(retry.shard_id,pass.shard_id);
-    await join(pass.update_data.dimension);
+    // A level-1 trainer can visit only world 1. Follow the pass through a
+    // complete trip back to world 1, advancing just the disposable schedule.
+    assert.equal(initial.level,1);
+    let location = await owner.read('moving-mortys:post-teleport');
+    assert.deepEqual(location,pass.update_data);
+    do {
+        await env.pool.execute('UPDATE moving_events SET active_start=active_start-600 WHERE event_id=?',[event_id]);
+        const next = await owner.read('moving-mortys:post-teleport');
+        assert.equal(next.shard_id,pass.shard_id);
+        assert.equal(next.dimension,location.dimension===1?2:1);
+        location = next;
+    } while (location.dimension!==1);
+    assert.equal((await details()).coins,0);
     let reward;
     for (let attempt=0;attempt<20 && !reward;attempt++) {
         await owner.call('session/heal');

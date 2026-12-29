@@ -56,19 +56,18 @@ The evolved lead wins a generated wild encounter with Mr. Meeseeks. The turn res
 
 ## From pickups to a wild victory
 
-Run `node --test test/capture-journey.js` from pocket_mortys_nodejs with Docker running. This opt-in test uses the disposable MariaDB fixture and the login-issued SSE URL on loopback. It inserts room definitions and supplies movement coordinates through the in-memory position map. Registration, inventory, rolls, captures, deck changes, absorption and combat all use the game server. The account starts with one starter, one chip and zero coins.
+Run `node --test test/capture-journey.js` from pocket_mortys_nodejs with Docker running. This opt-in test uses the disposable MariaDB fixture and the login-issued SSE URL on loopback. It inserts one room in world 1 and supplies movement coordinates through the in-memory position map. Registration, inventory, rolls, captures, deck changes, absorption and combat all use the game server. The account starts with one starter, one chip and zero coins.
 
-1. Inspect the 56 generated encounters in seven rooms for a family requiring two or three donors and having an inherited damaging move. Collect pickups and follow their replacement events. Craft a supercharged battery and a chip. Spend 500 earned coins per purchased chip and reconcile stock with successful and failed capture attempts.
-2. Capture enough matching wild opponents at full health. After an unsuccessful throw, retreat if the fight continues and retry after healing. Replay successful throws and require HTTP 404. Check the number of durable captures against the collected group.
-3. Put the group in deck 1. Absorb one donor, check the partial point, then absorb the remaining donors. Verify the removed IDs and inherited attacks. A repeated transformation must fail. Log in again and compare the entire created Morty with the profile and the replacement ID with the active deck.
+1. Keep the level-1 trainer in world 1. Compare the current eight wild opponents with the stored collection and favor a family requiring two or three donors with an inherited damaging move. Collect pickups and follow their replacement events. Craft a supercharged battery and a chip. Spend 500 earned coins per purchased chip and reconcile stock with successful and failed capture attempts.
+2. Capture wild opponents at full health. Keep unrelated catches in storage and refresh the room roster after each catch until a family is complete. After an unsuccessful throw, retreat if the fight continues and retry after healing. Replay successful throws and require HTTP 404. Check the number of durable captures against the collected group.
+3. Put the group in deck 1. Absorb one donor, check the partial point, then absorb the remaining donors. Verify the removed IDs and inherited attacks. A repeated transformation must fail. Log in again and compare the entire created Morty with the profile and the replacement ID with the active deck. Compare every unrelated catch against its original reward.
 4. Win a wild battle using an inherited attack. A repeated finishing move must fail. Sign in again and compare the complete saved Morty with its final XP snapshot. Trainer XP stays zero. The wallet and chip count must still match the pickup and purchase records.
 
-The fixture allows 1,000 pickups, 24 post-evolution battles and two minutes. Room composition, items, IVs and combat rolls vary. A missing compatible family or an exhausted test limit fails the run. The test does not exercise Android movement or the evolution animation.
+The fixture allows 2,500 pickups, 60 captures, 24 post-evolution battles and six minutes. Room composition, items, IVs and combat rolls vary. A missing compatible family or an exhausted test limit fails the run. The test does not exercise Android movement or the evolution animation.
 
-| Observed evolution | Pickups | Chips bought | Chips used | Captures | Final Morty XP |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Spoon to Fork | 79 | 4 | 11 | 4 | 157 |
-| Spoon to Fork | 67 | 5 | 12 | 4 | 155 |
-| Birdosaur to Volcan | 196 | 9 | 20 | 4 | 170 |
+| World 1 run | Pickups | Chips bought | Chips used | Total captures | Family size | Final Morty XP |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Blue Shirt to Red Shirt | 451 | 29 | 52 | 18 | 3 | 168 |
+| Strawberry to Orange | 499 | 25 | 46 | 19 | 4 | 170 |
 
-These are examples from three independent runs of the Node replacement server.
+These two runs each preserved 15 unrelated catches. The previous test scanned all seven worlds at trainer level 1. Its results could not establish progression within the world levels advertised at login.

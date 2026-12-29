@@ -45,7 +45,7 @@ Run `node --test test/challenge-journey.js` from pocket_mortys_nodejs with Docke
 1. Verify an empty wallet cannot buy the easy pass. Start 75 wild encounters and retreat from each. An accepted start counts toward WildMorty regardless of the turn outcome. Duplicate starts at four and 74 must leave progress unchanged.
 2. Check private completion alerts at five and 75. The neighbor must receive the public battle and release updates for each encounter without any private turn or challenge events.
 3. Sign in again. Both rewards must be pending. Reject the neighbor's claims. Grant the owner one Serum and keep the pending indicator until the 1,000 coins are claimed. Repeated claims must fail.
-4. Race two easy pass requests. Expect a single shard and a zero balance. Use the starter's Outburst against the level-8 encounter, healing and retrying if needed. Check one storage reward and reject another entry.
+4. Race two easy pass requests. Expect a single shard and a zero balance. The level-1 trainer stays in world 1. Advance only the disposable event schedule by one ten-minute cycle at a time, verifying the private post-teleport event and shard identity until the encounter returns to world 1. Use the starter's Outburst against the level-8 encounter, healing and retrying if needed. Check one storage reward and reject another entry.
 5. Sign in a third time and check the saved Morty, wallet, Serum, both challenge cooldowns and the claimed pass. Verify two claim receipts and one 1,000-coin pass in MariaDB.
 
 The run tests the isolated assignment and payout rules over HTTP and SSE. Android challenge notifications, menu refresh and quest navigation remain device checks.
