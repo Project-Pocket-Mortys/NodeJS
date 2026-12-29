@@ -12,7 +12,7 @@ const {isDeepStrictEqual:equal} = require('node:util');
 const {lockAccount,Rejection} = require('./shop');
 const {inBattle} = require('./evolution');
 const {slots} = require('./attacks');
-const {awardMorty,awardTrainer} = require('./battle-xp');
+const {awardMorty,awardTrainer,legacyBotTrainerXp} = require('./battle-xp');
 const {Battles,SpawnedMorties,SpawnedBots,activeSseConnections} = require('./world');
 const growth = require('./growth');
 const combat = require('./wild-combat');
@@ -87,7 +87,7 @@ function canReceiveBattle(player,session) {
 
 async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidRequest,hunt,park}={}) {
     const scheduled = pit || raidRequest || hunt || park;
-    let admission;
+    let admission,legacyTrainer=false;
     const spawns = bot ? SpawnedBots : SpawnedMorties;
     check(!inBattle(Battles,player) && spawn.state === 'WORLD');
     // Reserve before awaiting SQL. Release on any failed start.
@@ -96,9 +96,10 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
         const payload = await transaction(pool,session,player,room,async (db,user,actions) => {
             if (!bot) actions.WildMorty = 1;
             else {
-                const [[receipt]] = await db.execute('SELECT 1 FROM trainer_growth WHERE user_id=? AND player_id=?',
-                    [user.id,player]);
-                check(receipt);
+                const [[receipt]] = await db.execute('SELECT player_id FROM trainer_growth WHERE user_id=? FOR UPDATE',[user.id]);
+                // Scheduled battles have separate eligibility and payout rules.
+                check(receipt ? receipt.player_id===player : !scheduled);
+                legacyTrainer = !receipt;
             }
             const team = await party(db,user);
             const lead = team.find(m => m.hp > 0);
@@ -196,7 +197,7 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
         Battles.set(payload.battle_id,{...payload,player_id:player,room_id:room,state:'ACTIVE',
             ...(hunt ? {huntEvent:admission.update.event_id,huntUser:admission.userId,huntDimension:admission.update.dimension} : {}),
             ...(scheduled ? {eventSpawn:spawn,kickout:admission.kickout} : {}),
-            campaign:true,bot_id:bot ? spawn.bot_id : undefined,turn:0,deadline:null});
+            campaign:true,legacyTrainer,bot_id:bot ? spawn.bot_id : undefined,turn:0,deadline:null});
         return scheduled ? {payload,response:admission.response} : payload;
     } catch (error) {
         spawn.state = 'WORLD';
@@ -376,10 +377,12 @@ async function move(pool,session,battle,request,spawn,project) {
                     player.xp_datas = [];
                     if (verified && !pit && earnsProgress) Object.assign(player,await awardMorty(db,row,active,verified,enemy,!bot,project));
                     if (bot && earnsProgress) {
-                        check(await awardTrainer(db,user,row,enemy,player));
+                        const enrolled = await awardTrainer(db,user,row,enemy,player);
+                        check(enrolled===!battle.legacyTrainer);
+                        if (!enrolled) player.player_xp_datas = await legacyBotTrainerXp(db,user,battle.opponent.level);
                         await db.execute('INSERT INTO bot_xp_awards (battle_id,owned_row_id,xp_earned,trainer_xp) VALUES (?,?,?,?)',
                             [battle_id,row.id,player.xp_datas[0]?.xp_earned ?? 0,player.player_xp_datas?.xp_earned ?? 0]);
-                        actions.PlayerLevelUp = (player.player_xp_datas?.player_datas[0]?.level ?? user.level)-user.level;
+                        if (enrolled) actions.PlayerLevelUp = (player.player_xp_datas?.player_datas[0]?.level ?? user.level)-user.level;
                     } else if (verified && earnsProgress) {
                         await db.execute('INSERT INTO wild_xp_awards (battle_id,owned_row_id,xp_earned) VALUES (?,?,?)',
                             [battle_id,row.id,player.xp_datas[0].xp_earned]);
@@ -391,10 +394,10 @@ async function move(pool,session,battle,request,spawn,project) {
         if (outcome === 'CAUGHT') actions.BattleCatchPvWM = 1;
         if (raiding && type!=='RUN' && !forced) await raid.record(db,entry,initialHP,enemy.hp);
         if (earnsProgress && outcome === 'WIN') {
-            actions[bot ? 'BattleWinPvP' : 'BattleWinPvWM'] = 1;
+            if (!battle.legacyTrainer) actions[bot ? 'BattleWinPvP' : 'BattleWinPvWM'] = 1;
             actions.MortyLevelUp = (player.xp_datas[0]?.owned_morty_datas.at(-1)?.level ?? row.level)-row.level;
         }
-        if (bot && earnsProgress && ['WIN','LOSE'].includes(outcome)) actions.BattleCompletePvP = 1;
+        if (bot && !battle.legacyTrainer && earnsProgress && ['WIN','LOSE'].includes(outcome)) actions.BattleCompletePvP = 1;
         if (park && outcome==='WIN') await dimensions.recordParkWin(db,user,spawn.parkStage,battle_id);
         if (hunt) await moving.save(db,user,pass,enemy,player,project,battle.kickout);
         if (pit) eventDeadline = await arena.record(db,user,battle,outcome,actions,entry,window);

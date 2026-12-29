@@ -4,6 +4,87 @@ const growth = require('./growth');
 const {spend} = require('./attacks');
 const {lockAccount,Rejection} = require('./shop');
 
+// ============================================================
+// TRAINER LEVEL-UP FORMULA
+// To go from level N to N+1 requires N³ XP
+// xp = running total XP ever earned (never resets)
+// xp_lower = cumulative XP at the START of current level
+// xp_upper = cumulative XP needed to REACH next level
+//
+// Cumulative sum of cubes shortcut: 1³+2³+...+n³ = [n(n+1)/2]²
+// Level 1: lower=0,  upper=1
+// Level 2: lower=1,  upper=9
+// Level 3: lower=9,  upper=36
+// Level 4: lower=36, upper=100
+// Level 5: lower=100,upper=225
+// ============================================================
+const MAX_TRAINER_LEVEL = 50;
+
+function cumulativeXpToReach(level) {
+    if (level <= 0) return 0;
+    return Math.pow(level * (level + 1) / 2, 2);
+}
+
+function getTrainerXpThresholds(level) {
+    return {
+        xp_lower: cumulativeXpToReach(level - 1),
+        xp_upper: cumulativeXpToReach(level)
+    };
+}
+
+function calculateTrainerLevelUp(currentLevel, currentXp, xpEarned) {
+    let level = currentLevel;
+    let xp    = currentXp + xpEarned;
+    let { xp_lower, xp_upper } = getTrainerXpThresholds(level);
+    let didLevelUp = false;
+
+    while (xp >= xp_upper && level < MAX_TRAINER_LEVEL) {
+        level++;
+        didLevelUp = true;
+        ({ xp_lower, xp_upper } = getTrainerXpThresholds(level));
+    }
+
+    return { level, xp, xp_lower, xp_upper, didLevelUp };
+}
+
+async function legacyBotTrainerXp(db,user,botLevel) {
+    const [[{xp,streak}]] = await db.execute('SELECT xp,streak FROM users WHERE id=?',[user.id]);
+    const playerLevel = parseInt(user.level, 10);
+    if (!Number.isSafeInteger(botLevel) || botLevel<1 || !Number.isSafeInteger(xp)) throw new Rejection(409,'FAILED');
+
+    // Trainer/bot battle formula: (Base XP * Level / 7) * LevelModifier * TrainerModifier(1.5)
+    const baseXp = 64;
+    const trainerModifier = 1.5;
+    const rawModifier = 1.0 - 0.25 * (playerLevel - botLevel);
+    const levelModifier = Math.max(0.2, Math.min(1.0, rawModifier));
+
+    const XP_EARNED_PVB = Math.floor((baseXp * botLevel / 7.0) * levelModifier * trainerModifier);
+
+    const { level: newLevel, xp: newXp, xp_lower: newXpLower, xp_upper: newXpUpper } = calculateTrainerLevelUp(
+        playerLevel,
+        xp,
+        XP_EARNED_PVB
+    );
+
+    // Persist new level/xp to DB
+    await db.execute(
+        `UPDATE users SET level = ?, xp = ?, xp_lower = ?, xp_upper = ? WHERE id = ?`,
+        [newLevel, newXp, newXpLower, newXpUpper, user.id]
+    );
+    return {
+        streak: streak ?? 0,
+        streak_old: streak ?? 0,
+        xp_earned: XP_EARNED_PVB,
+        xp_multiplier: 0,
+        player_datas: [{
+            level:     newLevel,
+            xp:        newXp,
+            xp_lower:  newXpLower,
+            xp_upper:  newXpUpper
+        }]
+    };
+}
+
 const threshold = level => 50 * level * (level-1);
 
 function trainerStep(user,amount) {
@@ -116,4 +197,4 @@ async function awardMorty(db,row,active,inputs,enemy,wild,project) {
     return {xp_datas:[{owned_morty_id,xp_earned,owned_morty_datas}],attacks_to_learn};
 }
 
-module.exports = {resolveAttack,settleBot,trainerStep,awardMorty,awardTrainer};
+module.exports = {legacyBotTrainerXp,resolveAttack,settleBot,trainerStep,awardMorty,awardTrainer};

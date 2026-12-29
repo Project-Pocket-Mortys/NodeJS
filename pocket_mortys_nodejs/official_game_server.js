@@ -12,7 +12,7 @@ const dgram = require('dgram');
 const udpServer = dgram.createSocket('udp4');
 const {livePlayerPositions, activeSseConnections, activeRoomSseConnections, SpawnedMorties, SpawnedItems, SpawnedBots, Battles} = require('./lib/world');
 const wild = require('./lib/wild-encounter');
-const {resolveAttack} = require('./lib/battle-xp');
+const {resolveAttack,legacyBotTrainerXp} = require('./lib/battle-xp');
 const {installAttacks,slots} = require('./lib/attacks');
 const challenges = require('./lib/challenges');
 const moving = require('./lib/moving');
@@ -727,49 +727,6 @@ function sendPrivateSSE(playerId, eventName, payload) {
         console.error(`Private SSE failed for ${playerId}:`, err);
         return false;
     }
-}
-
-// ============================================================
-// TRAINER LEVEL-UP FORMULA
-// To go from level N to N+1 requires N³ XP
-// xp = running total XP ever earned (never resets)
-// xp_lower = cumulative XP at the START of current level
-// xp_upper = cumulative XP needed to REACH next level
-//
-// Cumulative sum of cubes shortcut: 1³+2³+...+n³ = [n(n+1)/2]²
-// Level 1: lower=0,  upper=1
-// Level 2: lower=1,  upper=9
-// Level 3: lower=9,  upper=36
-// Level 4: lower=36, upper=100
-// Level 5: lower=100,upper=225
-// ============================================================
-const MAX_TRAINER_LEVEL = 50;
-
-function cumulativeXpToReach(level) {
-    if (level <= 0) return 0;
-    return Math.pow(level * (level + 1) / 2, 2);
-}
-
-function getTrainerXpThresholds(level) {
-    return {
-        xp_lower: cumulativeXpToReach(level - 1),
-        xp_upper: cumulativeXpToReach(level)
-    };
-}
-
-function calculateTrainerLevelUp(currentLevel, currentXp, xpEarned) {
-    let level = currentLevel;
-    let xp    = currentXp + xpEarned;
-    let { xp_lower, xp_upper } = getTrainerXpThresholds(level);
-    let didLevelUp = false;
-
-    while (xp >= xp_upper && level < MAX_TRAINER_LEVEL) {
-        level++;
-        didLevelUp = true;
-        ({ xp_lower, xp_upper } = getTrainerXpThresholds(level));
-    }
-
-    return { level, xp, xp_lower, xp_upper, didLevelUp };
 }
 
 // ============================================================
@@ -4198,44 +4155,6 @@ async function legacyBotMortyXp(ownedMortyId,playerId,botTeam,wildOwnedMortyId,p
     }];
 }
 
-async function legacyBotTrainerXp(user,botPayload,playerId,db) {
-    // Calculate dynamic Trainer XP earned matching original game mechanics
-    const playerLevel = parseInt(user.level, 10);
-    const botLevel = botPayload.level;
-
-    // Trainer/bot battle formula: (Base XP * Level / 7) * LevelModifier * TrainerModifier(1.5)
-    const baseXp = 64;
-    const trainerModifier = 1.5;
-    const rawModifier = 1.0 - 0.25 * (playerLevel - botLevel);
-    const levelModifier = Math.max(0.2, Math.min(1.0, rawModifier));
-
-    const XP_EARNED_PVB = Math.floor((baseXp * botLevel / 7.0) * levelModifier * trainerModifier);
-
-    const { level: newLevel, xp: newXp, xp_lower: newXpLower, xp_upper: newXpUpper } = calculateTrainerLevelUp(
-        playerLevel,
-        parseInt(user.xp, 10),
-        XP_EARNED_PVB
-    );
-
-    // Persist new level/xp to DB
-    await db.execute(
-        `UPDATE users SET level = ?, xp = ?, xp_lower = ?, xp_upper = ? WHERE player_id = ?`,
-        [newLevel, newXp, newXpLower, newXpUpper, playerId]
-    );
-    return {
-        streak: user.streak ?? 0,
-        streak_old: user.streak ?? 0,
-        xp_earned: XP_EARNED_PVB,
-        xp_multiplier: 0,
-        player_datas: [{
-            level:     newLevel,
-            xp:        newXp,
-            xp_lower:  newXpLower,
-            xp_upper:  newXpUpper
-        }]
-    };
-}
-
 // Apply the committed balance to the live party and the private turn payload.
 function attackDelta(active,moveId,attacks,ownedId) {
     if (attacks) active.owned_attacks = attacks;
@@ -5131,10 +5050,7 @@ if (battle.battle_type == "PvB") {
         const hp = enemyHpAfter>0 ? playerHpAfter : playerHp;
         const award = won ? {
             morty:db=>legacyBotMortyXp(ownedMortyId,playerId,botTeam,wildOwnedMortyId,playerHp,db),
-            trainer:async (db,user)=>{
-                const [[{xp,streak}]] = await db.execute('SELECT xp,streak FROM users WHERE id=?',[user.id]);
-                return legacyBotTrainerXp({...user,xp,streak},botPayload,playerId,db);
-            }
+            trainer:(db,user)=>legacyBotTrainerXp(db,user,Number(botPayload.level))
         } : undefined;
         const resolved = await legacyTurn(pool,sessionId,battle,botPayload,battle.growth_actor,{
             hp,moveId,award,enemy,project:projectOwnedMorty,

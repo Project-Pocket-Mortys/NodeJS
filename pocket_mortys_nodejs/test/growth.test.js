@@ -580,6 +580,56 @@ async function campaignBot(t,levels,prepare) {
     return {...f,ready,use,spawn,turns};
 }
 
+for (const verified of [true,false]) test('older trainer uses campaign combat without enrollment, verified fighter '+verified,async t=>{
+    const f=await campaignBot(t,[5,5],async()=>{
+        await query('DELETE FROM trainer_growth');
+        if (!verified) await query('DELETE FROM morty_growth');
+        await query("INSERT INTO owned_items(player_id,item_id,quantity) SELECT player_id,'ItemMrMeeseek',2 FROM users");
+    });
+    await assign('daily','ChallengeItemUseNumber3','ChallengeLevelMorty');
+    await assign('weekly','ChallengePvPWin','ChallengePvPComplete50','ChallengeLevelPlayer');
+    assert.equal(env.battles.get(f.battle_id).campaign,true);
+    assert.equal(f.startEvent.legacyTrainer,undefined);
+    assert.equal((await f.ready()).status,200);
+    assert.equal((await f.use('ItemMrMeeseek')).status,200);
+    assert.equal(f.turns()[0].outcome,'CONTINUE');
+    assert.deepEqual(await credits(),{UseItemNumber:1});
+    assert.equal((await f.ready()).status,200);
+    await query("CREATE TRIGGER prevent_award BEFORE INSERT ON bot_xp_awards FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try {
+        assert.equal((await f.use('ItemMrMeeseek')).status,500);
+        assert.equal((await query('SELECT xp FROM users'))[0].xp,80);
+        assert.equal((await query('SELECT xp FROM owned_morties'))[0].xp,200);
+        assert.equal((await query("SELECT quantity FROM owned_items WHERE item_id='ItemMrMeeseek'"))[0].quantity,1);
+        assert.equal(f.turns().length,1);
+    } finally { await query('DROP TRIGGER prevent_award'); }
+    assert.equal((await f.use('ItemMrMeeseek')).status,200);
+    assert.equal((await f.use('ItemMrMeeseek')).status,404);
+    const win=f.turns()[1].player_datas.player;
+    assert.equal(win.player_xp_datas.xp_earned,68);
+    assert.deepEqual(win.player_xp_datas.player_datas,[{level:5,xp:148,xp_lower:100,xp_upper:225}]);
+    assert.equal(win.xp_datas.length,verified?1:0);
+    assert.deepEqual(await query('SELECT xp_earned,trainer_xp FROM bot_xp_awards'),[{xp_earned:verified?53:0,trainer_xp:68}]);
+    assert.deepEqual(await credits(),verified?{UseItemNumber:2,MortyLevelUp:1}:{UseItemNumber:2});
+    const {body}=await post('/session/player-details',{session_id:f.session_id});
+    assert.equal(body.xp,148);
+    assert.equal(body.owned_morties[0].xp,verified?253:200);
+    assert.deepEqual(await query('SELECT * FROM trainer_growth'),[]);
+    assert.equal(f.spawn.state,'WORLD');
+});
+
+test('a trainer receipt removed during campaign combat cannot change the XP rule',async t=>{
+    const f=await campaignBot(t,[5],async()=>{
+        await query("INSERT INTO owned_items(player_id,item_id,quantity) SELECT player_id,'ItemMrMeeseek',1 FROM users");
+    });
+    await f.ready();
+    await query('DELETE FROM trainer_growth');
+    assert.equal((await f.use('ItemMrMeeseek')).status,409);
+    assert.equal(f.turns().length,0);
+    assert.equal((await query("SELECT quantity FROM owned_items WHERE item_id='ItemMrMeeseek'"))[0].quantity,1);
+    assert.equal((await f.move('RUN')).status,200);
+});
+
 test('campaign bot switches once, rejects chips and retries a rolled back final KO without extra AP or XP',async t=>{
     const f = await campaignBot(t,[1,1]);
     await assign('daily','ChallengeLevelMorty');

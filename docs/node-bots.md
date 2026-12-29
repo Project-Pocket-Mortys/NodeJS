@@ -1,6 +1,6 @@
 # Isolated trainer battles
 
-Use the disposable [campaign database](node-growth.md) with migrations 001 through 008, PM_NODE_GROWTH=campaign-v1 and PM_NODE_BOTS=campaign-v1. Add PM_NODE_CHALLENGES=rotate-v1 to test [challenge credit](node-challenges.md). Only trainers with a trainer_growth receipt enter the new bot mode. Leave the bot switch off on mixed legacy databases. No save conversion runs.
+Use the disposable [campaign database](node-growth.md) with migrations 001 through 008, PM_NODE_GROWTH=campaign-v1 and PM_NODE_BOTS=campaign-v1. Add PM_NODE_CHALLENGES=rotate-v1 to test [challenge credit](node-challenges.md). Ordinary room bots support older trainers and enrolled trainers. Scheduled encounters still require enrollment. No save conversion runs.
 
 ## Contract and provenance
 
@@ -181,8 +181,7 @@ compatibility decision for existing saves.
 A trainer receipt belonging to a different player rejects victory before
 commit. A missing receipt does not enroll the account. A verified fighter
 can advance a Morty level challenge on an older account. Trainer level
-and bot PvP challenges require enrollment. Campaign bot admission still
-requires an enrolled trainer.
+and bot PvP challenges require enrollment. See below for campaign combat with older trainers.
 
 Run `node --test test/wild.test.js test/growth.test.js`. The older trainer
 scenario captures a level-5 Shiny Scruffy, edits the deck and wins against
@@ -192,3 +191,27 @@ receives 53 XP and 45 HP EVs, retaining its IVs and variant. The HTTP
 profile after reload matches the private result. A repeated attack earns
 no further award. These tests use a disposable database and simulated
 stream callbacks. Android playback remains unverified.
+
+## Campaign room bots on older accounts
+
+With both campaign switches enabled, an older trainer can fight the same
+generated room roster as an enrolled trainer. The server records the
+trainer's enrollment status privately at admission. It rejects a receipt
+owned by a different player and rolls back a winning turn if enrollment
+changes during combat. Retreat remains available. Scheduled battles keep
+their existing admission checks.
+
+This compatibility rule retains the Node trainer formula for an older
+account, using the displayed bot level. Campaign combat grants fighter
+XP and EVs only to a verified Morty. An unverified fighter retains its
+stats and XP while spending AP and taking damage normally. Item and
+eligible Morty level objectives advance. Trainer level and PvP objectives
+remain restricted to enrolled trainers.
+
+The campaign cases in `test/growth.test.js` use two level-5 opponents
+and two boxes. The first knockout changes opponents without paying XP.
+The final knockout advances an older trainer from 80 to 148 XP with
+bounds 100 and 225. A verified level-5 fighter gains 53 XP. The tests
+inject a failed award insert, retry, reload and check the private result,
+challenge counters and single award row. These are replacement-server
+checks. Android playback remains outstanding.
