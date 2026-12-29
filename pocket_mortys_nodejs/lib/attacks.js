@@ -33,11 +33,15 @@ async function editVerified(db,row,ids) {
     const eligible = new Set(species.get(row.morty_id).learnset.filter(m => m.level <= row.level)
         .map(m => m.attack_id));
     const selected = ids.filter(id => id !== null);
-    check(new Set(selected).size === selected.length && selected.every(id => eligible.has(id)));
+    check(new Set(selected).size === selected.length);
+    const equipped = slots(row);
+    // Android resubmits unchanged slots, including attacks inherited through evolution.
+    check(ids.every((id,position) => id === null || eligible.has(id) ||
+        equipped.some(move => move.position === position && move.attack_id === id)));
     // Equipped slots are authoritative. Only unequipped attacks need a remembered balance.
     const [saved] = await db.execute('SELECT attack_id,pp FROM morty_attack_ap WHERE owned_row_id=? FOR UPDATE',[row.id]);
     const balances = new Map(saved.map(m => [m.attack_id,m.pp]));
-    for (const {attack_id,pp} of slots(row)) balances.set(attack_id,pp);
+    for (const {attack_id,pp} of equipped) balances.set(attack_id,pp);
     const next = [];
     ids.forEach((attack_id,position) => {
         if (attack_id === null) return;

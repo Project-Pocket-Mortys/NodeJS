@@ -7,7 +7,7 @@ The [Android 2.41.0 slot trace](https://github.com/Project-Pocket-Mortys/PHP/blo
 ## Operations
 
 * POST /session/owned_morties/learn-attacks takes session_id and owned_morties entries containing owned_morty_id and attack_ids. Retain the first four slots. Null holes keep their positions. All-null entries leave the instance untouched. Response owned_morties contains updated instances. No lab fee is charged. Missing inputs give 400 BAD_REQUEST and unknown sessions give 401 NOT_AUTHENTICATED. Rejected batches return 409 FAILED and roll back together.
-* For the [growth profile](node-growth.md), verified instances require WORLD state and distinct eligible moves from the current species and level. New moves start full. Equipped moves use attacks_array. Migration 005 stores unequipped balances against the numeric growth row. Re-equipping preserves spent AP including zero. Evolution retains this row and consuming a donor deletes its balances through cascading foreign keys.
+* For the [growth profile](node-growth.md), verified instances require WORLD state and distinct moves. New selections must be available to the current species at its level. An inherited move can stay in its existing slot. New moves start full. Equipped moves use attacks_array. Migration 005 stores unequipped balances against the numeric growth row. Re-equipping preserves spent AP including zero. Evolution retains this row and consuming a donor deletes its balances through cascading foreign keys.
 * POST /session/battle/move on verified wild and bot attacks checks the active identity and compares live slots with the locked database row. One AP is spent per executed attack. On victory the debit, XP and EVs commit together. The private battle:turn-result attacker_morty_datas carries the remaining pp. AttackStruggle requires all slots at zero and returns no slot change. This covers AP handling only. See [wild combat](node-wild.md) for damage, recoil and enemy AP. PvP and other modes still need verification.
 * POST /session/heal restores equipped AP and HP for the active deck only. It leaves unequipped balances intact. Active battles block healing and attack edits.
 * Legacy edits keep Node's two starting AP capped at the Android maximum and now preserve sparse slots. Legacy saves without verified growth retain their earlier combat AP behavior. No old attack rows are rewritten on startup.
@@ -32,4 +32,19 @@ On an isolated Android client, start at level 5, win enough XP to unlock AttackC
 
 Run `node tools/check-evolutions.js ../../pocket-mortys-php-server` from pocket_mortys_nodejs. Comparing all 191 transitions with the shipped level tables finds 72 affected source species. Of the source species and attack pairs, 150 unlock later at the destination and 20 disappear from its learnset entirely.
 
-The HTTP tests in test/growth.test.js evolve level-8 Scruffy with 3 Flail AP into Unkempt, who unlocks Flail at 9. They also evolve level-20 Beth with exhausted Denial into Rick, who lacks Denial. Both retain the slot on evolution. The target's unequipped move returns with 2 AP, the donor's 5 AP history is deleted and the replaced slot keeps its spent balance. The current strict eligibility rule also rejects keeping an out-of-list move during an unrelated edit. The original multiplayer policy for these edits is unknown.
+The HTTP tests in test/growth.test.js evolve level-8 Scruffy with 3 Flail AP into Unkempt, who unlocks Flail at 9. They also evolve level-20 Beth with exhausted Denial into Rick, who lacks Denial. Both retain the slot on evolution. The target's unequipped move returns with 2 AP, the donor's 5 AP history is deleted and the replaced slot keeps its spent balance.
+
+Both lab and level-up edits now preserve a retained attack and its AP in the same slot. Moving or reselecting it requires current eligibility. After staging Unkempt at level 9 the test re-equips Flail in a different slot with 3 AP. These limits are a compatibility choice. The original server's policy and Android UI playback remain unverified.
+
+### Android editor evidence
+
+Android 2.41.0 ARM64 libil2cpp SHA-256 is `ff773be7d3718ee307f6342358268748e8fa2487460e7b3857715478cb8e4326`. The following addresses are RVAs.
+
+* `MPMortyLabAttacksUI.SetUp` at `0x15bb014` copies the Morty's existing keyed attacks at offset `0x38` into the editor at `0x50`. `RefreshLearnedAttacks` at `0x15bd4b8` renders equipped slots. `RefreshForgotAttacks` at `0x15bd20c` queries the species through the current level for available choices.
+* `MPLearnAttacksUI.SetUpMorty` coroutine at `0x15b57f8` copies the existing list into `newAttacks` at `0x88`. The confirmation coroutine at `0x15b50f4` changes one key. `NetworkPlayerAPI.EditMortyAttacks` at `0x17a2f30` sends all four slots, including unchanged entries.
+
+Reproduce the editor trace from the prepared PHP research checkout with REA 6.8.0 in default WSL.
+
+```powershell
+wsl.exe --exec bash tools/research/ghidra-targeted.sh /tmp/node-inherited-moves.json 'MPMortyLabAttacksState.*|MPMortyLabAttacksUI.*|MPLearnAttacksUI.*|MPMortyData.*Attack.*|MPOwnedMortyData.*Attack.*'
+```

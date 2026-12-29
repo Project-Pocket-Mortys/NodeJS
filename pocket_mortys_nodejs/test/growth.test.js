@@ -315,14 +315,38 @@ for (const [source,destination,level,points,inherited,common,remaining] of [
     assert.deepEqual(await query('SELECT owned_row_id,attack_id,pp FROM morty_attack_ap'),
         [{owned_row_id:rowId,attack_id:common,pp:2}]);
     const owner = {session_id,owned_morty_id:body.created.owned_morty_id};
+    const equipped = [{attack_id:common,position:0,pp:2,pp_stat:maxima[common]}];
+    // Android sends all four slots, even when editing only a different one.
+    const retained = await learn(owner,[common,null,inherited,null]);
+    assert.equal(retained.status,200);
+    assert.deepEqual(retained.body.owned_morties[0].owned_attacks,[...equipped,slot]);
+    const savedMoves = async ()=>{
+        const profile = await post('/session/player-details',{session_id});
+        return profile.body.owned_morties.find(m=>m.owned_morty_id===owner.owned_morty_id).owned_attacks;
+    };
+    assert.deepEqual(await savedMoves(),[...equipped,slot]);
+    assert.equal((await learn(owner,[inherited,common,null,null])).status,409);
+    assert.equal((await learn(owner,[common,inherited,inherited,null])).status,409);
+    assert.deepEqual(await savedMoves(),[...equipped,slot]);
+    const levelEdit = await post('/session/owned_morties/learn-attacks',{session_id,morty_labs:false,
+        owned_morties:[{owned_morty_id:owner.owned_morty_id,attack_ids:[null,common,inherited,null]}]});
+    assert.equal(levelEdit.status,200);
+    assert.deepEqual(await savedMoves(),[{...equipped[0],position:1},slot]);
     const replaced = await learn(owner,[common]);
     assert.equal(replaced.status,200);
-    const equipped = [{attack_id:common,position:0,pp:2,pp_stat:maxima[common]}];
     assert.deepEqual(replaced.body.owned_morties[0].owned_attacks,equipped);
-    const profile = await post('/session/player-details',{session_id});
-    assert.deepEqual(profile.body.owned_morties.find(m=>m.owned_morty_id===owner.owned_morty_id).owned_attacks,equipped);
+    assert.equal((await learn(owner,[common,null,inherited,null])).status,409);
+    assert.deepEqual(await savedMoves(),equipped);
     assert.deepEqual(await query('SELECT owned_row_id,attack_id,pp FROM morty_attack_ap'),
         [{owned_row_id:rowId,attack_id:inherited,pp:remaining}]);
+    if (destination === 'MortyUnkempt') {
+        // Stage the first eligible level to check that re-learning still costs spent AP.
+        await env.pool.query('UPDATE owned_morties SET ? WHERE id=?',[{
+            level:9,xp:9**3,xp_lower:9**3,xp_upper:10**3,...growth.stats(destination,9,inputs)
+        },rowId]);
+        assert.equal((await learn(owner,[common,inherited])).status,200);
+        assert.deepEqual(await savedMoves(),[...equipped,{...slot,position:1}]);
+    }
 });
 
 test('verified learning preserves sparse positions and remembers spent AP across unequip and heal',async () => {
