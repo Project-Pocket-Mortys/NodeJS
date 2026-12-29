@@ -17,7 +17,7 @@ function periods(now) {
     return {daily:(day+1)*86400,weekly:(day+7-(weekday+6)%7)*86400};
 }
 
-function draw(player,kind,end,enrolled,level,pit=false) {
+function draw(player,kind,end,enrolled,level,pit=false,trainerBattles=enrolled) {
     const {templates,limit} = catalog[kind];
     const seed = [player,kind,new Date(end*1000).toISOString().slice(0,19).replace('T',' ')].join('|');
     const ranked = Object.keys(templates).map(id => [id,createHash('sha256').update(seed+'|'+id).digest('hex')])
@@ -30,7 +30,7 @@ function draw(player,kind,end,enrolled,level,pit=false) {
         } else if (['BattleCompleteArena','BattleWinArena'].includes(t.tag)) {
             if (!pit) continue;
         } else if (!supported.has(t.tag)) continue;
-        if (!enrolled && ['BattleCompletePvP','BattleWinPvP'].includes(t.tag)) continue;
+        if (!trainerBattles && ['BattleCompletePvP','BattleWinPvP'].includes(t.tag)) continue;
         if (!chosen.has(t.tag)) chosen.set(t.tag,{template_id:id,...t});
         if (chosen.size === limit) break;
     }
@@ -47,7 +47,7 @@ async function boards(db,user,now) {
     now ??= await timestamp(db);
     const [rows] = await db.execute('SELECT * FROM challenge_assignments WHERE user_id=? AND ends_at>? FOR UPDATE',
         [user.id,now]);
-    let enrolled,pit;
+    let enrolled,pit,trainerBattles;
     for (const [kind,end] of Object.entries(periods(now))) {
         const daily = Number(kind==='daily');
         if (rows.some(row=>row.is_daily===daily && row.ends_at===end)) continue;
@@ -56,9 +56,10 @@ async function boards(db,user,now) {
             enrolled = receipt?.player_id === user.player_id;
             // Older accounts can compete without a trainer XP record. A mismatched
             // record blocks admission, so do not assign an unreachable objective.
+            trainerBattles = enrolled || (!receipt && process.env.PM_NODE_BOTS==='campaign-v1');
             pit = (!receipt || enrolled) && await require('./arena').playable(db);
         }
-        for (const template of draw(user.player_id,kind,end,enrolled,user.level,pit)) {
+        for (const template of draw(user.player_id,kind,end,enrolled,user.level,pit,trainerBattles)) {
             const row = {...template,user_id:user.id,challenge_id:randomUUID(),is_daily:daily,ends_at:end,
                 progress:0,claimed_at:null};
             await db.query('INSERT INTO challenge_assignments SET ?',[row]);

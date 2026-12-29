@@ -588,12 +588,13 @@ for (const verified of [true,false]) test('older trainer uses campaign combat wi
     });
     await assign('daily','ChallengeItemUseNumber3','ChallengeLevelMorty');
     await assign('weekly','ChallengePvPWin','ChallengePvPComplete50','ChallengeLevelPlayer');
+    await query("UPDATE challenge_assignments SET progress=49 WHERE tag='BattleWinPvP'");
     assert.equal(env.battles.get(f.battle_id).campaign,true);
     assert.equal(f.startEvent.legacyTrainer,undefined);
     assert.equal((await f.ready()).status,200);
     assert.equal((await f.use('ItemMrMeeseek')).status,200);
     assert.equal(f.turns()[0].outcome,'CONTINUE');
-    assert.deepEqual(await credits(),{UseItemNumber:1});
+    assert.deepEqual(await credits(),{UseItemNumber:1,BattleWinPvP:49});
     assert.equal((await f.ready()).status,200);
     await query("CREATE TRIGGER prevent_award BEFORE INSERT ON bot_xp_awards FOR EACH ROW SIGNAL SQLSTATE '45000'");
     try {
@@ -602,6 +603,7 @@ for (const verified of [true,false]) test('older trainer uses campaign combat wi
         assert.equal((await query('SELECT xp FROM owned_morties'))[0].xp,200);
         assert.equal((await query("SELECT quantity FROM owned_items WHERE item_id='ItemMrMeeseek'"))[0].quantity,1);
         assert.equal(f.turns().length,1);
+        assert.deepEqual(await credits(),{UseItemNumber:1,BattleWinPvP:49});
     } finally { await query('DROP TRIGGER prevent_award'); }
     assert.equal((await f.use('ItemMrMeeseek')).status,200);
     assert.equal((await f.use('ItemMrMeeseek')).status,404);
@@ -610,7 +612,14 @@ for (const verified of [true,false]) test('older trainer uses campaign combat wi
     assert.deepEqual(win.player_xp_datas.player_datas,[{level:5,xp:148,xp_lower:100,xp_upper:225}]);
     assert.equal(win.xp_datas.length,verified?1:0);
     assert.deepEqual(await query('SELECT xp_earned,trainer_xp FROM bot_xp_awards'),[{xp_earned:verified?53:0,trainer_xp:68}]);
-    assert.deepEqual(await credits(),verified?{UseItemNumber:2,MortyLevelUp:1}:{UseItemNumber:2});
+    assert.deepEqual(await credits(),{UseItemNumber:2,BattleWinPvP:50,BattleCompletePvP:1,...(verified?{MortyLevelUp:1}:{})});
+    assert.equal(f.events.filter(([name])=>name==='challenge:complete').length,1);
+    assert.deepEqual(f.foreign,[]);
+    const [{challenge_id}] = await query("SELECT challenge_id FROM challenge_assignments WHERE tag='BattleWinPvP'");
+    const claim = ()=>post('/session/challenge/claim-reward',{session_id:f.session_id,challenge_id});
+    assert.equal((await claim()).status,200);
+    assert.equal((await claim()).status,409);
+    assert.deepEqual(await query("SELECT quantity FROM owned_items WHERE item_id='ItemMegaSeedSpeed'"),[{quantity:1}]);
     const {body}=await post('/session/player-details',{session_id:f.session_id});
     assert.equal(body.xp,148);
     assert.equal(body.owned_morties[0].xp,verified?253:200);
@@ -691,8 +700,10 @@ test('campaign bot switches once, rejects chips and retries a rolled back final 
     assert.equal((await query('SELECT outcome FROM wild_encounters'))[0].outcome,'WIN');
 });
 
-test('campaign bot loss records damage and completion without a win',async t=>{
-    const f = await campaignBot(t,[100]);
+for (const enrolled of [true,false]) test('campaign bot loss records completion without a win, enrolled '+enrolled,async t=>{
+    const f = await campaignBot(t,[100],async()=>{
+        if (!enrolled) await query('DELETE FROM trainer_growth');
+    });
     await assign('daily','ChallengeLevelMorty');
     await assign('weekly','ChallengePvPWin','ChallengePvPComplete50');
     for (let i=0;i<6 && f.spawn.state==='BATTLE';i++) {
@@ -704,6 +715,24 @@ test('campaign bot loss records damage and completion without a win',async t=>{
     assert.deepEqual(await query('SELECT hp,xp FROM owned_morties'),[{hp:0,xp:200}]);
     assert.deepEqual(await query('SELECT * FROM bot_xp_awards'),[]);
     assert.equal(f.spawn.state,'WORLD');
+});
+
+test('a changed trainer receipt rolls back a legacy bot loss and permits a clean retry',async t=>{
+    const f = await campaignBot(t,[100],async()=>{
+        await query('DELETE FROM trainer_growth');
+        await query('UPDATE owned_morties SET hp=1');
+    });
+    await assign('weekly','ChallengePvPComplete50');
+    assert.equal((await f.ready()).status,200);
+    await query('INSERT INTO trainer_growth(user_id,player_id) SELECT id,player_id FROM users');
+    assert.equal((await f.move()).status,409);
+    assert.deepEqual(await query('SELECT hp FROM owned_morties'),[{hp:1}]);
+    assert.deepEqual(await credits(),{});
+    assert.equal(f.turns().length,0);
+    await query('DELETE FROM trainer_growth');
+    assert.equal((await f.move()).status,200);
+    assert.equal(f.turns().at(-1).outcome,'LOSE');
+    assert.deepEqual(await credits(),{BattleCompletePvP:1});
 });
 
 test('campaign bot timeout releases the bot with no progress or damage',async t=>{

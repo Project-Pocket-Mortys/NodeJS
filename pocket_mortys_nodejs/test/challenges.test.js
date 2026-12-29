@@ -487,3 +487,25 @@ test(template+' rolls back a reward crossing UTC reset and rotates the board',as
     assert.deepEqual(await sql('SELECT coins,coupons FROM users WHERE id=?',[user_id]),[{coins:1000,coupons:5}]);
     assert.deepEqual(await sql('SELECT * FROM owned_items'),[]);
 });
+
+test('older trainers can draw bot objectives only with playable campaign bots and a consistent account',async t=>{
+    t.after(()=>{delete process.env.PM_NODE_BOTS;});
+    const [{now}] = await sql('SELECT UNIX_TIMESTAMP() AS now');
+    const tag = 'BattleWinPvP';
+    const player = Array.from({length:100},(_,i)=>'legacy'+i).find(id=>
+        draw(id,'weekly',periods(now).weekly,true,100).some(r=>r.tag===tag));
+    assert.ok(player);
+    await sql('UPDATE users SET player_id=?,level=100 WHERE id=?',[player,user_id]);
+    const tags = async ()=>(await list()).body.map(r=>r.tag);
+    const original = await tags();
+    assert.ok(!original.includes(tag));
+    process.env.PM_NODE_BOTS='campaign-v1';
+    assert.deepEqual((await tags()).sort(),original.sort());
+    await sql('DELETE FROM challenge_assignments');
+    const fresh = await tags();
+    assert.ok(fresh.includes(tag));
+    assert.ok(!fresh.includes('PlayerLevelUp'));
+    await sql('DELETE FROM challenge_assignments');
+    await sql("INSERT INTO trainer_growth(user_id,player_id) VALUES (?,'other')",[user_id]);
+    assert.ok(!(await tags()).includes(tag));
+});

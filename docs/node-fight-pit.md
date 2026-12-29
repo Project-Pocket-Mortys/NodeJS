@@ -124,7 +124,9 @@ This is a replacement compatibility decision. The
 omits player_xp_datas for unenrolled accounts. Fight Pit preserves
 their trainer and Morty XP, records a zero-XP victory receipt, and
 creates no enrollment. Arena objectives are eligible when a season is
-playable. Trainer level and PvP objectives still require enrollment.
+playable. Fight Pit results advance trainer level and PvP objectives
+only for enrolled accounts. Older accounts can separately earn PvP
+credit through [campaign room bots](node-bots.md#campaign-room-bots-on-older-accounts).
 Existing challenge assignments stay fixed through their expiry.
 
 Run `node --test test/arena.test.js` from the server directory. The

@@ -390,11 +390,17 @@ async function move(pool,session,battle,request,spawn,project) {
         if (type === 'ITEM') actions.UseItemNumber = 1;
         if (outcome === 'CAUGHT') actions.BattleCatchPvWM = 1;
         if (raiding && type!=='RUN' && !forced) await raid.record(db,entry,initialHP,enemy.hp);
+        // Campaign room bots count for older trainers independently of XP
+        // enrollment. Preserve the separate Fight Pit eligibility rule.
+        const trainerCredit = battle.battle_type==='PvB' || (pit && !battle.legacyTrainer);
         if (earnsProgress && outcome === 'WIN') {
-            if (!battle.legacyTrainer) actions[bot ? 'BattleWinPvP' : 'BattleWinPvWM'] = 1;
+            if (!bot || trainerCredit) actions[bot ? 'BattleWinPvP' : 'BattleWinPvWM'] = 1;
             actions.MortyLevelUp = (player.xp_datas[0]?.owned_morty_datas.at(-1)?.level ?? row.level)-row.level;
         }
-        if (bot && !battle.legacyTrainer && earnsProgress && ['WIN','LOSE'].includes(outcome)) actions.BattleCompletePvP = 1;
+        if (trainerCredit && ['WIN','LOSE'].includes(outcome)) {
+            if (outcome==='LOSE' && battle.legacyTrainer) check(!await trainerEnrolled(db,user));
+            actions.BattleCompletePvP = 1;
+        }
         if (park && outcome==='WIN') await dimensions.recordParkWin(db,user,spawn.parkStage,battle_id);
         if (hunt) await moving.save(db,user,pass,enemy,player,project,battle.kickout);
         if (pit) eventDeadline = await arena.record(db,user,battle,outcome,actions,entry,window);

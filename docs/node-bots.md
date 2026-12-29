@@ -181,7 +181,7 @@ compatibility decision for existing saves.
 A trainer receipt belonging to a different player rejects victory before
 commit. A missing receipt does not enroll the account. A verified fighter
 can advance a Morty level challenge on an older account. Trainer level
-and bot PvP challenges require enrollment. See below for campaign combat with older trainers.
+and bot PvP challenges in the legacy resolver require enrollment. See below for campaign combat with older trainers.
 
 Run `node --test test/wild.test.js test/growth.test.js`. The older trainer
 scenario captures a level-5 Shiny Scruffy, edits the deck and wins against
@@ -205,13 +205,19 @@ This compatibility rule retains the Node trainer formula for an older
 account, using the displayed bot level. Campaign combat grants fighter
 XP and EVs only to a verified Morty. An unverified fighter retains its
 stats and XP while spending AP and taking damage normally. Item and
-eligible Morty level objectives advance. Trainer level and PvP objectives
-remain restricted to enrolled trainers.
+eligible Morty level objectives advance. Trainer level objectives still
+require enrollment. Under the approved bot challenge rule, a completed
+campaign room battle advances BattleCompletePvP on a win or loss and
+BattleWinPvP on a win, including for an older trainer with an unverified
+fighter. Retreat, timeout and an intermediate knockout earn neither.
+An enrollment change during an older trainer's losing turn rolls back
+that turn. The same retry can settle after the original state is restored.
 
 The campaign cases in `test/growth.test.js` use two level-5 opponents
 and two boxes. The first knockout changes opponents without paying XP.
 The final knockout advances an older trainer from 80 to 148 XP with
 bounds 100 and 225. A verified level-5 fighter gains 53 XP. The tests
 inject a failed award insert, retry, reload and check the private result,
-challenge counters and single award row. These are replacement-server
+challenge counters, single award row and one Speed Mega Seed from the
+weekly claim at 50 wins. A duplicate claim fails. These are replacement-server
 checks. Android playback remains outstanding.
