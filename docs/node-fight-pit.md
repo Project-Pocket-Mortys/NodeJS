@@ -1,6 +1,8 @@
 # Isolated Node Fight Pit
 
-Apply migrations 001 through 009 in order to a disposable Node schema and set PM_NODE_GROWTH=campaign-v1 and PM_NODE_ARENA=encounter-v1. Set PM_NODE_CHALLENGES=rotate-v1 to include arena objectives when a playable event exists at draw time. Use a newly registered trainer or an older test save. The separate bot switch is optional. The default Node handlers and existing arena tables are untouched.
+Apply migrations 001 through 009 in order to a disposable Node schema and set PM_NODE_GROWTH=campaign-v1 and PM_NODE_ARENA=encounter-v1. Set PM_NODE_CHALLENGES=rotate-v1 to include arena objectives when a playable event exists at draw time. Use a newly registered trainer or an older test save. The separate bot switch is optional. The existing arena tables are unchanged.
+
+With the playable profile disabled, the default event list returns `{"events":[]}` and the reward inbox returns `{"result":[]}`. The reward catalog remains available. A stale season returns 404 FAILED for standings or energy, 409 ARENA_NOT_ACTIVE for entry and 409 NO_REWARDS_PENDING for claims. These HTTP responses are a local policy based on the [Fight Pit contract](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/fight-pit-events.md). Run `node --test test/disabled-events.test.js` from the server directory to check the fallback paths. Android display and retry behavior remain unverified.
 
 Migration 009 creates no schedule. For local play on the isolated database only, the following SQL creates a one-hour window with five minutes of grace, one minute before settlement and one hour for claims. All boundaries are UTC Unix milliseconds. Keep the server and database clocks aligned.
 

@@ -6748,20 +6748,17 @@ app.post('/session/battle-custom-battle', async (req, res) => {
     }
 });
 
-app.post('/session/battle-boss', async (req, res) => {
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Vary', 'Accept-Encoding');
+// The playable raid and arena handlers above fall through only when disabled.
+// Stale clients can still submit an entry or claim from a previous schedule.
+function inactiveEvent(status, payload) {
+    return (req, res) => {
+        res.set('Access-Control-Allow-Origin', '*');
+        res.vary('Accept-Encoding');
+        return res.status(status).json(payload);
+    };
+}
 
-  // Express sets X-Powered-By: Express automatically by default,
-  // but you can set it explicitly if needed:
-  res.setHeader('X-Powered-By', 'Express');
-
-  res.json({
-    success: true
-  });
-});
-
+app.post('/session/battle-boss', inactiveEvent(409, {error:{code:'FAILED'}}));
 
 // Invitations share the worker and live stream lifetime of human battles.
 const pendingInvites = new Map();
@@ -7199,225 +7196,11 @@ async function startEventBattle(options) {
     } finally { release(); }
 }
 
-app.post('/arena/events/list', (req, res) => {
-    // 1. Set required HTTP headers matching the Pocket Mortys client expectations
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('X-Powered-By', 'Express');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Vary', 'Accept-Encoding');
-
-    // 2. Define active arena/event configuration
-    // (You can move these values to your DB or a dynamic config file later)
-    const eventConfig = {
-        event_id: "daddb670-cdca-11ef-aa7c-d3a467998ef3",
-        current_phase: "active",
-        starting_energy: 100,
-        energy_refill_time_minutes: 10,
-        battle_energy_cost: 0,
-        battle_premium_energy_cost: 0,
-        max_regen_energy: 100,
-        maintenance: false
-    };
-
-    // 3. Construct the response payload
-    const responsePayload = {
-        events: [
-            {
-                event_id: eventConfig.event_id,
-                current_phase: eventConfig.current_phase,
-                reward_time_remaining: 739971457,
-                phase_time_remaining: 737971457,
-                data_time: new Date().toISOString(),
-                starting_energy: eventConfig.starting_energy,
-                energy_refill_time_minutes: eventConfig.energy_refill_time_minutes,
-                battle_energy_cost: eventConfig.battle_energy_cost,
-                battle_premium_energy_cost: eventConfig.battle_premium_energy_cost,
-                max_regen_energy: eventConfig.max_regen_energy,
-                maintenance: eventConfig.maintenance
-            }
-        ]
-    };
-
-    // 4. Send response
-    return res.status(200).json(responsePayload);
-});
-
-
-
-app.post('/arena/scores/list', async (req, res) => {
-    // 1. Set standard response headers
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('X-Powered-By', 'Express');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Vary', 'Accept-Encoding');
-
-    const eventId = req.query.event_id || req.body?.event_id || "dace41f4-cdca-11ef-acec-8f82efc7517f";
-    const currentPlayerId = req.headers['x-player-id'] || req.query.player_id || "dfd1bb4f-5a40-4841-ac32-d4ae2ba72b1f";
-    const nowIso = new Date().toISOString();
-
-    try {
-        /* 
-        // Example MySQL Query Structure:
-        const [scoreRows] = await pool.execute(`
-            SELECT 
-                player_id, username, last_battle_time, avatar, level, 
-                event_id, shard_id, score, streak, reward_rank, 
-                team_json, rank_id, index_num, is_player, target
-            FROM arena_leaderboard 
-            WHERE event_id = ? 
-            ORDER BY score DESC 
-            LIMIT 50
-        `, [eventId]);
-        */
-
-        // 2. Default/Mock Leaderboard Payload (matching your structure)
-        const scoreResults = [
-		    {
-                player_id: currentPlayerId,
-                username: "ConspiracyRick",
-                last_battle_time: nowIso,
-                avatar: "AvatarScroogeRick",
-                level: 13,
-                event_id: eventId,
-                shard_id: 3,
-                score: 9999,
-                streak: 1,
-                current_time: nowIso,
-                reward_rank: 1,
-                team_details: [],
-                team: [
-                    { id: "MortyOrangeShirt", variant: "Normal" },
-                    { id: "MortySpace", variant: "Normal" },
-                    { id: "MortyBossJerry", variant: "Normal" },
-                    { id: "MortyHippie", variant: "Normal" },
-                    { id: "MortyDragonsSweat", variant: "Shiny" }
-                ],
-                rank_id: 1,
-                index: 2,
-                is_player: true,
-                target: 126
-            },
-            {
-                player_id: "97ed62f6-db9c-4f4f-9db0-013b7bbf904d",
-                username: "killingintheofna",
-                last_battle_time: "2026-01-15T05:31:27.787Z",
-                avatar: "AvatarRickGrunge",
-                level: 2,
-                event_id: eventId,
-                shard_id: 3,
-                score: 150,
-                streak: 1,
-                current_time: nowIso,
-                reward_rank: 2,
-                team_details: [],
-                team: [
-                    { id: "MortyDefault", variant: "Normal" },
-                    { id: "MortySquid", variant: "Shiny" },
-                    { id: "MortyDethklokFan", variant: "Normal" },
-                    { id: "MortyFestival", variant: "Normal" },
-                    { id: "MortyAsstManager", variant: "Normal" }
-                ],
-                rank_id: 2,
-                index: 3
-            },
-            {
-                player_id: "4f43e7e5-4381-4829-afd3-0d3c3d40c094",
-                username: "MandatoryMilitar",
-                last_battle_time: "2026-01-15T05:21:46.057Z",
-                avatar: "AvatarRickSupremeGuard",
-                level: 39,
-                event_id: eventId,
-                shard_id: 3,
-                score: 150,
-                streak: 1,
-                current_time: nowIso,
-                reward_rank: 3,
-                team_details: [],
-                team: [
-                    { id: "MortyTheOneTrue", variant: "Normal" },
-                    { id: "MortySeason4", variant: "Normal" },
-                    { id: "MortyGotron", variant: "Normal" },
-                    { id: "MortyGotron", variant: "Normal" },
-                    { id: "MortyQueen", variant: "Normal" }
-                ],
-                rank_id: 3,
-                index: 4
-            }
-        ];
-
-        // Ensure current_time is dynamically synced for all results
-        const updatedResults = scoreResults.map(entry => ({
-            ...entry,
-            current_time: nowIso
-        }));
-
-        // 3. Assemble full response object
-        const responseData = {
-            id: eventId,
-            results: updatedResults,
-            promotion_trophy_amount: 161,
-            relegation_trophy_amount: 128
-        };
-
-        return res.status(200).json(responseData);
-
-    } catch (err) {
-        console.error("Error retrieving arena scores:", err);
-        return res.status(500).json({ error: "Internal Server Error" });
-    }
-});
-
-
-app.post('/arena/energy/fetch', async (req, res) => {
-    // 1. Set standard response headers expected by Unity client
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('X-Powered-By', 'Express');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Vary', 'Accept-Encoding');
-
-    try {
-        // Extract player ID from headers or request body
-        const playerId = req.headers['x-player-id'] || req.body?.player_id;
-
-        // Default values when energy is full
-        let energyAmount = 100;
-        let energyTime = null; // null indicates energy is at max capacity / not currently regenerating
-
-        /* 
-        // Example DB Integration Logic:
-        if (playerId) {
-            const [rows] = await pool.execute(
-                `SELECT energy_amount, energy_time FROM player_arena_energy WHERE player_id = ?`,
-                [playerId]
-            );
-
-            if (rows.length > 0) {
-                energyAmount = rows[0].energy_amount;
-                // energy_time represents ISO timestamp or Unix timestamp when next unit regenerates
-                energyTime = rows[0].energy_time ? new Date(rows[0].energy_time).toISOString() : null;
-            }
-        }
-        */
-
-        // Construct response payload
-        const responsePayload = {
-            energy_amount: energyAmount,
-            energy_time: energyTime
-        };
-
-        return res.status(200).json(responsePayload);
-
-    } catch (err) {
-        console.error("Error handling /arena/energy/fetch:", err);
-        
-        // Fallback response in case of database or parsing errors
-        return res.status(200).json({
-            energy_amount: 100,
-            energy_time: null
-        });
-    }
-});
-
+app.post('/arena/events/list', inactiveEvent(200, {events:[]}));
+app.post(['/arena/scores/list', '/arena/energy/fetch'], inactiveEvent(404, {error:{code:'FAILED'}}));
+app.post('/arena/battle/bot', inactiveEvent(409, {error:{code:'ARENA_NOT_ACTIVE'}}));
+app.post(['/arena/rewards/pending/list', '/event/pendingRewards'], inactiveEvent(200, {result:[]}));
+app.post(['/arena/rewards/claim', '/event/claimRewards'], inactiveEvent(409, {error:{code:'NO_REWARDS_PENDING'}}));
 
 app.post('/arena/rewards/list', (req, res) => {
     // 1. Set standard response headers matching client requirements
@@ -7940,55 +7723,6 @@ app.post('/arena/rewards/list', (req, res) => {
     return res.status(200).json(rewardsPayload);
 });
 
-app.post('/arena/rewards/pending/list', async (req, res) => {
-    // 1. Set required headers matching client expectations
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('X-Powered-By', 'Express');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Vary', 'Accept-Encoding');
-
-    try {
-        // Extract player ID from headers or request body
-        const playerId = req.headers['x-player-id'] || req.body?.player_id;
-
-        // Default: No pending rewards available
-        let pendingRewards = [];
-
-        /*
-        // Optional Database Lookup Logic:
-        if (playerId) {
-            // Retrieve unclaimed rewards for the player, if any
-            const [rows] = await pool.execute(
-                `SELECT * FROM player_pending_arena_rewards WHERE player_id = ? AND claimed = 0`,
-                [playerId]
-            );
-            
-            // Map records if pending rewards exist
-            pendingRewards = rows.map(reward => ({
-                reward_id: reward.id,
-                rewards_name: reward.rewards_name,
-                base_type: reward.base_type,
-                base_quantity: reward.base_quantity,
-                base_parameters: reward.base_parameters ? JSON.parse(reward.base_parameters) : null
-            }));
-        }
-        */
-
-        return res.status(200).json({
-            result: pendingRewards
-        });
-
-    } catch (err) {
-        console.error("Error handling /arena/rewards/pending/list:", err);
-
-        // Fallback safely to empty rewards list on error
-        return res.status(200).json({
-            result: []
-        });
-    }
-});
-
-
 // The baseline dump marks Killer Asteroid as is_raid=0 but supplies a boss ID.
 const legacyHuntFilter = "is_raid = 0 AND (boss_id IS NULL OR boss_id = '')";
 
@@ -8140,17 +7874,6 @@ app.post('/inappdeletion/get-account-data-storage-time', (req, res) => {
 });
 
 app.post('/lte/fyre/events/list', (req, res) => {
-    // Set standard game server response headers
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('X-Powered-By', 'Express');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Vary', 'Accept-Encoding');
-
-    // Return empty JSON object
-    return res.status(200).json({});
-});
-
-app.post('/event/pendingRewards', (req, res) => {
     // Set standard game server response headers
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('X-Powered-By', 'Express');

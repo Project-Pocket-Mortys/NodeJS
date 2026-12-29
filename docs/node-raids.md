@@ -2,6 +2,8 @@
 
 Use migrations 001 through 010 followed by 017-raid-settlement.sql on a disposable database. Set PM_NODE_GROWTH=campaign-v1 and PM_NODE_RAID=asteroid-v1. Use a new or older trainer in world 1. PM_NODE_CHALLENGES=rotate-v1 enables item and coupon progress. The regular bot and Fight Pit switches are independent. No live event is installed.
 
+With the playable profile disabled, legacy event discovery and bracket queries remain available. The server rejects boss entry with 409 FAILED, returns `{"result":[]}` for pending rewards and rejects claims with 409 NO_REWARDS_PENDING. These are local fallback choices using the [entry error enum](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/raid-match-native.md) and [reward parser and errors](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/raid-rewards-native.md). Run `node --test test/disabled-events.test.js` from the server directory to check the HTTP responses, trainer state, balances and absence of battle events. Android UI handling remains unverified.
+
 ## Local schedule
 
 This example creates one instance, active immediately for one hour followed by five minutes of grace, a minute of cleanup and one hour for claims. UTC boundaries are Unix milliseconds. Use a fresh isolated database to repeat the event. Reusing its ID would retain wallets, hits and claims.
