@@ -133,18 +133,45 @@ async function movement(session,signal,post,openSession,read) {
     return {peer,moveTo:(x,y)=>send(sender,session,x,y),checkRotatedMovement};
 }
 
+async function verifyBundles(content,base,label) {
+    async function download(path) {
+        const options = {redirect:'error',signal:AbortSignal.timeout(30000)};
+        const response = await fetch(base+path,options);
+        assert.equal(response.status,200,path);
+        const bytes = Buffer.from(await response.arrayBuffer());
+        assert.ok(bytes.equals(content.files.get(path)),label+' asset mismatch '+path);
+        return {bytes,etag:response.headers.get('etag')};
+    }
+    const path = '/'+content.manifestPath;
+    const {bytes,etag} = await download(path);
+    const manifest = JSON.parse(bytes);
+    assert.equal(manifest.version,preview?'1016':'1015');
+    assert.equal(manifest.mpdata.version,preview?'1054':'1053');
+    assert.equal(manifest.spdata.version,'1047');
+    const paths = new Set();
+    let total = 0;
+    for (const item of Object.values(manifest)) {
+        if (!item.url) continue;
+        const url = new URL(item.url);
+        assert.equal(url.origin,'http://localhost:8087');
+        assert.ok(!paths.has(url.pathname),'Duplicate bundle '+url.pathname);
+        paths.add(url.pathname);
+        total += (await download(url.pathname)).bytes.length;
+    }
+    assert.equal(paths.size,155);
+    assert.ok(etag);
+    const cached = await fetch(base+path,{redirect:'error',signal:AbortSignal.timeout(10000),
+        headers:{'If-None-Match':etag,'Cache-Control':'max-age=0'}});
+    assert.equal(cached.status,304);
+    assert.equal((await cached.arrayBuffer()).byteLength,0);
+    console.log('Verified manifest, 155 Android bundles,',total,'bytes and conditional manifest on',label);
+    return manifest;
+}
+
 async function verify(content) {
     const routes = new Map();
     const endpoints = [];
-    for (const device of devices) {
-        const endpoint = await device.http(port);
-        endpoints.push(endpoint);
-        const path = [...content.files.keys()].find(p=>p.endsWith('/mpdata.assetbundle'));
-        const response = await fetch(endpoint+path,{redirect:'error',signal:AbortSignal.timeout(15000)});
-        assert.equal(response.status,200);
-        assert.ok(Buffer.from(await response.arrayBuffer()).equals(content.files.get(path)),'Emulator asset response mismatch');
-        console.log('Verified emulator shell HTTP download of mpdata on',device.serial);
-    }
+    for (const device of devices) endpoints.push(await device.http(port));
     async function post(path,fields,expected=200,headers={},endpoint) {
         const session = fields.session_id ?? headers.authorization?.slice(7);
         const base = endpoint ?? routes.get(session);
@@ -165,21 +192,8 @@ async function verify(content) {
         assert.equal(region.status,200);
         assert.deepEqual(await region.json(),{countryCode:'US',GDPR:false,CCPA:false});
     }
-    const manifest = await (await fetch(origin+'/'+content.manifestPath)).json();
-    assert.equal(manifest.version,preview?'1016':'1015');
-    assert.equal(manifest.mpdata.version,preview?'1054':'1053');
-    let count = 0;
-    for (const item of Object.values(manifest)) {
-        if (!item.url) continue;
-        const url = new URL(item.url);
-        assert.equal(url.origin,'http://localhost:8087');
-        const response = await fetch(origin+url.pathname,{redirect:'error'});
-        assert.equal(response.status,200,url.pathname);
-        assert.ok(Buffer.from(await response.arrayBuffer()).equals(content.files.get(url.pathname)),url.pathname);
-        count++;
-    }
-    assert.equal(count,155);
-    console.log('Verified all 155 local Android bundle responses');
+    const manifest = await verifyBundles(content,origin,'host');
+    for (const [i,endpoint] of endpoints.entries()) await verifyBundles(content,endpoint,devices[i].serial);
     const controller = new AbortController();
     const streams = new WeakMap();
     const reconnect = new WeakMap();

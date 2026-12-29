@@ -10,7 +10,7 @@ node tools/android-server.js --check --emulator ../../pocket-mortys-php-server/.
 node tools/android-server.js
 ```
 
-The first command verifies all 155 bundle responses, registration, login, session:start, profile, friends, dimensions, room population, ping and loopback UDP. The second routes the first trainer's HTTP, SSE and UDP through an Android shell and downloads mpdata there. The second trainer stays on host loopback. Supply the local adb path and serial on ADB server port 5038. It temporarily reverses TCP 8171 with no rebinding and removes that mapping on completion. Neither command redirects the app.
+The first command verifies all 155 bundle responses, registration, login, session:start, profile, friends, dimensions, room population, ping and loopback UDP. The second routes the first trainer's HTTP, SSE and UDP through an Android shell and verifies the entire Android manifest and bundle set through that shell. The second trainer stays on host loopback. Supply the local adb path and serial on ADB server port 5038. It temporarily reverses TCP 8171 with no rebinding and removes that mapping on completion. Neither command redirects the app.
 
 The third command keeps the fixture alive. Append the same --emulator arguments to enable the movement relay for that session. For a dedicated test installation already configured for localhost ports 8087 and 8089, both TCP ports would need to reach host 8171. Check existing mappings first. The PHP fixture uses host 8149. Leave existing installations and their saves untouched. The local connectivity probe returns 503 once then 204. ADB reverse carries TCP only. The isolated emulator had no route to the advertised UDP host 10.0.2.2. With --emulator the server advertises 127.0.0.1 instead. Unity movement and gameplay remain unverified.
 
@@ -33,6 +33,12 @@ node tools/android-server.js --route-app --shop-preview --events --trading --emu
 After the ready message, start Pocket Mortys from the Android launcher. Decline the optional Play Games install for this test. Leave the terms decision to the operator. Type `stop` in the server console to tear down the fixture. The interactive --route-app option attaches both 8087 and 8089 to 8171 with no rebinding. Shutdown checks the current targets before removing owned mappings. The [app] lines show route templates or pinned filenames, with unknown paths grouped as other.
 
 On a cold start the app requested /time and /is-gdpr/ and received 404s before the fix. The isolated launcher now mirrors the PHP time/index.php epoch in milliseconds and the is-gdpr/index.php synthetic US profile. The latter is a fixed test value only. Neither response establishes original server policy. On retest, both returned 200, as did the account storage period, active promos, preview manifest and all 155 distinct bundles including mpdata and spdata. The connectivity probe changed from 503 to 204 as configured. Unity displayed the terms screen. After force-stopping and relaunching the app against the same running server, it fetched the manifest again and reached the same screen with zero further bundle requests. No terms were accepted or shop prices verified.
+
+## Android asset transport check
+
+Each `--check` run fetches the manifest from host loopback and again through every requested emulator. Each connection must return the exact prepared manifest bytes with the expected manifest, mpdata and spdata versions. The driver verifies the localhost origin, rejects duplicate bundle paths and compares every response with the prepared bundle bytes. It then repeats the manifest request with the returned ETag in If-None-Match and requires HTTP 304 with no body. A per-device summary includes the serial and total bundle bytes.
+
+The driver sends each manifest path through the temporary 8171 test mapping. The app's 8087 and 8089 mappings stay unchanged. A successful check establishes transport integrity and HTTP cache validation. It cannot confirm Unity's cache decisions, rendering or displayed prices.
 
 ## Asset provenance
 
@@ -60,7 +66,7 @@ node tools/android-server.js --check --events --shop-preview --trading --emulato
 
 The host driver registers one disposable trainer per emulator. A temporary host loopback listener per device sends each HTTP connection through a device TCP socket and that emulator's ADB reverse. Both session streams, including replacement connections, use this path. Each Android shell also runs a separate ephemeral UDP client that sends to its own movement relay. In check mode the helper carries hex over ADB because Windows shell line-ending translation can corrupt raw bytes. The device and server sockets exchange ordinary HTTP and binary UDP. The regression includes carriage return, line feed and byte 26 in movement data.
 
-Both devices fetch mpdata. The host separately checks all 155 bundles. Verify movement in both directions, isolation after transfer, pickup and leave, then bring the observer back and replace its stream to discard prior snapshots. During capture the owner opens a new stream before closing the old one. The test requires the previous connection to end, the new one to receive the private result and both trainers to see the same public replacement. The observer must receive no private battle frames through that update.
+Both devices and the host independently fetch the manifest and all 155 bundles. Verify movement in both directions, isolation after transfer, pickup and leave, then bring the observer back and replace its stream to discard prior snapshots. During capture the owner opens a new stream before closing the old one. The test requires the previous connection to end, the new one to receive the private result and both trainers to see the same public replacement. The observer must receive no private battle frames through that update.
 
 The launcher removes its own temporary reverse and helper on shutdown. Check adb reverse --list per device after an interruption. The check leaves the game app, app saves and the existing 8087 and 8089 routes alone. Real Android client rendering, controls, reconnect strategy and purchase price display remain open.
 
