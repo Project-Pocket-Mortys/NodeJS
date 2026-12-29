@@ -956,3 +956,33 @@ test('automatic weekly trainer objective reaches 100, pays once and rotates out 
         db.destroy();
     }
 });
+
+test('Meeseeks knockout clears poison in the item frame and the bot roster before switching',async t=>{
+    const attack_id = 'AttackNoxiousFumes';
+    const pp = require('../lib/attack-ap.json')[attack_id];
+    const f = await campaignBot(t,[5,5],async ()=>{
+        await query('UPDATE owned_morties SET attacks_array=?',[JSON.stringify([{attack_id,pp,pp_stat:pp,position:0}])]);
+        await query("INSERT INTO owned_items(player_id,item_id,quantity) SELECT player_id,'ItemMrMeeseek',1 FROM users");
+    });
+    const {session_id,battle_id,owned_morty_id} = f;
+    assert.equal((await f.ready()).status,200);
+    assert.equal((await post('/session/battle/move',{session_id,battle_id,owned_morty_id,
+        type:'ATTACK',move_id:attack_id})).status,200);
+    const roster = async ()=> (await query('SELECT current_json FROM wild_encounters WHERE battle_id=?',[battle_id]))[0].current_json;
+    const [poisoned,next] = await roster();
+    assert.equal(poisoned.is_poisoned,true);
+    assert.equal((await f.ready()).status,200);
+    assert.equal((await f.use('ItemMrMeeseek')).status,200);
+    const turn = f.turns()[1];
+    assert.deepEqual(turn.turn_datas.map(a=>a.type),['ITEM','SWITCH','NONE']);
+    const [item] = turn.turn_datas;
+    assert.equal(item.effect_value,poisoned.hp);
+    assert.deepEqual(item.defender_morty_datas,[{owned_morty_id:poisoned.owned_morty_id,hp:0,
+        is_poisoned:false,is_paralysed:false}]);
+    const expected = [{...poisoned,hp:0,is_poisoned:false,is_paralysed:false},next];
+    assert.deepEqual(await roster(),expected);
+    assert.deepEqual(turn.player_datas.opponent.owned_morties,expected);
+    assert.equal(turn.player_datas.opponent.active_owned_morty,next.owned_morty_id);
+    assert.equal((await f.use('ItemMrMeeseek')).status,409);
+    assert.equal((await f.move('RUN')).status,200);
+});

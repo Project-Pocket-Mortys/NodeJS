@@ -318,10 +318,11 @@ async function move(pool,session,battle,request,spawn,project) {
                     attacker_morty_datas:[snapshot],defender_morty_datas:[]});
             } else if (type === 'ITEM' && move_id === 'ItemMrMeeseek') {
                 player.owned_items = [await items.debit(db,player_id,move_id)];
-                turn_datas.push({type,owned_morty_id,item_id:move_id,success:true,effect_value:enemy.hp,
-                    attacker_player_id:player_id,defender_player_id:other,attacker_morty_datas:[],
-                    defender_morty_datas:[{owned_morty_id:enemy.owned_morty_id,hp:0}]});
+                const effect_value = enemy.hp;
                 enemy.hp = 0;
+                turn_datas.push({type,owned_morty_id,item_id:move_id,success:true,effect_value,
+                    attacker_player_id:player_id,defender_player_id:other,attacker_morty_datas:[],
+                    defender_morty_datas:[effects.hpDelta(enemy)]});
             } else if (type === 'ITEM') {
                 check(move_id === chip);
                 combat.choose(enemy,active);

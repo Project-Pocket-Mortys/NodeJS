@@ -481,8 +481,13 @@ test('revive a fainted reserve during a battle and switch to its updated snapsho
     env.world.SpawnedMorties.set(room,[{wild_morty_id,state:'WORLD',morty_id:'MortyDefault',placement:[1,1]}]);
     assert.equal((await post('/session/battle-wild-morty',{wild_morty_id})).status,200);
     const [battle_id] = env.battles.keys();
+    const state = await effectState(battle_id);
+    const stages = {Current_move_crit:0.25,Next_attack:3,Defence:1};
+    state.party[reserve.owned_morty_id].stages = stages;
+    await setEffects(battle_id,state);
     await f.ready({battle_id});
     assert.equal((await f.move({battle_id,owned_morty_id:reserve.owned_morty_id,move_id:'ItemHalzinger'})).status,200);
+    assert.deepEqual((await effectState(battle_id)).party[reserve.owned_morty_id].stages,stages);
     const revived = f.turns().at(-1).turn_datas[0].attacker_morty_datas[0];
     assert.equal(revived.hp,Math.floor(reserve.hp_stat/2));
     assert.equal(revived.owned_morty_id,reserve.owned_morty_id);
@@ -1350,4 +1355,25 @@ test('wild battle reads a double-encoded active deck without rewriting the save'
     assert.equal((await f.move({type:'RUN'})).status,200);
     assert.equal(f.turns()[0].outcome,'RUN');
     assert.deepEqual(await query('SELECT owned_morty_ids FROM decks WHERE player_id=?',[f.player_id]),[{owned_morty_ids:raw}]);
+});
+
+test('Meeseeks clears wild paralysis on knockout and a duplicate cannot spend another box',async t=>{
+    const f = await encounter(t,'AttackFamilyTree');
+    await query("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemMrMeeseek',2)",[f.player_id]);
+    await f.ready();
+    assert.equal((await f.move({type:'ATTACK',move_id:'AttackFamilyTree'})).status,200);
+    const enemy = (await f.record()).current_json;
+    assert.equal(enemy.is_paralysed,true);
+    await f.ready();
+    const use = ()=>f.move({move_id:'ItemMrMeeseek'});
+    assert.equal((await use()).status,200);
+    assert.equal((await use()).status,404);
+    const turn = f.turns()[1];
+    assert.equal(turn.outcome,'WIN');
+    assert.deepEqual(turn.turn_datas.map(a=>a.type),['ITEM']);
+    assert.equal(turn.turn_datas[0].effect_value,enemy.hp);
+    assert.deepEqual(turn.turn_datas[0].defender_morty_datas,[{owned_morty_id:combat.model,hp:0,
+        is_poisoned:false,is_paralysed:false}]);
+    assert.deepEqual((await f.record()).current_json,{...enemy,hp:0,is_paralysed:false,is_poisoned:false});
+    assert.deepEqual(await query("SELECT quantity FROM owned_items WHERE item_id='ItemMrMeeseek'"),[{quantity:1}]);
 });
