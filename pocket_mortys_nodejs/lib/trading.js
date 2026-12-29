@@ -1,4 +1,5 @@
 'use strict';
+const {checkEventParty} = require('./encounter-windows');
 const {randomUUID,randomBytes} = require('node:crypto');
 const {Rejection} = require('./account');
 const {readReceipt} = require('./commit-receipt');
@@ -225,6 +226,7 @@ function install(app,pool,send) {
                 check(actor.id===found[0].id && actor.session_id===session,401);
                 release = reserveParty(...players);
                 check(release && [...accounts.values()].every(u=>u.state!=='BATTLE' && !inBattle(Battles,u.player_id)));
+                for (const key of players) await checkEventParty(db,key);
                 const staged = {notify:new Map()};
                 const result = await change(db,route,body,actor,accounts,staged);
                 try { await db.commit(); }

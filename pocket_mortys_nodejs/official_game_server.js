@@ -5046,12 +5046,15 @@ app.post('/session/heal', async (req, res) => {
 
         // 3) Heal HP + PP inside a SQL Transaction
         connection = await pool.getConnection();
+        // Read the current event reservation after waiting for the account lock.
+        await connection.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
         await connection.beginTransaction();
 
         const owner = await lockAccount(connection,session_id);
         release = reserveWriter(owner.player_id);
         if (owner.player_id !== player_id || owner.active_deck_id !== active_deck_id ||
             owner.state === 'BATTLE' || inBattle(Battles,player_id)) throw new Rejection(409,'FAILED');
+        await wild.checkEventParty(connection,player_id);
         const [lockedDecks] = await connection.execute(
             'SELECT owned_morty_ids FROM decks WHERE player_id=? AND deck_id=? FOR UPDATE',
             [player_id,active_deck_id]);

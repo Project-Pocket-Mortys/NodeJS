@@ -1397,3 +1397,70 @@ test('recorded zero AP restores a raid reserve that can switch and use Struggle'
     assert.deepEqual(JSON.parse(attacks_array),slots);
     assert.deepEqual(await sql('SELECT permits FROM asteroid_players'),[{permits:49}]);
 });
+
+for (const action of ['deck/edit','heal','use-item','owned_morties/learn-attacks','owned_morties/absorb',
+    'owned_morties/attempt-release-multiple','owned_morties/release-multiple'])
+test('event reservation protects '+action+' across worker loss',async ()=>{
+    const a=await trainer('Red');
+    const [user]=await sql('SELECT * FROM users');
+    const [{owned_morty_id,attacks_array}]=await sql('SELECT * FROM owned_morties');
+    const attack_ids=Array(4).fill(null);
+    for (const move of JSON.parse(attacks_array)) attack_ids[move.position]=move.attack_id;
+    const extras=[];
+    for (let i=0;i<2;i++) {
+        const inputs=require('../lib/growth').initial('MortyScruffy');
+        const enemy=require('../lib/wild-combat').generate('MortyScruffy','Normal',8,inputs);
+        const {row}=await require('../lib/store-morty')(env.pool,user,enemy,inputs);
+        extras.push(row.owned_morty_id);
+    }
+    await sql('UPDATE owned_morties SET hp=hp-1 WHERE owned_morty_id=?',[owned_morty_id]);
+    await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemSerum',1)",[a.player_id]);
+    const fields={
+        'deck/edit':{deck_id:user.active_deck_id,owned_morty_ids:[extras[0]]},
+        'use-item':{owned_morty_id,item_id:'ItemSerum'},
+        'owned_morties/learn-attacks':{morty_labs:false,owned_morties:[{owned_morty_id,attack_ids}]},
+        'owned_morties/absorb':{owned_morty_id:extras[0],absorb_owned_morty_ids:[extras[1]]}
+    }[action] ?? {owned_morty_ids:[extras[1]]};
+    const write=()=>a.call('session/'+action,fields);
+    assert.equal((await a.start()).status,200);
+    const old=a.battle().battle_id;
+    clearTimeout(env.battles.get(old).timeoutId);
+    env.battles.delete(old);
+    const snapshot=()=>Promise.all(['owned_morties','decks','owned_items','wild_encounters','asteroid_players']
+        .map(table=>sql('SELECT * FROM '+table)));
+    const before=await snapshot(), count=a.events.length;
+    assert.equal((await write()).status,409);
+    assert.deepEqual(await snapshot(),before);
+    assert.equal(a.events.length,count);
+    await sql('UPDATE asteroid_events SET total_damage=?',[raid.health]);
+    assert.equal((await write()).status,200);
+    assert.deepEqual(await sql('SELECT permits FROM asteroid_players'),[{permits:49}]);
+});
+
+test('heal sees a shared defeat committed between session lookup and the account lock',async t=>{
+    const a=await trainer('Red');
+    await sql('UPDATE owned_morties SET hp=1');
+    assert.equal((await a.start()).status,200);
+    const old=a.battle().battle_id;
+    clearTimeout(env.battles.get(old).timeoutId);
+    env.battles.delete(old);
+    const acquire=env.pool.getConnection.bind(env.pool);
+    let defeated=false;
+    t.mock.method(env.pool,'getConnection',async ()=>{
+        const db=await acquire();
+        const execute=db.execute.bind(db);
+        t.mock.method(db,'execute',async (statement,...params)=>{
+            if (!defeated && /FROM users .*FOR UPDATE/i.test(statement)) {
+                await sql('UPDATE asteroid_events SET total_damage=?',[raid.health]);
+                defeated=true;
+            }
+            return execute(statement,...params);
+        });
+        return db;
+    });
+    const healed=await a.call('session/heal');
+    assert.equal(defeated,true);
+    assert.equal(healed.status,200);
+    const [{hp,hp_stat}]=await sql('SELECT hp,hp_stat FROM owned_morties');
+    assert.equal(hp,hp_stat);
+});

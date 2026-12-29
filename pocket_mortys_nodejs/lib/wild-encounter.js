@@ -114,12 +114,6 @@ function botRoster(spawn) {
 }
 
 // Only paid event receipts reserve the party across a worker restart.
-// Ordinary interrupted wild and bot encounters allow immediate retries.
-async function checkEventParty(db,player) {
-    const rows=await windows.recent(db,player);
-    check(!rows.some(row=>row.owner!==null && !row.expired));
-}
-
 async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidRequest,hunt,park}={}) {
     const scheduled = pit || raidRequest || hunt || park;
     let admission,admittedRows,legacyTrainer=false;
@@ -481,4 +475,4 @@ async function move(pool,session,battle,request,spawn,project) {
         throw error;
     });
 }
-module.exports = {start,move,checkEventParty,canReceiveBattle,previewBotMember,defaultBotMember,botFields};
+module.exports = {start,move,checkEventParty:windows.checkEventParty,canReceiveBattle,previewBotMember,defaultBotMember,botFields};

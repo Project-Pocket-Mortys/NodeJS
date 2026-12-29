@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const {randomUUID} = require('node:crypto');
 const {setupServer} = require('./fixture');
 const growth = require('../lib/growth');
-const env = setupServer({growth:true});
+const env = setupServer({growth:true,raidSeasons:true});
 const sql = async (q,args=[])=> (await env.pool.query(q,args))[0];
 let a,b,parent,events;
 async function post(path,body,headers={}) {
@@ -567,4 +567,28 @@ test('trade acceptance after lost commit reply '+mode,async t=>{
         assert.equal(row.player_id,next.player_id);
         assert.deepEqual(await growth.read(env.pool,row),old.inputs);
     }
+});
+
+for (const who of ['First','Second']) test('event reservation protects trade acceptance for '+who,async t=>{
+    const key=(await offer()).body.offer.trade_offer_id;
+    process.env.PM_NODE_RAID='asteroid-v1';
+    t.after(()=>{ delete process.env.PM_NODE_RAID; });
+    const {session_id}=who==='First'?a:b;
+    const now=await require('../lib/arena').clock(env.pool);
+    await sql('DELETE FROM asteroid_events');
+    await sql('INSERT INTO asteroid_events SET ?',{event_id:require('../lib/raid').eventId,shard_id:randomUUID(),
+        visible_at:now-20000,starts_at:now-10000,closes_at:now+60000,cleanup_at:now+90000,
+        rewards_at:now+120000,ends_at:now+180000});
+    await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('trade-test','1','1')");
+    await sql("UPDATE users SET room_id='trade-test',state='WORLD'");
+    assert.equal((await post('session/battle-boss',{session_id,raid_boss_id:'killer_asteroid',currency:'permits'})).status,200);
+    const {battle_id}=events.find(([u,n])=>u===who && n==='battle:start')[2];
+    clearTimeout(env.battles.get(battle_id).timeoutId);
+    env.battles.delete(battle_id);
+    const before=await snapshot(), count=events.length;
+    assert.equal((await decide(key)).status,409);
+    assert.deepEqual(await snapshot(),before);
+    assert.equal(events.length,count);
+    await sql('UPDATE asteroid_events SET total_damage=?',[require('../lib/raid').health]);
+    assert.equal((await decide(key)).status,200);
 });

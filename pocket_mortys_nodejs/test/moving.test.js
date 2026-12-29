@@ -443,7 +443,9 @@ test('an interrupted hunt protects the current battle but releases it when its e
     assert.equal(env.world.SpawnedMorties.get('hunt')[0].state,'WORLD');
     assert.equal((await start()).body.error.code,'PLAYER_ALREADY_IN_EVENT');
     const [original] = await sql('SELECT * FROM moving_passes');
+    assert.equal((await post('session/heal',{session_id})).status,409);
     await sql('UPDATE moving_events SET grace_start=?,event_end=?',[now,now]);
+    assert.equal((await post('session/heal',{session_id})).status,200);
     event_id = randomUUID();
     await sql('INSERT INTO moving_events SET ?',{event_id,reward_morty_id:'MortyBacterium',active_start:now,
         grace_start:now+3600,event_end:now+7200});

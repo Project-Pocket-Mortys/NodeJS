@@ -1,4 +1,5 @@
 'use strict';
+const {checkEventParty} = require('./encounter-windows');
 const {Rejection} = require('./shop');
 const {accountAction,inBattle} = require('./evolution');
 const growth = require('./growth');
@@ -121,6 +122,7 @@ async function apply(db,row,item,target) {
 function installItems(app,pool,battles,project,trading) {
     const use = accountAction(pool,async (db,user,{item_id,owned_morty_id}) => {
         requireEffect(user.state === 'WORLD' && !inBattle(battles,user.player_id));
+        await checkEventParty(db,user.player_id);
         const [rows] = await db.execute('SELECT * FROM owned_morties WHERE owned_morty_id=? LIMIT 2 FOR UPDATE',
             [owned_morty_id]);
         const row = rows.find(m => m.player_id === user.player_id && m.owned_morty_id === owned_morty_id);

@@ -90,6 +90,25 @@ A successful database-backed entry marks the expired encounter `ABANDONED` in th
 
 Run `node --test test/raid.test.js` from `pocket_mortys_nodejs` with the isolated database setup above. The tests remove a worker's in-memory battle, try another mode before and after the deadline, and check saved outcomes, payments and private battle starts.
 
+### Party changes after worker loss
+
+While a recent event encounter still reserves the party, Node returns HTTP
+409 for deck edits and selection, healing, out-of-battle item use, attack
+changes, absorption, release previews and releases. Trading checks all
+participating accounts under the existing ordered locks. These checks use
+the same deadlines as battle entry and preserve the running worker's
+account-wide restrictions, including changes to stored Mortys. They do
+not retire old receipts or charge another entry. Ordinary wild battles
+and non-event bots create no extra wait after worker loss.
+
+Run `node --test --test-name-pattern="event reservation|heal sees|lost worker releases|interrupted hunt" test/raid.test.js test/trading.test.js test/arena.test.js test/moving.test.js`
+from the server directory. Tests drop the live timer and battle while
+keeping the SQL encounter. They check for unchanged inventory and party
+data, no trade notifications, and successful retries after a raid defeat,
+Pit timeout or hunt expiry. The healing race commits shared defeat between
+session lookup and the account lock. READ COMMITTED lets the reservation
+check see that result. These tests simulate process loss inside the fixture.
+
 ## Event entry and private stream loss
 
 The Fight Pit, Killer Asteroid and Moving Mortys battle entry responses omit the battle ID. The client needs the private `battle:start` frame to submit readiness and moves. Before this fix a missing stream could leave an inaccessible ACTIVE encounter and consume a payment. A prior login's stream could also receive a new battle.

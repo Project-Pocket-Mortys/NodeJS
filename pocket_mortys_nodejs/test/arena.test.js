@@ -367,7 +367,9 @@ test('lost worker releases a stale admission without points, refunds or duplicat
     const id = last('battle:start').battle_id;
     clearTimeout(env.battles.get(id).timeoutId);
     env.battles.delete(id);
+    assert.equal((await post('/session/heal')).status,409);
     await sql('UPDATE wild_encounters SET updated_at=NOW()-INTERVAL 4 MINUTE WHERE battle_id=?',[id]);
+    assert.equal((await post('/session/heal')).status,200);
     assert.equal((await enter(true,true)).body.energy,4);
     assert.equal((await sql('SELECT outcome FROM wild_encounters WHERE battle_id=?',[id]))[0].outcome,'ABANDONED');
     assert.equal((await post('/arena/scores/list')).status,404);

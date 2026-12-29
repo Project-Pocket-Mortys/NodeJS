@@ -1,4 +1,5 @@
 'use strict';
+const {checkEventParty} = require('./encounter-windows');
 const {Rejection} = require('./shop');
 const {accountAction,inBattle} = require('./evolution');
 const growth = require('./growth');
@@ -128,6 +129,7 @@ async function editVerified(db,row,ids) {
 function installAttacks(app,pool,battles,project,{raid,trading}) {
     const learn = accountAction(pool, async (db,user,body) => {
         check(user.state !== 'BATTLE' && !inBattle(battles,user.player_id));
+        await checkEventParty(db,user.player_id);
         const [[profile]] = await db.execute(
             'SELECT player_id,username,player_avatar_id,level,xp,streak,coins,coupons,permits,xp_lower,xp_upper FROM users WHERE id=?',
             [user.id]);

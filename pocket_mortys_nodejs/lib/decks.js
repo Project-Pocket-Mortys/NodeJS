@@ -1,4 +1,5 @@
 'use strict';
+const {checkEventParty} = require('./encounter-windows');
 const {parseDeckArray,maxPartySize} = require('./party');
 const {lockAccount,Rejection} = require('./account');
 const {reserveParty,inBattle,tradeLocked,decodeDeck,requireUnreserved} = require('./evolution');
@@ -52,6 +53,7 @@ function handler(pool,battles,editing) {
             const player = user.player_id;
             release = reserveParty(player);
             requireValid(release && user.state!=='BATTLE' && !inBattle(battles,player));
+            await checkEventParty(db,player);
             requireValid(Number.isInteger(user.decks_owned) && deckId>=0 && deckId<user.decks_owned,'DECK_ID_INVALID');
             const [rows] = await db.execute(
                 'SELECT * FROM decks WHERE player_id=? AND deck_id=? LIMIT 2 FOR UPDATE',[player,deckId]);

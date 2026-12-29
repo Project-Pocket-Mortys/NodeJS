@@ -1,4 +1,5 @@
 'use strict';
+const {checkEventParty} = require('./encounter-windows');
 const {parseDeckArray} = require('./party');
 const {readReceipt} = require('./commit-receipt');
 const challenges = require('./challenges');
@@ -242,6 +243,7 @@ function installEvolution(app,pool,battles,project,projectLockProfile) {
     for (const [path,confirm] of [['attempt-release-multiple',false],['release-multiple',true]]) {
         const handle = accountAction(pool,async (db,user,fields)=>{
             requireValid(user.state!=='BATTLE' && !inBattle(battles,user.player_id));
+            await checkEventParty(db,user.player_id);
             return releaseBatch(db,user,fields.owned_morty_ids,confirm);
         },{unauthorized:'FAILED',collectionOperation:confirm ? 'release' : undefined});
         app.post('/session/owned_morties/'+path,(req,res,next)=>
@@ -253,6 +255,7 @@ function installEvolution(app,pool,battles,project,projectLockProfile) {
         requireValid(text(owned_morty_id),'OWNED_MORTY_ID_INVALID',400);
         requireValid(Array.isArray(ids) && ids.length && ids.every(text),'ABSORB_OWNED_MORTY_IDS_INVALID',400);
         requireValid(user.state !== 'BATTLE' && !inBattle(battles,user.player_id));
+        await checkEventParty(db,user.player_id);
         return absorb(db,user,owned_morty_id,[...new Set(ids)],project);
     },{collectionOperation:'absorb',progress:result => result.created ? {EvolveMorty:1} : {}}));
 
