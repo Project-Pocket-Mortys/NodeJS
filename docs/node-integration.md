@@ -13,6 +13,8 @@ npm.cmd test
 node --test test/integration.test.js
 ```
 
+Run `node --test test/challenge-journey.js` to verify [two automatic challenge rewards and a Moving Mortys pass](node-challenges.md#funding-moving-mortys-with-a-weekly-challenge) with two accounts.
+
 For a fresh account that funds captures with pickups, crafting and shop purchases, run `node --test test/capture-journey.js`. See [From pickups to a wild victory](node-evolution.md#from-pickups-to-a-wild-victory) for the evolution and persistence checks.
 
 For a separate multi-minute journey from a new account through all three dimension quests, run `node --test test/trainer-journey.js`. See [From registration to Froopyland](node-dimensions.md#from-registration-to-froopyland) for the setup and checks.

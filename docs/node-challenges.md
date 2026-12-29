@@ -37,3 +37,15 @@ node --test test/shop.test.js test/evolution.test.js test/growth.test.js test/wi
 The isolated fixtures exercise concurrent list and claim requests, expiry, shop rollback, stack retry, private notification across real SSE reconnects, chip and capture credit, bot rollback and wild progression. The [crafting fixture](node-crafting.md) verifies progress on a successful recipe. A party heal can complete both daily and weekly item objectives in one action, with one alert. A no-effect heal earns nothing. Partial absorption earns no evolution credit. The species change earns one. Forced progress failures restore the consumed stock, HP, donors, deck references and growth records in the corresponding tests.
 
 The [paired bot check](node-bots.md#weekly-win-and-claim) covers the weekly win, reconnect and reward reload through emulator transports. Still verify the board, claim UI, reward display and expiry in Unity on Android 2.41.0.
+
+## Funding Moving Mortys with a weekly challenge
+
+Run `node --test test/challenge-journey.js` from pocket_mortys_nodejs with Docker running. Use a window that leaves at least two minutes before midnight UTC so both boards stay current. The opt-in test registers two accounts on a disposable MariaDB server. It supplies two rooms, a Moving Mortys schedule and in-memory movement coordinates. For the second registration it supplies a test UUID selected with the production draw function so both boards assign WildMorty. The server generates the nine assignments, tracks progress, rolls combat and grants rewards. The fixture never writes player balances, items, assignments or progress.
+
+1. Verify an empty wallet cannot buy the easy pass. Start 75 wild encounters and retreat from each. An accepted start counts toward WildMorty regardless of the turn outcome. Duplicate starts at four and 74 must leave progress unchanged.
+2. Check private completion alerts at five and 75. The neighbor must receive the public battle and release updates for each encounter without any private turn or challenge events.
+3. Sign in again. Both rewards must be pending. Reject the neighbor's claims. Grant the owner one Serum and keep the pending indicator until the 1,000 coins are claimed. Repeated claims must fail.
+4. Race two easy pass requests. Expect a single shard and a zero balance. Use the starter's Outburst against the level-8 encounter, healing and retrying if needed. Check one storage reward and reject another entry.
+5. Sign in a third time and check the saved Morty, wallet, Serum, both challenge cooldowns and the claimed pass. Verify two claim receipts and one 1,000-coin pass in MariaDB.
+
+The run tests the isolated assignment and payout rules over HTTP and SSE. Android challenge notifications, menu refresh and quest navigation remain device checks.
