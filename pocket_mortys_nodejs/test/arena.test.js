@@ -1185,3 +1185,16 @@ test('invalid trainer XP excludes unreachable new objectives without changing ex
     const tags=(await list()).map(r=>r.tag);
     assert.ok(['PlayerLevelUp','BattleWinArena','BattleWinPvP'].every(tag=>tags.includes(tag)));
 });
+
+test('oversized party preserves Fight Pit coupons until repaired',async ()=>{
+    const repair=await require('./oversized-party')(sql,player_id);
+    assert.equal(await energy(),5);
+    await sql('UPDATE pit_players SET energy=0,due=?',[now+900000]);
+    assert.equal((await enter(false)).status,409);
+    assert.equal(last('battle:start'),undefined);
+    assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:3}]);
+    await repair();
+    assert.equal((await enter(false)).status,200);
+    assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:1}]);
+    assert.equal(last('battle:start').player.owned_morties.length,5);
+});

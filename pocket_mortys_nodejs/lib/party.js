@@ -11,6 +11,8 @@ function parseDeckArray(value) {
     return ids;
 }
 
+const maxPartySize = 5;
+
 const parseIdList = (value) => {
     if (!value) return [];
 
@@ -48,15 +50,15 @@ function partyRows(team) {
 }
 
 // Default wild and trainer battles must expose the same order as the saved deck.
-async function legacyBattleParty(db,playerId,deckId) {
+async function legacyBattleParty(db,playerId,deckId,{allowFallback=true}={}) {
     const {Rejection} = require('./account');
     const [decks] = await db.execute(
-        'SELECT owned_morty_ids,id FROM decks WHERE player_id=? AND deck_id=? LIMIT 2',[playerId,deckId ?? 0]);
-    if (decks.length>1) throw new Rejection(409,'FAILED');
+        'SELECT owned_morty_ids,id,player_id FROM decks WHERE player_id=? AND deck_id=? LIMIT 2',[playerId,deckId ?? 0]);
+    if (decks.length>1 || (decks.length && decks[0].player_id!==playerId)) throw new Rejection(409,'FAILED');
     const ids = parseIdList(decks[0]?.owned_morty_ids);
-    if (new Set(ids).size!==ids.length) throw new Rejection(409,'FAILED');
+    if ((!allowFallback && !ids.length) || ids.length>maxPartySize || new Set(ids).size!==ids.length) throw new Rejection(409,'FAILED');
     const fields = 'SELECT id,player_id,owned_morty_id,morty_id,level,xp,hp,variant,hp_stat,attack_stat,defence_stat,speed_stat,xp_lower,xp_upper,'+
-        'is_locked,is_trading_locked,attacks_array FROM owned_morties WHERE player_id=?';
+        'is_locked,is_trading_locked,fight_pit_id,evolution_points,attacks_array FROM owned_morties WHERE player_id=?';
     // Preserve the original first-owned fallback on accounts with no configured team.
     const [rows] = ids.length
         ? await db.query(fields+' AND owned_morty_id IN (?)',[playerId,ids])
@@ -74,4 +76,4 @@ async function legacyBattleParty(db,playerId,deckId) {
     return {team,activeOwnedMorty:lead.owned_morty_id,captureDeck,partyRows:partyRows(team)};
 }
 
-module.exports = {parseIdList, activeParty, parseDeckArray, partyRows, legacyBattleParty};
+module.exports = {maxPartySize, parseIdList, activeParty, parseDeckArray, partyRows, legacyBattleParty};

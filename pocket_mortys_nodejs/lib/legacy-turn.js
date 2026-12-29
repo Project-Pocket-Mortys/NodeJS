@@ -5,7 +5,7 @@ const growth = require('./growth');
 const {settleBot,confirmAward} = require('./battle-xp');
 const {randomUUID} = require('node:crypto');
 const {lockAccount,Rejection} = require('./account');
-const {activeParty} = require('./party');
+const {activeParty,maxPartySize} = require('./party');
 const {battleSlots,spend} = require('./attacks');
 const {spendChip,apply,debit} = require('./items');
 const {markCaught,decodeDeck} = require('./evolution');
@@ -39,7 +39,7 @@ async function store(db,user,enemy,readParty,project,battle) {
         if (err instanceof Rejection) return result;
         throw err;
     }
-    if (ids.length>=5 || ids.length!==team.length || ids.some((id,i)=>id!==team[i].owned_morty_id)) return result;
+    if (ids.length>=maxPartySize || ids.length!==team.length || ids.some((id,i)=>id!==team[i].owned_morty_id)) return result;
     const [members] = await db.query('SELECT id,player_id,owned_morty_id,morty_id FROM owned_morties '+
         'WHERE player_id=? AND owned_morty_id IN (?) FOR UPDATE',[user.player_id,ids]);
     if (members.length!==ids.length || !team.every(m=>members.some(row=>

@@ -1108,3 +1108,15 @@ test('overlapping raid calendars never select an arbitrary wallet or opponent',a
     assert.deepEqual(await sql('SELECT * FROM asteroid_matches'),[]);
     assert.equal(a.battle(),undefined);
 });
+
+test('oversized party preserves raid permits until repaired',async ()=>{
+    const owner=await trainer('LargeParty');
+    const repair=await require('./oversized-party')(sql,owner.player_id);
+    assert.equal((await owner.start()).status,409);
+    assert.equal(owner.battle(),undefined);
+    assert.deepEqual(await sql('SELECT * FROM wild_encounters'),[]);
+    await repair();
+    assert.equal((await owner.start()).status,200);
+    assert.deepEqual(await sql('SELECT permits FROM asteroid_players'),[{permits:49}]);
+    assert.equal(owner.battle().player.owned_morties.length,5);
+});

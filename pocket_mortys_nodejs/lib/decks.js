@@ -1,5 +1,5 @@
 'use strict';
-const {parseDeckArray} = require('./party');
+const {parseDeckArray,maxPartySize} = require('./party');
 const {lockAccount,Rejection} = require('./account');
 const {reserveParty,inBattle,tradeLocked,decodeDeck,requireUnreserved} = require('./evolution');
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -11,7 +11,7 @@ function editList(list) {
     requireValid(Array.isArray(list),'OWNED_MORTY_IDS_INVALID',400);
     requireValid(list.every(id=>typeof id==='string' && uuid.test(id.trim())),'OWNED_MORTY_IDS_INVALID');
     const ids = [...new Set(list.map(id=>id.trim()))];
-    requireValid(ids.length<=5,'OWNED_MORTY_IDS_LENGTH');
+    requireValid(ids.length<=maxPartySize,'OWNED_MORTY_IDS_LENGTH');
     return ids;
 }
 
@@ -62,7 +62,7 @@ function handler(pool,battles,editing) {
             } else {
                 requireValid(edited!==undefined || slot);
                 const ids = edited ?? decodeDeck(slot);
-                requireValid(ids.length>0 && ids.length<=5);
+                requireValid(ids.length>0 && ids.length<=maxPartySize);
                 const [members] = await db.query(
                     'SELECT player_id,owned_morty_id,hp,is_trading_locked FROM owned_morties '+
                     'WHERE owned_morty_id IN (?) ORDER BY id FOR UPDATE',[ids]);

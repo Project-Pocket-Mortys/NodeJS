@@ -793,3 +793,13 @@ test('a transfer cannot interrupt default bot admission before the private start
     assert.equal((await move('RUN')).status,200);
     assert.equal((await post('leave-room')).status,200);
 });
+
+test('oversized party cannot reserve a default bot until repaired',async ()=>{
+    const repair=await require('./oversized-party')(sql,'p');
+    assert.equal((await start()).status,409);
+    assert.equal(spawn.state,'WORLD');
+    assert.deepEqual(frames,[]);
+    await repair();
+    await begin();
+    assert.equal(frames[0][1].player.owned_morties.length,5);
+});

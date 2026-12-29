@@ -1122,3 +1122,26 @@ for (const mode of [moving.easy,moving.hard]) test('lost wild worker prevents an
     assert.equal((await start()).status,200);
     assert.deepEqual(await sql('SELECT outcome FROM wild_encounters WHERE battle_id=?',[old]),[{outcome:'ABANDONED'}]);
 });
+
+test('oversized party cannot buy either pass or start a paid hunt until repaired',async ()=>{
+    const repair=await require('./oversized-party')(sql,player_id);
+    for (const mode of [moving.easy,moving.hard]) assert.equal((await buy(mode.mode_id)).status,409);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:1000,coupons:5}]);
+    assert.deepEqual(await sql('SELECT * FROM moving_passes'),[]);
+    await repair();
+    const pass=await buy();
+    assert.equal(pass.status,200);
+    await world(pass.body.update_data.dimension);
+    await require('./oversized-party')(sql,player_id);
+    assert.equal((await start()).status,409);
+    assert.equal(last('battle:start'),undefined);
+    assert.deepEqual(await sql('SELECT enemy_json FROM moving_passes'),[{enemy_json:null}]);
+    const [{owned_morty_ids}]=await sql('SELECT owned_morty_ids FROM decks WHERE player_id=? AND deck_id=0',[player_id]);
+    const ids=JSON.parse(owned_morty_ids);
+    assert.equal(ids.length,6);
+    const repaired=ids.slice(0,5);
+    assert.equal((await post('session/deck/edit',{session_id,deck_id:0,owned_morty_ids:repaired})).status,200);
+    assert.equal((await start()).status,200);
+    assert.deepEqual(last('battle:start').player.owned_morties.map(m=>m.owned_morty_id),repaired);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
+});
