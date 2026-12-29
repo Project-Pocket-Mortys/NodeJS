@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net"
@@ -11,13 +12,40 @@ import (
 )
 
 func main() {
-	socket, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 13001})
+	// Windows adb shell can translate CR/LF and EOF bytes in both directions.
+	input := hex.NewDecoder(os.Stdin)
+	output := hex.NewEncoder(os.Stdout)
+	if len(os.Args) == 2 && os.Args[1] == "http" {
+		conn, err := net.Dial("tcp4", "127.0.0.1:8171")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		defer conn.Close()
+		go func() {
+			io.Copy(conn, input)
+			conn.Close()
+		}()
+		io.Copy(output, conn)
+		return
+	}
+	// In check mode a separate process acts as the client on the device.
+	probe := len(os.Args) == 2 && os.Args[1] == "probe"
+	relay := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 13001}
+	bind := *relay
+	if probe {
+		bind.Port = 0
+	}
+	socket, err := net.ListenUDP("udp4", &bind)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 	defer socket.Close()
 	var client atomic.Pointer[net.UDPAddr]
+	if probe {
+		client.Store(relay)
+	}
 	go func() {
 		var packet [25]byte
 		for {
@@ -25,11 +53,11 @@ func main() {
 			if err != nil {
 				return
 			}
-			if n != 24 {
+			if n != 24 || (probe && addr.Port != relay.Port) {
 				continue
 			}
 			client.Store(addr)
-			if _, err := os.Stdout.Write(packet[:24]); err != nil {
+			if _, err := output.Write(packet[:24]); err != nil {
 				return
 			}
 		}
@@ -37,7 +65,7 @@ func main() {
 	fmt.Fprintln(os.Stderr, "ready")
 	var frame [24]byte
 	for {
-		if _, err := io.ReadFull(os.Stdin, frame[:]); err != nil {
+		if _, err := io.ReadFull(input, frame[:]); err != nil {
 			return
 		}
 		if addr := client.Load(); addr != nil {

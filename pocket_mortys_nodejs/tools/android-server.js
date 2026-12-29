@@ -12,7 +12,9 @@ const preview = process.argv.includes('--shop-preview') ? require('./shop-previe
 const trading = process.argv.includes('--trading');
 const port = 8171;
 const origin = 'http://127.0.0.1:'+port;
-let database,stopping,emulator;
+let database,stopping;
+const devices = [];
+const peerIndex = process.argv.indexOf('--peer-emulator');
 const activeStreams = new Set();
 const index = process.argv.indexOf('--emulator');
 const udpHost = index===-1 ? '10.0.2.2' : '127.0.0.1';
@@ -33,7 +35,7 @@ async function stop(code) {
     })));
     await runtime.stopIntervals();
     try { server?.udpServer?.close(); } catch {}
-    const cleanup = await Promise.allSettled([emulator?.close(),database?.close()]);
+    const cleanup = await Promise.allSettled([...devices.map(device=>device.close()),database?.close()]);
     if (cleanup.some(result=>result.status==='rejected')) {
         console.error('Temporary fixture cleanup failed. Check the emulator helper and Docker container.');
         code = 1;
@@ -47,27 +49,25 @@ async function movement(session,content,post,openSession,read) {
     packet.writeUInt16LE(1,16);
     packet[18] = 37;
     packet[20] = 58;
-    if (emulator) {
-        const {run} = emulator;
-        const path = [...content.files.keys()].find(p=>p.endsWith('/mpdata.assetbundle'));
-        const reverse = 'tcp:'+port;
-        await run('reverse','--no-rebind',reverse,reverse);
-        try {
-            const response = await run('exec-out',"(printf 'GET "+path+" HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n'; sleep 2) | toybox nc -w 4 -W 4 127.0.0.1 "+port);
-            const end = response.indexOf('\r\n\r\n');
-            assert.ok(end>0 && response.subarray(end+4).equals(content.files.get(path)),'Emulator asset response mismatch');
-            console.log('Verified emulator shell HTTP download of mpdata over temporary ADB reverse');
-        } finally { await run('reverse','--remove',reverse); }
-    }
+    // Exercise binary values vulnerable to Windows console translation.
+    packet[22] = 26;
     const peer = await openSession('RoomPeer');
     const auth = {session_id:peer.session_id};
     const join = world_id=>post('/session/join-room',{...auth,world_id});
     await join('1');
     const dgram = require('node:dgram');
-    const sender = dgram.createSocket('udp4');
-    const receiver = dgram.createSocket('udp4');
-    const received = [];
-    receiver.on('message',msg=>received.push(msg));
+    const sockets = [];
+    async function endpoint(device) {
+        const messages = [];
+        if (device) {
+            const proc = await device.probe(frame=>messages.push(frame));
+            return {messages,send:(msg,done)=>proc.stdin.write(msg.toString('hex'),done)};
+        }
+        const udp = dgram.createSocket('udp4');
+        sockets.push(udp);
+        udp.on('message',msg=>messages.push(msg));
+        return {messages,send:(msg,done)=>udp.send(msg,13001,'127.0.0.1',done)};
+    }
     const positions = require('../lib/world').livePlayerPositions;
     const bytes = id=>Buffer.from(id.replaceAll('-',''),'hex');
     const delay = require('node:timers/promises').setTimeout;
@@ -76,38 +76,28 @@ async function movement(session,content,post,openSession,read) {
         bytes(user.session_id).copy(msg);
         msg[18] = x;
         msg[20] = y;
-        msg.writeUInt16LE(x,16);
-        await new Promise((ok,fail)=>socket.send(msg,13001,'127.0.0.1',err=>err?fail(err):ok()));
+        msg.writeUInt16LE(x===37 ? 0x0a0d : x,16);
+        await new Promise((ok,fail)=>socket.send(msg,err=>err?fail(err):ok()));
         for (let i=0;i<80 && positions.get(user.player_id)?.x!==x;i++) await delay(25);
         assert.equal(positions.get(user.player_id)?.x,x);
         assert.equal(positions.get(user.player_id)?.y,y);
         return Buffer.concat([bytes(user.player_id),msg.subarray(16)]);
     }
-    async function relay(x,expected) {
-        const msg = await send(sender,session,x);
-        const seen = ()=>received.some(data=>data.equals(msg));
-        for (let i=0;i<(expected?80:8) && !seen();i++) await delay(25);
+    async function relay(from,user,to,x,expected) {
+        const msg = await send(from,user,x);
+        const seen = ()=>to.messages.some(data=>data.equals(msg));
+        for (let i=0;i<(expected?100:16) && !seen();i++) await delay(25);
         assert.equal(seen(),expected,'Unexpected relay result at x='+x);
+        return msg;
     }
     try {
-        if (emulator) {
-            const device = Buffer.from(packet);
-            bytes(peer.session_id).copy(device);
-            device[18] = 19;
-            const reply = emulator.run('exec-out',"(echo "+device.toString('base64')+
-                " | toybox base64 -d; sleep 3) | toybox nc -u -w 4 -W 4 127.0.0.1 13001 | head -c 24");
-            try {
-                for (let i=0;i<100 && positions.get(peer.player_id)?.x!==19;i++) await delay(25);
-                assert.equal(positions.get(peer.player_id)?.x,19,'Missing emulator UDP movement');
-                const expected = await send(sender,session,36);
-                assert.ok((await reply).equals(expected),'Unexpected emulator relay bytes');
-                console.log('Verified emulator shell UDP movement and return packet over ADB');
-            } finally { await reply; }
-        }
+        const receiver = await endpoint(devices[1]);
+        const sender = await endpoint(devices[0]);
         await send(receiver,peer,20);
-        await relay(37,true);
+        await relay(sender,session,receiver,37,true);
+        await relay(receiver,peer,sender,19,true);
         await join('2');
-        await relay(38,false);
+        const isolated = await relay(sender,session,receiver,38,false);
         assert.ok(!positions.has(peer.player_id));
         const room = await join('1');
         await send(receiver,peer,21);
@@ -116,18 +106,34 @@ async function movement(session,content,post,openSession,read) {
         await require('./room-encounters').checkPickup(auth,room,post,read);
         // The pickup reload rejoins the room, so register the UDP address again.
         await send(receiver,peer,22);
-        await relay(39,true);
+        await relay(sender,session,receiver,39,true);
+        await relay(receiver,peer,sender,23,true);
+        assert.ok(!receiver.messages.some(frame=>frame.equals(isolated)),'Late cross-room delivery');
         assert.equal((await post('/session/leave-room',auth)).success,true);
-        await relay(40,false);
+        await relay(sender,session,receiver,40,false);
         assert.ok(!positions.has(peer.player_id));
-        console.log('Verified same-room UDP relay and isolation after transfer, rejoin and leave');
-    } finally { sender.close(); receiver.close(); }
+        console.log('Verified bidirectional UDP relay and isolation after transfer, rejoin and leave with',devices.length,'emulators');
+    } finally { for (const socket of sockets) socket.close(); }
     return peer;
 }
 
 async function verify(content) {
-    async function post(path,fields,expected=200,headers={}) {
-        const response = await fetch(origin+path,{method:'POST',headers:{...headers,'Content-Type':'application/json'},
+    const routes = new Map();
+    const endpoints = [];
+    for (const device of devices) {
+        const endpoint = await device.http(port);
+        endpoints.push(endpoint);
+        const path = [...content.files.keys()].find(p=>p.endsWith('/mpdata.assetbundle'));
+        const response = await fetch(endpoint+path,{redirect:'error',signal:AbortSignal.timeout(15000)});
+        assert.equal(response.status,200);
+        assert.ok(Buffer.from(await response.arrayBuffer()).equals(content.files.get(path)),'Emulator asset response mismatch');
+        console.log('Verified emulator shell HTTP download of mpdata on',device.serial);
+    }
+    async function post(path,fields,expected=200,headers={},endpoint) {
+        const session = fields.session_id ?? headers.authorization?.slice(7);
+        const base = endpoint ?? routes.get(session);
+        assert.ok(base,'Missing session transport for '+path);
+        const response = await fetch(base+path,{method:'POST',headers:{...headers,'Content-Type':'application/json'},
             body:JSON.stringify(fields),signal:AbortSignal.timeout(10000)});
         assert.equal(response.status,expected,path);
         return response.json();
@@ -151,13 +157,14 @@ async function verify(content) {
     const controller = new AbortController();
     const streams = new WeakMap();
     async function openSession(username) {
-        const registered = await post('/user/register',{username,player_avatar_ids:['AvatarRickDefault']});
+        const base = endpoints[routes.size] ?? origin;
+        const registered = await post('/user/register',{username,player_avatar_ids:['AvatarRickDefault']},200,{},base);
         assert.ok(registered.secret);
-        const login = await post('/user/login',{secret:registered.secret,consent_identifier:randomUUID()});
+        const login = await post('/user/login',{secret:registered.secret,consent_identifier:randomUUID()},200,{},base);
         const url = new URL(login.session_url);
         assert.equal(url.origin,'http://localhost:8087');
-        const response = await fetch(origin+url.pathname+url.search,
-            {signal:AbortSignal.any([controller.signal,AbortSignal.timeout(30000)])});
+        const response = await fetch(base+url.pathname+url.search,
+            {signal:AbortSignal.any([controller.signal,AbortSignal.timeout(90000)])});
         assert.equal(response.status,200);
         const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
         let text = '';
@@ -178,6 +185,7 @@ async function verify(content) {
             }
         }
         const session = await read('session:start',true);
+        routes.set(session.session_id,base);
         streams.set(session,read);
         assert.equal(session.ping_url,'http://localhost:8087/session/ping-dynamic');
         return session;
@@ -204,11 +212,20 @@ async function verify(content) {
             await preview.compareOffers(content.files.get(path),database.pool,peer,post);
         }
         if (trading) await require('./room-trade').verifyTrade(database.pool,post,session,peer,streams);
+        assert.equal(routes.size,2);
+        for (const endpoint of endpoints) assert.ok([...routes.values()].includes(endpoint));
+        console.log('Verified session HTTP and SSE via',endpoints.length,'emulators');
         console.log('Verified registration, login, SSE, player details, friends, dimensions, room entry and ping');
     } finally { controller.abort(); }
 }
 
 async function main() {
+    const serials = index===-1 ? [] : [process.argv[index+2]];
+    if (peerIndex!==-1) {
+        assert.ok(index!==-1 && process.argv[peerIndex+1]!==serials[0],'A peer requires a distinct primary emulator');
+        serials.push(process.argv[peerIndex+1]);
+    }
+    for (const serial of serials) assert.match(serial,/^emulator-[0-9]+$/);
     const content = assets(resolve(__dirname,'../../../pocket-mortys-php-server'),!!preview);
     database = await createDatabase();
     let launching;
@@ -238,9 +255,10 @@ async function main() {
     await Promise.all([once(listener,'listening'),once(udpServer,'listening')]);
     assert.equal(listener.address().address,'127.0.0.1');
     assert.equal(udpServer.address().address,'127.0.0.1');
-    if (index!==-1) {
-        launching = require('./emulator-movement').bridge(...process.argv.slice(index+1,index+3));
-        emulator = await launching;
+    for (const serial of serials) {
+        launching = require('./emulator-movement').bridge(process.argv[index+1],serial);
+        const emulator = await launching;
+        devices.push(emulator);
         emulator.child.once('exit',(code,signal)=>{
             if (stopping) return;
             console.error('Emulator movement relay exited unexpectedly',code,signal);
@@ -253,6 +271,6 @@ async function main() {
     } else console.log('Isolated Android fixture ready at '+origin+' with loopback UDP 13001. Ctrl+C discards the temporary database.');
 }
 main().catch(err=>{
-    console.error('Isolated launch failed',err.code ?? err.name,err.message.split('?')[0]);
+    console.error('Isolated launch failed',err.code ?? err.name,err.message.split('?')[0],err.cause?.code??'',err.stack?.split('\n').find(line=>line.includes('android-server.js'))??'');
     void stop(1);
 });

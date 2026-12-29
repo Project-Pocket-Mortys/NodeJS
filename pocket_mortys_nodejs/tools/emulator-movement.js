@@ -2,6 +2,25 @@
 const {spawn,execFile} = require('node:child_process');
 const {promisify} = require('node:util');
 const {once} = require('node:events');
+const {Transform} = require('node:stream');
+
+// Use ASCII hex so Windows adb cannot translate arbitrary binary payloads.
+// An ADB read can end midway through an encoded byte.
+function decode() {
+    let carry = '';
+    return new Transform({
+        transform(chunk,encoding,done) {
+            const data = carry+chunk.toString('latin1');
+            if (/[^a-f0-9]/.test(data)) return done(Error('Unexpected movement helper output'));
+            carry = data.length%2 ? data.slice(-1) : '';
+            done(null,Buffer.from(data,'hex'));
+        },
+        flush(done) { done(carry ? Error('Incomplete movement helper byte') : null); }
+    });
+}
+function encode() {
+    return new Transform({transform(chunk,encoding,done) { done(null,chunk.toString('hex')); }});
+}
 const {createSocket} = require('node:dgram');
 const {randomUUID} = require('node:crypto');
 const {mkdtemp,rm} = require('node:fs/promises');
@@ -20,16 +39,73 @@ async function bridge(adb,serial) {
     const dir = await mkdtemp(join(tmpdir(),'movement-'));
     const remote = '/data/local/tmp/movement-'+randomUUID();
     const udp = createSocket('udp4');
-    let child,pushed,closing;
+    let child,probe,pushed,closing,reverse,listener;
+    const connections = new Set();
+    // Each check connection travels through a device TCP socket and its own ADB reverse.
+    async function http(port) {
+        assert.equal(port,8171);
+        const mapping = 'tcp:'+port;
+        await run('reverse','--no-rebind',mapping,mapping);
+        reverse = mapping;
+        listener = require('node:net').createServer(socket=>{
+            const tunnel = spawn(adb,[...args,'shell','-T',remote,'http'],
+                {windowsHide:true,stdio:['pipe','pipe','inherit']});
+            connections.add(socket);
+            tunnel.once('error',()=>socket.destroy());
+            tunnel.stdin.on('error',()=>socket.destroy());
+            socket.on('error',()=>socket.destroy());
+            socket.once('close',()=>{
+                connections.delete(socket);
+                tunnel.stdin.end();
+            });
+            tunnel.once('close',()=>socket.destroy());
+            socket.pipe(encode()).pipe(tunnel.stdin);
+            tunnel.stdout.pipe(decode()).on('error',()=>socket.destroy()).pipe(socket);
+        });
+        listener.listen(0,'127.0.0.1');
+        await once(listener,'listening');
+        return 'http://127.0.0.1:'+listener.address().port;
+    }
+    async function start(mode,receive) {
+        const proc = spawn(adb,[...args,'shell','-T',remote,...mode],{windowsHide:true});
+        let pending = Buffer.alloc(0);
+        proc.stdout.pipe(decode()).on('error',()=>proc.kill()).on('data',chunk=>{
+            pending = Buffer.concat([pending,chunk]);
+            while (pending.length>=24 && !closing) {
+                receive(pending.subarray(0,24));
+                pending = pending.subarray(24);
+            }
+        });
+        proc.stdin.on('error',()=>proc.kill());
+        try {
+            const ready = await Promise.race([
+                once(proc.stderr,'data',{signal:AbortSignal.timeout(8000)}),
+                once(proc,'exit').then(()=>{throw Error('Movement helper exited before startup');})
+            ]);
+            assert.equal(ready[0].toString().trim(),'ready');
+            return proc;
+        } catch (error) {
+            proc.kill();
+            throw error;
+        }
+    }
     async function close() {
         closing = true;
-        if (child && child.exitCode===null && !child.signalCode) {
-            child.stdin.end();
-            try { await once(child,'close',{signal:AbortSignal.timeout(2000)}); }
-            catch { child.kill(); }
+        listener?.close();
+        for (const socket of connections) socket.destroy();
+        for (const proc of [probe,child]) {
+            if (!proc || proc.exitCode!==null || proc.signalCode) continue;
+            proc.stdin.end();
+            try { await once(proc,'close',{signal:AbortSignal.timeout(2000)}); }
+            catch { proc.kill(); }
         }
         try { udp.close(); } catch {}
-        try { if (pushed) await run('shell','rm','-f',remote); }
+        try {
+            const tasks = [];
+            if (pushed) tasks.push(run('shell','rm','-f',remote));
+            if (reverse) tasks.push(run('reverse','--remove',reverse));
+            await Promise.all(tasks);
+        }
         finally { await rm(dir,{recursive:true,force:true}); }
     }
     try {
@@ -41,25 +117,14 @@ async function bridge(adb,serial) {
         await run('shell','chmod','700',remote);
         udp.connect(13001,'127.0.0.1');
         await once(udp,'connect');
-        child = spawn(adb,[...args,'shell','-T',remote],{windowsHide:true});
-        let pending = Buffer.alloc(0);
-        child.stdout.on('data',chunk=>{
-            pending = Buffer.concat([pending,chunk]);
-            while (pending.length>=24) {
-                udp.send(pending.subarray(0,24));
-                pending = pending.subarray(24);
-            }
-        });
-        child.stdin.on('error',()=>child.kill());
+        child = await start([],frame=>udp.send(frame));
         udp.on('message',packet=>{
-            if (!closing && packet.length===24) child.stdin.write(packet);
+            if (!closing && packet.length===24) child.stdin.write(packet.toString('hex'));
         });
-        const ready = await Promise.race([
-            once(child.stderr,'data',{signal:AbortSignal.timeout(8000)}),
-            once(child,'exit').then(()=>{throw Error('Movement relay exited before startup');})
-        ]);
-        assert.equal(ready[0].toString().trim(),'ready');
-        return {run,close,child};
+        return {http,close,child,serial,probe:async receive=>{
+            probe = await start(['probe'],receive);
+            return probe;
+        }};
     } catch (error) {
         await close();
         throw error;
