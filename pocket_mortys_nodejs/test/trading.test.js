@@ -373,3 +373,42 @@ test('a traded Scruffy evolves with captured donors and retains stored AP throug
     assert.deepEqual((await board(b)).completed_trades,history);
     assert.deepEqual((await board(a)).completed_trades,history);
 });
+
+test('crowded boards keep personal reservations reachable without exposing other bids',async ()=>{
+    const key = (await offer()).body.offer.trade_offer_id;
+    const peers = Array.from({length:50},()=>randomUUID());
+    await sql("INSERT INTO users(player_id,session_id,secret,username) VALUES ?",
+        [peers.map((id,i)=>[id,randomUUID(),randomUUID(),'Peer'+i])]);
+    await sql("INSERT INTO friend_list(player_id_a,player_id_b,pending,created,modified) VALUES ?",
+        [peers.flatMap(id=>[a,b].map(actor=>[actor.player_id,id,'false',new Date(),new Date()]))]);
+    await sql('INSERT INTO trades(trade_id,player_id,morty_trade_id) VALUES ?',
+        [peers.map(id=>[randomUUID(),id,randomUUID()])]);
+    await sql('INSERT INTO trade_offers(trade_offer_id,trade_id,player_id,morty_offer_id) VALUES ?',
+        [peers.map(id=>[randomUUID(),parent,id,randomUUID()])]);
+    const outgoing = await board(b);
+    assert.equal(outgoing.trade_requests.length,50);
+    assert.ok(outgoing.trade_requests.some(t=>t.trade_id===parent));
+    assert.deepEqual(outgoing.trade_offers.map(o=>o.trade_offer_id),[key]);
+    assert.deepEqual((await board(b,false)).trade_requests,[]);
+    // The bidder also has a listing with fifty newer incoming bids.
+    const own = randomUUID();
+    await sql('INSERT INTO trades(trade_id,player_id,morty_trade_id) VALUES (?,?,?)',[own,b.player_id,randomUUID()]);
+    await sql('INSERT INTO trade_offers(trade_offer_id,trade_id,player_id,morty_offer_id) VALUES ?',
+        [peers.map(id=>[randomUUID(),own,id,randomUUID()])]);
+    const mixed = await board(b);
+    assert.equal(mixed.trade_offers.length,50);
+    assert.ok(mixed.trade_offers.some(o=>o.trade_offer_id===key));
+    assert.ok(mixed.trade_offers.every(o=>o.trade_id===own || o.trade_offer_id===key));
+    const incoming = await board(a);
+    assert.equal(incoming.trade_requests.length,50);
+    assert.ok(incoming.trade_requests.some(t=>t.trade_id===parent));
+    assert.equal(incoming.trade_offers.length,50);
+    assert.ok(incoming.trade_offers.every(o=>o.trade_id===parent));
+    assert.equal((await post('trading/cancel-trade',{trade_id:own},{cookie:b.cookie})).status,200);
+    assert.equal((await post('trading/cancel-trade-offer',{trade_offer_id:key},{cookie:b.cookie})).status,200);
+    assert.ok(!(await b.details()).owned_morties.find(m=>m.owned_morty_id===b.key).is_trading_locked);
+    assert.ok(!(await board(b)).trade_requests.some(t=>t.trade_id===parent));
+    assert.equal((await post('trading/cancel-trade',{trade_id:parent},{cookie:a.cookie})).status,200);
+    assert.ok(!(await a.details()).owned_morties.find(m=>m.owned_morty_id===a.key).is_trading_locked);
+    assert.deepEqual(await sql('SELECT * FROM trade_offers'),[]);
+});

@@ -27,12 +27,15 @@ async function board(db,user,includeFriends) {
     const player = user.player_id;
     const audience = includeFriends ? await friends(db,player) : new Set();
     audience.add(player);
+    // Keep cancellation IDs reachable even when newer friend activity fills the page.
     const [parents] = await db.query('SELECT t.*,u.username FROM trades t JOIN users u ON u.player_id=t.player_id '+
-        'WHERE t.player_id IN (?) ORDER BY t.created_at DESC,t.id DESC LIMIT 50',[[...audience]]);
+        'WHERE t.player_id IN (?) ORDER BY (t.player_id=?) DESC, '+
+        '(t.trade_id IN (SELECT trade_id FROM trade_offers WHERE player_id=?)) DESC, '+
+        't.created_at DESC,t.id DESC LIMIT 50',[[...audience],player,player]);
     const visible = new Map(parents.filter(row=>audience.has(row.player_id)).map(row=>[row.trade_id,row]));
     const [children] = visible.size ? await db.query('SELECT * FROM trade_offers WHERE trade_id IN (?) '+
-        'AND (player_id=? OR trade_id IN (?)) ORDER BY created_at DESC,id DESC LIMIT 50',
-        [[...visible.keys()],player,parents.filter(t=>t.player_id===player).map(t=>t.trade_id).concat([null])]) : [[]];
+        'AND (player_id=? OR trade_id IN (?)) ORDER BY (player_id=?) DESC,created_at DESC,id DESC LIMIT 50',
+        [[...visible.keys()],player,parents.filter(t=>t.player_id===player).map(t=>t.trade_id).concat([null]),player]) : [[]];
     const offers = children.filter(o=>visible.has(o.trade_id) &&
         (o.player_id===player || visible.get(o.trade_id).player_id===player));
     const owners = new Map([...visible.values()].map(t=>[t.morty_trade_id,t.player_id]));
