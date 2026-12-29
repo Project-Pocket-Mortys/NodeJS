@@ -1679,3 +1679,15 @@ test('campaign party identity rejects identical public data from a replacement r
     assert.equal((await f.move({type:'RUN'})).status,200);
     assert.equal(f.turns()[0].outcome,'RUN');
 });
+
+test('changed party retreat releases the spawn and preserves the altered fighter',async t=>{
+    const f=await encounter(t);
+    await f.ready();
+    await query('UPDATE owned_morties SET hp=1 WHERE owned_morty_id=?',[f.owned_morty_id]);
+    assert.equal((await f.move({type:'ATTACK',move_id:'AttackOutburst'})).status,409);
+    assert.equal((await f.move({type:'RUN'})).status,200);
+    assert.equal(f.spawn.state,'WORLD');
+    assert.deepEqual(f.turns().map(e=>e.outcome),['RUN']);
+    assert.equal((await f.record()).outcome,'RUN');
+    assert.deepEqual(await query('SELECT hp FROM owned_morties'),[{hp:1}]);
+});

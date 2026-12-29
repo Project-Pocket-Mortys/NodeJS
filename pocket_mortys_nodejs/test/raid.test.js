@@ -880,3 +880,14 @@ test('event switch rejects unusable reserve after raid knockout without spending
     assert.equal(a.last('battle:turn-result').turn_datas[0].attack_id,'AttackStruggle');
     assert.deepEqual(await sql('SELECT permits FROM asteroid_players'),[{permits:49}]);
 });
+
+test('changed party retreat leaves the raid permit spent without dealing damage',async()=>{
+    const a=await trainer('Red');
+    assert.equal((await a.start()).status,200);
+    await sql('DELETE FROM decks');
+    assert.equal((await a.move('RUN')).status,200);
+    assert.equal(a.last('battle:turn-result').outcome,'RUN');
+    assert.deepEqual(await sql('SELECT permits FROM asteroid_players'),[{permits:49}]);
+    assert.deepEqual(await sql('SELECT total_damage FROM asteroid_events'),[{total_damage:0}]);
+    assert.deepEqual(await sql('SELECT outcome FROM wild_encounters'),[{outcome:'RUN'}]);
+});

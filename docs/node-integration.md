@@ -250,9 +250,32 @@ The [Android switch contract](https://github.com/Project-Pocket-Mortys/PHP/blob/
 
 Fight Pit, Killer Asteroid and Moving Mortys now check the selected reserve under the same locks and rules as the initial fighter. An unusable selection returns HTTP 409 without changing the active ID, consuming a turn, triggering retaliation or publishing a turn result. The original deadline continues running. The session can select another fighter or send RUN. A valid forced replacement does not add raid participation or trigger a boss counterattack. A valid voluntary switch still costs the turn. No move data is repaired on selection.
 
-From pocket_mortys_nodejs run `node --test --test-name-pattern=event.switch test/arena.test.js test/raid.test.js test/moving.test.js`. The tests cover retry into an exhausted legacy fighter followed by Struggle, voluntary switching under fire and retreat with a retained Moving Mortys pass. The isolated `--check --events` rehearsal stages a damaged capture on the bench, rejects a Pit switch, retreats through the same ready window and checks the restored collection and decks.
+From pocket_mortys_nodejs run `node --test --test-name-pattern=event.switch test/arena.test.js test/raid.test.js test/moving.test.js`. The tests cover retry into an exhausted legacy fighter followed by Struggle, voluntary switching under fire and retreat with a retained Moving Mortys pass. The isolated `--check --events` rehearsal stages a damaged capture on the bench, rejects a Pit switch, restores the reserve's attacks in the database and rejects an attack from the stale party. It then retreats through the same ready window and checks the restored collection and decks.
 
 If the only living reserve is unusable, the server still supports retreat and timeout. Whether Unity presents a retry or retreat control after this rejection remains unverified.
+
+### Retreat after a party change
+
+A saved party that no longer matches the admitted fighters previously
+blocked RUN along with attacks. The owner could be left waiting for
+timeout. Campaign retreat now uses the original battle snapshot and
+leaves saved fighters and decks untouched. Session ownership, room,
+opponent, event status, encounter turn and deadlines still apply.
+This is a Node recovery policy. The Android UI after a rejected action
+has yet to be verified.
+
+* Wild retreat releases the spawn and leaves changed HP intact.
+* A Fight Pit retreat costs ten points down to zero, even before ready.
+  Concurrent requests cannot settle the same match twice.
+* Raid retreat retains the admission cost and adds no damage.
+* Moving Mortys retains the paid pass and the opponent's remaining HP.
+
+Run from pocket_mortys_nodejs with the [Android setup](node-android-bootstrap.md).
+
+```sh
+node --test --test-name-pattern=changed.party.retreat test/wild.test.js test/arena.test.js test/raid.test.js test/moving.test.js
+node tools/android-server.js --check --events --shop-preview --emulator "$adb" emulator-5616
+```
 
 ## Single Morty grants
 

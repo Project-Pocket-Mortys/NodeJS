@@ -59,6 +59,11 @@ async function verifyEvents(db,session,post,read,reconnect) {
             await call('/session/battle/ready',{battle_id});
             await post('/session/battle/move',{session_id,battle_id,type:'SWITCH',
                 owned_morty_id:player.active_owned_morty,move_id:damagedReserve},409);
+            // A repair outside this battle invalidates the admitted party snapshot.
+            await db.execute('UPDATE owned_morties SET attacks_array=? WHERE id=?',[bench.attacks_array,bench.id]);
+            const actor = player.owned_morties.find(m=>m.owned_morty_id===player.active_owned_morty);
+            await post('/session/battle/move',{session_id,battle_id,type:'ATTACK',
+                owned_morty_id:player.active_owned_morty,move_id:actor.owned_attacks[0].attack_id},409);
         }
         await call('/session/battle/move',{battle_id,type:'RUN',owned_morty_id:player.active_owned_morty});
         const turn = await read('battle:turn-result');
@@ -108,7 +113,7 @@ async function verifyEvents(db,session,post,read,reconnect) {
     const restored = await call('/session/player-details');
     assert.deepEqual(restored.owned_morties,prior.owned_morties);
     assert.deepEqual(restored.decks,prior.decks);
-    console.log('Verified rejected Pit switch, immediate retreat and unchanged health and AP');
+    console.log('Verified rejected Pit switch, stale party attack rejection, retreat and unchanged health and AP');
     assert.equal((await call('/arena/energy/fetch',{event_id:pit.event_id})).energy_amount,4);
     const paid = await call('/moving-mortys/purchase-pass',purchase);
     assert.deepEqual(await call('/moving-mortys/purchase-pass',purchase),paid);

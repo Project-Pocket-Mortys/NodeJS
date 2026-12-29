@@ -1124,3 +1124,18 @@ test('postponed settlement cannot strand a lost worker match across seasons',asy
     assert.deepEqual(await sql('SELECT outcome FROM wild_encounters WHERE battle_id=?',[battle]),[{outcome:'ABANDONED'}]);
     assert.equal((await move()).status,200);
 });
+
+test('changed party retreat before ready settles the Fight Pit penalty exactly once',async()=>{
+    await energy();
+    await sql('UPDATE pit_players SET score=35');
+    assert.equal((await enter()).status,200);
+    await sql('DELETE FROM decks');
+    const statuses=await Promise.all([move(),move()]);
+    assert.equal(statuses.filter(r=>r.status===200).length,1);
+    assert.deepEqual(await sql('SELECT score FROM pit_players'),[{score:25}]);
+    assert.deepEqual(await sql('SELECT score_after FROM pit_matches'),[{score_after:25}]);
+    assert.equal(await energy(),4);
+    assert.deepEqual(await sql('SELECT * FROM decks'),[]);
+    assert.equal(last('battle:turn-result').outcome,'RUN');
+    assert.deepEqual(foreign,[]);
+});

@@ -1012,3 +1012,18 @@ test('corrected hunt stop migration preserves an older paid match and its inacti
     assert.equal((await buy()).body.shard_id,paid.shard_id);
     assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
 });
+
+test('changed party retreat preserves Moving Mortys damage and the paid pass',async t=>{
+    fixed(t);
+    const {dimension}=(await buy()).body.update_data;
+    await world(dimension);
+    assert.equal((await start()).status,200);
+    await ready();
+    assert.equal((await move()).status,200);
+    const before=await sql('SELECT remaining_hp FROM moving_passes');
+    await sql("UPDATE decks SET owned_morty_ids='[]'");
+    assert.equal((await move('RUN')).status,200);
+    assert.deepEqual(await sql('SELECT remaining_hp FROM moving_passes'),before);
+    assert.equal(last('battle:turn-result').outcome,'RUN');
+    assert.deepEqual(await sql('SELECT outcome FROM wild_encounters'),[{outcome:'RUN'}]);
+});

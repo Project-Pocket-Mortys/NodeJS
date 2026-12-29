@@ -443,8 +443,8 @@ server consistency check and requires no database migration.
   A replacement actor rejects a capture before the chip debit. A changed
   reserve alone still allows a successful default catch to go to storage.
 * Campaign encounters check every party row alongside the existing party
-  projection before spending a turn. RUN retains the previous projection
-  check and can retire a match if only the internal row ID changed.
+  projection before attacks, switches and item use. RUN can retire a
+  match even when the saved party has changed or is unreadable.
 * A rejected action returns HTTP 409 without consuming the ready window.
   The existing timeout still applies. A replacement using the same numeric
   primary key and identical visible data cannot be distinguished by this

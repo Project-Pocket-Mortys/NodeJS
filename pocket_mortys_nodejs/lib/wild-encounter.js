@@ -296,23 +296,27 @@ async function move(pool,session,battle,request,spawn,project) {
         }
         const initialHP = enemy.hp;
         const opponent = {};
-        const team = await party(db,user);
         const currentId = battle.player.active_owned_morty;
-        const current = team.find(m => m.owned_morty_id === currentId);
-        check(current && equal(team.map(project),battle.player.owned_morties));
-        if (type!=='RUN') check(team.every(m=>battle.partyRows.get(m.owned_morty_id)===m.id));
-        const switching = type === 'SWITCH';
-        const forced = switching && current.hp === 0;
-        const row = switching ? team.find(m => m.owned_morty_id === move_id) : current;
-        check(row && (!switching || move_id !== currentId));
-        const active = project(row);
+        let active, row, forced;
         const turn_datas = [];
         const player = {attacks_to_learn:[],move_log:{cooldown:{},count:{[type]:1},cooldown_next:{ITEM:1},last_move_type:type}};
         let outcome = 'CONTINUE', captured = null, bench;
         if (type === 'RUN') {
+            // Retreat settles the admitted encounter without writing any fighter.
+            active = battle.player.owned_morties.find(m=>m.owned_morty_id===currentId);
+            check(active);
             outcome = 'RUN';
             turn_datas.push({type,attacker_player_id:player_id});
         } else {
+            const team = await party(db,user);
+            const current = team.find(m => m.owned_morty_id === currentId);
+            check(current && equal(team.map(project),battle.player.owned_morties));
+            check(team.every(m=>battle.partyRows.get(m.owned_morty_id)===m.id));
+            const switching = type === 'SWITCH';
+            forced = switching && current.hp === 0;
+            row = switching ? team.find(m => m.owned_morty_id === move_id) : current;
+            check(row && (!switching || move_id !== currentId));
+            active = project(row);
             const restorative = type === 'ITEM' && move_id !== chip && move_id !== 'ItemMrMeeseek';
             check((restorative || owned_morty_id === currentId) && row.hp > 0 && battle.deadline > Date.now());
             const state = await effects.load(db,battle_id,team,active,forced);
