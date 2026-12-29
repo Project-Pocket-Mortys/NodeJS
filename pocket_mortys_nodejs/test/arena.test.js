@@ -335,15 +335,8 @@ test('lost worker releases a stale admission without points, refunds or duplicat
 });
 
 test('losing the last stream during a coupon entry rolls back and allows a connected retry',async t=>{
-    const token = require('jsonwebtoken').sign({session_id},'local-fixture');
-    async function connect() {
-        const controller = new AbortController();
-        const response = await fetch(env.origin+'/sse?token='+encodeURIComponent(token),{signal:controller.signal});
-        assert.equal(response.status,200);
-        t.after(()=>controller.abort());
-        return controller;
-    }
-    const first = await connect();
+    const {stream,until} = require('./stream');
+    const first = await stream(env,t,session_id);
     assert.equal(await energy(),5);
     await sql('UPDATE pit_players SET energy=0,due=?',[now+1800000]);
     const admit = arena.admit;
@@ -351,10 +344,9 @@ test('losing the last stream during a coupon entry rolls back and allows a conne
     t.mock.method(arena,'admit',async (...args)=>{
         const entry = await admit(...args);
         if (!dropped) {
-            first.abort();
-            for (let i=0;i<100 && env.world.activeSseConnections.has(player_id);i++)
-                await new Promise(resolve=>setTimeout(resolve,10));
-            dropped = !env.world.activeSseConnections.has(player_id);
+            await first.close();
+            await until(()=>!env.world.activeSseConnections.has(player_id));
+            dropped = true;
         }
         return entry;
     });
@@ -365,10 +357,22 @@ test('losing the last stream during a coupon entry rolls back and allows a conne
     assert.deepEqual(await sql('SELECT * FROM pit_matches'),[]);
     assert.deepEqual(await sql('SELECT * FROM wild_encounters'),[]);
     assert.equal(env.battles.size,0);
-    await connect();
+    const replacement = await stream(env,t,session_id);
+    // Keep consuming the response through admission. An unread fetch can be collected.
+    global.gc?.();
     assert.equal((await enter(false)).status,200);
+    await until(()=>replacement.messages.some(([name])=>name==='battle:start'));
+    const starts = replacement.messages.filter(([name])=>name==='battle:start');
+    assert.equal(starts.length,1);
+    assert.ok(env.battles.has(starts[0][1].battle_id));
+    assert.ok(!first.messages.some(([name])=>name==='battle:start'));
     assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:1}]);
     assert.equal(env.battles.size,1);
+    const battle_id = starts[0][1].battle_id;
+    assert.equal((await post('/session/battle/move',{battle_id,owned_morty_id,type:'RUN'})).status,200);
+    await until(()=>replacement.messages.some(([name,data])=>name==='battle:turn-result' && data.battle_id===battle_id));
+    await replacement.close();
+    await until(()=>!env.world.activeSseConnections.has(player_id));
 });
 
 test('an old session stream cannot receive or authorize a paid start',async ()=>{
