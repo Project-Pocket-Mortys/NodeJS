@@ -308,3 +308,54 @@ test('one ready trainer cannot renew the wait or leave both parties occupied for
     await a.call('battle-invite/create',{battle_type:'PvF',opponent_player_id:b.player_id});
     assert.ok(!a.messages.some(([name])=>name==='battle:turn-result'));
 });
+
+for (const optional of [true,false]) for (const forcedFirst of [true,false])
+test('paired knockout replacement optional='+optional+' forcedFirst='+forcedFirst,async t=>{
+    const {a,b,battle,battle_id} = await match(t);
+    for (const [actor,speed] of [[a,20],[b,10]]) {
+        const side = [battle.player,battle.opponent].find(s=>s.player_id===actor.player_id);
+        const lead = side.owned_morties[0];
+        Object.assign(lead,{hp:20,speed_stat:speed});
+        actor.bench = randomUUID();
+        side.owned_morties.push({...structuredClone(lead),owned_morty_id:actor.bench,hp:24,hp_stat:24});
+        actor.side = side;
+        actor.move = (type,move_id,status=200,owned_morty_id=actor.id)=>
+            actor.call('battle/move',{battle_id,type,owned_morty_id,move_id},status);
+    }
+    for (const actor of [a,b]) await actor.move('ATTACK','AttackOutburst');
+    assert.equal((await a.read('battle:turn-result')).outcome,'ASK_SWITCH');
+    assert.equal((await b.read('battle:turn-result')).outcome,'FORCE_SWITCH');
+    await b.move('NONE',null,409);
+    await a.move('NONE',a.bench,409);
+    await b.move('SWITCH',a.bench,409);
+    await b.move('SWITCH',b.bench,409,a.id);
+    const choose = (actor,status)=>actor===a && !optional ? actor.move('NONE',null,status) :
+        actor.move('SWITCH',actor.bench,status);
+    const [first,last] = forcedFirst?[b,a]:[a,b];
+    await choose(first);
+    await choose(first,409);
+    assert.equal(first.side.active_owned_morty,first.id);
+    await choose(last);
+    await choose(last,409);
+    const turns = actor=>actor.messages.filter(([name])=>name==='battle:turn-result');
+    for (const actor of [a,b]) {
+        await until(()=>turns(actor).length>=2);
+        const result = turns(actor)[1][1];
+        assert.equal(result.outcome,'CONTINUE');
+        assert.equal(result.battle_abandoned,false);
+        assert.deepEqual(result.player_datas.opponent,{});
+        assert.deepEqual(result.turn_datas,(optional?[a,b]:[b]).map(x=>({
+            type:'SWITCH',attacker_player_id:x.player_id,defender_player_id:x===a?b.player_id:a.player_id,
+            owned_morty_id:x.bench,attacker_morty_datas:[{owned_morty_id:x.bench,hp:24,
+                is_poisoned:false,is_paralysed:false}],defender_morty_datas:[]
+        })));
+        assert.equal(actor.side.active_owned_morty,actor===a&&!optional?a.id:actor.bench);
+        await actor.move('ATTACK','AttackOutburst',409,actor.side.active_owned_morty);
+    }
+    for (const actor of [a,b]) await actor.call('battle/ready',{battle_id});
+    for (const actor of [a,b]) {
+        assert.equal(turns(actor).length,2);
+        await actor.move('ATTACK','AttackOutburst',200,actor.side.active_owned_morty);
+    }
+    for (const actor of [a,b]) await until(()=>turns(actor).length===3);
+});

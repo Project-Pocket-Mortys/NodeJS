@@ -106,6 +106,14 @@ Node accepts a player's ATTACK after that participant's READY. The actor must be
 
 The 30-second countdown is a replacement rule. It starts when both participants are ready and targets only those still choosing. The timeout uses the first usable equipped attack or Struggle on exhaustion. It cannot resolve a later turn. The test in test/battle-views.test.js exercises the two timers directly with synthetic battle slots. AP remains local to the match. Active matches remain in memory and cannot resume after a worker restart.
 
+### Friend knockout replacements
+
+The paired Android sessions show the surviving trainer [declining](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/android-shared-replacement.md) or [switching too](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/android-shared-optional-verified.md). The [PHP action builder](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/lib/friend_battle_phase_replacement_actions.php) supplies the CONTINUE frame shape. These captures used staged damage and establish client acceptance only.
+
+After FORCE_SWITCH or ASK_SWITCH, send the outgoing active owned_morty_id and the incoming healthy bench ID as move_id. Only ASK_SWITCH allows NONE with a null move_id. Node keeps the first answer private and waits for the second. Duplicate decisions return HTTP 409. Both trainers then receive one result with their own move log, an empty opponent object and one SWITCH action per incoming Morty. Node uses the observed optional-first order regardless of request order. Neither NONE nor a second result is emitted. Both clients send READY again.
+
+Run `node --test test/battle-views.test.js` from pocket_mortys_nodejs. The paired tests inject synthetic benches into the in-memory match and exercise both arrival orders through another attack pair. Unity playback against Node, ordinary voluntary switches paired with attacks, and original damage rules remain open.
+
 ### Friend retreat and interruption
 
 The [paired Android RUN capture](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/android-shared-run.md) and [PHP result constructor](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/lib/friend_battle_forfeit.php) establish two separate result screens for an initial retreat. Node applies this presentation to voluntary human retreats in either direction. Later-turn use is a compatibility choice.

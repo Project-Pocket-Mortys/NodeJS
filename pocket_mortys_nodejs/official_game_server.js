@@ -3848,7 +3848,7 @@ function finishHumanBattle(battle,runner) {
     battle.state = 'ENDED';
     battle.readyPlayers?.clear();
     battle.pendingMoves = {};
-    battle.deferredNotifies = {};
+    battle.replacements = [];
     const participants = [player.player_id,opponent.player_id];
     if (runner) {
         for (const id of participants) {
@@ -4122,29 +4122,36 @@ function pvpAwaitingAnyResponse(battle) {
         || Object.keys(battle.awaitingDecision || {}).length > 0;
 }
 
-// Called after each player answers. Only resumes once BOTH have.
-async function pvpTryResumeAfterSwitchPhase(battleId) {
-    const battle = Battles.get(battleId);
-    if (!battle || battle.state === "ENDED") return;
+// Keep the first choice private until the other trainer answers.
+function recordReplacement(battle,side,other,incoming) {
+    const id = side.player_id;
+    const optional = !!battle.awaitingDecision[id];
+    delete battle.awaitingDecision[id];
+    delete battle.awaitingSwitch[id];
+    battle.replacements ??= [];
+    if (incoming) battle.replacements.push({side,other,incoming,optional});
+    if (pvpAwaitingAnyResponse(battle)) return;
 
-    if (pvpAwaitingAnyResponse(battle)) {
-        //console.log(`[PvP] Still waiting — switch=${JSON.stringify(battle.awaitingSwitch)} decision=${JSON.stringify(battle.awaitingDecision)}`);
-        return;
-    }
-
-    // Both answered — flush any turn-results we withheld during the switch phase
-    if (battle.deferredNotifies) {
-        for (const [pid, payload] of Object.entries(battle.deferredNotifies)) {
-            //console.log(`[PvP] Flushing deferred notify to ${pid}`);
-            await sendPrivateSSE(pid, "battle:turn-result", payload);
-        }
-        battle.deferredNotifies = {};
-    }
-
-    clearTimeout(battle.turnTimeout);
-    battle.turnTimeout = null;
-    battle.readyPlayers?.clear();
+    // The paired Android capture presents the survivor's switch first.
+    const actions = battle.replacements.sort((a,b)=>Number(b.optional)-Number(a.optional))
+        .map(({side,other,incoming})=>{
+            const owned_morty_id = incoming.owned_morty_id;
+            side.active_owned_morty = owned_morty_id;
+            bumpPvpMoveLog(battle,side.player_id,'SWITCH');
+            return {type:'SWITCH',attacker_player_id:side.player_id,defender_player_id:other.player_id,
+                owned_morty_id,attacker_morty_datas:[{owned_morty_id,hp:incoming.hp,
+                    is_poisoned:toBool(incoming.is_poisoned),is_paralysed:toBool(incoming.is_paralysed)}],
+                defender_morty_datas:[]};
+        });
+    battle.replacements = [];
+    battle.readyPlayers.clear();
     waitForHumanReady(battle);
+    for (const {player_id} of [battle.player,battle.opponent]) {
+        sendPrivateSSE(player_id,'battle:turn-result',{
+            battle_id:battle.battle_id,outcome:'CONTINUE',battle_abandoned:false,turn_datas:actions,
+            player_datas:{player:{move_log:getPvpMoveLog(battle,player_id)},opponent:{}}
+        });
+    }
 }
 
 async function legacyBotMortyXp(ownedMortyId,playerId,botTeam,wildOwnedMortyId,playerHp) {
@@ -4399,13 +4406,6 @@ app.post('/session/battle/move', async (req, res) => {
 
             const isSwitchAction = ["SWITCH", "FORCE_SWITCH"].includes(type);
 
-            // On SWITCH the client sends:
-            //   owned_morty_id = morty being switched OUT (the fainted/active one)
-            //   move_id        = morty being switched IN  (the target we want)
-            const requestedMortyId = isSwitchAction
-                ? (moveId || ownedMortyId)
-                : (ownedMortyId || moveId);
-
             const mortyCannotBattle = (morty) => Number(morty.hp || 0) <= 0
                 || toBool(morty.dazzled)
                 || toBool(morty.is_dazzled)
@@ -4430,59 +4430,24 @@ app.post('/session/battle/move', async (req, res) => {
             }
 			
             // ------------------------
-            // CASE A: NONE — declined the optional switch.
-            // No turn consumed, no SSE emitted, no timer touched.
-            // ------------------------
-            if (type === "NONE") {
-                if (!battle.awaitingDecision?.[playerId]) return res.status(409).json({success:false});
-                //console.log(`[PvP] ${playerId} declined optional switch`);
-                if (battle.awaitingDecision) delete battle.awaitingDecision[String(playerId)];
-                await pvpTryResumeAfterSwitchPhase(battleId);
-                return res.json({
-                    success:            true,
-                    battle_id:          battleId,
-                    active_owned_morty: playerSide.active_owned_morty
-                });
-            }
-
-            // ------------------------
-            // CASE B: SWITCH — resolves immediately as its own turn
-            // ------------------------
-            if (isSwitchAction) {
-				//console.log(`[PvP SWITCH] player=${playerId} type=${type} requested=${requestedMortyId} awaiting=${JSON.stringify(battle.awaitingSwitch)}`);
-				
-                const nextMorty = playerSide.owned_morties.find(
-                    morty => String(morty.owned_morty_id) === String(requestedMortyId)
-                );
-
-                if (!nextMorty) {
-                    return res.status(409).json({ success: false, error: "Morty is not in this battle" });
+            // A knockout requires one answer from each side before either active changes.
+            if (type==='NONE' || isSwitchAction) {
+                const replacing = pvpAwaitingAnyResponse(battle);
+                const incoming = isSwitchAction && playerSide.owned_morties.find(
+                    member=>member.owned_morty_id===req.body.move_id);
+                if (!activeMorty || req.body.owned_morty_id!==activeMorty.owned_morty_id ||
+                    (isSwitchAction && (!incoming || incoming===activeMorty || mortyCannotBattle(incoming))) ||
+                    (type==='NONE' && (!battle.awaitingDecision?.[playerId] || req.body.move_id!==null)))
+                    return res.status(409).json({success:false});
+                if (replacing) {
+                    if (!battle.awaitingDecision[playerId] && !battle.awaitingSwitch[playerId])
+                        return res.status(409).json({success:false});
+                    recordReplacement(battle,playerSide,opponentSide,incoming);
+                    return res.json({success:true,battle_id:battleId,
+                        active_owned_morty:incoming?.owned_morty_id ?? playerSide.active_owned_morty});
                 }
-
-                if (mortyCannotBattle(nextMorty)) {
-                    //console.log(`[PvP SWITCH BLOCKED] requested=${requestedMortyId}`);
-					/*
-                    console.log(`[PvP SWITCH BLOCKED] nextMorty:`, JSON.stringify({
-                        id:          nextMorty.owned_morty_id,
-                        hp:          nextMorty.hp,
-                        hp_type:     typeof nextMorty.hp,
-                        dazzled:     nextMorty.dazzled,
-                        is_dazzled:  nextMorty.is_dazzled,
-                        status:      nextMorty.status
-                    }));
-                    console.log(`[PvP SWITCH BLOCKED] full team:`, JSON.stringify(
-                        playerSide.owned_morties.map(m => ({
-                            id:      m.owned_morty_id,
-                            morty:   m.morty_id,
-                            hp:      m.hp,
-                            blocked: mortyCannotBattle(m)
-                        })), null, 2
-                    ));
-					*/
-                    return res.status(409).json({ success: false, error: "Morty cannot battle with zero HP" });
-                }
-
-                if (nextMorty===activeMorty) return res.status(409).json({success:false});
+                if (!battle.readyPlayers?.has(playerId)) return res.status(409).json({success:false});
+                const nextMorty = incoming;
                 playerSide.active_owned_morty = String(nextMorty.owned_morty_id);
                 if (battle.awaitingDecision) delete battle.awaitingDecision[String(playerId)];
 
@@ -4520,26 +4485,12 @@ app.post('/session/battle/move', async (req, res) => {
                     }
                 });
 
-                if (!battle.deferredNotifies) battle.deferredNotifies = {};
-
-                const oppId   = String(opponentSide.player_id);
-                const oppBusy = battle.awaitingSwitch?.[oppId] || battle.awaitingDecision?.[oppId];
-
-                //console.log(`[PvP SWITCH NOTIFY] opp=${oppId} busy=${!!oppBusy}`);
-
-                if (oppBusy) {
-                    // Opponent still deciding — queue BOTH payloads. Neither client
-                    // unlocks early, and both get the SWITCH animation on release.
-                    battle.deferredNotifies[String(playerId)] = buildSwitchPayload(playerSide, opponentSide);
-                    battle.deferredNotifies[oppId]            = buildSwitchPayload(opponentSide, playerSide);
-                } else {
-                    await sendPrivateSSE(String(playerId), "battle:turn-result",
-                        buildSwitchPayload(playerSide, opponentSide));
-                    await sendPrivateSSE(oppId, "battle:turn-result",
-                        buildSwitchPayload(opponentSide, playerSide));
-                }
-
-                await pvpTryResumeAfterSwitchPhase(battleId);
+                sendPrivateSSE(playerId,'battle:turn-result',buildSwitchPayload(playerSide,opponentSide));
+                sendPrivateSSE(opponentSide.player_id,'battle:turn-result',buildSwitchPayload(opponentSide,playerSide));
+                clearTimeout(battle.turnTimeout);
+                battle.turnTimeout = null;
+                battle.readyPlayers.clear();
+                waitForHumanReady(battle);
 
                 return res.json({
                     success:            true,
