@@ -16,12 +16,18 @@ async function recent(db,player) {
         include('pit','pit_calendar.kickout_at<='+ms+' OR pit_calendar.settled_rewards IS NOT NULL');
     if (require('./raid').enabled())
         include('asteroid','asteroid_calendar.cleanup_at<='+ms+' OR asteroid_calendar.ranks_frozen=1');
-    if (require('./moving').enabled())
+    const moving=require('./moving');
+    const hunting=moving.enabled();
+    if (hunting)
         include('moving','moving.teleport_at<=UNIX_TIMESTAMP() OR moving_calendar.event_end<=UNIX_TIMESTAMP()');
     if (!joins.length) return [];
-    const [rows]=await db.execute('SELECT w.battle_id,w.turn_number,CAST(COALESCE('+owners.join(',')+',NULL) AS UNSIGNED) AS owner,'+
+    const huntField=hunting ? 'moving.battle_id AS hunt_id,' : '';
+    const [rows]=await db.execute('SELECT w.battle_id,w.turn_number,'+huntField+'CAST(COALESCE('+owners.join(',')+',NULL) AS UNSIGNED) AS owner,'+
         '('+expired.join(' OR ')+') AS expired FROM wild_encounters w '+joins.join(' ')+
         " WHERE w.player_id=? AND w.outcome='ACTIVE' AND w.updated_at>NOW()-INTERVAL 181 SECOND",[player]);
+    for (const row of rows) {
+        if (row.hunt_id && !row.expired) row.expired=await moving.correctedStop(db,row.hunt_id);
+    }
     return rows;
 }
 

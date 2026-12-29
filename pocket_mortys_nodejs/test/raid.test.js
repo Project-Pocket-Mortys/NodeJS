@@ -1182,7 +1182,8 @@ test('expired raid permits a hunt purchase without changing the raid until admis
     assert.deepEqual(await sql('SELECT permits FROM asteroid_players'),[{permits:49}]);
 });
 
-test('expired hunt releases the party for a raid at teleport',async t=>{
+for (const reason of ['teleport','calendar correction'])
+test('expired hunt releases the party for a raid at '+reason,async t=>{
     process.env.PM_NODE_MOVING='hunt-v1';
     t.after(()=>{delete process.env.PM_NODE_MOVING;});
     const a=await trainer('Red');
@@ -1201,8 +1202,20 @@ test('expired hunt releases the party for a raid at teleport',async t=>{
     env.battles.delete(old);
     await sql("UPDATE room_ids SET world_id='1'");
     assert.equal((await a.start()).status,409);
-    await sql('UPDATE moving_matches SET teleport_at=? WHERE battle_id=?',[at,old]);
+    const saved=await sql('SELECT * FROM moving_passes');
+    if (reason==='teleport') await sql('UPDATE moving_matches SET teleport_at=? WHERE battle_id=?',[at,old]);
+    else {
+        await sql('UPDATE moving_events SET grace_start=?',[at]);
+        assert.equal((await a.start()).status,409);
+        await sql('UPDATE moving_events SET active_start=active_start-600');
+        const [{stop_key}]=await sql('SELECT stop_key FROM moving_matches WHERE battle_id=?',[old]);
+        assert.equal(stop_key,require('../lib/moving').stopKey(paid.body.update_data));
+        await sql('UPDATE moving_matches SET stop_key=NULL WHERE battle_id=?',[old]);
+        assert.equal((await a.start()).status,409);
+        await sql('UPDATE moving_matches SET stop_key=? WHERE battle_id=?',[stop_key,old]);
+    }
     assert.equal((await a.start()).status,200);
+    assert.deepEqual(await sql('SELECT * FROM moving_passes'),saved);
     assert.deepEqual(await sql('SELECT outcome FROM wild_encounters WHERE battle_id=?',[old]),[{outcome:'ABANDONED'}]);
     assert.deepEqual(await sql('SELECT permits FROM asteroid_players'),[{permits:49}]);
 });

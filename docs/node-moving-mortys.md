@@ -272,3 +272,18 @@ exercise pass retrieval during an interrupted raid and the transition
 between two hunts. The Android `--check --events` launcher copies one
 retreat into a temporary ACTIVE row, verifies both rejections over HTTP
 and checks retirement after reconnect and a successful hunt entry.
+
+## Changing battle modes after a stop correction
+
+After a worker restart, the party reservation uses the same stop comparison
+as hunt reentry. Moving the calendar by one cycle can change the dimension
+without changing the teleport deadline. When migration 025 recorded the
+previous stop, the next database-backed battle can retire that obsolete
+encounter immediately. Entering grace alone keeps the reservation. For a
+legacy match with no saved stop key, an unchanged deadline still protects
+the battle until inactivity or expiry.
+
+The calendar correction case in `test/raid.test.js` tries raid entry before
+and after the correction, including with a legacy receipt. It verifies one
+permit debit, abandonment of the old encounter and an unchanged hunt pass.
+This is Node recovery behavior, independent of the original server's rules.

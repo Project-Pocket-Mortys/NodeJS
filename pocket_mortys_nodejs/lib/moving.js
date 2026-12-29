@@ -123,6 +123,20 @@ async function purchase(db,user,body,busy,actions) {
 function stopKey(update) {
     return [update.previous_timestamp,update.dimension,update.location.x,update.location.z].join(':');
 }
+function changedStop(match,update) {
+    return match.event_id===update.event_id && (match.teleport_at!==update.timestamp ||
+        (match.stop_key!=null && match.stop_key!==stopKey(update)));
+}
+
+async function correctedStop(db,battleId) {
+    // SELECT m.* also works before migration 025, when only the deadline was recorded.
+    const [[row]]=await db.execute('SELECT m.*,e.active_start,e.event_end,p.shard_id,p.mode_id,UNIX_TIMESTAMP() AS now_sec '+
+        'FROM moving_matches m JOIN moving_events e ON e.event_id=m.event_id '+
+        'JOIN moving_passes p ON p.event_id=m.event_id AND p.user_id=m.user_id WHERE m.battle_id=?',[battleId]);
+    return !!row && row.active_start<=row.now_sec && row.now_sec<row.event_end &&
+        changedStop(row,location(row,row,row.now_sec,null));
+}
+
 async function admit(db,user,body,team) {
     if (user.player_id!==body.player_id) fail('NO_SUCH_PLAYER',403);
     const {event,pass,list,now} = await state(db,user.id,true);
@@ -135,8 +149,7 @@ async function admit(db,user,body,team) {
         "FROM moving_matches m JOIN moving_events e ON e.event_id=m.event_id "+
         "JOIN wild_encounters w ON w.battle_id=m.battle_id WHERE m.user_id=? AND w.outcome='ACTIVE'",[user.id]);
     for (const old of prior) {
-        const moved = old.event_id===event.event_id && (old.teleport_at!==update.timestamp ||
-            (old.stop_key!=null && old.stop_key!==stopKey(update)));
+        const moved = changedStop(old,update);
         if (!moved && now<Math.min(old.event_end,old.teleport_at,Number(old.updated)+181)) fail('PLAYER_ALREADY_IN_EVENT');
         const [closed] = await db.execute("UPDATE wild_encounters SET outcome='ABANDONED' "+
             "WHERE battle_id=? AND turn_number=? AND outcome='ACTIVE'",[old.battle_id,old.turn_number]);
@@ -320,4 +333,4 @@ function install(app,pool,start,busy) {
         });
     }
 }
-module.exports = {stopKey,currentStop,currentClaim,stillHere,subscribe,install,enabled,state,admit,receipt,validate,save,variant,easy,hard,cycle};
+module.exports = {correctedStop,stopKey,currentStop,currentClaim,stillHere,subscribe,install,enabled,state,admit,receipt,validate,save,variant,easy,hard,cycle};
