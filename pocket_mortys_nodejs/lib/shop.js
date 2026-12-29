@@ -47,12 +47,17 @@ async function purchase(db, user, item) {
     return { coins, coupons, result: { type:'ITEM', item_id:item, quantity, amount_received:1, amount:1 } };
 }
 
+const storageConfig = Object.freeze({
+    config_id:'MP',starting_morty_slots:350,max_morty_slots:750,increment_slot_count:100,cost_additional_slot:5
+});
+const expandedCapacity = slots=>Math.min(slots+storageConfig.increment_slot_count,storageConfig.max_morty_slots);
+
 async function buyStorage(db, user) {
     if (![user.morty_slots, user.coupons].every(validInt)) throw new Rejection(409, 'Invalid storage balance');
-    if (user.morty_slots >= 750) throw new Rejection(400, 'Maximum Morty storage reached');
-    if (user.coupons < 5) throw new Rejection(400, 'Not enough coupons');
-    const morty_slots = Math.min(user.morty_slots + 100, 750);
-    const coupons = user.coupons - 5;
+    if (user.morty_slots >= storageConfig.max_morty_slots) throw new Rejection(400, 'Maximum Morty storage reached');
+    if (user.coupons < storageConfig.cost_additional_slot) throw new Rejection(400, 'Not enough coupons');
+    const morty_slots = expandedCapacity(user.morty_slots);
+    const coupons = user.coupons - storageConfig.cost_additional_slot;
     const [write] = await db.execute('UPDATE users SET morty_slots=?,coupons=? WHERE id=?',
         [morty_slots, coupons, user.id]);
     if (write.affectedRows !== 1) throw new Error('Storage update failed');
@@ -129,4 +134,4 @@ function installShop(app, pool) {
     app.post('/session/morty/slots/buy', handler(pool, buyStorage));
 }
 
-module.exports = {installShop, lockAccount, Rejection, deckSlotConfig};
+module.exports = {installShop, lockAccount, Rejection, deckSlotConfig, storageConfig, expandedCapacity};

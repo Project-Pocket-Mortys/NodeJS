@@ -3,7 +3,7 @@ if (!android) require('dotenv').config();
 const protocol = android ? 'http' : process.env.PROTOCOL
 const domain = android ? 'localhost:8087' : process.env.SERVER_DOMAIN
 const express = require('express');
-const {installShop, lockAccount, Rejection, deckSlotConfig} = require('./lib/shop');
+const {installShop, lockAccount, Rejection, deckSlotConfig, storageConfig} = require('./lib/shop');
 const crypto = require('crypto');
 const bcrypt = require('bcrypt');
 const mysql = require('mysql2/promise');
@@ -956,15 +956,7 @@ app.post('/morty/slots/config', (req, res) => {
     res.setHeader('X-Powered-By', 'Express');
     res.setHeader('Access-Control-Allow-Origin', '*');
 
-    const mortyConfigData = {
-        config_data: {
-            config_id: "MP",
-            starting_morty_slots: 350,
-            max_morty_slots: 750,
-            increment_slot_count: 100,
-            cost_additional_slot: 5
-        }
-    };
+    const mortyConfigData = {config_data:storageConfig};
 
     const responseString = JSON.stringify(mortyConfigData);
     const etagHash = crypto.createHash('md5').update(responseString).digest('hex');
@@ -6449,6 +6441,7 @@ app.post('/session/player-avatar/buy', async (req, res) => {
 
 
 installShop(app, pool);
+require('./lib/storage-tutorial').install(app,pool,Battles);
 shinyPotion.install(app,pool,Battles);
 
 // POST /session/heal

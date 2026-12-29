@@ -365,7 +365,7 @@ async function main() {
     }
     Object.assign(process.env,{PM_NODE_TRADING:trading?'exchange-v1':'',PM_NODE_GROWTH:'campaign-v1',PM_NODE_CHALLENGES:'rotate-v1',
         PM_NODE_BOTS:'campaign-v1',PM_NODE_ARENA:'encounter-v1',PM_NODE_RAID:'asteroid-v1',
-        PM_NODE_SHINY_POTION:events && checkOnly?'fixtures-v1':'',
+        PM_NODE_STORAGE_TUTORIAL:'',PM_NODE_SHINY_POTION:events && checkOnly?'fixtures-v1':'',
         PM_NODE_MOVING:'hunt-v1',PM_NODE_DIMENSIONS:'quests-v1',JWT_SECRET:randomUUID()});
     runtime.android = {pool:database.pool,port,udpHost,install(app) {
         if (routeApp) app.use((req,res,next)=>{
