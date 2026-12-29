@@ -420,7 +420,7 @@ async function main() {
     });
     if (parkTeams) console.log('Anatomy Park fixture enabled:',process.argv.includes('--park-peer-fixture')?'peer':'synthetic');
     const content = assets(resolve(__dirname,'../../../pocket-mortys-php-server'),!!preview);
-    database = await createDatabase(!defaultCapture);
+    database = await createDatabase(!defaultCapture,{raidSeasons:!!(events && checkOnly)});
     let launching;
     for (const signal of ['SIGINT','SIGTERM']) process.once(signal,async ()=>{
         try { await launching; } catch {}

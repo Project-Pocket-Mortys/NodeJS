@@ -1165,9 +1165,9 @@ app.get('/sse', async (req, res) => {
         }
         return true;
     },()=>huntClaimRevision));
-    req.once("close",raid.subscribe(pool,user,connection,async ()=>{
+    req.once("close",raid.subscribe(pool,user,connection,async wire=>{
         for (const battle of Battles.values()) {
-            if (battle.player_id===player_id && battle.battle_type==='PvRB') await expireCampaignBattle(battle,'raid');
+            if (battle.player_id===player_id && battle.battle_type==='PvRB' && !raid.sameBattle(wire,battle)) await expireCampaignBattle(battle,'raid');
         }
     }));
 
@@ -3139,7 +3139,7 @@ async function expireCampaignBattle(battle,reason='timer',partyReserved=false) {
         if (reason==='pit' && await arena.combatWindow(pool,battle.meta.event_id)) return;
         if (reason==='raid') {
             const {wire} = await raid.event(pool);
-            if (['active','grace'].includes(wire?.current_state)) return;
+            if (raid.sameBattle(wire,battle)) return;
         }
         const [result] = await pool.execute(
             "UPDATE wild_encounters SET outcome='ABANDONED' WHERE battle_id=? AND turn_number=? AND outcome='ACTIVE'",
@@ -3213,7 +3213,7 @@ app.post('/session/battle/ready', async (req, res) => {
             }
             if (battle.battle_type==='PvRB') {
                 const {wire} = await raid.event(pool);
-                if (!['active','grace'].includes(wire?.current_state)) {
+                if (!raid.sameBattle(wire,battle)) {
                     await expireCampaignBattle(battle,'raid');
                     return res.status(409).json({success:false});
                 }

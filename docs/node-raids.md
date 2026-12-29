@@ -77,7 +77,7 @@ git diff --exit-code -- lib/raid-brackets.json
 node --test test/shop.test.js test/evolution.test.js test/growth.test.js test/wild.test.js test/effects.test.js test/items.test.js test/challenges.test.js test/arena.test.js test/raid.test.js
 ```
 
-The fixtures cover competing final hits, zero damage, late write rollback, stale payments, timeout, score ties, base and bonus claims, full inventory and real SSE across rooms. Remaining checks include emulator discovery at 37,58, the boss model and animations, permit display after reconnect and reward presentation. The shard health endpoint remains unverified. Multiple scheduled instances and other bosses remain open.
+The fixtures cover competing final hits, zero damage, late write rollback, stale payments, timeout, score ties, base and bonus claims, full inventory and real SSE across rooms. Remaining checks include emulator discovery at 37,58, the boss model and animations, permit display after reconnect and reward presentation. The shard health endpoint remains unverified. The isolated rollover test below covers separate schedules. Existing installations still require a schema decision. Other bosses remain open.
 
 See [event entry and private stream loss](node-integration.md#event-entry-and-private-stream-loss) for payment rollback, disconnects during commit and retry behavior.
 
@@ -156,3 +156,43 @@ See [ranked payout recovery](node-integration.md#ranked-payout-recovery)
 for optional migration 021 and the checks after a lost database commit acknowledgement.
 
 See [event entry with damaged saves](node-integration.md#event-entry-with-damaged-saves) for lead validation before payment and the isolated recovery checks.
+
+## Consecutive Killer Asteroid seasons
+
+The ordinary migration 010 still restricts the event ID to
+`RaidBossKillerAsteroid_2025`. No existing table or constraint is changed.
+Only the raid test and the disposable `--check --events` launcher create
+a fresh MariaDB schema accepting numeric suffixes. This is an isolated
+experiment pending a migration decision. Do not reuse an existing ID.
+The 2026 and 2027 identifiers are synthetic.
+
+In the PHP research checkout with the Android 2.41.0 ARM64 split and
+method map prepared, repeat the native inspection in default WSL.
+
+```sh
+bash tools/research/rea.sh --version
+bash tools/research/rea.sh inspect-artifact .research/android/split_config.arm64_v8a/lib/arm64-v8a/libil2cpp.so --format json > .research/rea-node-raid-season.json
+bash tools/research/ghidra-targeted.sh "$PWD/.research/ghidra-node-raid-season.json" ".*(NetworkRoomAPI..(UpdateRaidBossFromDict|RaidBossRemovedHandler)|MPRaidBossRewardsData..Parse|MPRaidBossInfoState..[<]GrabActiveEventData).*"
+```
+
+REA 6.8.0 and Ghidra confirm the dictionary reads for raid_event_id in
+UpdateRaidBossFromDict at 0x17b0ca0 and the reward bracket parser at
+0x15d78f0. See also [Android raid data](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/raid-data.md)
+and [entry fields](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/raid-match-native.md).
+The entry request identifies the boss alone. A delayed entry cannot identify
+the season the player saw. The server requires exactly one visible schedule
+from visible_at inclusive through ends_at exclusive. Overlap hides the raid
+and blocks admission. Keep the claim window clear of later build-up periods.
+
+For each season the replacement server retains the same boss, asset, HP,
+attacks and historical reward ladder. Bracket keys, scores, private wallets,
+match receipts, frozen ranks and payouts use the selected event ID. A live
+stream removes the old ID before sending the new shard. Old battle IDs
+cannot damage the next boss. Claiming with a previous ID cannot spend the
+new reward. This does not establish native UI support for synthetic IDs.
+
+Run `node --test test/raid.test.js` from the server directory for consecutive
+victories and claims, overlap rejection and rollover during live combat.
+The Android launcher additionally opens a second season after settlement
+and checks live removal, new health, two fresh permit balances, empty
+scores and rejection of the old claim.

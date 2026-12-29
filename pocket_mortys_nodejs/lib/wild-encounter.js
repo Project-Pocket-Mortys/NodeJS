@@ -201,7 +201,7 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
                 delete profile.coupons;
             }
             if (raidRequest) {
-                await raid.receipt(db,user,battle_id,raidRequest.currency,admission.closes);
+                await raid.receipt(db,user,battle_id,raidRequest.currency,admission.closes,admission.wire.raid_event_id);
                 profile.permits = admission.permits;
             }
             if (hunt) await moving.receipt(db,user,battle_id,admission.update);
@@ -449,7 +449,7 @@ async function move(pool,session,battle,request,spawn,project) {
         }
         if (type === 'ITEM') actions.UseItemNumber = 1;
         if (outcome === 'CAUGHT') actions.BattleCatchPvWM = 1;
-        if (raiding && type!=='RUN' && !forced) await raid.record(db,entry,initialHP,enemy.hp);
+        if (raiding && type!=='RUN' && !forced) await raid.record(db,entry,initialHP,enemy.hp,shard.eventId);
         // Campaign room bots count for older trainers independently of XP
         // enrollment. Preserve the separate Fight Pit eligibility rule.
         const trainerCredit = battle.battle_type==='PvB' || (pit && !battle.legacyTrainer);

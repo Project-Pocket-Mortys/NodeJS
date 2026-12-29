@@ -238,6 +238,7 @@ async function settle(pool,{session_id,player_id},post,read,reconnect,peer,peerR
     }
     await claimPit(404);
     assert.deepEqual(await pendingPit(),[]);
+    await verifyRaidRollover(pool,call,reconnect,peer);
     const refreshed = await reconnect();
     assert.equal((await refreshed('arena:event-started')).event_id,next.event_id);
     const paid = await verifyPitPayments(pool,call,refreshed,reconnect,next,saved,peer);
@@ -245,6 +246,27 @@ async function settle(pool,{session_id,player_id},post,read,reconnect,peer,peerR
     console.log('Verified frozen Fight Pit schedule, rollover, fresh energy and standings, expired claim and reconnect');
     console.log('Verified raid retry after clearing a full item stack and expanding 350 occupied slots to 450');
     console.log('Verified Pit and raid victories, claims, repeats, XP, wallet, inventory and both storage grants');
+}
+
+async function verifyRaidRollover(pool,call,reconnect,peer) {
+    const read = await reconnect();
+    const changed = 'shard:raid-boss-state-changed';
+    assert.equal((await read(changed)).raid_event_id,eventId);
+    const now = await clock(pool);
+    const next = 'RaidBossKillerAsteroid_2026';
+    const shard = require('node:crypto').randomUUID();
+    await pool.execute('UPDATE asteroid_events SET ends_at=? WHERE event_id=?',[now,eventId]);
+    await pool.query('INSERT INTO asteroid_events SET ?',{event_id:next,shard_id:shard,visible_at:now,starts_at:now,
+        closes_at:now+3600000,cleanup_at:now+3900000,rewards_at:now+3960000,ends_at:now+7560000});
+    assert.equal((await read('shard:raid-boss-removed')).raid_event_id,eventId);
+    const current = await read(changed);
+    assert.deepEqual([current.raid_event_id,current.shard_id,current.current_health],[next,shard,health]);
+    assert.equal((await call('event/claimRewards',{event_id:eventId},409)).error.code,'NO_REWARDS_PENDING');
+    assert.deepEqual((await call('event/pendingRewards')).result,[]);
+    assert.deepEqual(await call('shard/scores',{range:6}),{event_id:next,results:[]});
+    assert.equal((await call('session/player-details')).permits,50);
+    assert.equal((await call('session/player-details',{session_id:peer.session_id})).permits,50);
+    console.log('Verified second raid shard, reset permits, empty scores and rejected old claim');
 }
 
 // Drive the second season using the actual energy and wallet from settlement.

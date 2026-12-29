@@ -6,7 +6,7 @@ const express = require('express');
 const mysql = require('mysql2/promise');
 const { EventEmitter } = require('node:events');
 
-function setupServer({growth = false,challenges = false,parkTeams = null,beforeLoad} = {}) {
+function setupServer({growth = false,challenges = false,parkTeams = null,raidSeasons = false,beforeLoad} = {}) {
     delete process.env.PM_NODE_STORAGE_TUTORIAL;
     delete process.env.PM_NODE_SHINY_POTION;
     delete process.env.PM_NODE_TRADING;
@@ -24,7 +24,7 @@ function setupServer({growth = false,challenges = false,parkTeams = null,beforeL
 
     before(async () => {
         // No game .env, existing DB, user data, external services or payment SDKs.
-        database = await createDatabase(growth);
+        database = await createDatabase(growth,{raidSeasons});
         pool = database.pool;
 
         // Load the real entry point. Redirect the database and keep all external startup

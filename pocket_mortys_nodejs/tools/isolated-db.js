@@ -8,7 +8,7 @@ const mysql = require('mysql2/promise');
 const docker = (...args) => execFileSync('docker',args,{encoding:'utf8',windowsHide:true}).trim();
 
 // Only schema definitions are read from the dump. The disposable container receives no saved accounts.
-async function createDatabase(growth=true) {
+async function createDatabase(growth=true,{raidSeasons=false}={}) {
     let container,pool;
     async function close() {
         try { if (pool) await pool.end(); }
@@ -35,7 +35,13 @@ async function createDatabase(growth=true) {
 
         async function migrate() {
             for (const file of ['001-growth.sql','002-wild-xp.sql','003-trainer.sql','004-bot-xp.sql','005-attack-ap.sql','006-wild-encounters.sql','007-wild-effects.sql','008-challenges.sql','009-arena.sql','010-raids.sql','011-moving.sql','012-dimensions.sql','013-encounter-cleanup.sql','014-shiny-potions.sql','015-storage-tutorial.sql','016-park-wins.sql','017-raid-settlement.sql','018-shop-receipts.sql','019-legacy-attack-ap.sql','020-seed-bonuses.sql','021-ranked-payout-receipts.sql','022-collection-receipts.sql','023-inventory-receipts.sql','024-pickup-receipts.sql','025-moving-stops.sql','026-gacha-receipts.sql','027-dimension-receipts.sql']) {
-                const sql = readFileSync(require.resolve('../migrations/'+file),'utf8');
+                let sql = readFileSync(require.resolve('../migrations/'+file),'utf8');
+                // Only the fresh tmpfs schema can opt into the repeat-season experiment.
+                if (raidSeasons && file==='010-raids.sql') {
+                    const original = "event_id='RaidBossKillerAsteroid_2025'";
+                    assert.ok(sql.includes(original));
+                    sql = sql.replace(original,()=>"event_id REGEXP '^RaidBossKillerAsteroid_[0-9]+$'");
+                }
                 for (let pass=0;pass<2;pass++) {
                     for (const statement of sql.split(/;\s*(?=CREATE TABLE|UPDATE )/)) await pool.query(statement);
                 }

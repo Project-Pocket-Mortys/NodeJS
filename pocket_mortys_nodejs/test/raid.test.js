@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const {randomUUID} = require('node:crypto');
 const raid = require('../lib/raid');
 const {generate,counter} = require('../lib/raid-combat');
-const env = require('./fixture').setupServer({growth:true,challenges:true});
+const env = require('./fixture').setupServer({growth:true,challenges:true,raidSeasons:true});
 process.env.PM_NODE_RAID = 'asteroid-v1';
 const sql = async (...args)=>(await env.pool.query(...args))[0];
 const event_id = raid.eventId;
@@ -1025,4 +1025,86 @@ test('another trainer raid and an interrupted ordinary wild battle allow an imme
     env.battles.delete(first);
     assert.notEqual(await wild(),first);
     assert.deepEqual(await sql('SELECT permits FROM asteroid_players'),[{permits:49}]);
+});
+
+test('a second raid on the same account starts fresh and isolates both payouts',async t=>{
+    deterministic(t);
+    const a=await trainer('Red');
+    const next='RaidBossKillerAsteroid_2026';
+    const play=async id=>{
+        await sql('UPDATE asteroid_events SET total_damage=? WHERE event_id=?',[raid.health-1,id]);
+        assert.equal((await a.start()).status,200);
+        assert.equal(a.battle().opponent.raid_event_id,id);
+        assert.equal(a.battle().player.permits,49);
+        assert.equal((await a.ready()).status,200);
+        assert.equal((await a.move()).status,200);
+        await sql('UPDATE asteroid_events SET closes_at=?,cleanup_at=?,rewards_at=? WHERE event_id=?',[now,now,now,id]);
+        const [pending]=(await a.call('event/pendingRewards')).body.result;
+        assert.equal(pending.event_id,id);
+        assert.equal(pending.scores.event_id,id);
+        assert.equal(pending.event_data.raid_event_id,id);
+        assert.ok(pending.rewards.length && pending.rewards.every(r=>r.raid_event_id===id));
+    };
+    await play(event_id);
+    assert.equal((await a.claim()).status,200);
+    await sql('UPDATE owned_items SET quantity=0');
+    const [prior]=await sql('SELECT * FROM asteroid_players');
+    await sql('UPDATE asteroid_events SET ends_at=?',[now+1]);
+    await sql('INSERT INTO asteroid_events SET ?',{event_id:next,shard_id:randomUUID(),visible_at:now-20000,
+        starts_at:now-10000,closes_at:now+60000,cleanup_at:now+90000,rewards_at:now+120000,ends_at:now+180000});
+    assert.equal((await a.call('session/player-details')).body.permits,50);
+    assert.deepEqual((await a.call('shard/scores',{range:6})).body,{event_id:next,results:[]});
+    assert.ok((await a.call('event/brackets')).body.results.every(r=>r.raid_event_id===next));
+    await play(next);
+    assert.equal((await a.claim()).body.error.code,'NO_REWARDS_PENDING');
+    const claim=()=>a.call('event/claimRewards',{event_id:next});
+    assert.equal((await claim()).status,200);
+    assert.equal((await claim()).body.error.code,'ALREADY_CLAIMED');
+    assert.deepEqual(await sql('SELECT * FROM asteroid_players WHERE event_id=?',[event_id]),[prior]);
+    assert.deepEqual(await sql("SELECT event_id FROM ranked_payout_receipts WHERE kind='raid' ORDER BY event_id"),
+        [{event_id},{event_id:next}]);
+});
+
+test('raid rollover removes the old shard before showing the replacement and ends stale combat',async t=>{
+    const a=await trainer('Red');
+    const live=await stream(t,a.session_id);
+    const changed='shard:raid-boss-state-changed', removed='shard:raid-boss-removed';
+    assert.equal((await live.wait(changed)).raid_event_id,event_id);
+    assert.equal((await a.start()).status,200);
+    const old=await live.wait('battle:start');
+    const next='RaidBossKillerAsteroid_2027', shard=randomUUID();
+    const db=await env.pool.getConnection();
+    try {
+        await db.beginTransaction();
+        await db.execute('UPDATE asteroid_events SET closes_at=?,cleanup_at=?,rewards_at=?,ends_at=?',
+            [now-400,now-300,now-200,now-100]);
+        await db.query('INSERT INTO asteroid_events SET ?',{event_id:next,shard_id:shard,visible_at:now,starts_at:now,
+            closes_at:now+60000,cleanup_at:now+90000,rewards_at:now+120000,ends_at:now+180000});
+        await db.commit();
+    } catch (err) { await db.rollback(); throw err; }
+    finally { db.release(); }
+    assert.deepEqual(await live.wait(removed),{raid_event_id:event_id});
+    assert.equal((await live.wait(changed,2)).shard_id,shard);
+    assert.deepEqual(live.messages.map(([name])=>name).filter(n=>n.startsWith('shard:')),[changed,removed,changed]);
+    assert.equal((await live.wait('battle:turn-result')).outcome,'ABANDONED');
+    assert.equal((await a.call('session/battle/ready',{battle_id:old.battle_id})).status,404);
+    assert.deepEqual(await sql('SELECT * FROM asteroid_hits'),[]);
+    assert.equal((await a.start()).status,200);
+    const current=await live.wait('battle:start',2);
+    assert.equal(current.opponent.raid_event_id,next);
+    assert.equal(current.player.permits,49);
+    assert.equal((await a.call('session/battle/move',{battle_id:current.battle_id,type:'RUN'})).status,200);
+    await live.close();
+});
+
+test('overlapping raid calendars never select an arbitrary wallet or opponent',async ()=>{
+    const a=await trainer('Red');
+    await sql('INSERT INTO asteroid_events SET ?',{event_id:'RaidBossKillerAsteroid_2026',shard_id:randomUUID(),
+        visible_at:now,starts_at:now,closes_at:now+60000,cleanup_at:now+90000,rewards_at:now+120000,ends_at:now+180000});
+    assert.equal((await a.start()).status,409);
+    assert.deepEqual((await a.call('event/brackets')).body.results,[]);
+    assert.deepEqual((await a.call('event/pendingRewards')).body.result,[]);
+    assert.deepEqual(await sql('SELECT * FROM asteroid_players'),[]);
+    assert.deepEqual(await sql('SELECT * FROM asteroid_matches'),[]);
+    assert.equal(a.battle(),undefined);
 });
