@@ -369,9 +369,13 @@ async function verify(content,wildFixture,parkTeams) {
             for (const b of [prior,next]) assert.equal(b.opponent.owned_morties[0].variant,'Shiny');
             console.log('Verified Shiny Potion expiry timestamp and eligible wild battles across login');
         }
-        await post('/session/battle/move',{...fresh,battle_id:next.battle_id,type:'RUN',
-            owned_morty_id:next.player.active_owned_morty});
-        assert.equal((await read('battle:turn-result')).battle_id,next.battle_id);
+        if (events) {
+            await require('./potion-capture')(database.pool,current,post,read,next,saved,wild_morty_id);
+        } else {
+            await post('/session/battle/move',{...fresh,battle_id:next.battle_id,type:'RUN',
+                owned_morty_id:next.player.active_owned_morty});
+            assert.equal((await read('battle:turn-result')).battle_id,next.battle_id);
+        }
         console.log('Verified fresh login, retained collection, released opponent and retired UDP session');
         assert.equal(routes.size,2);
         for (const endpoint of endpoints) assert.ok([...routes.values()].includes(endpoint));

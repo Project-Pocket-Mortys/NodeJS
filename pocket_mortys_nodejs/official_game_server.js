@@ -1154,6 +1154,9 @@ app.get('/sse', async (req, res) => {
     let room_id = String(user.room_id ?? '').trim();
     if (validRoom(room_id)) setStreamRoom(connection,room_id);
     sseSend("session:start", JSON.stringify(sessionPayload));
+    req.once("close",shinyPotion.subscribe(pool,user,(name,data)=>{
+        if (activeSseConnections.get(player_id)===connection && connection.writable()) sseSend(name,data);
+    }));
     req.once("close",arena.subscribe(pool,sseSend,async (rows,now)=>{
         for (const battle of Battles.values()) {
             if (battle.player_id!==player_id || battle.battle_type!=='PvA') continue;

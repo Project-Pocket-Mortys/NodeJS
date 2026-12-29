@@ -22,6 +22,51 @@ async function variant(db,id,spawn) {
     return base==='Normal' && spawn.shiny_if_potion===true && await deadline(db,id) ? 'Shiny' : base;
 }
 
+// Only the live session which observed an activation should clear it.
+// Reconnecting after expiry already returns a null player-details field.
+const watchers = new Map();
+function subscribe(pool,user,send) {
+    if (!enabled()) return ()=>{};
+    const session=user.session_id;
+    let timer,armed=false,revision=0;
+    const current=()=>watchers.get(session)===activate;
+    function schedule() {
+        timer=setTimeout(poll,1000).unref();
+    }
+    function activate() {
+        ++revision;
+        armed=true;
+        clearTimeout(timer);
+        schedule();
+    }
+    async function poll() {
+        const observed=revision;
+        if (!current()) return;
+        try {
+            const active=await deadline(pool,user.id);
+            if (!current() || observed!==revision) return;
+            if (active) {
+                armed=true;
+                schedule();
+            } else if (armed) {
+                armed=false;
+                send('shiny-potion:shiny-potion-expired','{}');
+            }
+        } catch (error) {
+            if (current() && observed===revision) {
+                console.error('Shiny Potion expiry',error.code ?? error.name);
+                schedule();
+            }
+        }
+    }
+    watchers.set(session,activate);
+    void poll();
+    return ()=>{
+        if (current()) watchers.delete(session);
+        clearTimeout(timer);
+    };
+}
+
 function install(app,pool,battles) {
     const activate = accountAction(pool,async (db,user)=>{
         if (user.state!=='WORLD' || inBattle(battles,user.player_id)) throw new Rejection(409,'UNKNOWN');
@@ -43,7 +88,10 @@ function install(app,pool,battles) {
         if (!enabled()) return res.status(409).json({error:{code:'SHINY_POTIONS_IN_MAINTENANCE_MODE'}});
         if (typeof req.body?.session_id!=='string' || !req.body.session_id || Object.keys(req.body).length!==1)
             return res.status(400).json({error:{code:'UNKNOWN'}});
+        res.once('finish',()=>{
+            if (res.statusCode===200) watchers.get(req.body.session_id)?.();
+        });
         return activate(req,res);
     });
 }
-module.exports = {install,deadline,variant,eligible};
+module.exports = {install,deadline,variant,eligible,subscribe};

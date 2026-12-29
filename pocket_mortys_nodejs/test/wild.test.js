@@ -1729,3 +1729,34 @@ test('Shiny Potion generated eligibility is public but the battle boost is priva
     }
     assert.equal(events.filter(([,name])=>name==='battle:start').length,2);
 });
+
+test('Shiny Potion expiry follows the current stream once, stays private and rearms',async t=>{
+    process.env.PM_NODE_SHINY_POTION='fixtures-v1';
+    t.after(()=>{delete process.env.PM_NODE_SHINY_POTION;});
+    const {stream,until}=require('./stream');
+    const name='shiny-potion:shiny-potion-expired';
+    const notices=live=>live.messages.filter(([event])=>event===name);
+    for (const [session_id,username] of [[session,'Owner'],[other,'Neighbor']]) {
+        assert.equal((await post('/user/register',{username,player_avatar_ids:['AvatarRickDefault']})).status,200);
+        await query("UPDATE users SET session_id=?,state='WORLD' WHERE username=?",[session_id,username]);
+    }
+    await query("INSERT INTO owned_items(player_id,item_id,quantity) SELECT player_id,'ItemShinyPotion',2 FROM users WHERE session_id=?",[session]);
+    const peer=await stream(env,t,other);
+    const original=await stream(env,t,session);
+    const use=()=>post('/session/use-shiny-potion',{});
+    const expire=()=>query('UPDATE shiny_potions SET expires_at=UTC_TIMESTAMP(6)');
+    assert.equal((await use()).body.quantity,1);
+    const live=await stream(env,t,session);
+    await until(()=>live.messages.some(([event])=>event==='session:start'));
+    await expire();
+    await until(()=>notices(live).length===1);
+    assert.deepEqual(notices(live),[[name,{}]]);
+    assert.equal((await post('/session/player-details',{})).body.play_shiny_potion,null);
+    assert.equal((await use()).body.quantity,0);
+    await expire();
+    await until(()=>notices(live).length===2);
+    const fresh=await stream(env,t,session);
+    await new Promise(resolve=>setTimeout(resolve,1200));
+    assert.equal(notices(live).length,2);
+    for (const client of [original,fresh,peer]) assert.deepEqual(notices(client),[]);
+});
