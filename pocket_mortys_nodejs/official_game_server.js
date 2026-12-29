@@ -474,7 +474,7 @@ async function getPublicIP(timeoutMs = 3000) {
 }
 
 (async () => {
-  publicIp = android ? '10.0.2.2' : await getPublicIP();
+  publicIp = android ? android.udpHost : await getPublicIP();
   console.log('Public IP:', publicIp);
 })();
 

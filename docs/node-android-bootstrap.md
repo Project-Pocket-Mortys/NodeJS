@@ -8,9 +8,9 @@ node tools/android-server.js --check --emulator ../../pocket-mortys-php-server/.
 node tools/android-server.js
 ```
 
-The first command verifies all 155 bundle responses, registration, login, session:start, profile, friends, dimensions, room population, ping and loopback UDP. The second adds an Android shell download of mpdata and verifies its bytes. Supply the local adb path and serial on ADB server port 5038. It temporarily reverses TCP 8171 with no rebinding and removes that mapping on completion. Neither command redirects the app.
+The first command verifies all 155 bundle responses, registration, login, session:start, profile, friends, dimensions, room population, ping and loopback UDP. The second adds an Android shell download of mpdata and a bidirectional UDP test. Supply the local adb path and serial on ADB server port 5038. It temporarily reverses TCP 8171 with no rebinding and removes that mapping on completion. Neither command redirects the app.
 
-The third command keeps the fixture alive. For a dedicated test installation already configured for localhost ports 8087 and 8089, both TCP ports would need to reach host 8171. Check existing mappings first. The PHP fixture uses host 8149. Leave existing installations and their saves untouched. The local connectivity probe returns 503 once then 204. ADB reverse carries TCP only. The isolated emulator had no route to the advertised UDP host 10.0.2.2. Device movement, terms acceptance, Unity cache behavior and gameplay remain unverified.
+The third command keeps the fixture alive. Append the same --emulator arguments to enable the movement relay for that session. For a dedicated test installation already configured for localhost ports 8087 and 8089, both TCP ports would need to reach host 8171. Check existing mappings first. The PHP fixture uses host 8149. Leave existing installations and their saves untouched. The local connectivity probe returns 503 once then 204. ADB reverse carries TCP only. The isolated emulator had no route to the advertised UDP host 10.0.2.2. With --emulator the server advertises 127.0.0.1 instead. Unity movement, terms acceptance, cache behavior and gameplay remain unverified.
 
 ## Asset provenance
 
@@ -21,3 +21,11 @@ Only the in-memory manifest changes URLs and cache versions. Manifest/mpdata/spd
 ## Movement regression
 
 The check opens two synthetic accounts with live session streams and two host UDP sockets. The receiver registers its address with a 24-byte movement packet. The sender moves at four distinct coordinates. The check verifies the sender player UUID and eight movement bytes in relays at x=37 and x=39. It checks for no matching packet after a direct world transfer at x=38 and after leave-room at x=40, with the sender position recorded in both cases. It also checks that the receiver's old position disappears. Before the fix, x=38 reached the previous room member. This exercises Node on loopback. Two-device UDP routing still needs a separate test.
+
+## Isolated emulator movement
+
+The emulator option requires a dedicated x86_64 Android emulator with shell access and UDP 13001 free on device. Tested on API 30. Docker uses a pinned Go 1.24.6 Alpine image to build tools/movement.go for Linux amd64 without libc. The build runs with networking disabled after the image is pulled. Only the Go source and temporary output directory are mounted. The launcher pushes the temporary executable to a unique path in /data/local/tmp, runs it as the shell user and removes it on shutdown. No root, firewall changes, or app installation are required.
+
+The helper accepts exactly 24-byte datagrams on device loopback. It forwards them over a binary ADB shell stream to a dedicated host UDP socket connected to the Node fixture on 127.0.0.1:13001. Replies go to the latest valid sender on device. Use one synthetic client per emulator. This is a test transport. It does not simulate internet UDP packet loss or timing.
+
+In --check mode, toybox nc sends the second synthetic session's movement from inside the emulator. The test checks its position on Node, moves the first player from the host, and compares the returned player UUID and eight movement bytes inside the shell response. The host-only transfer and leave tests then run separately. The helper exits on stream EOF. If interrupted forcibly, inspect the device for the specific temporary movement executable before restarting.

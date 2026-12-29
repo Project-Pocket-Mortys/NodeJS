@@ -9,7 +9,9 @@ const runtime = require('../lib/runtime');
 const checkOnly = process.argv.includes('--check');
 const port = 8171;
 const origin = 'http://127.0.0.1:'+port;
-let database,stopping;
+let database,stopping,emulator;
+const index = process.argv.indexOf('--emulator');
+const udpHost = index===-1 ? '10.0.2.2' : '127.0.0.1';
 async function stop(code) {
     if (stopping) return;
     stopping = true;
@@ -17,8 +19,12 @@ async function stop(code) {
     server?.listener?.close();
     server?.listener?.closeAllConnections();
     try { server?.udpServer?.close(); } catch {}
-    try { await database?.close(); }
-    finally { process.exit(code); }
+    const cleanup = await Promise.allSettled([emulator?.close(),database?.close()]);
+    if (cleanup.some(result=>result.status==='rejected')) {
+        console.error('Temporary fixture cleanup failed. Check the emulator helper and Docker container.');
+        code = 1;
+    }
+    process.exit(code);
 }
 
 async function movement(session,content,post,openSession) {
@@ -27,13 +33,8 @@ async function movement(session,content,post,openSession) {
     packet.writeUInt16LE(1,16);
     packet[18] = 37;
     packet[20] = 58;
-    const index = process.argv.indexOf('--emulator');
-    if (index!==-1) {
-        const [adb,serial] = process.argv.slice(index+1);
-        assert.ok(adb && /^emulator-[0-9]+$/.test(serial));
-        const execFile = require('node:util').promisify(require('node:child_process').execFile);
-        const run = async (...args)=>(await execFile(adb,
-            ['-P','5038','-s',serial,...args],{encoding:'buffer',timeout:15000,windowsHide:true,maxBuffer:4000000})).stdout;
+    if (emulator) {
+        const {run} = emulator;
         const path = [...content.files.keys()].find(p=>p.endsWith('/mpdata.assetbundle'));
         const reverse = 'tcp:'+port;
         await run('reverse','--no-rebind',reverse,reverse);
@@ -73,6 +74,20 @@ async function movement(session,content,post,openSession) {
         assert.equal(seen(),expected,'Unexpected relay result at x='+x);
     }
     try {
+        if (emulator) {
+            const device = Buffer.from(packet);
+            bytes(peer.session_id).copy(device);
+            device[18] = 19;
+            const reply = emulator.run('exec-out',"(echo "+device.toString('base64')+
+                " | toybox base64 -d; sleep 3) | toybox nc -u -w 4 -W 4 127.0.0.1 13001 | head -c 24");
+            try {
+                for (let i=0;i<100 && positions.get(peer.player_id)?.x!==19;i++) await delay(25);
+                assert.equal(positions.get(peer.player_id)?.x,19,'Missing emulator UDP movement');
+                const expected = await send(sender,session,36);
+                assert.ok((await reply).equals(expected),'Unexpected emulator relay bytes');
+                console.log('Verified emulator shell UDP movement and return packet over ADB');
+            } finally { await reply; }
+        }
         await send(receiver,peer,20);
         await relay(37,true);
         await join('2');
@@ -142,7 +157,7 @@ async function verify(content) {
         assert.equal((await post('/session/dimensions/query',auth)).dimension_1_owned,true);
         const room = await post('/session/join-room',{...auth,world_id:'1'});
         assert.equal(room.world_id,'1');
-        assert.equal(room.room_udp_host,'10.0.2.2');
+        assert.equal(room.room_udp_host,udpHost);
         assert.ok(room.wild_morties.length && room.bots.length);
         await post('/session/ping-dynamic',auth);
         await movement(session,content,post,openSession);
@@ -153,20 +168,29 @@ async function verify(content) {
 async function main() {
     const content = assets(resolve(__dirname,'../../../pocket-mortys-php-server'));
     database = await createDatabase();
-    for (const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>void stop(0));
+    let launching;
+    for (const signal of ['SIGINT','SIGTERM']) process.once(signal,async ()=>{
+        try { await launching; } catch {}
+        await stop(0);
+    });
     for (let world=1;world<=7;world++) {
         await database.pool.execute('INSERT INTO room_ids (room_id,room_udp_host,room_udp_port,world_id,zone_id) VALUES (?,?,?,?,?)',
-            [randomUUID(),'10.0.2.2','13001',String(world),'1']);
+            [randomUUID(),udpHost,'13001',String(world),'1']);
     }
     Object.assign(process.env,{PM_NODE_GROWTH:'campaign-v1',PM_NODE_CHALLENGES:'rotate-v1',
         PM_NODE_BOTS:'campaign-v1',PM_NODE_ARENA:'encounter-v1',PM_NODE_RAID:'asteroid-v1',
         PM_NODE_MOVING:'hunt-v1',PM_NODE_DIMENSIONS:'quests-v1',JWT_SECRET:randomUUID()});
-    runtime.android = {pool:database.pool,port,install:content.install};
+    runtime.android = {pool:database.pool,port,udpHost,install:content.install};
     require('../official_game_server');
     const {listener,udpServer} = runtime.android;
     await Promise.all([once(listener,'listening'),once(udpServer,'listening')]);
     assert.equal(listener.address().address,'127.0.0.1');
     assert.equal(udpServer.address().address,'127.0.0.1');
+    if (index!==-1) {
+        launching = require('./emulator-movement').bridge(...process.argv.slice(index+1,index+3));
+        emulator = await launching;
+        emulator.child.once('exit',()=>{ if (!stopping) void stop(1); });
+    }
     if (checkOnly) {
         await verify(content);
         await stop(0);
