@@ -9,7 +9,7 @@ const arena = require('./arena');
 const challenges = require('./challenges');
 const crypto = require('node:crypto');
 const {isDeepStrictEqual:equal} = require('node:util');
-const {lockAccount,Rejection} = require('./shop');
+const {lockAccount,Rejection,trainerEnrolled} = require('./account');
 const {inBattle} = require('./evolution');
 const {slots} = require('./attacks');
 const {awardMorty,awardTrainer,legacyBotTrainerXp} = require('./battle-xp');
@@ -96,10 +96,9 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
         const payload = await transaction(pool,session,player,room,async (db,user,actions) => {
             if (!bot) actions.WildMorty = 1;
             else {
-                const [[receipt]] = await db.execute('SELECT player_id FROM trainer_growth WHERE user_id=? FOR UPDATE',[user.id]);
-                // Scheduled battles have separate eligibility and payout rules.
-                check(receipt ? receipt.player_id===player : !scheduled);
-                legacyTrainer = !receipt;
+                legacyTrainer = !await trainerEnrolled(db,user);
+                // Hunts and raids use their own receipts and never grant trainer XP.
+                if (pit || park) check(!legacyTrainer);
             }
             const team = await party(db,user);
             const lead = team.find(m => m.hp > 0);

@@ -1,6 +1,6 @@
 # Moving Mortys on isolated Node
 
-Use migrations 001 through 011 on a disposable database with PM_NODE_GROWTH=campaign-v1 and PM_NODE_MOVING=hunt-v1. Use a new campaign trainer. PM_NODE_CHALLENGES=rotate-v1 optionally counts pass payments. No event is installed by default.
+Use migrations 001 through 011 on a disposable database with PM_NODE_GROWTH=campaign-v1 and PM_NODE_MOVING=hunt-v1. Both new and older trainers can enter. PM_NODE_CHALLENGES=rotate-v1 optionally counts pass payments. No event is installed by default.
 
 ## Default server compatibility
 
@@ -119,3 +119,20 @@ The [Android claim handler at RVA 0x179fcb0](https://github.com/Project-Pocket-M
 Each SSE connection counts its own written claim notifications. A poll compares that count before reading the calendar and after cleanup. If it changed, the stream drops that snapshot and retries on the next poll. The counter stays internal. Reconnects read the durable pass and reward.
 
 Run `node --test --test-name-pattern="delayed location poll" test/moving.test.js`. The test holds an unclaimed location while a one-HP fixture loses a real HTTP turn, then resumes polling through grace. The winning stream must receive no stale teleport frames, admission must reject another battle and the account must hold one reward. A second hunt on the same stream must still deliver the three location frames for its own shard. This covers server ordering. Unity map rendering remains unverified.
+
+## Older trainer passes
+
+Older saves can buy and replay easy and hardcore passes without creating
+a trainer growth record. Previously the purchase succeeded but the battle
+required enrollment, leaving a paid pass unusable. Both routes now check
+the same account identity under lock. An absent record is valid for the
+hunt. A conflicting record returns HTTP 409 before either currency is
+spent. Existing valid passes remain usable without another debit.
+
+This is a replacement compatibility rule. Moving Mortys awards no trainer
+XP. Fight Pit and Anatomy Park keep their separate enrollment requirements.
+Run `node --test test/moving.test.js test/arena.test.js` in the server
+directory. The older account cases pay both prices, retry admission after
+retreat and use a one-HP easy opponent to verify a single level-5 storage
+grant. They check MariaDB and private event callbacks. Android playback
+remains unverified.

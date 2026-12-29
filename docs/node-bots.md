@@ -1,6 +1,6 @@
 # Isolated trainer battles
 
-Use the disposable [campaign database](node-growth.md) with migrations 001 through 008, PM_NODE_GROWTH=campaign-v1 and PM_NODE_BOTS=campaign-v1. Add PM_NODE_CHALLENGES=rotate-v1 to test [challenge credit](node-challenges.md). Ordinary room bots support older trainers and enrolled trainers. Scheduled encounters still require enrollment. No save conversion runs.
+Use the disposable [campaign database](node-growth.md) with migrations 001 through 008, PM_NODE_GROWTH=campaign-v1 and PM_NODE_BOTS=campaign-v1. Add PM_NODE_CHALLENGES=rotate-v1 to test [challenge credit](node-challenges.md). Ordinary room bots support older trainers and enrolled trainers. Fight Pit and Anatomy Park still require enrollment. No save conversion runs.
 
 ## Contract and provenance
 
@@ -198,8 +198,8 @@ With both campaign switches enabled, an older trainer can fight the same
 generated room roster as an enrolled trainer. The server records the
 trainer's enrollment status privately at admission. It rejects a receipt
 owned by a different player and rolls back a winning turn if enrollment
-changes during combat. Retreat remains available. Scheduled battles keep
-their existing admission checks.
+changes during combat. Retreat remains available. See [Moving Mortys](node-moving-mortys.md) and [raids](node-raids.md) for
+event admission on older accounts.
 
 This compatibility rule retains the Node trainer formula for an older
 account, using the displayed bot level. Campaign combat grants fighter

@@ -1,6 +1,6 @@
 # Killer Asteroid on the isolated Node server
 
-Use migrations 001 through 010 followed by 017-raid-settlement.sql on a disposable database. Set PM_NODE_GROWTH=campaign-v1 and PM_NODE_RAID=asteroid-v1. Use a newly enrolled campaign trainer in world 1. PM_NODE_CHALLENGES=rotate-v1 enables item and coupon progress. The regular bot and Fight Pit switches are independent. No live event is installed.
+Use migrations 001 through 010 followed by 017-raid-settlement.sql on a disposable database. Set PM_NODE_GROWTH=campaign-v1 and PM_NODE_RAID=asteroid-v1. Use a new or older trainer in world 1. PM_NODE_CHALLENGES=rotate-v1 enables item and coupon progress. The regular bot and Fight Pit switches are independent. No live event is installed.
 
 ## Local schedule
 
@@ -123,3 +123,18 @@ database. All failures below are injected in the child processes.
 
 The tests verify durable state across process loss. They do not resume a
 lost live battle or verify the Android UI after a dropped response.
+
+## Raid admission on older saves
+
+The isolated raid uses its own event permits, damage ledger and rewards.
+A trainer without a growth record can enter without converting the save.
+A conflicting record rejects admission before a permit or coupon debit.
+This follows the same compatibility decision as Moving Mortys. Neither
+mode grants trainer XP.
+
+Run `node --test test/raid.test.js` from the server directory. The older
+account test starts with no trainer or fighter growth records and one
+point of boss HP remaining. It checks 49 event permits after admission,
+one credited damage point, a single MortyNoDinos grant and duplicate
+claim rejection. The legacy permit balance and trainer XP stay unchanged.
+These checks use synthetic data and private event callbacks.

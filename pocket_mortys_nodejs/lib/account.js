@@ -19,4 +19,12 @@ async function lockAccount(db, session) {
     return locked[0];
 }
 
-module.exports = {Rejection,lockAccount};
+// Legacy trainers have no receipt. A conflicting receipt is never a legacy save.
+// Call after locking the account on a database with campaign migrations.
+async function trainerEnrolled(db,user) {
+    const [[receipt]] = await db.execute('SELECT player_id FROM trainer_growth WHERE user_id=? FOR UPDATE',[user.id]);
+    if (receipt && receipt.player_id!==user.player_id) throw new Rejection(409,'FAILED');
+    return !!receipt;
+}
+
+module.exports = {Rejection,lockAccount,trainerEnrolled};

@@ -834,3 +834,13 @@ test('Fight Pit recovery clears four full stacks through healing and revivals be
     for (const id of targets) assert.equal(saved.owned_morties.find(m=>m.owned_morty_id===id).hp,21);
     assert.deepEqual(await pending(),[]);
 });
+
+test('older trainers cannot enter Fight Pit or lose energy before enrollment',async()=>{
+    await sql('DELETE FROM trainer_growth');
+    const before=await energy();
+    assert.equal((await enter()).status,409);
+    assert.equal(await energy(),before);
+    assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:3}]);
+    assert.deepEqual(await sql('SELECT * FROM pit_matches'),[]);
+    assert.equal(last('battle:start'),undefined);
+});

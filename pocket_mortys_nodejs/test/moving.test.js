@@ -771,3 +771,42 @@ test('a delayed location poll cannot restore a claimed hunt after victory',{time
         Array(3).fill(second.body.shard_id));
     await live.close();
 });
+
+for (const mode of [moving.easy,moving.hard]) test('older trainer can use a paid '+mode.mode_id+' pass without enrollment',async t=>{
+    fixed(t);
+    await sql('DELETE FROM trainer_growth');
+    await sql('DELETE FROM morty_growth');
+    const paid=await buy(mode.mode_id);
+    assert.equal(paid.status,200);
+    assert.equal(paid.body[mode.currency],0);
+    assert.equal((await buy(mode.mode_id)).body.shard_id,paid.body.shard_id);
+    await world(paid.body.update_data.dimension);
+    assert.equal((await start()).status,200);
+    assert.equal(last('battle:start').battle_type,'PvMM');
+    assert.equal((await move('RUN')).status,200);
+    assert.equal((await start()).status,200);
+    assert.equal((await move('RUN')).status,200);
+    assert.equal((await sql('SELECT * FROM moving_passes')).length,1);
+    if (mode===moving.easy) {
+        await sql('UPDATE moving_passes SET remaining_hp=1');
+        assert.equal((await start()).status,200);
+        assert.equal((await ready()).status,200);
+        assert.equal((await move()).status,200);
+        assert.equal(last('battle:turn-result').outcome,'WIN');
+        assert.deepEqual(last('moving-mortys:claimed-reward'),{});
+        assert.equal((await start()).status,409);
+        assert.deepEqual(await sql("SELECT level FROM owned_morties WHERE morty_id='MortyBacterium'"),[{level:5}]);
+        assert.equal((await sql('SELECT * FROM morty_growth')).length,1);
+    }
+    assert.deepEqual(await sql('SELECT * FROM trainer_growth'),[]);
+    assert.equal((await sql('SELECT xp FROM users'))[0].xp,0);
+    assert.deepEqual(foreign,[]);
+});
+
+test('mismatched growth receipt cannot charge either Moving Mortys currency',async()=>{
+    await sql("UPDATE trainer_growth SET player_id='wrong-owner'");
+    for (const mode of [moving.easy,moving.hard]) assert.equal((await buy(mode.mode_id)).status,409);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:1000,coupons:5}]);
+    assert.deepEqual(await sql('SELECT * FROM moving_passes'),[]);
+    assert.deepEqual(await sql('SELECT * FROM challenge_assignments'),[]);
+});

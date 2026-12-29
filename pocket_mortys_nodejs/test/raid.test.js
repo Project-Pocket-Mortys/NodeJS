@@ -761,3 +761,33 @@ test('a delayed raid refresh cannot send a boss after room exit and reentry gets
     assert.equal((await live.wait(changed,3)).current_health,raid.health-75);
     await live.close();
 });
+
+test('older trainer spends one raid permit, scores and claims without changing trainer XP',async t=>{
+    deterministic(t);
+    const a=await trainer('Red');
+    await sql('DELETE FROM trainer_growth');
+    await sql('DELETE FROM morty_growth');
+    await sql('UPDATE asteroid_events SET total_damage=?',[raid.health-1]);
+    assert.equal((await a.start()).status,200);
+    assert.equal(a.battle().player.permits,49);
+    assert.equal((await a.ready()).status,200);
+    assert.equal((await a.move()).status,200);
+    assert.equal(a.last('battle:turn-result').outcome,'WIN');
+    assert.deepEqual(await sql('SELECT credited FROM asteroid_hits'),[{credited:1}]);
+    await rewardPhase();
+    assert.equal((await a.claim()).status,200);
+    assert.equal((await a.claim()).body.error.code,'ALREADY_CLAIMED');
+    assert.deepEqual(await sql('SELECT xp,permits FROM users'),[{xp:0,permits:8}]);
+    assert.deepEqual(await sql('SELECT * FROM trainer_growth'),[]);
+    assert.equal((await sql("SELECT * FROM owned_morties WHERE morty_id='MortyNoDinos'")).length,1);
+});
+
+test('a conflicting trainer receipt blocks raid admission before the permit debit',async()=>{
+    const a=await trainer('Red');
+    await sql("UPDATE trainer_growth SET player_id='wrong-owner'");
+    assert.equal((await a.start()).status,409);
+    assert.equal(a.battle(),undefined);
+    assert.equal((await a.call('session/player-details')).body.permits,50);
+    assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:3}]);
+    assert.deepEqual(await sql('SELECT * FROM wild_encounters'),[]);
+});

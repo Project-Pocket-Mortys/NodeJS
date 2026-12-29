@@ -2,7 +2,7 @@
 const crypto = require('node:crypto');
 const {crc32} = require('node:zlib');
 const {clock,snapshotHash} = require('./arena');
-const {lockAccount,Rejection} = require('./account');
+const {lockAccount,Rejection,trainerEnrolled} = require('./account');
 const challenges = require('./challenges');
 const {generate,check} = require('./wild-combat');
 const growth = require('./growth');
@@ -62,6 +62,8 @@ function current(event,body) {
     if (event.maintenance) fail('EVENT_MAINTENANCE');
 }
 async function purchase(db,user,body,busy,actions) {
+    // Match battle admission before taking payment, including on older saves.
+    await trainerEnrolled(db,user);
     const {event,pass,next,now} = await state(db,user.id,true);
     current(event,body);
     const mode = [easy,hard].find(m=>m.mode_id===body.mode_id);
