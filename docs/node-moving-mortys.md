@@ -74,3 +74,30 @@ Run `node --test --test-name-pattern="full storage at" test/moving.test.js` agai
 A new login opens the returned SSE URL. The pass keeps its shard ID in the other dimension. The old session receives HTTP 401 and the new session cannot reopen the previous battle. The trainer spends five synthetic coupons on storage, retries the encounter at one HP and receives a single claim notification. The test repeats the last move, signs in again and compares the complete stored reward against the victory frame. It checks that both currencies are depleted exactly once and another encounter cannot start after the claim.
 
 The setup uses a synthetic capacity and clock shift. This exercises HTTP, private SSE and persistence without requiring a ten-minute wait. Unity navigation and the storage dialog remain unverified.
+
+## Process loss during a paid hunt
+
+Run `node --test test/moving-restart.test.js` from `pocket_mortys_nodejs`
+with Docker running. Four Node workers share a disposable MariaDB. The
+fixture gives a trainer ten coupons, access to the first four worlds, a
+level-100 starter and the weekly SpendPremium challenge. It fixes combat
+randomness and starts the event 90 seconds before a jump into grace.
+
+* The first worker exits after pass payment commits. Retrying on the second
+  returns the same shard with five coupons left.
+* The second exits after committing damage. Immediate admission from the
+  parent server fails with PLAYER_ALREADY_IN_EVENT.
+* The third advances the worker clock and MariaDB connection timestamps by
+  120 seconds. This crosses the jump before the 181-second stale timeout.
+  The original match deadline and saved HP remain untouched. A room join
+  and a new battle recover the same opponent with the recorded damage.
+  The trainer heals and retries after losses. The worker exits after
+  committing the storage grant and before sending the winning response.
+* A fourth worker at the same offset handles a new login. The private
+  event list shows completion. SSE reports grace without a new teleport
+  or claim. A purchase retry returns the original shard and battle entry
+  is closed. The weekly counter has five points, the active deck is intact
+  and storage contains one level-5 Pulsing Bacterium matching the receipt.
+
+This tests a fresh battle after teleport. The interrupted turn does not
+resume. Unity recovery after a dropped response still needs device testing.

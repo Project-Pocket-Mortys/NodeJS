@@ -5,17 +5,44 @@ const {mock} = require('node:test');
 const {EventEmitter} = require('node:events');
 const assert = require('node:assert/strict');
 const world = require('../lib/world');
-process.once('message',async ({connection,room,player,spawn,crash,raid})=>{
+process.once('message',async ({connection,room,player,spawn,crash,raid,hunt,advanceSeconds})=>{
     assert.equal(connection.host,'127.0.0.1');
     assert.equal(connection.database,'shop_test');
     process.env.PM_NODE_GROWTH = 'campaign-v1';
     for (const mode of ['BOTS','ARENA','RAID','MOVING','DIMENSIONS']) delete process.env['PM_NODE_'+mode];
-    if (raid) {
-        process.env.PM_NODE_RAID = 'asteroid-v1';
+    if (raid) process.env.PM_NODE_RAID = 'asteroid-v1';
+    if (hunt) process.env.PM_NODE_MOVING = 'hunt-v1';
+    if (raid || hunt) {
         mock.method(require('node:crypto'),'randomInt',n=>Math.floor(n/2));
     }
     process.env.PM_NODE_CHALLENGES = 'rotate-v1';
     const pool = require('mysql2/promise').createPool(connection);
+    if (advanceSeconds) {
+        // Keep the event calendar and persisted match deadlines untouched.
+        assert.ok(Number.isInteger(advanceSeconds) && advanceSeconds>0);
+        const now = Date.now.bind(Date);
+        mock.method(Date,'now',()=>now()+advanceSeconds*1000);
+        pool.on('connection',db=>db.query('SET timestamp=?',[Date.now()/1000]));
+    }
+    if (hunt && crash!=='reload') {
+        // Drop the response at a specific durable boundary, leaving the real
+        // transaction, HP calculation, challenge writes and inventory intact.
+        const acquire = pool.getConnection.bind(pool);
+        mock.method(pool,'getConnection',async ()=>{
+            const db = await acquire();
+            const commit = db.commit.bind(db);
+            mock.method(db,'commit',async ()=>{
+                const [[pass]] = await db.query('SELECT remaining_hp,reward_json,enemy_json FROM moving_passes');
+                const enemy = typeof pass?.enemy_json==='string' ? JSON.parse(pass.enemy_json) : pass?.enemy_json;
+                await commit();
+                if (crash==='pass' && pass) process.exit(74);
+                if (crash==='damage' && pass?.remaining_hp>0 && pass.remaining_hp<enemy?.hp_stat) process.exit(75);
+                if (crash==='reward' && pass?.reward_json) process.exit(76);
+            });
+            return db;
+        });
+        world.activeSseConnections.set(player,()=>true);
+    }
     if (raid && crash==='payout') {
         const acquire = pool.getConnection.bind(pool);
         mock.method(pool,'getConnection',async ()=>{
@@ -46,7 +73,7 @@ process.once('message',async ({connection,room,player,spawn,crash,raid})=>{
     const delay = require('node:timers/promises').setTimeout;
     for (let i=0;i<200 && !world.SpawnedMorties.has(room);i++) await delay(10);
     assert.ok(world.SpawnedMorties.has(room));
-    if (!raid) world.SpawnedMorties.set(room,[{wild_morty_id:spawn,state:'WORLD',morty_id:'MortyScruffy',
+    if (!raid && !hunt) world.SpawnedMorties.set(room,[{wild_morty_id:spawn,state:'WORLD',morty_id:'MortyScruffy',
         is_shiny:'Shiny',placement:[1,2]}]);
     if (['before','after'].includes(crash)) world.activeSseConnections.set(player,event=>{
         if (event!=='battle:move-timer-started') return;
