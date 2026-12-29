@@ -42,7 +42,7 @@ function install(app,pool,battles) {
         if (!Object.hasOwn(recipes,recipe_id)) throw new Rejection(400,'RECIPE_ID_INVALID');
         if (user.state!=='WORLD' || inBattle(battles,user.player_id)) throw new Rejection(409,'FAILED');
         return craft(db,user,recipes[recipe_id]);
-    },{unauthorized:'FAILED',progress:()=>({Craft:1})});
+    },{unauthorized:'FAILED',collectionOperation:'craft',progress:()=>({Craft:1})});
     const legacy = accountAction(pool,async (db,user,{recipe_id})=>{
         try {
             const {owned_items,result} = await craft(db,user,recipes[recipe_id.trim()]);

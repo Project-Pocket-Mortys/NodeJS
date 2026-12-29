@@ -28,3 +28,13 @@ node tools/android-server.js --check --trading --events --shop-preview
 ```
 
 The launcher uses a disposable trainer, injects one of each chip ingredient after capture, crafts a replacement chip and checks an exhausted retry and profile reload. The fixtures also exercise concurrent use of the last ingredients, a shop race for the tenth Serum and rollback on a failed challenge update.
+
+## Interrupted inventory changes
+
+Apply migration 023 after 022 to extend the private collection receipt enum with craft and use-item. Existing absorb and release receipts keep their values. With only 022 installed, crafting and item use continue without receipt verification. The isolated database applies each migration twice.
+
+Campaign crafting and world item use now save a unique receipt in the same transaction as inventory, Morty changes and challenge credit. If MariaDB loses the commit acknowledgement, Node checks that exact receipt, operation and owner on a fresh connection before returning the staged counts or sending a private challenge completion. An unconfirmed commit still returns HTTP 500. Legacy crafting and battle turns keep their existing handling.
+
+A new request can spend again. After losing a response, read session/player-details and reconcile stacks, target HP and pending rewards before deciding whether to repeat the action. A worker restart requires a fresh login and room entry. Receipts are internal and retained until account deletion.
+
+Run `node --test test/challenges.test.js test/collection-restart.test.js` from pocket_mortys_nodejs. The fault tests start with two sets of ingredients and two Serums and check both balances and challenge claims. The restart scenario evolves a Morty, crafts one Serum, then uses it on that Morty. Each commit is followed by process exit before the HTTP response.

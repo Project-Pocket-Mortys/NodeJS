@@ -96,4 +96,4 @@ When MariaDB loses the COMMIT acknowledgement, Node discards the connection and 
 
 After a worker exit or a lost HTTP response, sign in again and read session/player-details before attempting further changes. The profile includes the saved evolution points or new identity, current decks and pending challenge indicator. A repeated request with consumed IDs can fail with 409 or 404. Receipts do not replay HTTP responses or missed SSE events.
 
-Run `node --test test/challenges.test.js test/release.test.js test/collection-restart.test.js` from pocket_mortys_nodejs. The restart test exits two workers immediately after their real commits, reconnects over SSE and checks profile recovery after each exit.
+Run `node --test test/challenges.test.js test/release.test.js test/collection-restart.test.js` from pocket_mortys_nodejs. The restart test exits four workers immediately after their real commits for partial absorption, evolution, crafting and healing, reconnects over SSE and checks profile recovery after each exit.

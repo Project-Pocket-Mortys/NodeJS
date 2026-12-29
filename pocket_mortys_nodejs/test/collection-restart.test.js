@@ -7,7 +7,7 @@ const startWorker = require('./start-worker');
 const env = require('./fixture').setupServer({growth:true});
 const sql = async (...args)=>(await env.pool.query(...args))[0];
 
-test('partial and complete evolution survive worker exits before either response',async t=>{
+test('evolution, crafting and healing survive worker exits before each response',async t=>{
     let origin = env.origin, session_id = randomUUID();
     async function post(path,body={},status=200) {
         const res = await fetch(origin+'/'+path,{method:'POST',headers:{'Content-Type':'application/json'},
@@ -56,7 +56,7 @@ test('partial and complete evolution survive worker exits before either response
     await absorb([first,second],409);
     await assert.rejects(absorb([last]),{name:'TypeError'});
     assert.equal((await evolve.exit)[0],84);
-    await launch('reload');
+    const crafter=await launch('inventory');
     await login();
     const profile=await post('session/player-details');
     assert.equal(profile.owned_morties.some(m=>ids.includes(m.owned_morty_id)),false);
@@ -65,4 +65,33 @@ test('partial and complete evolution survive worker exits before either response
     assert.deepEqual(profile.decks[0].owned_morty_ids,[evolved[0].owned_morty_id]);
     await absorb([last],404);
     assert.equal((await sql('SELECT * FROM collection_receipts')).length,2);
+
+    await post('session/join-room',{world_id:'1'});
+    const current=evolved[0].owned_morty_id;
+    await sql("DELETE FROM owned_items WHERE player_id=? AND item_id IN ('ItemSerum','ItemBattery','ItemFleeb')",[player]);
+    await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemBattery',1),(?,'ItemFleeb',1)",[player,player]);
+    await sql('UPDATE owned_morties SET hp=hp_stat-1 WHERE owned_morty_id=?',[current]);
+    const craft=()=>post('session/recipe/use',{recipe_id:'RecipeSerum'});
+    await assert.rejects(craft(),{name:'TypeError'});
+    assert.equal((await crafter.exit)[0],85);
+    const healer=await launch('inventory');
+    await login();
+    await post('session/join-room',{world_id:'1'});
+    const crafted=await post('session/player-details');
+    const quantity=(data,id)=>data.owned_items.find(i=>i.item_id===id)?.quantity??0;
+    assert.equal(quantity(crafted,'ItemBattery'),0);
+    assert.equal(quantity(crafted,'ItemFleeb'),0);
+    assert.equal(quantity(crafted,'ItemSerum'),1);
+    const use=status=>post('session/use-item',{item_id:'ItemSerum',owned_morty_id:current},status);
+    await assert.rejects(use(),{name:'TypeError'});
+    assert.equal((await healer.exit)[0],85);
+    await launch('reload');
+    await login();
+    await post('session/join-room',{world_id:'1'});
+    const healed=await post('session/player-details');
+    assert.equal(quantity(healed,'ItemSerum'),0);
+    assert.equal(healed.owned_morties.find(m=>m.owned_morty_id===current).hp,evolved[0].hp_stat);
+    await use(409);
+    assert.deepEqual(await sql('SELECT operation FROM collection_receipts ORDER BY operation'),
+        ['absorb','absorb','craft','use-item'].map(operation=>({operation})));
 });

@@ -180,9 +180,11 @@ async function absorb(db, user, targetId, donorIds, project) {
 
 // Missing donors alone cannot distinguish this attempt from a competing request.
 async function recordCollectionChange(db,user,operation) {
-    const [[table]] = await db.query("SELECT ENGINE FROM information_schema.TABLES "+
-        "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='collection_receipts'");
-    if (!table) return null;
+    const [[table]] = await db.query("SELECT t.ENGINE,c.COLUMN_TYPE FROM information_schema.TABLES t "+
+        "JOIN information_schema.COLUMNS c USING (TABLE_SCHEMA,TABLE_NAME) "+
+        "WHERE t.TABLE_SCHEMA=DATABASE() AND t.TABLE_NAME='collection_receipts' AND c.COLUMN_NAME='operation'");
+    // Migration 022 supports only absorb and release. Never insert an unknown enum value.
+    if (!table || !table.COLUMN_TYPE.includes("'"+operation+"'")) return null;
     if (table.ENGINE!=='InnoDB') throw new Error('Collection receipts require InnoDB');
     const id = randomUUID();
     await db.execute('INSERT INTO collection_receipts (receipt_id,user_id,operation) VALUES (?,?,?)',

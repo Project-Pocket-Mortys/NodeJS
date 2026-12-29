@@ -662,3 +662,55 @@ for (const mode of ['committed','rollback','outage']) test('collection commit re
     assert.equal((await claim(objective)).status,200);
     assert.equal((await claim(objective)).status,409);
 });
+
+for (const operation of ['craft','use-item']) for (const mode of ['committed','rollback','outage'])
+test('inventory commit recovery '+operation+' '+mode,async t=>{
+    const crafting=operation==='craft';
+    const template=crafting?'ChallengeCraft':'ChallengeItemUseNumber40';
+    const kind=crafting?'daily':'weekly';
+    const {target}=catalog[kind].templates[template];
+    const id=await seed(template,target-1,kind);
+    const owned_morty_id=await addScruffy();
+    await sql("UPDATE users SET state='WORLD' WHERE player_id='p'");
+    await sql('UPDATE owned_morties SET hp=hp_stat-1');
+    await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p','ItemSerum',2),('p','ItemBattery',2),('p','ItemFleeb',2)");
+    require('./commit-fault')(t,mode!=='rollback',mode==='outage'?env.pool:undefined);
+    const result=crafting ? await post('recipe/use',{recipe_id:'RecipeSerum'}) :
+        await post('use-item',{owned_morty_id,item_id:'ItemSerum'});
+    const saved=mode!=='rollback';
+    assert.equal(result.status,mode==='committed'?200:500);
+    assert.deepEqual(events,mode==='committed'?[['p','challenge:complete','[]']]:[]);
+    const profile=(await post('player-details')).body;
+    assert.equal(profile.challenge_reward,saved);
+    const counts=Object.fromEntries(profile.owned_items.map(i=>[i.item_id,i.quantity]));
+    const ingredients=saved && crafting ? 1 : 2;
+    assert.deepEqual(counts,{ItemBattery:ingredients,ItemFleeb:ingredients,ItemSerum:saved?(crafting?3:1):2});
+    const morty=profile.owned_morties.find(m=>m.owned_morty_id===owned_morty_id);
+    assert.equal(morty.hp_stat-morty.hp,saved && !crafting?0:1);
+    if (mode==='committed') {
+        assert.equal(result.body.owned_items.length,crafting?3:1);
+        for (const item of result.body.owned_items) assert.equal(item.quantity,counts[item.item_id]);
+        if (crafting) assert.equal(result.body.result.quantity,3);
+        else assert.equal(result.body.owned_morties[0].hp,morty.hp);
+    }
+    assert.deepEqual(await sql('SELECT operation FROM collection_receipts'),saved?[{operation}]:[]);
+    assert.equal((await claim(id)).status,saved?200:409);
+});
+
+test('inventory commit migration preserves evolution receipts and supports 022 during upgrade',async t=>{
+    await sql('DROP TABLE collection_receipts');
+    const migrate=name=>sql(require('node:fs').readFileSync(require.resolve('../migrations/'+name),'utf8'));
+    await migrate('022-collection-receipts.sql');
+    t.after(()=>migrate('023-inventory-receipts.sql'));
+    const receipt=randomUUID();
+    await sql("INSERT INTO collection_receipts(receipt_id,user_id,operation) VALUES (?,?,'absorb')",[receipt,user_id]);
+    await sql("UPDATE users SET state='WORLD' WHERE player_id='p'");
+    await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p','ItemBattery',2),('p','ItemFleeb',2)");
+    const craft=()=>post('recipe/use',{recipe_id:'RecipeSerum'});
+    assert.equal((await craft()).body.result.quantity,1);
+    await migrate('023-inventory-receipts.sql');
+    require('./commit-fault')(t,true);
+    assert.equal((await craft()).body.result.quantity,2);
+    assert.deepEqual(await sql('SELECT operation FROM collection_receipts WHERE receipt_id=?',[receipt]),[{operation:'absorb'}]);
+    assert.deepEqual(await sql('SELECT operation FROM collection_receipts WHERE receipt_id<>?',[receipt]),[{operation:'craft'}]);
+});
