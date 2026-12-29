@@ -1255,3 +1255,73 @@ test('Meeseeks knockout clears poison in the item frame and the bot roster befor
     assert.equal((await f.use('ItemMrMeeseek')).status,409);
     assert.equal((await f.move('RUN')).status,200);
 });
+
+async function seedFixture(t) {
+    const runtime=require('../lib/runtime');
+    runtime.levelSeedFixture=true;
+    t.after(()=>{delete runtime.levelSeedFixture;});
+    const f=await battleFixture();
+    env.battles.clear();
+    const item_id='ItemMegaSeedLevelUp';
+    const [{player_id}]=await query('SELECT player_id FROM users');
+    await query('INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,?,1)',[player_id,item_id]);
+    await assign('daily','ChallengeLevelMorty','ChallengeItemUseNumber3');
+    const use=(extra={})=>post('/session/use-item',{session_id:f.session_id,owned_morty_id:f.owned_morty_id,item_id,...extra});
+    const stock=async()=>(await query('SELECT quantity FROM owned_items WHERE item_id=?',[item_id]))[0].quantity;
+    return {...f,use,stock,item_id};
+}
+
+test('level seed rehearsal spends the last seed once, preserves AP and offers a new attack',async t=>{
+    const f=await seedFixture(t);
+    const slot={attack_id:'AttackOutburst',pp:0,pp_stat:12,position:2};
+    await query('UPDATE owned_morties SET hp=17,attacks_array=?',[JSON.stringify([slot])]);
+    const [before]=await query('SELECT * FROM morty_growth');
+    const results=await Promise.all([f.use(),f.use()]);
+    assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
+    const {body}=results.find(r=>r.status===200);
+    assert.deepEqual(body.owned_items,[{item_id:f.item_id,quantity:0}]);
+    assert.equal(body.effect_value,1);
+    assert.equal(body.is_success,true);
+    const [m]=body.owned_morties;
+    assert.deepEqual([m.level,m.xp,m.xp_lower,m.xp_upper,m.hp,m.hp_stat,m.attack_stat,m.defence_stat,m.speed_stat],
+        [6,216,216,343,19,23,12,12,11]);
+    assert.deepEqual(m.owned_attacks,[slot]);
+    assert.deepEqual(body.attacks_to_learn,[{owned_morty_id:f.owned_morty_id,attacks_available:[{attack_id:'AttackCry'}]}]);
+    assert.deepEqual(await query('SELECT * FROM morty_growth'),[before]);
+    assert.deepEqual(await credits(),{UseItemNumber:1,MortyLevelUp:1});
+    assert.equal(await f.stock(),0);
+    assert.deepEqual((await post('/session/player-details',{session_id:f.session_id})).body.owned_morties[0].xp,216);
+    assert.equal((await learn(f,['AttackCry',null,'AttackOutburst'])).status,200);
+    assert.equal((await persistedAttacks()).find(a=>a.attack_id==='AttackOutburst').pp,0);
+});
+
+test('level seed rehearsal rolls back late failures and rejects unverifiable growth',async t=>{
+    const f=await seedFixture(t);
+    assert.equal((await f.use({session_id:randomUUID()})).status,401);
+    assert.equal((await f.use({owned_morty_id:randomUUID()})).status,404);
+    f.seed();
+    assert.equal((await f.use()).status,409);
+    env.battles.clear();
+    await query("CREATE TRIGGER reject_seed BEFORE UPDATE ON challenge_assignments FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try { assert.equal((await f.use()).status,500); }
+    finally { await query('DROP TRIGGER reject_seed'); }
+    await query('DELETE FROM morty_growth');
+    assert.equal((await f.use()).status,409);
+    assert.equal(await f.stock(),1);
+    assert.deepEqual(await credits(),{});
+    assert.deepEqual(await query('SELECT level,xp FROM owned_morties'),[{level:5,xp:200}]);
+});
+
+test('level seed rehearsal keeps a fainted Morty down at 100 and declines another seed',async t=>{
+    const f=await seedFixture(t);
+    const stats=growth.stats('MortyDefault',99,growth.initial('MortyDefault'));
+    await env.pool.query('UPDATE owned_morties SET ?',[{...stats,hp:0,level:99,xp:999999,xp_lower:99**3,xp_upper:100**3}]);
+    await query('UPDATE owned_items SET quantity=2 WHERE item_id=?',[f.item_id]);
+    const result=await f.use();
+    assert.equal(result.status,200);
+    const [m]=result.body.owned_morties;
+    assert.deepEqual([m.level,m.hp,m.xp,m.xp_lower,m.xp_upper],[100,0,1000000,1000000,101**3]);
+    assert.equal((await f.use()).status,409);
+    assert.equal(await f.stock(),1);
+    assert.deepEqual(await credits(),{UseItemNumber:1,MortyLevelUp:1});
+});

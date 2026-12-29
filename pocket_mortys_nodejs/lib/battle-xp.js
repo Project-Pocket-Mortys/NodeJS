@@ -188,10 +188,7 @@ async function awardMorty(db,row,active,inputs,enemy,wild,project) {
     const xp_earned = last.xp-row.xp;
     const owned_morty_id = row.owned_morty_id;
     const owned_morty_datas = steps.map(step => project({...row,...step}));
-    const known = new Set(owned_morty_datas.at(-1).owned_attacks.map(a => a.attack_id));
-    const available = [...new Set(unlocks.map(a => a.attack_id))].filter(id => !known.has(id));
-    const attacks_to_learn = available.length
-        ? [{owned_morty_id,attacks_available:available.map(attack_id => ({attack_id}))}] : [];
+    const attacks_to_learn = growth.attacksToLearn(owned_morty_id,owned_morty_datas.at(-1).owned_attacks,unlocks);
     await db.execute('UPDATE morty_growth SET evs=? WHERE owned_row_id=?',[JSON.stringify(evs),row.id]);
     await db.query('UPDATE owned_morties SET ? WHERE id=?',[last,row.id]);
     return {xp_datas:[{owned_morty_id,xp_earned,owned_morty_datas}],attacks_to_learn};

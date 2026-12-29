@@ -55,6 +55,23 @@ function rebase(row,inputs,name,level) {
     const hp = row.hp === 0 ? 0 : Math.max(1,next.hp_stat - (row.hp_stat-row.hp));
     return {...next,hp};
 }
+function attacksToLearn(owned_morty_id,equipped,unlocks) {
+    const known = new Set(equipped.map(a => a.attack_id));
+    const available = [...new Set(unlocks.map(a => a.attack_id))].filter(id => !known.has(id));
+    return available.length
+        ? [{owned_morty_id,attacks_available:available.map(attack_id => ({attack_id}))}] : [];
+}
+
+// Campaign IncrementLevel(resetXP=true). No opponent and no EV award.
+function seedLevel(row,inputs,equipped) {
+    validate(row,inputs);
+    check(row.level<100);
+    const level = row.level+1;
+    const stats = {...rebase(row,inputs,row.morty_id,level),level,xp:level**3,xp_lower:level**3,xp_upper:(level+1)**3};
+    const unlocked = species(row.morty_id).learnset.filter(m=>m.level===level);
+    return {stats,attacks_to_learn:attacksToLearn(row.owned_morty_id,equipped,unlocked)};
+}
+
 function victory(row,inputs,enemy,wild) {
     validate(row,inputs);
     const xp = Math.min(1000000,row.xp+earned(row.level,enemy,wild));
@@ -97,4 +114,4 @@ async function evolve(db,row,name) {
     await db.execute('UPDATE morty_growth SET species=? WHERE owned_row_id=?',[name,row.id]);
     Object.assign(row,next);
 }
-module.exports = {enabled,initial,stats,earned,victory,record,read,evolve};
+module.exports = {enabled,seedLevel,attacksToLearn,initial,stats,earned,victory,record,read,evolve};

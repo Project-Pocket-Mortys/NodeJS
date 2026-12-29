@@ -1,7 +1,10 @@
 'use strict';
 const {Rejection} = require('./shop');
 const {accountAction,inBattle} = require('./evolution');
-const {decodeAttacks} = require('./attacks');
+const growth = require('./growth');
+const runtime = require('./runtime');
+const levelSeed = 'ItemMegaSeedLevelUp';
+const {decodeAttacks,slots} = require('./attacks');
 const {flags} = require('./wild-effects');
 const maxima = new Map(Object.entries(require('./attack-ap.json')));
 const healing = new Map([
@@ -114,15 +117,28 @@ function installItems(app,pool,battles,project,trading) {
         requireEffect(row,404);
         requireEffect(rows.length === 1);
         await trading.projectReservations(db,user.player_id,rows);
+        if (item_id===levelSeed) {
+            requireEffect(growth.enabled() && runtime.levelSeedFixture===true);
+            const inputs = await growth.read(db,row);
+            const current = project(row);
+            requireEffect(inputs && !current.is_trading_locked && !current.fight_pit_id);
+            const {stats,attacks_to_learn} = growth.seedLevel(row,inputs,slots(row));
+            const stock = await debit(db,user.player_id,item_id,32767);
+            await db.query('UPDATE owned_morties SET ? WHERE id=?',[stats,row.id]);
+            const target = project({...row,...stats});
+            return {owned_morty_id,item_id,is_success:true,effect_value:1,owned_morties:[{...target,...flags(target)}],
+                owned_items:[stock],attacks_to_learn};
+        }
         const target = project(row);
         const {effect_value,stock} = await apply(db,row,item_id,target);
         return {owned_morty_id,item_id,is_success:true,effect_value,owned_morties:[{...target,...flags(target)}],
             owned_items:[stock],attacks_to_learn:[]};
-    },{unauthorized:'FAILED',progress:() => ({UseItemNumber:1})});
+    },{unauthorized:'FAILED',progress:result => result.item_id===levelSeed ? {UseItemNumber:1,MortyLevelUp:1} : {UseItemNumber:1}});
     app.post('/session/use-item',(req,res) => {
         const {session_id,owned_morty_id,item_id} = req.body ?? {};
+        const preview = item_id===levelSeed && growth.enabled() && runtime.levelSeedFixture===true;
         if (![session_id,owned_morty_id].every(id => typeof id === 'string' && id.trim() === id && id) ||
-            !supported.has(item_id)) return res.status(400).json({error:{code:'FAILED'}});
+            (!supported.has(item_id) && !preview)) return res.status(400).json({error:{code:'FAILED'}});
         return use(req,res);
     });
 }
