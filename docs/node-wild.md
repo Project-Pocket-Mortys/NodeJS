@@ -34,7 +34,10 @@ The launcher imports only the original schema, registers a fresh test
 account, gives it one chip and fixes the catch roll at zero and move rolls
 at 0.5. It sets the starter's speed to 30 for predictable ordering, stages
 a level-six Cry, checks the Defence reduction and AP debit, then retreats
-and restores the level-five moves and health for the catch. The room
+and stages Noxious Fumes in a synthetic slot on a level-five starter.
+A second battle checks the poison flag, tick and remaining HP before
+retreat. The fixture restores the starter's original moves and health
+for the catch. The room
 spawn and stat rolls are normal. It checks the stat range, attacks once,
 captures, signs in again and compares the full owned record, including
 remaining HP and AP. After the catch, the fixture puts the starter at
@@ -48,8 +51,8 @@ Both paths use the [multiplayer learnsets](node-growth.md) and AP maxima.
 The replacement selection rule equips the last four eligible attacks in
 level order, keeping source order for ties. Default encounters formerly
 gave every species Fan Art, Wet Tongue, Scratch and Sniff and Lick.
-The default resolver supports damage, recoil, drain and temporary stat
-changes. Use campaign mode for ailments and persistent growth inputs.
+The default resolver supports damage, recoil, drain, temporary stat
+changes and ailments. Campaign mode retains growth inputs.
 
 Each committed counterattack spends one AP on the selected slot and
 reports its remaining balance in the private turn. With no AP left, the
@@ -132,10 +135,27 @@ HTTP tests cover switching, rollback, retreat and re-entry, a faster
 defence buff, and a speed reduction followed by a knockout. The Android
 shell check covers Cry, AP and retreat. Stat animations remain unverified.
 
-Missing damage inputs and moves with poison or paralysis still use
-the previous fallback of seven damage on player attacks and one to
-three on retaliation.
-The default resolver does not award campaign growth.
+The remaining 71 moves include Poison or Paralyse, bringing default
+coverage to 690 catalog entries including Struggle. The tests exercise
+each ailment chain with accurate rolls and a surviving target. They
+check effect order, recipient and AP cost. This measures server coverage.
+Original multiplayer probabilities and Unity animations remain open.
+
+The default battle keeps temporary flags in memory per fighter, including
+reserves. The [campaign ailment rules](#temporary-battle-effects) determine
+whether paralysis blocks a move and when poison ticks. A blocked action
+emits PARALYSED without an AP debit. An ordinary attack and any subsequent
+POISONED delta each show the HP immediately after that effect. Poison can
+end the fight on a forced replacement. In that case a single turn result
+contains both SWITCH and POISONED. A successful chip ends the turn before
+poison, preserving damage without carrying flags into the collection.
+
+The original schema needs no migration for these flags. A failed write
+discards staged effects. A party member with missing damage inputs still
+uses the old damage fallback of seven on attack and one to three on
+retaliation, including for mixed damage and ailment moves. Paralysis
+can still prevent that action. The default resolver does not award
+campaign growth.
 
 Run `node --test test/legacy-capture.test.js` from pocket_mortys_nodejs. The baseline HTTP fixtures use deterministic catch rolls, private and room callbacks, database triggers that reject deck or HP updates and a simulated encounter removal before commit. Android rendering and timing on this path remain unverified.
 

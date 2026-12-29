@@ -37,6 +37,29 @@ module.exports = async function verify(pool,session,post,read,login) {
     assert.equal(cry.attacker_morty_datas[0].owned_attacks[0].pp,pp-1);
     await call('battle/move',{...selection,type:'RUN'});
     assert.equal((await read('battle:turn-result')).outcome,'RUN');
+    // Stage one synthetic poison slot on the disposable fighter. Exercise
+    // a separate spawn so that the earlier debuff cannot affect this check.
+    const poisonId = 'AttackNoxiousFumes';
+    const max = require('../lib/attack-ap.json')[poisonId];
+    await updateLead(lead.level,[{attack_id:poisonId,position:0,pp:max,pp_stat:max}]);
+    await call('battle-wild-morty',{wild_morty_id:room.wild_morties[3].wild_morty_id});
+    const poisoned = await read('battle:start');
+    const actor = {battle_id:poisoned.battle_id,owned_morty_id:lead.owned_morty_id};
+    await call('battle/ready',{battle_id:actor.battle_id});
+    await call('battle/move',{...actor,type:'ATTACK',move_id:poisonId});
+    const tick = await read('battle:turn-result');
+    assert.equal(tick.battle_id,actor.battle_id);
+    const [source,,dot] = tick.turn_datas;
+    assert.equal(source.effect_datas[0].type,'Poison');
+    assert.equal(source.effect_datas[0].defender_morty_datas[0].is_poisoned,true);
+    assert.equal(dot.type,'POISONED');
+    const [victim] = poisoned.opponent.owned_morties;
+    const [updated] = dot.defender_morty_datas;
+    assert.equal(updated.owned_morty_id,victim.owned_morty_id);
+    assert.equal(updated.hp,victim.hp-Math.max(1,Math.floor(victim.hp_stat/10)));
+    await call('battle/move',{...actor,type:'RUN'});
+    assert.equal((await read('battle:turn-result')).outcome,'RUN');
+    console.log('Verified default wild poison flag, tick order, HP and retreat');
     await updateLead(lead.level,lead.owned_attacks);
     console.log('Verified Cry defence change, AP and retreat on the default schema');
     const [spawn] = room.wild_morties;

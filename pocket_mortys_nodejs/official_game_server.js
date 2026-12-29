@@ -20,7 +20,7 @@ const moving = require('./lib/moving');
 const raid = require('./lib/raid');
 const arena = require('./lib/arena');
 const growth = require('./lib/growth');
-const {speed:stageSpeed} = require('./lib/wild-effects');
+const {speed:stageSpeed,flags:wildFlags,poison:tickPoison} = require('./lib/wild-effects');
 const {learnedAttacks,planWildMove} = require('./lib/wild-combat');
 const {installEvolution, reserveParty, reserveWriter, inBattle} = require('./lib/evolution');
 
@@ -4024,12 +4024,32 @@ app.post('/session/battle/move', async (req, res) => {
             // Stage changes stay private to this battle and publish only after commit.
             const stages = {...battle.partyStages?.get(active.owned_morty_id)};
             const wildStages = {...battle.wildStages};
+            const status = wildFlags(active);
+            const enemyStatus = wildFlags(wildMorty);
+            const ticks = [];
+            let pending = false;
+            function finishEffects(hp,forced=false) {
+                pending = !hp && !!enemyHp;
+                if (hp && enemyHp && (!forced || battle.pendingPoison)) {
+                    const enemy = {...wildMorty,...enemyStatus,hp:enemyHp};
+                    const fighter = {...active,...status,hp};
+                    tickPoison(enemy,playerId,opponentId,ticks);
+                    if (enemy.hp) tickPoison(fighter,opponentId,playerId,ticks);
+                    enemyHp = enemy.hp;
+                    hp = fighter.hp;
+                }
+                if (!hp) status.is_paralysed = status.is_poisoned = false;
+                if (!enemyHp) enemyStatus.is_paralysed = enemyStatus.is_poisoned = false;
+                return hp;
+            }
             let reply;
             let opponentFirst = false;
             function prepareCounter(hp) {
                 const aiMove = counter?.attack_id ?? 'AttackStruggle';
-                const hit = planWildMove({...wildMorty,hp:enemyHp},{...active,hp},aiMove,opponentId,playerId,rollHit,wildStages,stages);
+                const hit = planWildMove({...wildMorty,...enemyStatus,hp:enemyHp},{...active,...status,hp},aiMove,opponentId,playerId,rollHit,wildStages,stages);
                 if (hit) {
+                    Object.assign(enemyStatus,hit.actorFlags);
+                    Object.assign(status,hit.targetFlags);
                     reply = hit.action;
                     enemyHp = hit.actorHp;
                     return hit.hp;
@@ -4049,10 +4069,14 @@ app.post('/session/battle/move', async (req, res) => {
 
             function settleExchange(playerHpAfter) {
                 if (reply) {
-                    if (counter) counter.pp--;
+                    if (counter && reply.type==='ATTACK') counter.pp--;
                     if (opponentFirst) turnDatas.unshift(reply);
                     else turnDatas.push(reply);
                 }
+                turnDatas.push(...ticks);
+                battle.pendingPoison = pending;
+                Object.assign(active,status);
+                Object.assign(wildMorty,enemyStatus);
                 battle.partyStages ??= new Map();
                 battle.partyStages.set(active.owned_morty_id,stages);
                 battle.wildStages = wildStages;
@@ -4064,15 +4088,15 @@ app.post('/session/battle/move', async (req, res) => {
 
             if (switching) {
                 const forced = current.hp===0;
-                const hp = forced ? active.hp : prepareCounter(active.hp);
+                const hp = finishEffects(forced ? active.hp : prepareCounter(active.hp),forced);
                 await legacyTurn(pool,sessionId,battle,wildPayload,active,{hp,switching:true});
                 battle.deadline = null;
                 battle.turn = (battle.turn ?? 0)+1;
                 battle.player.active_owned_morty = moveId;
                 turnDatas.push({type:'SWITCH',attacker_player_id:playerId,defender_player_id:opponentId,
                     owned_morty_id:moveId,attacker_morty_datas:[{owned_morty_id:moveId,hp:active.hp,
-                        is_poisoned:false,is_paralysed:false}],defender_morty_datas:[]});
-                if (!forced) settleExchange(hp);
+                        ...wildFlags(active)}],defender_morty_datas:[]});
+                settleExchange(hp);
                 active.hp = hp;
                 await sendPrivateSSE(playerId,'battle:turn-result',{battle_id:battleId,outcome,turn_datas:turnDatas,
                     player_datas:{player:{active_owned_morty:moveId,attacks_to_learn:[],
@@ -4134,7 +4158,10 @@ app.post('/session/battle/move', async (req, res) => {
                 if (!battle.deadline || !target || !(active.hp>0) || !(enemyHp>0) ||
                     wildPayload.morty_id!==wildMortyId) return res.status(409).json({success:false});
                 const {hp,stock,snapshot,effect_value} = await legacyTurn(pool,sessionId,battle,wildPayload,active,{
-                    item:{id:moveId,target,damage:0,counter:knockout ? null : prepareCounter}
+                    item:{id:moveId,target,damage:0,counter:knockout ? null : (hp,snapshot)=>{
+                        if (target===active) Object.assign(status,wildFlags(snapshot));
+                        return finishEffects(prepareCounter(hp));
+                    }}
                 });
                 battle.deadline = null;
                 battle.turn = (battle.turn ?? 0)+1;
@@ -4153,6 +4180,7 @@ app.post('/session/battle/move', async (req, res) => {
                     outcome = 'WIN';
                 } else {
                     target.hp = snapshot.hp;
+                    if (target!==active) Object.assign(target,wildFlags(snapshot));
                     if (snapshot.owned_attacks) target.owned_attacks = snapshot.owned_attacks;
                     settleExchange(hp);
                     active.hp = hp;
@@ -4189,7 +4217,7 @@ app.post('/session/battle/move', async (req, res) => {
 
                 if (!battle.deadline || active.hp<=0 || active.owned_morty_id!==ownedMortyId ||
                     !(enemyHp>0) || wildPayload.morty_id!==wildMortyId) return res.status(409).json({success:false});
-                const playerHpAfter = success ? playerHp : prepareCounter(playerHp);
+                const playerHpAfter = success ? playerHp : finishEffects(prepareCounter(playerHp));
                 const {ownedItems,newMorty,party} = await legacyTurn(pool,sessionId,battle,wildPayload,active,{
                     hp:playerHpAfter,chip:true,caught:success ? wildMorty : null,project:projectOwnedMorty,
                     readParty:(db,user)=>getActiveDeckMorties(playerId,user.active_deck_id,roomMorty,db)
@@ -4287,21 +4315,28 @@ app.post('/session/battle/move', async (req, res) => {
                 const interrupted = !playerHp || !enemyHp;
                 let hit;
                 if (!interrupted) {
-                    hit = planWildMove({...active,hp:playerHp},{...wildMorty,hp:enemyHp},
+                    hit = planWildMove({...active,...status,hp:playerHp},{...wildMorty,...enemyStatus,hp:enemyHp},
                         moveId,playerId,opponentId,rollHit,stages,wildStages);
                     enemyHp = hit ? hit.hp : Math.max(enemyHp-7,0);
-                    if (hit) playerHp = hit.actorHp;
+                    if (hit) {
+                        playerHp = hit.actorHp;
+                        Object.assign(status,hit.actorFlags);
+                        Object.assign(enemyStatus,hit.targetFlags);
+                    }
                 }
-                const playerHpAfter = !opponentFirst && enemyHp && playerHp ? prepareCounter(playerHp) : playerHp;
+                const hpAfterHit = enemyHp;
+                const blocked = hit?.action.type==='PARALYSED';
+                const playerHpAfter = finishEffects(!opponentFirst && enemyHp && playerHp ? prepareCounter(playerHp) : playerHp);
 
                 const resolved = growth.enabled() ? await resolveAttack(pool,battle,sessionId,
                     active,wildMorty,projectOwnedMorty,moveId,enemyHp === 0) :
-                    await legacyTurn(pool,sessionId,battle,wildPayload,active,{hp:playerHpAfter,moveId,interrupted});
+                    await legacyTurn(pool,sessionId,battle,wildPayload,active,{hp:playerHpAfter,moveId,interrupted:interrupted || blocked});
                 battle.deadline = null;
                 battle.turn = (battle.turn ?? 0)+1;
                 reward = resolved.reward;
 
-                if (!interrupted) {
+                if (blocked) turnDatas.push(hit.action);
+                else if (!interrupted) {
                     const spent = attackDelta(active,moveId,resolved.attacks,ownedMortyId);
                     turnDatas.push(hit ? {...hit.action,attacker_morty_datas:spent} : {
                         type: "ATTACK",
@@ -4318,7 +4353,7 @@ app.post('/session/battle/move', async (req, res) => {
                             damage: 7,
                             defender_morty_datas: [{
                                 owned_morty_id: wildOwnedMortyId,
-                                hp: enemyHp
+                                hp: hpAfterHit
                             }]
                         }],
                         attacker_morty_datas: spent
@@ -4367,9 +4402,9 @@ app.post('/session/battle/move', async (req, res) => {
 if (outcome === "WIN") {
 
     battle.state = "ENDED";
-    // Items and switches already published their action-specific result
-    // when the wild fighter knocked itself out on the counterattack.
-    if (type==='ATTACK' || !reply) {
+    // Switches and ordinary items already sent their result, including
+    // poison knockouts with no counterattack on forced replacement.
+    if (type==='ATTACK' || (type==='ITEM' && moveId==='ItemMrMeeseek')) {
         await sendPrivateSSE(playerId, "battle:turn-result", {
             battle_id: battleId,
             outcome: "WIN",

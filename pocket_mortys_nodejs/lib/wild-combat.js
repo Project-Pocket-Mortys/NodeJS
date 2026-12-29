@@ -2,7 +2,7 @@
 const crypto = require('node:crypto');
 const {Rejection} = require('./shop');
 const growth = require('./growth');
-const {step,change,hpDelta} = require('./wild-effects');
+const {step,change,hpDelta,flags} = require('./wild-effects');
 const {attacks,species} = require('./single-hits.json');
 const chains = require('./hit-chains.json');
 const ap = require('./attack-ap.json');
@@ -149,14 +149,19 @@ function applyEffect(effect,actor,target,actorStages,targetStages,random) {
     return delta;
 }
 
-// Actors are transaction-local copies. A chain spends a single AP even on a miss.
-function strike(actor,target,slot,from,to,random = draw,actorStages={},targetStages={}) {
-    check(slot && definition(slot.attack_id));
-    const {attack_id} = slot;
+function paralysis(actor,attack_id,from,to,random=draw) {
     if (actor.is_paralysed && f(random()) < f(0.2)) {
         return {type:'PARALYSED',attack_id,attacker_player_id:from,defender_player_id:to,
             attacker_morty_datas:[],defender_morty_datas:[]};
     }
+}
+
+// Actors are transaction-local copies. A chain spends a single AP even on a miss.
+function strike(actor,target,slot,from,to,random = draw,actorStages={},targetStages={}) {
+    check(slot && definition(slot.attack_id));
+    const {attack_id} = slot;
+    const skipped = paralysis(actor,attack_id,from,to,random);
+    if (skipped) return skipped;
     const {element,effects} = definition(attack_id);
     const element_modifier = modifier(element,target.morty_id);
     const attacker_morty_datas = [], effect_datas = [];
@@ -182,18 +187,23 @@ function strike(actor,target,slot,from,to,random = draw,actorStages={},targetSta
 function planWildMove(actor,target,id,from,to,random,actorStages={},targetStages={}) {
     const move = definition(id);
     const stat = n=>Number.isInteger(n) && n>0 && n<=2147483647;
-    if (!move || !move.effects.every(e=>['Hit','Absorb','Stat'].includes(e.type ?? 'Hit')) ||
-        !Object.hasOwn(species,target.morty_id)) return null;
-    const damage = move.effects.filter(e=>e.type!=='Stat');
+    function fallback() {
+        // Paralysis can block a move even when legacy stats are missing.
+        const action = paralysis(actor,id,from,to,random);
+        return action ? {action,hp:target.hp,actorHp:actor.hp,actorFlags:flags(actor),targetFlags:flags(target)} : null;
+    }
+    if (!move || !move.effects.every(e=>['Hit','Absorb','Stat','Poison','Paralyse'].includes(e.type ?? 'Hit')) ||
+        !Object.hasOwn(species,target.morty_id)) return fallback();
+    const damage = move.effects.filter(e=>['Hit','Absorb'].includes(e.type ?? 'Hit'));
     if (damage.length && (
         ![actor.level,target.level].every(n=>Number.isInteger(n) && n>=1 && n<=100) ||
         !stat(actor.attack_stat) || !stat(target.defence_stat) ||
         (damage.some(e=>e.to_self) && (!stat(actor.defence_stat) || !Object.hasOwn(species,actor.morty_id))) ||
-        (move.effects.some(e=>e.type==='Absorb') && (!stat(actor.hp_stat) || actor.hp>actor.hp_stat)))) return null;
+        (move.effects.some(e=>e.type==='Absorb') && (!stat(actor.hp_stat) || actor.hp>actor.hp_stat)))) return fallback();
     const copy = {...actor,owned_attacks:actor.owned_attacks.map(slot=>({...slot}))};
     const defender = {...target};
     const action = strike(copy,defender,select(copy,id),from,to,random,actorStages,targetStages);
-    return {action,hp:defender.hp,actorHp:copy.hp};
+    return {action,hp:defender.hp,actorHp:copy.hp,actorFlags:flags(copy),targetFlags:flags(defender)};
 }
 
 module.exports = {planWildMove,generate,learnedAttacks,canAttack,caught,damage,choose,select,strike,check,model,modifier};

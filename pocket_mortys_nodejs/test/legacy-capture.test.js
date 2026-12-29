@@ -1109,3 +1109,130 @@ test('a wild stat change expires on retreat even when the next battle reuses bot
     assert.equal((await attack()).status,200);
     assert.equal(turns().at(-1).turn_datas[0].effect_datas[0].damage,13);
 });
+
+function equipWild(enemy,attack_id) {
+    const pp = require('../lib/attack-ap.json')[attack_id];
+    enemy.owned_attacks = [{attack_id,position:0,pp,pp_stat:pp}];
+}
+
+test('poison ticks wild first, capture saves HP without a second tick or permanent condition',async t=>{
+    const enemy = await startStatBattle(t,'AttackNoxiousFumes');
+    equipWild(enemy,'AttackNoxiousFumes');
+    t.mock.method(Math,'random',()=>0.5);
+    await ready();
+    assert.equal((await attack('AttackNoxiousFumes')).status,200);
+    const actions = turns().at(-1).turn_datas;
+    assert.deepEqual(actions.map(a=>a.type),['ATTACK','ATTACK','POISONED','POISONED']);
+    assert.deepEqual(actions.slice(2).map(a=>a.defender_morty_datas[0].hp),[18,18]);
+    assert.deepEqual(await savedLead(),[18,0]);
+    t.mock.method(Math,'random',()=>0);
+    await ready();
+    assert.equal((await move()).status,200);
+    const caught = turns().at(-1).player_datas.player.rewards[0].owned_morty;
+    assert.equal(caught.hp,18);
+    assert.deepEqual(await savedLead(),[18,0]);
+    for (const m of (await post('player-details')).body.owned_morties) {
+        assert.equal(Object.hasOwn(m,'is_poisoned'),false);
+    }
+});
+
+test('active poison cure rolls back on a failed hit and no-effect retry keeps inventory',async t=>{
+    const enemy = await startStatBattle(t,'AttackCry');
+    equipWild(enemy,'AttackNoxiousFumes');
+    t.mock.method(Math,'random',()=>0.5);
+    await give('ItemPoisonCure',2);
+    await ready();
+    assert.equal((await attack('AttackCry')).status,200);
+    equipWild(enemy,'AttackSlam');
+    await ready();
+    await sql("CREATE TRIGGER reject_cure_hit BEFORE UPDATE ON owned_morties FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try { assert.equal((await use('ItemPoisonCure')).status,500); }
+    finally { await sql('DROP TRIGGER reject_cure_hit'); }
+    assert.equal(await count('ItemPoisonCure'),2);
+    assert.deepEqual(await savedLead(),[18,0]);
+    assert.equal((await use('ItemPoisonCure')).status,200);
+    const actions = turns().at(-1).turn_datas;
+    assert.deepEqual(actions.map(a=>a.type),['ITEM','ATTACK']);
+    assert.equal(actions[0].attacker_morty_datas[0].is_poisoned,false);
+    assert.deepEqual(await savedLead(),[12,0]);
+    await ready();
+    assert.equal((await use('ItemPoisonCure')).status,409);
+    assert.equal(await count('ItemPoisonCure'),1);
+});
+
+test('paralysis interrupts either side without charging AP and a reserve cure survives switching',async t=>{
+    await withReserve(20);
+    const enemy = await startStatBattle(t,'AttackFamilyTree',20,'AttackOutburst');
+    equipWild(enemy,'AttackFamilyTree');
+    const roll = t.mock.method(Math,'random',()=>0.5);
+    await give('ItemParalysisCure');
+    await ready();
+    assert.equal((await attack('AttackFamilyTree')).status,200);
+    const first = turns().at(-1).turn_datas;
+    assert.deepEqual(first.map(a=>a.effect_datas[0].type),['Paralyse','Paralyse']);
+    roll.mock.mockImplementation(()=>0);
+    await ready();
+    assert.equal((await attack()).status,200);
+    assert.deepEqual(turns().at(-1).turn_datas.map(a=>a.type),['PARALYSED','PARALYSED']);
+    assert.equal(enemy.owned_attacks[0].pp,4);
+    const profile = (await post('player-details')).body;
+    assert.equal(profile.owned_morties[0].owned_attacks[1].pp,1);
+    await ready();
+    assert.equal((await swap()).status,200);
+    await ready();
+    assert.equal((await use('ItemParalysisCure','lead')).status,200);
+    assert.equal(await count('ItemParalysisCure'),0);
+    await ready();
+    assert.equal((await swap('bench','lead')).status,200);
+    assert.equal(turns().at(-1).turn_datas[0].attacker_morty_datas[0].is_paralysed,false);
+    await ready();
+    assert.equal((await attack()).status,200);
+    assert.equal(turns().at(-1).turn_datas[0].type,'ATTACK');
+});
+
+test('a forced switch finishes deferred poison once when the wild fighter faints',async t=>{
+    await withReserve(20);
+    const enemy = await startStatBattle(t,'AttackNoxiousFumes',1);
+    enemy.hp = 1;
+    t.mock.method(Math,'random',()=>0.5);
+    await ready();
+    assert.equal((await attack('AttackNoxiousFumes')).status,200);
+    assert.equal(turns().at(-1).outcome,'FORCE_SWITCH');
+    assert.equal(enemy.hp,1);
+    await ready();
+    assert.equal((await swap()).status,200);
+    const events = turns().filter(x=>x.battle_id===battle_id);
+    assert.deepEqual(events.map(x=>x.outcome),['FORCE_SWITCH','WIN']);
+    const actions = events[1].turn_datas;
+    assert.deepEqual(actions.map(a=>a.type),['SWITCH','POISONED']);
+    assert.equal(actions[1].defender_morty_datas[0].hp,0);
+    assert.equal(neighbor.filter(n=>n==='room:wild-morty-removed').length,1);
+    assert.equal((await swap()).status,404);
+});
+
+test('paralysis still blocks the fallback attack of an older fighter missing stats',async t=>{
+    const enemy = env.battles.get(battle_id).opponent.owned_morties[0];
+    equipWild(enemy,'AttackFamilyTree');
+    t.mock.method(Math,'random',()=>0);
+    await ready();
+    assert.equal((await attack()).status,200);
+    const hp = enemy.hp;
+    assert.deepEqual(await savedLead(),[20,1]);
+    await ready();
+    assert.equal((await attack()).status,200);
+    assert.equal(turns().at(-1).turn_datas[0].type,'PARALYSED');
+    assert.equal(enemy.hp,hp);
+    assert.deepEqual(await savedLead(),[20,1]);
+});
+
+test('fallback hit reports immediate damage separately from the subsequent poison tick',async t=>{
+    const enemy = env.battles.get(battle_id).opponent.owned_morties[0];
+    equipWild(enemy,'AttackKegstand');
+    t.mock.method(Math,'random',()=>0);
+    await ready();
+    assert.equal((await attack()).status,200);
+    const [hit,,tick] = turns().at(-1).turn_datas;
+    assert.equal(hit.effect_datas[0].defender_morty_datas[0].hp,enemy.hp_stat-7);
+    assert.equal(tick.defender_morty_datas[0].hp,enemy.hp);
+    assert.equal(enemy.hp,enemy.hp_stat-7-Math.floor(enemy.hp_stat/10));
+});

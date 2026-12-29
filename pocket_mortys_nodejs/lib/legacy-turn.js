@@ -97,14 +97,14 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
                 result = await apply(db,target,item.id,{...item.target});
             }
             if (mixed) actions.UseItemNumber = 1;
-            hp = result.hp = item.counter ? item.counter(row.hp) : Math.max(0,row.hp-item.damage);
+            hp = result.hp = item.counter ? item.counter(row.hp,result.snapshot) : Math.max(0,row.hp-item.damage);
         } else if (chip) {
             await spendChip(db,user);
             result = caught ? await store(db,user,caught,readParty,project) : {};
             [result.ownedItems] = await db.execute('SELECT item_id,quantity FROM owned_items WHERE player_id=? ORDER BY item_id',
                 [user.player_id]);
         } else if (interrupted) {
-            // A faster knockout still requires a legal selection, but costs no player AP.
+            // An interrupted move still requires a legal selection, but costs no player AP.
             const moves = battleSlots(row,active,{repairMaxima:true,legacyPositions:true});
             check(moveId==='AttackStruggle' ? moves.every(m=>m.pp===0) :
                 moves.some(m=>m.attack_id===moveId && m.pp>0));
