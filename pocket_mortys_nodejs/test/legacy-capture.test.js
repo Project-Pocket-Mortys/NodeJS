@@ -20,7 +20,9 @@ beforeEach(async ()=>{
         "('one','s','p','field','WORLD',0),('two','t','q','field','WORLD',0)");
     await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('field','1','1')");
     await sql("INSERT INTO owned_morties (player_id,owned_morty_id,morty_id,level,hp,hp_stat,attacks_array) "+
-        "VALUES ('p','lead','MortyDefault',5,20,20,'[]')");
+        "VALUES ('p','lead','MortyDefault',5,20,20,?)",[JSON.stringify([
+            {attack_id:'AttackOutburst',position:0,pp:2,pp_stat:12}
+        ])]);
     await sql("INSERT INTO decks(player_id,deck_id,owned_morty_ids) VALUES ('p',0,?)",[JSON.stringify(['lead'])]);
     await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p','ItemMortyChip',2)");
     spawn = {state:'WORLD',wild_morty_id:'wild',morty_id:'MortyScruffy',is_shiny:'Shiny',placement:[1,1]};
@@ -125,4 +127,91 @@ test('a lost default encounter before commit leaves all capture writes uncommitt
     assert.deepEqual(turns(),[]);
     assert.equal((await sql('SELECT id FROM owned_morties')).length,1);
     assert.deepEqual(await sql('SELECT caught FROM mortydex'),[{caught:'false'}]);
+});
+
+const attack = (move_id='AttackOutburst',extra={})=>move({type:'ATTACK',move_id,...extra});
+async function savedLead() {
+    const [{hp,attacks_array}] = await sql("SELECT hp,attacks_array FROM owned_morties WHERE owned_morty_id='lead'");
+    return [hp,JSON.parse(attacks_array)[0].pp];
+}
+
+test('default wild attack and missed chip preserve retaliation through retreat, reload and healing',async t=>{
+    t.mock.method(Math,'random',()=>0.99);
+    await ready();
+    assert.equal((await move()).status,200);
+    assert.deepEqual(await savedLead(),[17,2]);
+    assert.equal(await stock(),1);
+    assert.equal((await attack()).status,409);
+    await ready();
+    assert.equal((await attack('AttackCry')).status,409);
+    assert.equal((await attack('AttackStruggle')).status,409);
+    assert.equal((await attack('AttackOutburst',{owned_morty_id:'other'})).status,409);
+    const pair = await Promise.all([attack(),attack()]);
+    assert.deepEqual(pair.map(r=>r.status).sort(),[200,409]);
+    assert.deepEqual(await savedLead(),[14,1]);
+    const [hit,counter] = turns()[1].turn_datas;
+    assert.deepEqual(hit.attacker_morty_datas[0].owned_attacks,[{attack_id:'AttackOutburst',pp:1}]);
+    assert.equal(counter.effect_datas[0].defender_morty_datas[0].hp,14);
+    assert.equal((await move({type:'RUN'})).status,200);
+    const [lead] = (await post('player-details')).body.owned_morties;
+    assert.deepEqual([lead.hp,lead.owned_attacks[0].pp],[14,1]);
+    assert.equal((await post('heal')).status,200);
+    assert.deepEqual(await savedLead(),[20,12]);
+});
+
+test('default wild exhaustion permits Struggle and the winning hit takes no retaliation',async t=>{
+    t.mock.method(Math,'random',()=>0);
+    for (let i=0;i<2;i++) {
+        await ready();
+        assert.equal((await attack()).status,200);
+    }
+    assert.deepEqual(await savedLead(),[18,0]);
+    await ready();
+    assert.equal((await attack()).status,409);
+    assert.equal((await attack('AttackStruggle')).status,200);
+    assert.equal(turns().at(-1).outcome,'WIN');
+    assert.deepEqual(turns().at(-1).turn_datas[0].attacker_morty_datas,[]);
+    assert.deepEqual(await savedLead(),[18,0]);
+    assert.equal((await attack()).status,404);
+});
+
+test('retaliation failure restores chip and attack costs and leaves the same default turn open',async t=>{
+    t.mock.method(Math,'random',()=>0.99);
+    await ready();
+    await sql("CREATE TRIGGER stop_damage BEFORE UPDATE ON owned_morties FOR EACH ROW "+
+        "BEGIN IF NEW.hp<>OLD.hp THEN SIGNAL SQLSTATE '45000'; END IF; END");
+    try {
+        assert.equal((await move()).status,500);
+        assert.equal((await attack()).status,500);
+    } finally { await sql('DROP TRIGGER stop_damage'); }
+    assert.deepEqual(await savedLead(),[20,2]);
+    assert.equal(await stock(),2);
+    assert.deepEqual(turns(),[]);
+    assert.equal((await attack()).status,200);
+    assert.deepEqual(await savedLead(),[17,1]);
+    assert.equal(turns()[0].turn_datas[0].effect_datas[0].defender_morty_datas[0].hp,13);
+});
+
+test('default wild attacks accept a missing saved maximum but reject stale AP and HP',async t=>{
+    t.mock.method(Math,'random',()=>0);
+    assert.equal((await move({type:'RUN'})).status,200);
+    const set = (hp,pp)=>sql('UPDATE owned_morties SET hp=?,attacks_array=?',
+        [hp,JSON.stringify([{attack_id:'AttackOutburst',position:3,pp}])]);
+    await set(1,2);
+    assert.equal((await post('battle-wild-morty',{wild_morty_id:'wild'})).status,200);
+    battle_id = frames.filter(([name])=>name==='battle:start').at(-1)[1].battle_id;
+    await ready();
+    await set(1,1);
+    assert.equal((await attack()).status,409);
+    await set(2,2);
+    assert.equal((await attack()).status,409);
+    await set(1,2);
+    assert.equal((await attack()).status,200);
+    assert.equal(turns().at(-1).outcome,'LOSE');
+    assert.deepEqual(await savedLead(),[0,1]);
+    const [lead] = (await post('player-details')).body.owned_morties;
+    assert.equal(lead.hp,0);
+    assert.deepEqual(lead.owned_attacks,[{attack_id:'AttackOutburst',position:3,pp:1,pp_stat:12}]);
+    assert.equal((await post('heal')).status,200);
+    assert.deepEqual(await savedLead(),[20,12]);
 });

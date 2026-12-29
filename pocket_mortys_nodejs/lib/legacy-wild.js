@@ -1,6 +1,7 @@
 'use strict';
 const {randomUUID} = require('node:crypto');
 const {lockAccount,Rejection} = require('./account');
+const {spend} = require('./attacks');
 const {spendChip} = require('./items');
 const {markCaught,decodeDeck} = require('./evolution');
 const {Battles,SpawnedMorties} = require('./world');
@@ -38,21 +39,35 @@ async function store(db,user,enemy,readParty) {
     return result;
 }
 
-module.exports = async function attempt(pool,session,battle,spawn,enemy,success,readParty) {
+module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chip,caught,readParty,moveId}) {
     const db = await pool.getConnection();
     try {
         await db.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
         await db.beginTransaction();
         const user = await lockAccount(db,session);
         check(user.player_id===battle.player_id && user.room_id===battle.room_id);
-        await spendChip(db,user);
-        const result = success ? await store(db,user,enemy,readParty) : {};
-        const [ownedItems] = await db.execute('SELECT item_id,quantity FROM owned_items WHERE player_id=? ORDER BY item_id',
-            [user.player_id]);
+        const [rows] = await db.execute('SELECT * FROM owned_morties WHERE player_id=? AND owned_morty_id=? LIMIT 2 FOR UPDATE',
+            [user.player_id,active.owned_morty_id]);
+        const row = rows[0];
+        check(rows.length===1 && row.player_id===user.player_id && row.owned_morty_id===active.owned_morty_id &&
+            row.morty_id===active.morty_id && row.hp===active.hp && row.hp>0 && row.hp<=row.hp_stat);
+        let result;
+        if (chip) {
+            await spendChip(db,user);
+            result = caught ? await store(db,user,caught,readParty) : {};
+            [result.ownedItems] = await db.execute('SELECT item_id,quantity FROM owned_items WHERE player_id=? ORDER BY item_id',
+                [user.player_id]);
+        } else {
+            result = {attacks:await spend(db,row,active,moveId,{repairMaxima:true})};
+        }
+        if (hp!==row.hp) {
+            const [updated] = await db.execute('UPDATE owned_morties SET hp=? WHERE id=?',[hp,row.id]);
+            check(updated.affectedRows===1);
+        }
         check(Battles.get(battle.battle_id)===battle && spawn.state==='BATTLE' &&
             SpawnedMorties.get(battle.room_id)?.includes(spawn));
         await db.commit();
-        return {...result,ownedItems};
+        return result;
     } catch (err) {
         try { await db.rollback(); } catch { db.destroy(); }
         throw err;

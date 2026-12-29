@@ -28,6 +28,7 @@ app.use(express.json());
 if (android) android.install(app);
 
 // Helper functions (assuming defined in scope)
+const legacyWild = require('./lib/legacy-wild');
 const {parseIdList, activeParty, parseDeckArray} = require('./lib/party');
 const toBool = (val) => val === true || val === 1 || String(val).toLowerCase() === 'true';
 
@@ -3726,7 +3727,7 @@ app.post('/session/battle/ready', async (req, res) => {
             if (!sameCampaignWindow(arrival,battle) || battle.state!=='ACTIVE') return res.status(409).json({success:false});
             const release = reserveParty(playerId);
             if (!release) return res.status(409).json({success:false});
-            battle.chipReady = true;
+            battle.wildReady = true;
             release();
         }
         if (battle?.battle_type==='PvP' && (battle.state!=='ACTIVE' || battle.room_id!==roomId ||
@@ -4678,12 +4679,15 @@ app.post('/session/battle/move', async (req, res) => {
                 // Roll the random chance (1 to 100)
                 const success = (Math.floor(Math.random() * 100) + 1) <= finalCatchRate;
 
-                if (!battle.chipReady || active.hp<=0 || active.owned_morty_id!==ownedMortyId ||
+                if (!battle.wildReady || active.hp<=0 || active.owned_morty_id!==ownedMortyId ||
                     !(enemyHp>0) || wildPayload.morty_id!==wildMortyId) return res.status(409).json({success:false});
-                const {ownedItems,newMorty,party} = await require('./lib/legacy-capture')(
-                    pool,sessionId,battle,wildPayload,wildMorty,success,
-                    (db,user)=>getActiveDeckMorties(playerId,user.active_deck_id,roomMorty,db));
-                battle.chipReady = false;
+                const aiDamage = success ? 0 : Math.floor(Math.random()*3)+1;
+                const playerHpAfter = Math.max(playerHp-aiDamage,0);
+                const {ownedItems,newMorty,party} = await legacyWild(pool,sessionId,battle,wildPayload,active,{
+                    hp:playerHpAfter,chip:true,caught:success ? wildMorty : null,
+                    readParty:(db,user)=>getActiveDeckMorties(playerId,user.active_deck_id,roomMorty,db)
+                });
+                battle.wildReady = false;
                 battle.turn = (battle.turn ?? 0)+1;
                 battle.player.owned_items = ownedItems;
 
@@ -4741,10 +4745,6 @@ app.post('/session/battle/move', async (req, res) => {
                         }
                     }, playerId);
                 } else {
-                    const aiDamage = Math.floor(Math.random() * (3 - 1 + 1)) + 1;
-
-                    const playerHpAfter = Math.max(playerHp - aiDamage, 0);
-
                     turnDatas.push({
                         type: "ATTACK",
                         attacker_player_id: opponentId,
@@ -4810,16 +4810,18 @@ app.post('/session/battle/move', async (req, res) => {
             // CASE B: ATTACK ACTION
             // ------------------------
             if (type === "ATTACK") {
-                battle.chipReady = false;
-                battle.turn = (battle.turn ?? 0)+1;
+                if (!growth.enabled() && (!battle.wildReady || active.owned_morty_id!==ownedMortyId ||
+                    !(enemyHp>0) || wildPayload.morty_id!==wildMortyId)) return res.status(409).json({success:false});
                 const playerDamage = 7;
-                const aiDamage = Math.floor(Math.random() * (3 - 1 + 1)) + 1;
-
-                const enemyHpAfter = Math.max(enemyHp - playerDamage, 0);
-                const playerHpAfter = Math.max(playerHp - aiDamage, 0);
+                const aiDamage = Math.floor(Math.random()*3)+1;
+                const enemyHpAfter = Math.max(enemyHp-playerDamage,0);
+                const playerHpAfter = enemyHpAfter ? Math.max(playerHp-aiDamage,0) : playerHp;
 
                 const resolved = growth.enabled() ? await resolveAttack(pool,battle,sessionId,
-                    active,wildMorty,projectOwnedMorty,moveId,enemyHpAfter === 0) : {};
+                    active,wildMorty,projectOwnedMorty,moveId,enemyHpAfter === 0) :
+                    await legacyWild(pool,sessionId,battle,wildPayload,active,{hp:playerHpAfter,moveId});
+                battle.wildReady = false;
+                battle.turn = (battle.turn ?? 0)+1;
                 reward = resolved.reward;
 
                 // Step 1: Push Player Turn Event Sequence

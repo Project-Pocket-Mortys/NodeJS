@@ -10,7 +10,13 @@ The [Android 2.41.0 slot trace](https://github.com/Project-Pocket-Mortys/PHP/blo
 * For the [growth profile](node-growth.md), verified instances require WORLD state and distinct moves. New selections must be available to the current species at its level. An inherited move can stay in its existing slot. New moves start full. Equipped moves use attacks_array. Migration 005 stores unequipped balances against the numeric growth row. Re-equipping preserves spent AP including zero. Evolution retains this row and consuming a donor deletes its balances through cascading foreign keys.
 * POST /session/battle/move on verified wild and bot attacks checks the active identity and compares live slots with the locked database row. One AP is spent per executed attack. On victory the debit, XP and EVs commit together. The private battle:turn-result attacker_morty_datas carries the remaining pp. AttackStruggle requires all slots at zero and returns no slot change. This covers AP handling only. See [wild combat](node-wild.md) for damage, recoil and enemy AP. PvP and other modes still need verification.
 * POST /session/heal restores equipped AP and HP for the active deck only. It leaves unequipped balances intact. Active battles block healing and attack edits.
-* Legacy edits keep Node's two starting AP capped at the Android maximum and now preserve sparse slots. Legacy saves without verified growth retain their earlier combat AP behavior. No old attack rows are rewritten on startup.
+* Legacy edits keep Node's two starting AP capped at the Android maximum and now preserve sparse slots. Default wild battles spend saved AP even without growth records. Other legacy battle modes retain their earlier AP behavior. No old attack rows are rewritten on startup.
+
+## Default wild turns
+
+The [default wild route](node-wild.md#default-node-chip-handling) checks move IDs, positions and remaining AP against the locked save. It validates balances against the Android maxima and restores missing or stale pp_stat values on a paid attack. The live view of an older save can have a different maximum. A changed balance still rejects the turn. Verified campaign attacks retain the stricter maximum check.
+
+Run `node --test test/legacy-capture.test.js` without growth migrations. Fixtures cover a missed chip and an attack followed by retreat and healing, two simultaneous attacks, exhaustion and Struggle, a fainted lead with a sparse slot, and rollback on an HP write failure.
 
 ## Legacy attack edits and AP recovery
 

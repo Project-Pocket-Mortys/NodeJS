@@ -21,7 +21,7 @@ function slots(row,{repairMaxima=false}={}) {
     for (const move of moves) {
         check(move && Number.isInteger(move.position) && move.position >= 0 && move.position < 4);
         validate(move.attack_id,move.pp);
-        // Full healing can repair the saved maximum after validating the actual balance.
+        // Full healing and legacy wild attacks can repair the saved maximum after validating the actual balance.
         if (repairMaxima) move.pp_stat = maxima.get(move.attack_id);
         else check(move.pp_stat === maxima.get(move.attack_id));
         check(!ids.has(move.attack_id) && !positions.has(move.position));
@@ -115,13 +115,13 @@ function installAttacks(app,pool,battles,project,{raid,trading}) {
     });
 }
 
-async function spend(db,row,active,moveId) {
-    const moves = slots(row);
+async function spend(db,row,active,moveId,{repairMaxima=false}={}) {
+    const moves = slots(row,{repairMaxima});
     const live = active.owned_attacks;
     check(Array.isArray(live) && live.length === moves.length);
     for (const m of moves) {
         check(live.some(a => a.attack_id === m.attack_id && a.position === m.position &&
-            a.pp === m.pp && a.pp_stat === m.pp_stat));
+            a.pp === m.pp && (repairMaxima || a.pp_stat === m.pp_stat)));
     }
     if (moveId === 'AttackStruggle') {
         check(moves.every(m => m.pp === 0));

@@ -6,11 +6,15 @@ Use a disposable Node database with migrations 001 through 007 in order and PM_N
 
 The default PvWM resolver now charges one ItemMortyChip on each resolved attempt, including a miss. It shares the [campaign stock and capacity rules](node-items.md) without requiring growth tables. The default HP-based catch roll, opponent generation and retaliation remain legacy behavior. None of these defaults establishes original server probabilities.
 
-The owner sends /session/battle/ready and then /session/battle/move with type ITEM, move_id ItemMortyChip and the living lead's owned_morty_id. One ready permits one chip attempt. A resolved attack also closes that opportunity. A missing chip, full collection or failed SQL write leaves the opportunity open. A missed catch requires another ready. Requests bind to the current encounter and turn before the session lookup. There is no client nonce to distinguish a retry sent after the next ready from a new request.
+The owner sends /session/battle/ready and then /session/battle/move with type ITEM, move_id ItemMortyChip and the living lead's owned_morty_id. One ready permits a single chip attempt or ATTACK. A resolved attack closes that opportunity. A missing chip, full collection or failed SQL write leaves the opportunity open. A missed catch requires another ready. Requests bind to the current encounter and turn before the session lookup. There is no client nonce to distinguish a retry sent after the next ready from a new request.
 
 The account lock covers the chip, collection, MortyDex and optional active deck update. A full, missing, ambiguous or unreadable deck leaves the new Morty in storage. A disconnect detected before commit rolls back the transaction. The room replacement and private turn frames follow commit. A disconnect during or after commit can lose the response. Reload player details to recover the durable inventory. The default battle itself is in memory and cannot resume after process loss.
 
-Run `node --test test/legacy-capture.test.js` from pocket_mortys_nodejs. The baseline HTTP fixtures use deterministic catch rolls, private and room callbacks, a database trigger that rejects the deck update and a simulated encounter removal before commit. Android rendering and timing on this path remain unverified.
+The default wild resolver now saves retaliation damage with the chip or attack cost. It locks the living lead and checks its saved HP against the battle snapshot. Attacks also check the equipped slot and AP, consume one point and send the remaining AP in the private action. Struggle requires all equipped moves to be exhausted. A winning attack receives no counterattack. A knockout leaves zero HP until revival or healing. A failed write leaves the same ready turn available and sends no result.
+
+The default damage values remain seven for a player's hit and one to three for retaliation. The baseline does not track wild opponent AP or award campaign growth. These tests establish transaction and reload behavior only.
+
+Run `node --test test/legacy-capture.test.js` from pocket_mortys_nodejs. The baseline HTTP fixtures use deterministic catch rolls, private and room callbacks, database triggers that reject deck or HP updates and a simulated encounter removal before commit. Android rendering and timing on this path remain unverified.
 
 ## Evidence
 
