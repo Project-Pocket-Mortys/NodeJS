@@ -1253,3 +1253,45 @@ test('a pending Pit victory survives four full seed stacks, crafting and six lev
     assert.deepEqual(await pending(),[]);
     assert.equal((await sql('SELECT * FROM ranked_payout_receipts')).length,1);
 });
+
+test('overlapping cooldowns use one pending countdown after all rank snapshots commit',async t=>{
+    const base=Math.floor(now/1000);
+    const ids=['a','b','c','d'].map(prefix=>prefix+event_id.slice(1));
+    const [{id:user_id}]=await sql('SELECT id FROM users WHERE player_id=?',[player_id]);
+    await sql('DELETE FROM pit_events');
+    for (const [i,id] of ids.entries()) {
+        await sql('INSERT INTO pit_events SET ?',{event_id:id,visible_at:now-50000,starts_at:now-40000,
+            closes_at:now-30000,kickout_at:now-20000,rewards_at:now-10000,ends_at:(base+(i+1)*10)*1000});
+        await sql('INSERT INTO pit_players SET ?',{event_id:id,user_id,score:25,achieved_at:now-35000,
+            last_battle_at:now-35000,team:'[]'});
+    }
+    const db=await env.pool.getConnection();
+    const execute=db.execute.bind(db),commit=db.commit.bind(db);
+    t.mock.method(env.pool,'getConnection',async ()=>db,{times:1});
+    t.mock.method(db,'release',()=>{});
+    try {
+        await db.query('SET timestamp=?',[base]);
+        t.mock.method(db,'execute',async (query,params)=>{
+            if (query.startsWith('SELECT * FROM pit_events') && params[0]===ids[2]) {
+                await db.query('SET timestamp=?',[base+10]);
+            }
+            return execute(query,params);
+        });
+        t.mock.method(db,'commit',async ()=>{
+            await commit();
+            await db.query('SET timestamp=?',[base+20]);
+        });
+        const response=await post('/arena/rewards/pending/list');
+        assert.equal(response.status,200);
+        const {result}=response.body;
+        assert.deepEqual(result.map(row=>row.event_id),ids.slice(2));
+        for (const [i,row] of result.entries()) {
+            assert.equal(row.rank,1);
+            assert.equal(row.event_data.current_phase,'COOLDOWN');
+            assert.equal(row.event_data.data_time,new Date((base+20)*1000).toISOString());
+            assert.equal(row.event_data.phase_time_remaining,(i+1)*10000);
+        }
+    } finally { db.destroy(); }
+    assert.equal((await sql('SELECT * FROM pit_players WHERE final_rank=1 AND grants IS NULL')).length,4);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:3}]);
+});

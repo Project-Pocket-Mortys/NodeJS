@@ -211,6 +211,16 @@ function scores(event,now,rows,user,catalog) {
     return {id:event.event_id,results,promotion_trophy_amount:scoreAt((band?.bracket_start ?? 5001)-1),
         relegation_trophy_amount:band ? scoreAt(band.bracket_end+1) : 0};
 }
+// A later event lock or the rank snapshot commit can outlast an earlier
+// season. Use one database instant for every countdown in the response.
+async function pendingResponse(db,eligible) {
+    if (!eligible.length) return {result:[]};
+    const now = await clock(db);
+    const result = eligible.filter(({event})=>event.rewards_at<=now && now<event.ends_at)
+        .map(({event,rank,rewards})=>({event_id:event.event_id,rank,event_data:wire(event,now),rewards}));
+    return {result};
+}
+
 async function read(db,user,route,id) {
     if (route==='events/list') {
         const now = await clock(db);
@@ -221,17 +231,17 @@ async function read(db,user,route,id) {
         const [pending] = await db.execute('SELECT p.event_id FROM pit_players p JOIN pit_events e USING(event_id) '+
             'WHERE user_id=? AND achieved_at IS NOT NULL AND grants IS NULL AND rewards_at<=? AND ends_at>? ORDER BY event_id',
             [user.id,now,now]);
-        const result = [];
+        const eligible = [];
         for (const row of pending) {
             const candidate = await lock(db,row.event_id,{pending:true});
             if (!candidate) continue;
-            const {event,now:at} = candidate;
+            const {event} = candidate;
             const rows = await standings(db,event.event_id);
             const catalog = await settle(db,event,rows);
             const rank = rows.find(r=>r.user_id===user.id)?.final_rank;
-            if (tier(catalog,rank).length) result.push({event_id:event.event_id,rank,event_data:wire(event,at),rewards:catalog});
+            if (tier(catalog,rank).length) eligible.push({event,rank,rewards:catalog});
         }
-        return {result};
+        return eligible;
     }
     const {event,now} = await lock(db,id);
     if (route==='energy/fetch') return energy(db,id,user,now);
@@ -278,6 +288,7 @@ function install(app,pool,start,busy) {
                     return res.json(await grant.commitPayout(pool,payoutDb,payload));
                 }
                 await db.commit();
+                if (route==='rewards/pending/list') return res.json(await pendingResponse(db,payload));
                 // Keep the existing Fight Pit capacity error on the wire.
                 if (payload instanceof Rejection) return res.status(payload.status).json({error:{code:'FAILED'}});
                 return res.json(payload);

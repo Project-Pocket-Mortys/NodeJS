@@ -175,3 +175,20 @@ The HTTP and SSE tests exercise overlapping seasons, a full bag and one
 second-place payout after space becomes available. The emulator shell check
 moves the settled dates, checks both accounts and the stream, rejects entry,
 then expires that season and starts another. No host clock change is needed.
+
+## Pending rewards across overlapping cooldowns
+
+For `/arena/rewards/pending/list`, Node checks each season under lock,
+freezes eligible ranks, then samples MariaDB time once after commit.
+It removes seasons whose claim window has closed and uses the same
+`data_time` for every remaining countdown. For each result, that time
+plus `phase_time_remaining` in milliseconds equals the season's
+`ends_at`. These are Node timing guarantees for the saved schedules.
+A deadline can still pass in transit. Claims continue to check eligibility.
+
+Run `node --test --test-name-pattern=overlapping.cooldowns test/arena.test.js`.
+The test advances only the transaction connection's clock. One of four
+seasons expires during the next lookups and another at commit. All four
+ranks persist, only two rewards appear, and the wallet stays unchanged.
+The Android launcher with `--check --events` compares the returned
+countdown with the isolated event table.
