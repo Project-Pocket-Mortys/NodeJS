@@ -742,3 +742,78 @@ test('Shiny Potion commit recovery '+mode,async t=>{
     assert.deepEqual(await sql('SELECT quantity FROM owned_items'),[{quantity:1}]);
     assert.deepEqual(await sql('SELECT progress FROM challenge_assignments WHERE challenge_id=?',[id]),[{progress:3}]);
 });
+
+async function fillFriends(owner,n) {
+    const peers=Array.from({length:n},(_,i)=>'peer'+i);
+    await sql('INSERT INTO users(secret,session_id,player_id) VALUES ?',[peers.map(id=>[id,id,id])]);
+    await sql('INSERT INTO friend_list(player_id_a,player_id_b,pending,created,modified) VALUES ?',
+        [peers.map((id,i)=>[...(i%2?[owner,id]:[id,owner]),'false',new Date(),new Date()])]);
+}
+test('friend limit counts sent requests, leaves incoming requests pending and frees a cancelled slot',async ()=>{
+    await fillFriends('p',99);
+    await sql("INSERT INTO users(secret,session_id,player_id) VALUES ('r','r','r')");
+    assert.equal((await invite('r','p')).status,200);
+    assert.equal((await invite()).status,200);
+    const board=(await post('friend/list')).body;
+    assert.equal(board.limit_friends,100);
+    assert.equal(board.requests_received.length,1);
+    assert.equal((await respond(false,'s','r')).status,200);
+    assert.equal(board.friends.length+board.requests_sent.length,100);
+    await sql("INSERT INTO users(secret,session_id,player_id) VALUES ('v','v','v')");
+    assert.deepEqual(await invite('s','v'),{status:400,body:{error:{code:'FRIEND_LIMIT_SELF'}}});
+    assert.deepEqual(await invite('v','p'),{status:400,body:{error:{code:'FRIEND_LIMIT_OTHER'}}});
+    assert.equal((await removeFriend()).status,200);
+    assert.equal((await invite('v','p')).status,200);
+    assert.equal((await respond(true,'s','v')).status,200);
+    assert.equal((await links('s'))[2].length,100);
+});
+
+test('friend approvals race for the final slot and only the winner earns challenge credit',async ()=>{
+    await fillFriends('q',99);
+    const {insertId}=await sql("INSERT INTO users(secret,session_id,player_id,room_id) VALUES ('r','r','r','test')");
+    await friendshipBoards();
+    await seed('ChallengeFriend',0,'daily',insertId);
+    assert.equal((await invite()).status,200);
+    assert.equal((await invite('r','q')).status,200);
+    const players=['p','r'];
+    const results=await Promise.all(players.map(id=>respond(true,'t',id)));
+    assert.deepEqual(results.map(r=>r.status).sort(),[200,400]);
+    const loser=players[results.findIndex(r=>r.status===400)];
+    assert.deepEqual(results.find(r=>r.status===400).body,{error:{code:'FRIEND_LIMIT_SELF'}});
+    const board=await links('t');
+    assert.deepEqual(board[1],[loser]);
+    assert.equal(board[2].length,100);
+    assert.deepEqual(await sql("SELECT player_id FROM challenge_assignments c JOIN users u ON u.id=c.user_id WHERE c.tag='FriendAdd' AND c.progress=0"),[{player_id:loser}]);
+    assert.equal((await removeFriend('t','peer0')).status,200);
+    assert.equal((await respond(true,'t',loser)).status,200);
+    assert.deepEqual(await progress(),[{progress:1},{progress:1},{progress:1}]);
+    assert.equal(events.filter(([owner])=>owner==='q').length,1);
+});
+
+test('friend search returns only the unique public profile and Android errors',async ()=>{
+    await sql("UPDATE users SET username='Finder',player_avatar_id='AvatarRickDefault' WHERE player_id='q'");
+    const search=(query,session)=>post('friend/search',{query},session);
+    const result=await search('Finder');
+    assert.deepEqual(result,{status:200,body:{username:'Finder',player_avatar_id:'AvatarRickDefault',level:1,player_id:'q'}});
+    assert.deepEqual(await search('Missing'),{status:200,body:null});
+    assert.deepEqual(await search(['Finder']),{status:400,body:{error:{code:'QUERY_INVALID'}}});
+    assert.deepEqual(await search('Finder','S'),{status:401,body:{error:{code:'FAILED'}}});
+    assert.deepEqual(await respond('true'),{status:400,body:{error:{code:'APPROVE_INVALID'}}});
+    assert.deepEqual(await invite('s','p'),{status:400,body:{error:{code:'PLAYER_ID_INVALID'}}});
+    await sql("INSERT INTO users(secret,session_id,player_id,username) VALUES ('r','r','r','Finder')");
+    assert.deepEqual(await search('Finder'),{status:200,body:null});
+    await sql("UPDATE users SET username='Another',player_id='q' WHERE session_id='r'");
+    assert.deepEqual(await search('Finder'),{status:200,body:null});
+});
+
+test('friend sender can use the final reserved slot when the recipient accepts',async ()=>{
+    await fillFriends('p',99);
+    await sql("INSERT INTO users(secret,session_id,player_id) VALUES ('r','r','r')");
+    const attempts=await Promise.all([invite(),invite('s','r')]);
+    assert.deepEqual(attempts.map(r=>r.status).sort(),[200,400]);
+    assert.equal(attempts.find(r=>r.status===400).body.error.code,'FRIEND_LIMIT_SELF');
+    assert.equal((await respond(true,attempts[0].status===200?'t':'r')).status,200);
+    const [sent,,friends]=await links('s');
+    assert.deepEqual(sent,[]);
+    assert.equal(friends.length,100);
+});

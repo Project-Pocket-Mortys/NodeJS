@@ -6,7 +6,14 @@ async function verifyTrade(db,post,first,second,streams) {
     const call = (s,path,fields={})=>post('/'+path,{session_id:s.session_id,...fields});
     const details = s=>call(s,'session/player-details');
     const read = streams.get(second);
-    await call(first,'session/friend/request',{player_id:second.player_id});
+    const peer = await details(second);
+    assert.equal(await call(first,'session/friend/search',{query:'NoSuchTrainer'}),null);
+    const found = await call(first,'session/friend/search',{query:peer.username});
+    assert.deepEqual(found,{player_id:second.player_id,username:peer.username,
+        level:peer.level,player_avatar_id:peer.player_avatar_id});
+    await call(first,'session/friend/request',{player_id:found.player_id});
+    const duplicate = await post('/session/friend/request',{session_id:first.session_id,player_id:found.player_id},400);
+    assert.equal(duplicate.error.code,'FRIEND_DUPLICATE');
     await call(second,'session/friend/response',{player_id:first.player_id,approve:true});
     // Moving Mortys can leave the first trainer in a different dimension.
     const home = await call(first,'session/join-room',{world_id:'1'});

@@ -2,6 +2,29 @@
 const {Rejection} = require('./account');
 const challenges = require('./challenges');
 
+const limit = 100;
+
+async function viewer(db,session_id) {
+    const [actors] = await db.execute('SELECT player_id,session_id FROM users WHERE session_id=? LIMIT 2',[session_id]);
+    if (actors.length!==1 || actors[0].session_id!==session_id || !actors[0].player_id)
+        throw new Rejection(401,'FAILED');
+    const {player_id} = actors[0];
+    const [owners] = await db.execute('SELECT id FROM users WHERE player_id=? LIMIT 2',[player_id]);
+    if (owners.length!==1) throw new Rejection(401,'FAILED');
+    return player_id;
+}
+
+// Match the Android list count: accepted friends in either direction plus
+// outgoing requests. Pair writers already hold both account locks.
+async function full(db,player) {
+    const [[{count}]] = await db.execute(
+        "SELECT COUNT(*) AS count FROM friend_list f JOIN users u ON u.player_id="+
+        "CASE WHEN f.player_id_a=? THEN f.player_id_b ELSE f.player_id_a END "+
+        "WHERE (f.player_id_a=? AND f.pending IS NOT NULL) OR (f.player_id_b=? AND f.pending!='true')",
+        [player,player,player]);
+    return count>=limit;
+}
+
 // Resolve the actor before locking, then lock both accounts in the same order as trades.
 async function pair(db,session,target) {
     const [sessions] = await db.execute('SELECT id,player_id FROM users WHERE session_id=? LIMIT 2',[session]);
@@ -40,6 +63,8 @@ function change(pool,session,target,approve) {
         const date = new Date().toISOString();
         if (approve===undefined) {
             if (links.length) throw new Rejection(400,'FRIEND_DUPLICATE');
+            if (await full(db,user.player_id)) throw new Rejection(400,'FRIEND_LIMIT_SELF');
+            if (await full(db,target)) throw new Rejection(400,'FRIEND_LIMIT_OTHER');
             await db.execute('INSERT INTO friend_list (player_id_a,player_id_b,pending,direction,created,modified) '+
                 "VALUES (?,?,'true','false',?,?)",[user.player_id,target,date,date]);
             await db.commit();
@@ -49,6 +74,8 @@ function change(pool,session,target,approve) {
         const [row] = links;
         if (links.length!==1 || row.pending!=='true' || row.player_id_a!==target || row.player_id_b!==user.player_id)
             throw new Rejection(400,'No pending friend request found');
+        // The sender already reserved a slot with the outgoing request.
+        if (approve && await full(db,user.player_id)) throw new Rejection(400,'FRIEND_LIMIT_SELF');
         const [result] = approve
             ? await db.execute("UPDATE friend_list SET pending='false',modified=? WHERE id=? AND pending='true'",[date,row.id])
             : await db.execute("DELETE FROM friend_list WHERE id=? AND pending='true'",[row.id]);
@@ -79,4 +106,4 @@ function remove(pool,session,target,trading) {
     });
 }
 
-module.exports = {change,remove};
+module.exports = {change,remove,limit,viewer};

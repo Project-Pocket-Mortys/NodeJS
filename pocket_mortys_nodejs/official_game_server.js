@@ -1576,12 +1576,7 @@ app.post('/session/friend/list', async (req, res) => {
         db = await pool.getConnection();
         await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
         await db.query('START TRANSACTION READ ONLY');
-        const [actors] = await db.execute('SELECT player_id,session_id FROM users WHERE session_id=? LIMIT 2',[session_id]);
-        if (actors.length!==1 || actors[0].session_id!==session_id || !actors[0].player_id)
-            throw new Rejection(401,'FAILED');
-        const {player_id} = actors[0];
-        const [owners] = await db.execute('SELECT id FROM users WHERE player_id=? LIMIT 2',[player_id]);
-        if (owners.length!==1) throw new Rejection(401,'FAILED');
+        const player_id = await friendship.viewer(db,session_id);
 
         const [requestsSent] = await db.execute(`
             SELECT p.username, p.player_avatar_id, p.level, p.player_id AS player_id, r.created AS _created
@@ -1616,7 +1611,7 @@ app.post('/session/friend/list', async (req, res) => {
             friends: friends.map(formatPlayerNode),
             poll_period: 5,
             donation_request: { morty_id: null, next_countdown: 0, donation: null },
-            limit_friends: 100
+            limit_friends: friendship.limit
         };
 
         await db.commit();
@@ -1645,8 +1640,8 @@ const friendship = require('./lib/friendship');
 app.post('/session/friend/request', async (req, res) => {
     try {
         const {session_id,player_id} = req.body ?? {};
-        if (typeof session_id!=='string' || !session_id) return pmError(res,401,'NOT_AUTHENTICATED');
-        if (typeof player_id!=='string' || !player_id) return pmError(res,400,'MISSING_PLAYER_ID');
+        if (typeof session_id!=='string' || !session_id) return pmError(res,401,'FAILED');
+        if (typeof player_id!=='string' || !player_id) return pmError(res,400,'PLAYER_ID_INVALID');
         const responseData = await friendship.change(pool,session_id,player_id);
 
         // Calculate MD5 ETag matching your PHP md5(json_encode) logic
@@ -1658,9 +1653,13 @@ app.post('/session/friend/request', async (req, res) => {
         return res.type('json').send(jsonString);
 
     } catch (err) {
-        if (err instanceof Rejection) return pmError(res,err.status,err.message);
+        if (err instanceof Rejection) {
+            const code = ['FRIEND_SELF','PLAYER_NOT_FOUND'].includes(err.message) ? 'PLAYER_ID_INVALID' :
+                err.status===401 ? 'FAILED' : err.message;
+            return pmError(res,err.status,code);
+        }
         console.error('Server error on friend request:', err.code ?? err.name);
-        return res.status(500).json({ error: { code: "SERVER_ERROR" } });
+        return pmError(res,500,'FAILED');
     }
 });
 
@@ -1682,93 +1681,54 @@ app.post('/session/friend/remove', async (req,res)=>{
 });
 
 // POST endpoint for user search (e.g. searching by username)
-app.post('/session/friend/search', async (req, res) => {
+app.post('/session/friend/search', async (req,res)=>{
+    res.set('Cache-Control','no-store');
+    const {session_id,query} = req.body ?? {};
+    if (typeof session_id!=='string' || !session_id.trim()) return pmError(res,401,'FAILED');
+    if (typeof query!=='string' || !query.trim()) return pmError(res,400,'QUERY_INVALID');
+    let db;
     try {
-        const { session_id, query } = req.body;
-
-        // PHP's empty($session_id) check
-        if (!session_id) {
-            return res.status(401).send("Not authenticated");
-        }
-
-        // 1) Authenticate requesting user by session_id
-        const [userRows] = await pool.query(
-            "SELECT * FROM users WHERE session_id = ? LIMIT 1", 
-            [session_id]
-        );
-        const user = userRows[0];
-
-        if (!user) {
-            return res.status(401).send("Not authenticated");
-        }
-
-        // 2) Search for target user by username
-        const [searchRows] = await pool.query(
-            "SELECT * FROM users WHERE username = ? LIMIT 1", 
-            [query]
-        );
-        const searchUser = searchRows[0];
-
-        // If target user is found, format payload and send response
-        if (searchUser) {
-            const responseData = {
-                player_id: searchUser.player_id,
-                username: searchUser.username,
-                player_avatar_id: searchUser.player_avatar_id,
-                level: parseInt(searchUser.level, 10)
-            };
-
-            const jsonString = JSON.stringify(responseData);
-
-            // Compute MD5 ETag matching 'W/"' . md5($response) . '"'
-            const etag = `W/"${crypto.createHash('md5').update(jsonString).digest('hex')}"`;
-
-            res.setHeader('ETag', etag);
-            return res.type('json').send(jsonString);
-        }
-
-        // If no user matches the query, end response smoothly
-        return res.status(404).json({ error: "User not found" });
-
+        db = await pool.getConnection();
+        await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        await db.query('START TRANSACTION READ ONLY');
+        await friendship.viewer(db,session_id);
+        const [matches] = await db.execute('SELECT player_id,username,player_avatar_id,level FROM users WHERE username=? LIMIT 2',[query]);
+        const player = matches.length===1 ? matches[0] : null;
+        const [owners] = player?.player_id
+            ? await db.execute('SELECT id FROM users WHERE player_id=? LIMIT 2',[player.player_id]) : [[]];
+        await db.commit();
+        if (owners.length!==1) return res.json(null);
+        const json = JSON.stringify({...player,level:Number(player.level ?? 1)});
+        res.setHeader('ETag',`W/"${crypto.createHash('md5').update(json).digest('hex')}"`);
+        return res.type('json').send(json);
     } catch (err) {
-        console.error("Error performing user search:", err);
-        return res.status(500).send("Internal Server Error");
-    }
+        if (db) {
+            try { await db.rollback(); } catch { db.destroy(); db=null; }
+        }
+        if (err instanceof Rejection) return pmError(res,err.status,'FAILED');
+        console.error('Friend search failed',err.code ?? err.name);
+        return pmError(res,500,'FAILED');
+    } finally { db?.release(); }
 });
 
 // POST endpoint for accepting or declining friend requests
-app.post('/session/friend/response', async (req, res) => {
+app.post('/session/friend/response', async (req,res)=>{
+    const {session_id:sessionId,player_id:senderPlayerId,approve} = req.body ?? {};
+    if (typeof sessionId!=='string' || !sessionId) return pmError(res,401,'FAILED');
+    if (typeof senderPlayerId!=='string' || !senderPlayerId) return pmError(res,400,'PLAYER_ID_INVALID');
+    if (typeof approve!=='boolean') return pmError(res,400,'APPROVE_INVALID');
     try {
-        const data = req.body;
-
-        // Ensure payload is an object
-        if (!data || typeof data !== 'object' || Array.isArray(data)) {
-            return res.status(400).json({ error: "Invalid JSON body" });
-        }
-
-        const sessionId = data.session_id || "";
-        const senderPlayerId = data.player_id || "";
-        const approve = data.approve;
-
-        // Input validation: ensure required fields exist and approve is boolean
-        if (typeof sessionId !== "string" || !sessionId || typeof senderPlayerId !== "string" || !senderPlayerId || typeof approve !== 'boolean') {
-            return res.status(400).json({
-                error: "Missing/invalid fields",
-                required: { session_id: "string", player_id: "string", approve: "boolean" }
-            });
-        }
-
         await friendship.change(pool,sessionId,senderPlayerId,approve);
         res.setHeader('Cache-Control', 'no-store');
         return res.status(200).send('1');
     } catch (err) {
         if (err instanceof Rejection) {
-            if (err.status===401) return res.status(401).json({error:"Not authenticated"});
-            return res.status(400).json({error:err.message==='FRIEND_SELF'
-                ? "player_id cannot be the same as the authenticated user" : "No pending friend request found"});
+            if (err.status===401) return pmError(res,401,'FAILED');
+            if (err.message==='FRIEND_LIMIT_SELF') return pmError(res,400,err.message);
+            return pmError(res,400,'PLAYER_ID_INVALID');
         }
-        console.error("Error processing friend response:", err.code ?? err.name);
-        return res.status(500).json({ error: "Internal Server Error" });
+        console.error('Friend response failed',err.code ?? err.name);
+        return pmError(res,500,'FAILED');
     }
 });
 
