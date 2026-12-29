@@ -109,6 +109,16 @@ Pit timeout or hunt expiry. The healing race commits shared defeat between
 session lookup and the account lock. READ COMMITTED lets the reservation
 check see that result. These tests simulate process loss inside the fixture.
 
+Run `node --test test/event-inventory.test.js` for campaign crafting,
+Shiny Potion activation, tutorial storage expansion and the fixture gacha
+pack. Each action used to succeed after losing the live battle. While an
+enabled event reserves the party (up to 181 seconds since the last encounter
+update), each now returns the same HTTP 409 and error code as during live
+combat. The tests compare SQL snapshots and SSE counts, simulate shared
+boss defeat, retry successfully and reload the profile to check stock,
+grants and balances. The retry leaves the encounter record for the next
+battle admission. These checks do not enable any optional features.
+
 ## Event entry and private stream loss
 
 The Fight Pit, Killer Asteroid and Moving Mortys battle entry responses omit the battle ID. The client needs the private `battle:start` frame to submit readiness and moves. Before this fix a missing stream could leave an inaccessible ACTIVE encounter and consume a payment. A prior login's stream could also receive a new battle.

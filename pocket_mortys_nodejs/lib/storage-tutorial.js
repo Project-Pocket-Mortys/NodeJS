@@ -1,4 +1,5 @@
 'use strict';
+const {checkEventParty} = require('./encounter-windows');
 const {accountAction,inBattle} = require('./evolution');
 const {Rejection,storageConfig,expandedCapacity,recordPurchase} = require('./shop');
 
@@ -8,6 +9,7 @@ function install(app,pool,battles) {
         if (receipt) throw new Rejection(409,'ALREADY_COMPLETED_FTUE');
         if (user.state!=='WORLD' || inBattle(battles,user.player_id) ||
             !Number.isInteger(user.morty_slots) || user.morty_slots<1) throw new Rejection(409,'FAILED');
+        await checkEventParty(db,user.player_id);
         if (user.morty_slots>=storageConfig.max_morty_slots) throw new Rejection(409,'MAX_DECK_SLOTS');
 
         const [rows] = await db.execute("SELECT id,player_id,item_id,quantity FROM owned_items "+

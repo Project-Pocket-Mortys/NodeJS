@@ -1,4 +1,5 @@
 'use strict';
+const {checkEventParty} = require('./encounter-windows');
 const mortyReward = require('./morty-reward');
 
 const {accountAction,inBattle} = require('./evolution');
@@ -18,6 +19,7 @@ function check(condition,code='FAILED') {
 // odds, prices, placement or the account to charge from a client.
 async function purchase(db,user,battles,product,draw,project) {
     check(user.state==='WORLD' && !inBattle(battles,user.player_id));
+    await checkEventParty(db,user.player_id);
     check(Number.isSafeInteger(user.coupons) && user.coupons>=0);
     check(user.coupons>=product.cost,'INSUFFICIENT_COUPONS');
     const count = product.gacha_content.reduce((n,c)=>n+(c.reward==='MORTY'?c.quantity:0),0);
