@@ -2277,7 +2277,8 @@ app.post('/session/gacha-info', (req, res) => {
 
 
 // -------------------- 11. DIMENSIONS OWNERSHIP --------------------
-dimensions.install(app,pool,Battles);
+const parkTeams = android?.parkTeams ?? require('./lib/runtime').parkTeams;
+dimensions.install(app,pool,Battles,!!parkTeams);
 app.post('/session/dimensions/query', (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('X-Powered-By', 'Express');
@@ -7045,12 +7046,12 @@ app.post('/session/battle-bot', async (req, res) => {
 
 // -------------------- Anatomy Park FTUE1 PvCB --------------------
 app.post('/session/battle-custom-battle', async (req, res) => {
-    if (android?.parkTeams) {
+    if (parkTeams) {
         const {session_id,battle_config_id} = req.body ?? {};
-        const team = android.parkTeams.get(battle_config_id);
+        const team = parkTeams.get(battle_config_id);
         if (!team || typeof session_id!=='string' || !session_id) return pmError(res,400,'BAD_REQUEST');
         try {
-            return res.json(await startEventBattle({park:{session_id,team}}));
+            return res.json(await startEventBattle({park:{session_id,team,stage:Number(battle_config_id.at(-1))}}));
         } catch (error) {
             if (error instanceof Rejection) return pmError(res,error.status,error.message);
             return pmError(res,500,'FAILED');

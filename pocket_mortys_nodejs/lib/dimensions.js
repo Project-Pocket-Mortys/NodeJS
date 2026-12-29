@@ -24,7 +24,29 @@ function dimension(id) {
     return id;
 }
 
-async function advance(db,user,id,item,battles) {
+// All callers hold the account lock. Replaying a local checkpoint never replaces its first win.
+async function parkProgress(db,user) {
+    const [rows] = await db.execute('SELECT stage FROM park_wins WHERE user_id=? ORDER BY stage FOR UPDATE',[user.id]);
+    check(rows.every((row,i)=>row.stage===i+1));
+    return rows.length;
+}
+
+async function checkParkStage(db,user,stage) {
+    const [finished] = await db.execute('SELECT 1 FROM dimension_progress WHERE user_id=? AND dimension_id=6 AND completed_at IS NOT NULL FOR UPDATE',[user.id]);
+    check(!finished.length && Number.isInteger(stage) && stage>=1 && stage<=3);
+    const cleared = await parkProgress(db,user);
+    check(stage<=cleared+1);
+    return stage===cleared+1;
+}
+
+async function recordParkWin(db,user,stage,battleId) {
+    if (await checkParkStage(db,user,stage)) {
+        await db.execute('INSERT INTO park_wins (user_id,stage,battle_id,won_at) VALUES (?,?,?,UTC_TIMESTAMP(6))',
+            [user.id,stage,battleId]);
+    }
+}
+
+async function advance(db,user,id,item,battles,parkEnabled) {
     const quest = quests.get(id);
     check(quest,400);
     const key = [user.id,id];
@@ -57,6 +79,7 @@ async function advance(db,user,id,item,battles) {
         }
     }
     check(!item && step===quest.items.length);
+    if (id===6 && parkEnabled) check(await parkProgress(db,user)===3);
     const rewards = await avatars.award(db,player,quest.avatar);
     const [saved] = await db.execute('UPDATE dimension_progress SET step=?,completed_at=UTC_TIMESTAMP(6),avatar_id=? '+
         'WHERE user_id=? AND dimension_id=? AND completed_at IS NULL',[step,quest.avatar,...key]);
@@ -64,7 +87,7 @@ async function advance(db,user,id,item,battles) {
     return {rewards};
 }
 
-function install(app,pool,battles) {
+function install(app,pool,battles,parkEnabled=false) {
     avatars.install(app,pool,new Set([...quests.values()].map(quest=>quest.avatar)));
     function route(path,action) {
         const handle = accountAction(pool,action,{unauthorized:'NOT_AUTHENTICATED'});
@@ -81,7 +104,7 @@ function install(app,pool,battles) {
         return {hasFTUERewardsBeenDispensed:rows.length===1};
     });
     route('dimensions/dispense-dimension-ftue-rewards',(db,user,body)=>
-        advance(db,user,dimension(body.dimension_id),null,battles));
+        advance(db,user,dimension(body.dimension_id),null,battles,parkEnabled));
     route('dispense-item',(db,user,body)=>advance(db,user,owners.get(body.item_id),body.item_id,battles));
 }
-module.exports = {install,worlds,minimumLevel};
+module.exports = {install,worlds,minimumLevel,checkParkStage,recordParkWin};

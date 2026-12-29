@@ -6,7 +6,7 @@ const express = require('express');
 const mysql = require('mysql2/promise');
 const { EventEmitter } = require('node:events');
 
-function setupServer({growth = false,challenges = false} = {}) {
+function setupServer({growth = false,challenges = false,parkTeams = null} = {}) {
     delete process.env.PM_NODE_STORAGE_TUTORIAL;
     delete process.env.PM_NODE_SHINY_POTION;
     delete process.env.PM_NODE_TRADING;
@@ -43,6 +43,7 @@ function setupServer({growth = false,challenges = false} = {}) {
             mock.method(express.application, 'listen', function () { app = this; });
             env.world = require('../lib/world');
             env.battles = env.world.Battles;
+            require('../lib/runtime').parkTeams = parkTeams;
             require('../official_game_server');
         } finally {
             mock.restoreAll();

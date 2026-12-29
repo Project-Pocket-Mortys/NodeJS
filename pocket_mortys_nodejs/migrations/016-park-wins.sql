@@ -1,0 +1,8 @@
+CREATE TABLE IF NOT EXISTS park_wins (
+    user_id INT UNSIGNED NOT NULL,
+    stage TINYINT UNSIGNED NOT NULL CHECK (stage BETWEEN 1 AND 3),
+    battle_id CHAR(36) CHARACTER SET ascii NOT NULL UNIQUE,
+    won_at DATETIME(6) NOT NULL,
+    PRIMARY KEY (user_id,stage),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB;

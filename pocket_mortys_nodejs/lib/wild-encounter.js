@@ -1,5 +1,6 @@
 'use strict';
 const moving = require('./moving');
+const dimensions = require('./dimensions');
 const potion = require('./shiny-potion');
 const raid = require('./raid');
 const boss = require('./raid-combat');
@@ -99,9 +100,10 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
             let enemies,inputs;
             if (park) {
                 const [rooms] = await db.execute('SELECT world_id FROM room_ids WHERE room_id=? FOR UPDATE',[room]);
-                check(user.state==='WORLD' && user.level>=require('./dimensions').minimumLevel('6') &&
+                check(user.state==='WORLD' && user.level>=dimensions.minimumLevel('6') &&
                     rooms.length===1 && String(rooms[0].world_id)==='6');
-                Object.assign(spawn,{bot_id:crypto.randomUUID(),level:lead.level,placement:[0,0],owned_morties:park.team});
+                await dimensions.checkParkStage(db,user,park.stage);
+                Object.assign(spawn,{parkStage:park.stage,bot_id:crypto.randomUUID(),level:lead.level,placement:[0,0],owned_morties:park.team});
                 ({enemies,inputs} = botRoster(spawn));
                 enemies.forEach((m,i)=>m.custom_morty_name_localisation_id=park.team[i].custom_morty_name_localisation_id);
                 admission = {kickout:Infinity,response:{success:true}};
@@ -362,6 +364,7 @@ async function move(pool,session,battle,request,spawn,project) {
             actions.MortyLevelUp = (player.xp_datas[0]?.owned_morty_datas.at(-1)?.level ?? row.level)-row.level;
         }
         if (bot && earnsProgress && ['WIN','LOSE'].includes(outcome)) actions.BattleCompletePvP = 1;
+        if (park && outcome==='WIN') await dimensions.recordParkWin(db,user,spawn.parkStage,battle_id);
         if (hunt) await moving.save(db,user,pass,enemy,player,project,battle.kickout);
         if (pit) await arena.record(db,user,battle,outcome,actions,entry);
         const [saved] = await db.execute('UPDATE wild_encounters SET current_json=?,outcome=?,captured_row_id=?,'+

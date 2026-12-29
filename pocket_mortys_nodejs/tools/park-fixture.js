@@ -7,15 +7,25 @@ const teams = new Map([1,2,3].map(n=>['AnatomyParkFTUE'+n,
         custom_morty_name_localisation_id:'DimensionFTUEQuests | label | ANATOMYPARK_DIMENSION_FTUE_DISEASEDMORTY'+(2*n-1+i)
     }))]));
 
-async function verify(pool,call,read,playerId) {
+async function verify(pool,call,reconnect,playerId) {
+    let read = await reconnect();
     const request = battle_config_id=>({battle_config_id});
     const path = 'battle-custom-battle';
     await call(path,{dimension_id:6},400);
     await call(path,request('AnatomyParkFTUE4'),400);
+    await call(path,request('AnatomyParkFTUE2'),409);
+    await call(path,request('AnatomyParkFTUE1'));
+    const interrupted = await read('battle:start');
+    await read.disconnect();
+    read = await reconnect();
+    await call('battle/ready',{battle_id:interrupted.battle_id},404);
+    await call(path,request('AnatomyParkFTUE2'),409);
     const before = await call('player-details');
     const item = 'ItemMrMeeseek';
     const [fixture] = await pool.execute('INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,?,6)',[playerId,item]);
+    const victories = [];
     for (const [id,team] of teams) {
+        await call('dimensions/dispense-dimension-ftue-rewards',{dimension_id:6},409);
         await call(path,request(id));
         const {battle_id,battle_type,player,opponent} = await read('battle:start');
         assert.equal(battle_type,'PvCB');
@@ -32,6 +42,12 @@ async function verify(pool,call,read,playerId) {
             assert.deepEqual([result.battle_id,result.outcome],[battle_id,outcome]);
         }
         await call('battle/move',{...move,move_id:item},404);
+        victories.push(battle_id);
+        read = await reconnect();
+        const [rows] = await pool.execute('SELECT w.battle_id FROM park_wins w JOIN users u ON w.user_id=u.id '+
+            'JOIN wild_encounters e ON e.battle_id=w.battle_id WHERE u.player_id=? AND e.player_id=u.player_id '+
+            "AND e.outcome='WIN' ORDER BY w.stage",[playerId]);
+        assert.deepEqual(rows.map(row=>row.battle_id),victories);
     }
     const after = await call('player-details');
     for (const key of ['xp','coins','coupons','owned_morties','decks']) assert.deepEqual(after[key],before[key]);
