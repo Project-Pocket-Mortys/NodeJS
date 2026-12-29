@@ -476,7 +476,7 @@ test('a delayed build-up poll cannot abandon an entry after the raid opens',{tim
     const subscribe = raid.subscribe;
     const resume = Promise.withResolvers(),finished = Promise.withResolvers();
     t.after(()=>resume.resolve());
-    t.mock.method(raid,'subscribe',(pool,user,send,expire)=>subscribe(pool,user,send,async ()=>{
+    t.mock.method(raid,'subscribe',(pool,user,connection,expire)=>subscribe(pool,user,connection,async ()=>{
         await resume.promise;
         await expire();
         finished.resolve();
@@ -685,4 +685,37 @@ test('raid turn crossing cleanup rolls back shared damage, hit credit and AP',as
     assert.equal((await a.move()).status,200);
     assert.deepEqual(await sql('SELECT credited FROM asteroid_hits'),[{credited:1}]);
     assert.equal(a.last('battle:turn-result').outcome,'WIN');
+});
+
+test('a delayed raid refresh cannot send a boss after room exit and reentry gets current HP',{timeout:15000},async t=>{
+    const a = await trainer('Visitor');
+    const live = await stream(t,a.session_id);
+    const changed = 'shard:raid-boss-state-changed', removed = 'shard:raid-boss-removed';
+    assert.equal((await live.wait(changed)).current_health,raid.health);
+    const sampled = Promise.withResolvers(), resume = Promise.withResolvers();
+    t.after(()=>resume.resolve());
+    const execute = env.pool.execute.bind(env.pool);
+    t.mock.method(env.pool,'execute',async (statement,...args)=>{
+        const result = await execute(statement,...args);
+        if (statement.includes('u.room_id,p.revision') && result[0][0]?.revision>0) {
+            sampled.resolve();
+            await resume.promise;
+        }
+        return result;
+    });
+    assert.equal((await a.call('event/check')).status,200);
+    await sampled.promise;
+    assert.equal((await a.call('session/leave-room')).status,200);
+    await sql('UPDATE asteroid_events SET total_damage=75');
+    resume.resolve();
+    assert.deepEqual(await live.wait(removed),{raid_event_id:event_id});
+    assert.deepEqual(live.messages.map(([name])=>name),[changed,removed]);
+    assert.equal((await a.call('session/join-room',{world_id:'1'})).status,200);
+    assert.equal((await live.wait(changed,2)).current_health,raid.health-75);
+    assert.deepEqual(live.messages.map(([name])=>name),[changed,removed,changed]);
+    // Rejoin before the next poll. The room ID and health are identical but the map is new.
+    assert.equal((await a.call('session/leave-room')).status,200);
+    assert.equal((await a.call('session/join-room',{world_id:'1'})).status,200);
+    assert.equal((await live.wait(changed,3)).current_health,raid.health-75);
+    await live.close();
 });

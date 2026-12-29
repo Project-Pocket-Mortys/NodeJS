@@ -194,26 +194,33 @@ async function handle(db,user,route,body,projectOwned,busy) {
     });
 }
 
-function subscribe(pool,user,send,expire) {
+function subscribe(pool,user,connection,expire) {
     if (!enabled()) return ()=>{};
+    const {sseSend} = connection;
     let closed = false,timer,previous;
     async function poll() {
         try {
-            const [[member]] = await pool.execute('SELECT u.room_id,p.revision FROM users u LEFT JOIN asteroid_players p '+
-                'ON p.user_id=u.id AND p.event_id=? WHERE u.id=? AND u.session_id=?',[eventId,user.id,user.session_id]);
-            const {wire} = await event(pool);
-            if (closed) return;
-            if (member?.room_id && member.room_id!=='0' && wire) {
-                const key = JSON.stringify([member.room_id,member.revision,wire]);
-                if (key!==previous) send('shard:raid-boss-state-changed',JSON.stringify(wire));
+            const revision = connection.roomRevision;
+            // Membership, the private refresh counter and shared HP belong to one snapshot.
+            const [[member]] = await pool.execute('SELECT u.room_id,p.revision,e.*,'+
+                'CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000 AS UNSIGNED) AS sampled_at '+
+                'FROM users u LEFT JOIN asteroid_events e ON e.event_id=? '+
+                'LEFT JOIN asteroid_players p ON p.user_id=u.id AND p.event_id=e.event_id '+
+                'WHERE u.id=? AND u.session_id=?',[eventId,user.id,user.session_id]);
+            if (closed || !member) { closed = true; return; }
+            if (revision!==connection.roomRevision) return;
+            const wire = member.event_id ? project(member,member.sampled_at) : null;
+            if (member.room_id && member.room_id!=='0' && wire) {
+                const key = JSON.stringify([revision,member.room_id,member.revision,wire]);
+                if (key!==previous) sseSend('shard:raid-boss-state-changed',JSON.stringify(wire));
                 previous = key;
             } else if (previous) {
-                send('shard:raid-boss-removed',JSON.stringify({raid_event_id:eventId}));
+                sseSend('shard:raid-boss-removed',JSON.stringify({raid_event_id:eventId}));
                 previous = undefined;
             }
             if (!['active','grace'].includes(wire?.current_state)) await expire();
         } catch (err) { if (!closed) console.error('Raid stream',err.code ?? err.name); }
-        if (!closed) timer = setTimeout(poll,1000).unref();
+        finally { if (!closed) timer = setTimeout(poll,1000).unref(); }
     }
     void poll();
     return ()=>{ closed = true; clearTimeout(timer); };

@@ -30,6 +30,12 @@ All requests below use POST and session_id.
 
 A room stream projects shard:raid-boss-state-changed on connection, event check, room or state change and damage. A one-second poll emits shard:raid-boss-removed on expiry or leaving the room. Private battle turns use separate enemy instances. Losing the last stream abandons a battle. Another player's final blow closes remaining encounters on stream polling, readiness, action or timeout. Live battles require the same Node worker. A restart cannot resume a battle. A later admission can retire a stale receipt after the previous 180-second readiness window plus timestamp precision. No entry refund is issued.
 
+### Room changes during a raid refresh
+
+The stream reads session membership, the private event/check revision, the event and the database clock in one MariaDB statement. If the connection changed rooms during that read, the server discards the snapshot and polls again. The room revision is part of the internal comparison so a fast exit and return to the same map still sends the current shard. A retired session stops polling. Neither revision is sent to the client.
+
+Run `node --test --test-name-pattern="delayed raid refresh" test/raid.test.js`. The real SSE test holds a refresh while the trainer leaves, stages 75 damage and releases the pending read. Check that the next frame removes the boss without an intervening state update. Rejoining must show 30,860,725 HP. A second rapid exit and rejoin must refresh even at unchanged health. This checks server delivery. Android map rendering still needs verification.
+
 ## Rules and tests
 
 One shard starts at 30,860,800 HP. Each committed turn locks the event and refreshes HP before combat. The player acts first. The Rock boss mirrors the lead's level and defence, ignores poison and paralysis, and chooses uniformly among four historical percentage moves with AP. The server floors the percentage of maximum HP before applying element and stage multipliers, then floors again. A miss costs AP. There is no immediate XP or trainer challenge credit.

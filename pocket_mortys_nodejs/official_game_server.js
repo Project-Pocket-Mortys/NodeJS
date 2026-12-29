@@ -1229,7 +1229,7 @@ app.get('/sse', async (req, res) => {
         }
         return true;
     },()=>huntClaimRevision));
-    req.once("close",raid.subscribe(pool,user,sseSend,async ()=>{
+    req.once("close",raid.subscribe(pool,user,connection,async ()=>{
         for (const battle of Battles.values()) {
             if (battle.player_id===player_id && battle.battle_type==='PvRB') await expireCampaignBattle(battle,'raid');
         }
