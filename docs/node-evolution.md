@@ -8,7 +8,7 @@ The [Android 2.41.0 trace](https://github.com/Project-Pocket-Mortys/PHP/blob/e3e
 
 POST `/session/owned_morties/absorb` takes session_id, owned_morty_id and an array of absorb_owned_morty_ids. Each distinct eligible donor adds one point. Below threshold, modified holds the existing ID and new evolution_points. At threshold, created holds the complete player-details projection with a fresh UUID, new species and zero points. Both return decks and removed. The latter lists donors and, on transformation, the old target ID. No separate event is emitted.
 
-The transaction preserves the numeric row, HP, stats, XP, variant, lock and attack slots including remaining and maximum AP. It removes donors from every owner deck, substitutes the new ID in place and marks the destination caught. Node lacks verified IV and EV records. Recalculate stats only once that provenance exists, preserving missing HP and fainted status. No migration runs here.
+The transaction preserves the numeric row, XP, variant, lock and attack slots including remaining and maximum AP. It removes donors from every owner deck, substitutes the new ID in place and marks the destination caught. With [campaign growth](node-growth.md) enabled and verified IVs and EVs, evolution updates the growth species and recalculates stats while preserving missing HP and fainted status. Unenrolled legacy rows retain their existing HP and stats.
 
 A locked target can receive donors. Donor locks, trade references, incompatible variants, excess points, a missing living survivor or an active battle prevent consumption. POST `/session/owned_morties/lock` requires the owning session and a boolean is_locked for changes. Supplying a player ID cannot override the session. Battle starts and deck changes share an in-process reservation with absorption. Multiple server processes would require shared coordination. Legacy non-array deck data needs review before absorption. Battle reads retain the earlier compatibility parser.
 
@@ -45,3 +45,11 @@ REA 6.8.0 in default WSL verified the Android 2.41.0 ARM64 library SHA-256 ff773
 Node rejects the whole selection for either lock flag, Fight Pit assignment, pending listing or offer, ongoing battle, ambiguous identity or unsafe deck. Active members must resolve to the owner. Keep at least one active member and at least one living member if any were alive. Node retains its strict JSON deck reader. Invalid lists and missing or foreign IDs use OWNED_MORTY_ID_INVALID. Session and state failures use FAILED. These protections and status choices are replacement policy.
 
 Run `node --test test/release.test.js` for concurrent confirmation, late rollback, listing races and invalid selections. Run `node tools/android-server.js --check --trading` for capture, preview, reservation, exchange, former-owner rejection, release by the new owner and profile reload. This uses disposable trainers. Android storage and stats screen refresh still need device verification.
+
+## Evolved fighter progression
+
+Run `node tools/android-server.js --check` from pocket_mortys_nodejs. The [emulator option](node-android-bootstrap.md) carries the same HTTP and SSE sequence through an Android shell. This is a scripted transport check. Unity animation, prompting and display still need a UI run.
+
+The disposable fixture provisions four normal level-5 Scruffy specimens with verified inputs and one battle item. The target starts at 215 XP with four HP missing and 7 of 12 Slam AP. The check uses the live deck editor, absorbs one donor then two, retries the transformation and verifies that only the new Unkempt ID remains on the active deck. Its HP is 18 of 22. Learning Fixer Upper early must fail.
+
+The evolved lead wins a generated wild encounter with Mr. Meeseeks. The turn result must include a level-up and Fixer Upper for the new ID. A repeated finishing move fails. After replacing the stream, the profile must match the final XP snapshot. Learning the new move then grants 18 AP while Slam stays at 7. The original numeric row must retain its IVs, gain the defeated species' EVs and have exactly one award for that battle.

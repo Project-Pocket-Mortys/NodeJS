@@ -1,0 +1,92 @@
+'use strict';
+const assert = require('node:assert/strict');
+const {randomUUID} = require('node:crypto');
+const growth = require('../lib/growth');
+
+async function verifyEvolution(db,{session_id,player_id},post,reconnect) {
+    const call = (path,fields={},status=200)=>post('/session/'+path,{session_id,...fields},status);
+    const details = ()=>call('player-details');
+    const room = await call('join-room',{world_id:'1'});
+    const read = await reconnect();
+    const before = await details();
+    const [target,a,b,c] = Array.from({length:4},()=>randomUUID());
+    const inputs = growth.initial('MortyScruffy',()=>16);
+    const attacks = [{attack_id:'AttackSlam',position:0,pp:7,pp_stat:12}];
+    // Only provision the four specimens and a finishing item on this disposable trainer.
+    let rowId;
+    for (const owned_morty_id of [target,a,b,c]) {
+        const [insert] = await db.query('INSERT INTO owned_morties SET ?',{
+            player_id,owned_morty_id,morty_id:'MortyScruffy',variant:'Normal',level:5,
+            xp:215,xp_lower:125,xp_upper:216,hp:17,...growth.stats('MortyScruffy',5,inputs),
+            evolution_points:0,attacks_array:JSON.stringify(attacks)});
+        if (owned_morty_id===target) rowId = insert.insertId;
+        await growth.record(db,insert.insertId,player_id,'MortyScruffy',inputs);
+    }
+    const deck_id = 1;
+    await call('deck/edit',{deck_id,owned_morty_ids:[target,a,b,c]});
+    await call('deck/set-active',{deck_id});
+    const absorb = (ids,status)=>call('owned_morties/absorb',{owned_morty_id:target,absorb_owned_morty_ids:ids},status);
+    const partial = await absorb([a]);
+    assert.deepEqual(partial.modified,{owned_morty_id:target,evolution_points:1});
+    assert.deepEqual(partial.removed,[a]);
+    const transformed = await absorb([b,c]);
+    const {created} = transformed;
+    const id = created.owned_morty_id;
+    assert.ok(id && ![target,a,b,c].includes(id));
+    assert.deepEqual(transformed.removed,[b,c,target]);
+    assert.deepEqual([created.morty_id,created.evolution_points,created.hp,created.hp_stat,created.xp],
+        ['MortyUnkempt',0,18,22,215]);
+    assert.deepEqual(created.owned_attacks,attacks);
+    await absorb([b,c],404);
+    async function checkSave(expected) {
+        const saved = await details();
+        assert.equal(saved.active_deck_id,deck_id);
+        assert.deepEqual(saved.decks.find(d=>d.deck_id===deck_id).owned_morty_ids,[id]);
+        assert.equal(saved.owned_morties.length,before.owned_morties.length+1);
+        assert.deepEqual(saved.owned_morties.find(m=>m.owned_morty_id===id),expected);
+        assert.ok(!saved.owned_morties.some(m=>[target,a,b,c].includes(m.owned_morty_id)));
+    }
+    const learn = status=>call('owned_morties/learn-attacks',{owned_morties:[
+        {owned_morty_id:id,attack_ids:['AttackSlam','AttackFixerUpper']}
+    ]},status);
+    await learn(409);
+    await checkSave(created);
+    const move_id = 'ItemMrMeeseek';
+    const [stock] = await db.execute('UPDATE owned_items SET quantity=1 WHERE player_id=? AND item_id=?',
+        [player_id,move_id]);
+    if (!stock.affectedRows) await db.execute('INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,?,1)',
+        [player_id,move_id]);
+    await call('battle-wild-morty',{wild_morty_id:room.wild_morties[0].wild_morty_id});
+    const {battle_id,player,opponent} = await read('battle:start');
+    assert.equal(player.active_owned_morty,id);
+    await call('battle/ready',{battle_id});
+    const move = {battle_id,owned_morty_id:id,type:'ITEM',move_id};
+    await call('battle/move',move);
+    const result = await read('battle:turn-result');
+    assert.equal(result.battle_id,battle_id);
+    assert.equal(result.outcome,'WIN');
+    const reward = result.player_datas.player;
+    const [award] = reward.xp_datas;
+    const snapshot = award.owned_morty_datas.at(-1);
+    assert.equal(award.xp_earned,growth.earned(5,opponent.owned_morties[0],true));
+    assert.equal(snapshot.xp,215+award.xp_earned);
+    assert.ok(snapshot.level>=6);
+    assert.equal(snapshot.hp_stat-snapshot.hp,4);
+    assert.deepEqual(snapshot.owned_attacks,attacks);
+    assert.ok(reward.attacks_to_learn.some(m=>m.owned_morty_id===id &&
+        m.attacks_available.some(a=>a.attack_id==='AttackFixerUpper')));
+    await call('battle/move',move,404);
+    await reconnect();
+    await checkSave(snapshot);
+    const learned = {...snapshot,owned_attacks:[...attacks,{attack_id:'AttackFixerUpper',position:1,pp:18,pp_stat:18}]};
+    assert.deepEqual((await learn()).owned_morties,[learned]);
+    await checkSave(learned);
+    const [[saved]] = await db.execute('SELECT * FROM owned_morties WHERE id=?',[rowId]);
+    assert.equal(saved.owned_morty_id,id);
+    const enemy = opponent.owned_morties[0];
+    assert.deepEqual(await growth.read(db,saved),{ivs:inputs.ivs,evs:require('../lib/growth.json')[enemy.morty_id].base});
+    const [rows] = await db.execute('SELECT owned_row_id,xp_earned FROM wild_xp_awards WHERE battle_id=?',[battle_id]);
+    assert.deepEqual(rows,[{owned_row_id:rowId,xp_earned:award.xp_earned}]);
+    console.log('Verified partial absorption, evolved lead, wild level-up, unlock, damage and XP after reconnect');
+}
+module.exports = {verifyEvolution};
