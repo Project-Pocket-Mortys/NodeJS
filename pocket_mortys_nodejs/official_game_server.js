@@ -5012,7 +5012,7 @@ if (battle.battle_type == "PvB") {
     let outcome = "CONTINUE";
     let turnDatas = [];
     let campaignReward;
-    const usingItem = type==='ITEM' && !growth.enabled() && moveId!=='ItemMortyChip';
+    const usingItem = type==='ITEM' && moveId!=='ItemMortyChip';
     const knockout = usingItem && moveId==='ItemMrMeeseek';
     let itemUpdate;
     function moveSummary(includeRun=false) {
@@ -5023,7 +5023,7 @@ if (battle.battle_type == "PvB") {
             cooldown_next:{ITEM:1},last_move_type:type
         }};
     }
-    const switching = type==='SWITCH' && !growth.enabled();
+    const switching = type==='SWITCH';
     const team = battle.player.owned_morties;
     if (!sameCampaignWindow(arrival,battle) || battle.room_id!==roomId ||
         battle.player._meta.session_id!==sessionId || battle.state!=='ACTIVE' ||
@@ -5089,7 +5089,7 @@ if (battle.battle_type == "PvB") {
         });
 
         playerHp = playerHpAfter;
-        if (!playerHp) outcome = !growth.enabled() && team.some(m=>m!==target && m.hp>0)
+        if (!playerHp) outcome = team.some(m=>m!==target && m.hp>0)
             ? 'FORCE_SWITCH' : 'LOSE';
     }
 
@@ -5136,12 +5136,10 @@ if (battle.battle_type == "PvB") {
                 player_xp_datas:await legacyBotTrainerXp({...user,xp,streak},botPayload,playerId,db)
             };
         } : undefined;
-        const resolved = growth.enabled() ? await resolveAttack(pool,battle,sessionId,
-            battle.growth_actor,enemy,projectOwnedMorty,moveId,won,{hp,award,spawn:botPayload}) :
-            await legacyTurn(pool,sessionId,battle,botPayload,battle.growth_actor,{
-                hp,moveId,award,
-                item:usingItem ? {id:moveId,target,damage:knockout ? 0 : aiDamage} : undefined
-            });
+        const resolved = await legacyTurn(pool,sessionId,battle,botPayload,battle.growth_actor,{
+            hp,moveId,award,enemy,project:projectOwnedMorty,
+            item:usingItem ? {id:moveId,target,damage:knockout ? 0 : aiDamage} : undefined
+        });
         campaignReward = resolved.reward;
 
         if (usingItem) {
@@ -6653,7 +6651,7 @@ app.post('/session/battle-bot', async (req, res) => {
                 level: parseInt(m.level, 10),
                 xp_lower: parseInt(m.xp_lower || 0, 10),
                 xp_upper: parseInt(m.xp_upper || 0, 10),
-                xp: parseInt(m.xp, 10),
+                xp: parseInt(m.xp ?? 0, 10),
                 hp: parseInt(m.hp, 10),
                 variant: m.variant,
                 hp_stat: parseInt(m.hp_stat, 10),

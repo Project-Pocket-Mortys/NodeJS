@@ -268,6 +268,59 @@ test('expiry after a bot XP receipt rolls back the award, challenges and AP on a
     assert.equal(env.battles.has(f.battle_id),false);
 });
 
+test('mixed bot revival allows a replacement and only the final knockout credits challenges',async()=>{
+    const bench=randomUUID();
+    const f=await botFixture(undefined,async()=>{
+        const [lead]=await query('SELECT * FROM owned_morties');
+        await query('UPDATE owned_morties SET hp=1');
+        await query('INSERT INTO owned_morties (player_id,owned_morty_id,morty_id,hp,hp_stat,level,xp,attacks_array) '+
+            'VALUES (?,?,?,0,20,5,125,?)',[lead.player_id,bench,'MortyDefault',lead.attacks_array]);
+        await query('UPDATE decks SET owned_morty_ids=?',[JSON.stringify([lead.owned_morty_id,bench])]);
+        await query("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemHalzinger',1)",[lead.player_id]);
+    });
+    await assign('daily','ChallengeItemUseNumber3');
+    await assign('weekly','ChallengePvPWin','ChallengePvPComplete50');
+    const ids={session_id:f.session_id,battle_id:f.battle_id};
+    const call=(type,owned_morty_id,move_id)=>post('/session/battle/move',{...ids,type,owned_morty_id,move_id});
+    assert.equal((await call('ITEM',bench,'ItemHalzinger')).status,200);
+    assert.equal(f.events.at(-1)[1].outcome,'FORCE_SWITCH');
+    assert.deepEqual(await credits(),{UseItemNumber:1});
+    await post('/session/battle/ready',ids);
+    assert.equal((await call('SWITCH',f.owned_morty_id,bench)).status,200);
+    assert.deepEqual(f.events.at(-1)[1].turn_datas.map(t=>t.type),['SWITCH']);
+    await post('/session/battle/ready',ids);
+    assert.equal((await call('ATTACK',bench,'AttackOutburst')).status,200);
+    const win=f.events.at(-1)[1].player_datas.player;
+    assert.deepEqual(win.xp_datas,[]);
+    assert.ok(win.player_xp_datas.xp_earned>0);
+    assert.deepEqual(await credits(),{UseItemNumber:1,BattleCompletePvP:1,BattleWinPvP:1});
+    assert.deepEqual(await query('SELECT hp,xp FROM owned_morties WHERE owned_morty_id=?',[bench]),[{hp:10,xp:125}]);
+});
+
+test('mixed bot box commits inventory, growth and challenges once after award failure',async()=>{
+    const f=await botFixture(undefined,async()=>{
+        await query("INSERT INTO owned_items(player_id,item_id,quantity) SELECT player_id,'ItemMrMeeseek',1 FROM users");
+    });
+    await assign('daily','ChallengeItemUseNumber3','ChallengeLevelMorty');
+    await assign('weekly','ChallengePvPWin','ChallengePvPComplete50','ChallengeLevelPlayer');
+    const box=()=>post('/session/battle/move',{session_id:f.session_id,battle_id:f.battle_id,
+        type:'ITEM',move_id:'ItemMrMeeseek',owned_morty_id:f.owned_morty_id});
+    const stock=async()=>(await query("SELECT quantity FROM owned_items WHERE item_id='ItemMrMeeseek'"))[0].quantity;
+    await query("CREATE TRIGGER reject_box BEFORE INSERT ON bot_xp_awards FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try {
+        assert.equal((await box()).status,500);
+        assert.equal(await stock(),1);
+        assert.deepEqual(await credits(),{});
+        assert.equal((await query('SELECT xp FROM owned_morties'))[0].xp,200);
+    } finally { await query('DROP TRIGGER reject_box'); }
+    assert.equal((await box()).status,200);
+    assert.equal((await box()).status,404);
+    assert.equal(await stock(),0);
+    assert.equal((await persistedAttacks())[0].pp,12);
+    assert.equal(f.events.at(-1)[1].player_datas.player.xp_datas[0].xp_earned,53);
+    assert.deepEqual(await credits(),{UseItemNumber:1,MortyLevelUp:1,PlayerLevelUp:1,BattleWinPvP:1,BattleCompletePvP:1});
+});
+
 test('bot retreats award neither trainer nor Morty XP',async () => {
     const {move} = await botFixture();
     assert.equal((await move('RUN')).status,200);

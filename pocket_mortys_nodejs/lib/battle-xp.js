@@ -1,5 +1,4 @@
 'use strict';
-const {Battles,SpawnedBots} = require('./world');
 const challenges = require('./challenges');
 const growth = require('./growth');
 const {spend} = require('./attacks');
@@ -35,17 +34,33 @@ async function awardTrainer(db,user,row,enemy,result) {
     return false;
 }
 
-async function resolveAttack(pool,battle,session,active,enemy,project,moveId,won,bot) {
+// The caller owns the transaction, inventory and HP writes, and final deadline check.
+async function settleBot(db,user,row,active,inputs,battle,enemy,project,award,actions) {
+    const result = {xp_datas:[],attacks_to_learn:[]};
+    if (!await awardTrainer(db,user,row,enemy,result)) {
+        if (inputs) throw new Rejection(409,'FAILED');
+        return award(db,user);
+    }
+    if (inputs) Object.assign(result,await awardMorty(db,row,active,inputs,enemy,false,project));
+    await db.execute('INSERT INTO bot_xp_awards (battle_id,owned_row_id,xp_earned,trainer_xp) VALUES (?,?,?,?)',
+        [battle.battle_id,row.id,result.xp_datas[0]?.xp_earned ?? 0,result.player_xp_datas?.xp_earned ?? 0]);
+    Object.assign(actions,{
+        BattleCompletePvP:1,BattleWinPvP:1,
+        PlayerLevelUp:(result.player_xp_datas?.player_datas[0]?.level ?? user.level)-user.level,
+        MortyLevelUp:(result.xp_datas[0]?.owned_morty_datas.at(-1)?.level ?? row.level)-row.level
+    });
+    return result;
+}
+
+async function resolveAttack(pool,battle,session,active,enemy,project,moveId,won) {
     const db = await pool.getConnection();
     try {
         await db.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
         await db.beginTransaction();
         const user = await lockAccount(db,session);
-        const wild = battle.battle_type === 'PvWM';
-        const player = wild ? battle.player.player_id : battle.player_id;
-        const actor = wild ? battle.player.active_owned_morty : battle.player_active_morty;
-        if (!enemy || user.player_id !== player || user.room_id !== battle.room_id ||
-            battle.state !== 'ACTIVE' || actor !== active.owned_morty_id) {
+        if (!enemy || battle.battle_type!=='PvWM' || user.player_id!==battle.player.player_id ||
+            user.room_id!==battle.room_id || battle.player.active_owned_morty!==active.owned_morty_id ||
+            battle.state !== 'ACTIVE') {
             throw new Rejection(409,'FAILED');
         }
         const [rows] = await db.execute(
@@ -56,48 +71,21 @@ async function resolveAttack(pool,battle,session,active,enemy,project,moveId,won
             row.morty_id !== active.morty_id || row.level !== active.level || row.xp !== active.xp ||
             !(active.hp > 0 && active.hp <= row.hp)) throw new Rejection(409,'FAILED');
         const inputs = await growth.read(db,row);
-        const validateBot = wild ? undefined : ()=>{
-            if (Battles.get(battle.battle_id)!==battle || !(battle.deadline>Date.now()) ||
-                bot.spawn.state!=='BATTLE' || !SpawnedBots.get(battle.room_id)?.includes(bot.spawn))
-                throw new Rejection(409,'FAILED');
-        };
-        if (!wild && row.hp!==active.hp) throw new Rejection(409,'FAILED');
-        const attacks = inputs || !wild ? await spend(db,row,active,moveId,{repairMaxima:!inputs}) : null;
-        if (!wild && bot.hp!==row.hp)
-            await db.execute('UPDATE owned_morties SET hp=? WHERE id=?',[bot.hp,row.id]);
-        if (wild && !inputs && moveId === 'AttackStruggle') throw new Rejection(409,'FAILED');
+        const attacks = inputs ? await spend(db,row,active,moveId) : null;
+        if (!inputs && moveId === 'AttackStruggle') throw new Rejection(409,'FAILED');
         if (!won) {
-            await challenges.commit(db,user,!wild && bot.hp===0 && inputs ? {BattleCompletePvP:1} : {},validateBot);
+            await challenges.commit(db,user);
             return {attacks};
         }
-        const result = {xp_datas:[],attacks_to_learn:[]};
-        if (!wild && !await awardTrainer(db,user,row,enemy,result)) {
-            // Pre-enrollment accounts keep legacy progression inside this same turn.
-            if (inputs) throw new Rejection(409,'FAILED');
-            const reward = await bot.award(db,user);
-            validateBot();
-            await db.commit();
-            return {reward,attacks};
-        }
-        if (inputs) Object.assign(result,await awardMorty(db,row,active,inputs,enemy,wild,project));
-        if (wild && !inputs) {
+        if (!inputs) {
             await db.rollback();
             return {};
         }
-        const amount = result.xp_datas[0]?.xp_earned ?? 0;
-        if (wild) {
-            await db.execute('INSERT INTO wild_xp_awards (battle_id,owned_row_id,xp_earned) VALUES (?,?,?)',
-                [battle.battle_id,row.id,amount]);
-        } else {
-            await db.execute('INSERT INTO bot_xp_awards (battle_id,owned_row_id,xp_earned,trainer_xp) VALUES (?,?,?,?)',
-                [battle.battle_id,row.id,amount,result.player_xp_datas?.xp_earned ?? 0]);
-        }
-        await challenges.commit(db,user,wild ? {} : {
-            BattleCompletePvP:1,BattleWinPvP:1,
-            PlayerLevelUp:(result.player_xp_datas?.player_datas[0]?.level ?? user.level)-user.level,
-            MortyLevelUp:(result.xp_datas[0]?.owned_morty_datas.at(-1)?.level ?? row.level)-row.level
-        },validateBot);
-        return {reward:result,attacks};
+        const reward = await awardMorty(db,row,active,inputs,enemy,true,project);
+        await db.execute('INSERT INTO wild_xp_awards (battle_id,owned_row_id,xp_earned) VALUES (?,?,?)',
+            [battle.battle_id,row.id,reward.xp_datas[0].xp_earned]);
+        await challenges.commit(db,user);
+        return {reward,attacks};
     } catch (err) {
         try { await db.rollback(); } catch { db.destroy(); }
         if (err.code === 'ER_DUP_ENTRY') throw new Rejection(409,'FAILED');
@@ -122,4 +110,4 @@ async function awardMorty(db,row,active,inputs,enemy,wild,project) {
     return {xp_datas:[{owned_morty_id,xp_earned,owned_morty_datas}],attacks_to_learn};
 }
 
-module.exports = {resolveAttack,trainerStep,awardMorty,awardTrainer};
+module.exports = {resolveAttack,settleBot,trainerStep,awardMorty,awardTrainer};

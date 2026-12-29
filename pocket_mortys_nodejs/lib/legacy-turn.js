@@ -1,4 +1,7 @@
 'use strict';
+const challenges = require('./challenges');
+const growth = require('./growth');
+const {settleBot} = require('./battle-xp');
 const {randomUUID} = require('node:crypto');
 const {lockAccount,Rejection} = require('./account');
 const {activeParty} = require('./party');
@@ -51,7 +54,7 @@ async function checkParty(db,user,team) {
     return rows;
 }
 
-module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chip,caught,readParty,moveId,switching,item,award}) {
+module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chip,caught,readParty,moveId,switching,item,award,enemy,project}) {
     const db = await pool.getConnection();
     try {
         await db.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
@@ -65,6 +68,10 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
             row.morty_id===active.morty_id && row.hp===active.hp && row.hp>0 && row.hp<=row.hp_stat);
         if (switching || (hp===0 && battle.player.owned_morties.length>1))
             await checkParty(db,user,battle.player.owned_morties);
+        const mixed = battle.battle_type==='PvB' && growth.enabled();
+        const inputs = mixed ? await growth.read(db,row) : null;
+        if (mixed) check(row.level===active.level && (row.xp ?? 0)===active.xp);
+        const actions = {};
         let result = {};
         if (item) {
             const team = await checkParty(db,user,battle.player.owned_morties);
@@ -83,6 +90,7 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
                 // Keep the live party untouched until both the item and counterattack commit.
                 result = await apply(db,target,item.id,{...item.target});
             }
+            if (mixed) actions.UseItemNumber = 1;
             hp = result.hp = Math.max(0,row.hp-item.damage);
         } else if (chip) {
             await spendChip(db,user);
@@ -90,23 +98,31 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
             [result.ownedItems] = await db.execute('SELECT item_id,quantity FROM owned_items WHERE player_id=? ORDER BY item_id',
                 [user.player_id]);
         } else if (!switching) {
-            result = {attacks:await spend(db,row,active,moveId,{repairMaxima:true})};
+            result = {attacks:await spend(db,row,active,moveId,{repairMaxima:!inputs})};
         }
         if (hp!==row.hp) {
             const [updated] = await db.execute('UPDATE owned_morties SET hp=? WHERE id=?',[hp,row.id]);
             check(updated.affectedRows===1);
         }
-        if (award) result.reward = await award(db,user,row);
-        const spawns = battle.battle_type==='PvB' ? SpawnedBots : SpawnedMorties;
-        check(Battles.get(battle.battle_id)===battle && spawn.state==='BATTLE' &&
-            spawns.get(battle.room_id)?.includes(spawn));
-        // Inventory and deck locks can outlast the countdown. The route expires
-        // the encounter after rollback while still holding the party reservation.
-        check(battle.deadline>Date.now());
-        await db.commit();
+        if (award) {
+            result.reward = mixed
+                ? await settleBot(db,user,row,active,inputs,battle,enemy,project,award,actions)
+                : await award(db,user);
+        } else if (inputs && hp===0) {
+            const reserve = battle.player.owned_morties.some(m=>m!==active &&
+                (m===item?.target ? result.snapshot.hp : m.hp)>0);
+            if (!reserve) actions.BattleCompletePvP = 1;
+        }
+        const validate = ()=>{
+            const spawns = battle.battle_type==='PvB' ? SpawnedBots : SpawnedMorties;
+            check(Battles.get(battle.battle_id)===battle && spawn.state==='BATTLE' &&
+                spawns.get(battle.room_id)?.includes(spawn) && battle.deadline>Date.now());
+        };
+        await challenges.commit(db,user,actions,validate);
         return result;
     } catch (err) {
         try { await db.rollback(); } catch { db.destroy(); }
+        if (err.code==='ER_DUP_ENTRY' && battle.battle_type==='PvB') throw new Rejection(409,'FAILED');
         throw err;
     } finally { db.release(); }
 };

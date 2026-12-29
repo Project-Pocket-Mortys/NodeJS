@@ -89,7 +89,7 @@ verification accompanies this change.
 
 ## Default party switches
 
-With growth disabled, use the [Android switch fields and replacement
+With campaign bots disabled, use the [Android switch fields and replacement
 rules documented for wild encounters](node-wild.md). After ready, send
 SWITCH with the outgoing owned_morty_id and the incoming ID in move_id.
 The server checks both against the live party and the locked deck before
@@ -112,7 +112,7 @@ the private award. No historical rows are backfilled.
 
 ## Default bot items
 
-With growth disabled, a living actor can use the [battle item
+With campaign bots disabled, a living actor can use the [battle item
 contract](node-items.md) after ready. The target must belong to the
 current party. A restorative item updates its target before the bot
 counters the active member. The private result reports the treated
@@ -150,7 +150,14 @@ attacks now save counter damage and AP in the same transaction as the
 award. When both growth receipts are absent the existing legacy XP rules
 apply without creating campaign enrollment. The server rechecks the
 encounter, room bot and turn deadline immediately before commit.
-The fallback still supports only attacks and retreat in this configuration.
+Switches, items, attacks and retreats share the default battle handler.
+With rotating challenges enabled, an item advances UseItemNumber once
+on commit. Reviving a reserve before a counterattack knocks out the lead
+makes the reserve available immediately. That knockout is not a completed
+fight. On victory an enrolled trainer can earn trainer XP with an older
+reserve. A reserve without verified growth data keeps its own XP unchanged.
+An eligible Meeseeks victory commits the box, both XP awards and challenge
+progress together. Failed receipt writes leave the ready turn retryable.
 
 Run `node --test test/legacy-bots.test.js test/growth.test.js` to check
 inventory and Shiny level snapshots, retry after a failed legacy award,
