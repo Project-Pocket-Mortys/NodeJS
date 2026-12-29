@@ -1691,3 +1691,41 @@ test('changed party retreat releases the spawn and preserves the altered fighter
     assert.equal((await f.record()).outcome,'RUN');
     assert.deepEqual(await query('SELECT hp FROM owned_morties'),[{hp:1}]);
 });
+
+test('Shiny Potion generated eligibility is public but the battle boost is private',async t=>{
+    const runtime = require('../lib/runtime');
+    runtime.potionFixture = true;
+    process.env.PM_NODE_SHINY_POTION='fixtures-v1';
+    t.after(()=>{delete runtime.potionFixture; delete process.env.PM_NODE_SHINY_POTION;});
+    let seed=42;
+    t.mock.method(Math,'random',()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296));
+    await query("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES (?,'1','1')",[room]);
+    const events=[];
+    for (const [username,session_id] of [['PotionOwner',session],['PotionPeer',other]]) {
+        assert.equal((await post('/user/register',{username,player_avatar_ids:['AvatarRickDefault']})).status,200);
+        await query('UPDATE users SET session_id=? WHERE username=?',[session_id,username]);
+        const [{player_id}]=await query('SELECT player_id FROM users WHERE session_id=?',[session_id]);
+        env.world.activeSseConnections.set(player_id,(name,data)=>events.push([session_id,name,JSON.parse(data)]));
+        assert.equal((await post('/session/join-room',{session_id,world_id:'1'})).status,200);
+    }
+    await query("INSERT INTO owned_items(player_id,item_id,quantity) SELECT player_id,'ItemShinyPotion',1 FROM users WHERE session_id=?",[session]);
+    assert.equal((await post('/session/use-shiny-potion')).status,200);
+    const eligible=async session_id=>{
+        const details=await post('/session/room-details',{session_id});
+        const marked=details.body.wild_morties.filter(m=>m.shiny_if_potion);
+        assert.equal(marked.length,1);
+        assert.equal(marked[0].variant,'Normal');
+        return marked[0].wild_morty_id;
+    };
+    const wild_morty_id=await eligible(session);
+    for (const [session_id,expected] of [[session,'Shiny'],[other,'Normal']]) {
+        assert.equal(await eligible(session_id),wild_morty_id);
+        assert.equal((await post('/session/battle-wild-morty',{session_id,wild_morty_id})).status,200);
+        const [recipient,,start]=events.filter(([,name])=>name==='battle:start').at(-1);
+        assert.equal(recipient,session_id);
+        assert.equal(start.opponent.owned_morties[0].variant,expected);
+        assert.equal((await post('/session/battle/move',{session_id,battle_id:start.battle_id,
+            owned_morty_id:start.player.active_owned_morty,type:'RUN'})).status,200);
+    }
+    assert.equal(events.filter(([,name])=>name==='battle:start').length,2);
+});

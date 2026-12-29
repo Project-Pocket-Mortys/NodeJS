@@ -4,6 +4,12 @@ const {accountAction,inBattle} = require('./evolution');
 const item = 'ItemShinyPotion';
 const enabled = ()=>process.env.PM_NODE_GROWTH==='campaign-v1' && process.env.PM_NODE_SHINY_POTION==='fixtures-v1';
 
+// The isolated rehearsal needs one eligible Normal per room, including replacements.
+function eligible(roomMorties) {
+    return enabled() && require('./runtime').potionFixture===true &&
+        !roomMorties.some(m=>m.shiny_if_potion===true);
+}
+
 async function deadline(db,id) {
     if (!enabled()) return null;
     const [[row]] = await db.execute("SELECT DATE_FORMAT(expires_at,'%Y-%m-%dT%H:%i:%s.%f') AS expiry "+
@@ -40,4 +46,4 @@ function install(app,pool,battles) {
         return activate(req,res);
     });
 }
-module.exports = {install,deadline,variant};
+module.exports = {install,deadline,variant,eligible};

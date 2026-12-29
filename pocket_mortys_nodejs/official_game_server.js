@@ -198,6 +198,7 @@ function spawnWildMorty(roomId, placement = null, worldId) {
         _created: safeDate,
         _updated: safeDate,
         wild_morty_id: String(wildMortyId),
+        ...(!isShiny && shinyPotion.eligible(roomMorties) ? {shiny_if_potion:true} : {}),
         is_shiny: isShiny ? "Shiny" : "Normal"
     };
 
