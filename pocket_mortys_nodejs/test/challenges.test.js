@@ -714,3 +714,31 @@ test('inventory commit migration preserves evolution receipts and supports 022 d
     assert.deepEqual(await sql('SELECT operation FROM collection_receipts WHERE receipt_id=?',[receipt]),[{operation:'absorb'}]);
     assert.deepEqual(await sql('SELECT operation FROM collection_receipts WHERE receipt_id<>?',[receipt]),[{operation:'craft'}]);
 });
+
+for (const mode of ['committed','rollback','outage'])
+test('Shiny Potion commit recovery '+mode,async t=>{
+    process.env.PM_NODE_SHINY_POTION='fixtures-v1';
+    t.after(()=>{delete process.env.PM_NODE_SHINY_POTION;});
+    const id=await seed('ChallengeItemUseNumber3',2);
+    await sql("UPDATE users SET state='WORLD'");
+    await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p','ItemShinyPotion',2)");
+    require('./commit-fault')(t,mode!=='rollback',mode==='outage'?env.pool:undefined);
+    const result=await post('use-shiny-potion');
+    const saved=mode!=='rollback';
+    assert.equal(result.status,mode==='committed'?200:500);
+    assert.deepEqual(events,mode==='committed'?[['p','challenge:complete','[]']]:[]);
+    const profile=(await post('player-details')).body;
+    assert.equal(profile.challenge_reward,saved);
+    assert.equal(profile.owned_items[0].quantity,saved?1:2);
+    assert.equal(Boolean(profile.play_shiny_potion),saved);
+    if (mode==='committed') {
+        assert.equal(result.body.quantity,1);
+        assert.equal(result.body.end_usage_time,profile.play_shiny_potion[0].end_usage_time+'Z');
+    }
+    assert.deepEqual(await sql('SELECT operation FROM collection_receipts'),saved?[{operation:'use-item'}]:[]);
+    const retry=await post('use-shiny-potion');
+    if (saved) assert.equal(retry.body.error.code,'ALREADY_ACTIVE_SHINY_POTION');
+    else assert.equal(retry.status,200);
+    assert.deepEqual(await sql('SELECT quantity FROM owned_items'),[{quantity:1}]);
+    assert.deepEqual(await sql('SELECT progress FROM challenge_assignments WHERE challenge_id=?',[id]),[{progress:3}]);
+});

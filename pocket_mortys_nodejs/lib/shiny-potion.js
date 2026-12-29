@@ -32,7 +32,7 @@ function install(app,pool,battles) {
         const end = await deadline(db,user.id);
         if (!end) throw new Rejection(409,'UNKNOWN');
         return {quantity:stock.quantity-1,shiny_potion_active:true,end_usage_time:end+'Z',shiny_potion_item_id:item};
-    },{unauthorized:'UNKNOWN',failure:'UNKNOWN',progress:()=>({UseItemNumber:1})});
+    },{unauthorized:'UNKNOWN',failure:'UNKNOWN',collectionOperation:'use-item',progress:()=>({UseItemNumber:1})});
     app.post('/session/use-shiny-potion',(req,res)=>{
         if (!enabled()) return res.status(409).json({error:{code:'SHINY_POTIONS_IN_MAINTENANCE_MODE'}});
         if (typeof req.body?.session_id!=='string' || !req.body.session_id || Object.keys(req.body).length!==1)
