@@ -41,6 +41,9 @@ async function checkRoom(pool,session,room,post,read,reconnect,neighbor) {
                 [battle_id,player_id]);
             assert.equal(row.affectedRows,1);
             read = await reconnect();
+            const refresh = await call('player-details',{include:['currency']});
+            assert.equal(Object.hasOwn(refresh,'owned_morties'),false);
+            assert.deepEqual([refresh.coins,refresh.coupons],[player.coins,player.coupons]);
             await call('battle/ready',{battle_id});
         }
         await call('battle/move',{battle_id,owned_morty_id,...(capture?
@@ -89,6 +92,9 @@ async function checkRoom(pool,session,room,post,read,reconnect,neighbor) {
     assert.ok(rejoined.bots.every(bot=>bot.state==='WORLD'));
     const profile = await call('player-details');
     assert.equal(profile.owned_morties.length,2);
+    const restored = await call('player-details',{include:['currency','morties','attacks','decks','items','shiny_potion']});
+    assert.deepEqual(restored,profile);
+    console.log('Verified currency refresh during battle and full post-capture collection');
     const captured = profile.owned_morties.find(m=>m.morty_id===target.morty_id);
     assert.ok(captured);
     const second = {deck_id:1,owned_morty_ids:[captured.owned_morty_id]};

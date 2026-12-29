@@ -991,3 +991,43 @@ test('inherited Flail spends its last AP at level 8 without a duplicate level 9 
     assert.deepEqual(restored.body.owned_morties[0].owned_attacks[1],{...flail,position:1,pp:0});
     assert.ok(!JSON.stringify(f.publicEvents).includes(f.owned_morty_id));
 });
+
+test('currency refresh omits only the collection between wild turns and restores it after capture',async t=>{
+    const f = await encounter(t);
+    const details = fields=>post('/session/player-details',fields);
+    const postBattle = ['currency','morties','attacks','decks','items','shiny_potion'];
+    const refresh = async ()=>{
+        const full = await details({});
+        const {owned_morties,...expected} = full.body;
+        assert.ok(owned_morties.length);
+        const partial = await details({include:['currency']});
+        assert.equal(Object.hasOwn(partial.body,'owned_morties'),false);
+        assert.deepEqual(partial,{status:200,body:expected});
+        return full;
+    };
+    const initial = await refresh();
+    for (const include of [null,[],['Currency'],['currency','currency'],['unknown'],'currency',
+        {0:'currency'},['currency','morties'],postBattle]) {
+        assert.deepEqual(await details({include}),initial);
+    }
+    const neighbor = await details({include:['currency'],session_id:other});
+    assert.equal(neighbor.status,200);
+    assert.notEqual(neighbor.body.player_id,f.player_id);
+    assert.equal(Object.hasOwn(neighbor.body,'owned_morties'),false);
+    assert.equal((await details({include:['currency'],session_id:'missing'})).status,401);
+    assert.equal((await f.ready()).status,200);
+    assert.equal((await f.move({type:'ATTACK',move_id:'AttackOutburst'})).status,200);
+    const before = await f.record();
+    const current = await refresh();
+    assert.equal(current.body.owned_morties[0].owned_attacks[0].pp,11);
+    assert.deepEqual(await f.record(),before);
+    assert.equal(f.turns().length,1);
+    await f.roll(0);
+    assert.equal((await f.ready()).status,200);
+    assert.equal((await f.move()).status,200);
+    assert.equal(f.turns().at(-1).outcome,'CAUGHT');
+    const saved = await details({include:postBattle});
+    assert.equal(saved.body.owned_morties.length,2);
+    assert.equal(saved.body.owned_morties[0].owned_morty_id,f.owned_morty_id);
+    assert.deepEqual(await refresh(),saved);
+});

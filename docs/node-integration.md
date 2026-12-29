@@ -78,6 +78,14 @@ If a local write fails after commit, the room handler returns 409 after attempti
 
 The paired Android transport scenario in `tools/room-encounters.js` disconnects before both requests, checks for zero receipts, reconnects and opens a wild battle. It closes the last stream before readiness, verifies the neighbor sees BATTLE and WORLD for that spawn without private frames, then checks the abandoned receipt at turn zero. The subsequent full room sweep must reuse both opponents. The HTTP regressions in `test/wild.test.js` and `test/growth.test.js` also exercise failed local writes and a mismatched login. These checks run against the replacement server and do not establish original service behavior or Unity rendering.
 
+## Currency refresh during combat
+
+Android 2.41.0 sends `POST /session/player-details` with `session_id` and `include: ["currency"]`. Its [resource callback](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/battle-resource-refresh-contract.md) applies the fields present in the reply. Sending the collection can replace the Mortys referenced by a running battle. The [paired PHP emulator capture](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/android-currency-refresh.md) confirms continued play with that key omitted.
+
+Node now omits only `owned_morties` for that exact array in all profiles. The authenticated read still uses one database snapshot. It skips the collection and reservation queries. An empty list, duplicates, strings, numeric-key objects, other selectors and requests without `include` keep the full profile, including active deck ordering. The post-battle selector is `["currency","morties","attacks","decks","items","shiny_potion"]`.
+
+From pocket_mortys_nodejs run `node --test --test-name-pattern="currency refresh" test/wild.test.js`. It checks the shape before and between turns, spent AP, encounter state, session isolation and the full collection after capture. The [Android shell rehearsal](node-android-bootstrap.md) requests the wallet after a stream replacement and before ready, then compares post-capture and unfiltered profiles. Unity playback against Node and deliberately delayed client processing remain unverified.
+
 ## Signing in again during an encounter
 
 In the campaign profile, /user/login issues a fresh session ID. The server locks the account row while updating that ID and last-seen data. A failed login or failed write leaves the old session in place. After commit, the worker ends the previous stream, invalidates outstanding stream lookups for the retired session and drops its UDP registration and position. A replacement stream using the same session ID still preserves the battle.

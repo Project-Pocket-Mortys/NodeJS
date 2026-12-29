@@ -1494,7 +1494,7 @@ function projectLockProfile(user, deckRows) {
 
 // A profile may race a purchase, claim or trade. Use one nonlocking InnoDB
 // snapshot for authentication, all related inventories and the reward flag.
-async function loadPlayerSnapshot(session_id) {
+async function loadPlayerSnapshot(session_id, currencyOnly) {
     const db = await pool.getConnection();
     try {
         await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
@@ -1514,14 +1514,14 @@ async function loadPlayerSnapshot(session_id) {
             [avatarRows],
             [dexRows]
         ] = await Promise.all([
-            db.execute(`SELECT * FROM owned_morties WHERE player_id = ? ORDER BY owned_morty_id ASC`, [player_id]),
+            currencyOnly ? [[]] : db.execute(`SELECT * FROM owned_morties WHERE player_id = ? ORDER BY owned_morty_id ASC`, [player_id]),
             db.execute(`SELECT deck_id, owned_morty_ids FROM decks WHERE player_id = ?`, [player_id]),
             db.execute(`SELECT item_id, quantity FROM owned_items WHERE player_id = ?`, [player_id]),
             db.execute(`SELECT player_avatar_id FROM owned_avatars WHERE player_id = ? LIMIT 1`, [player_id]),
             db.execute(`SELECT morty_id, caught FROM mortydex WHERE player_id = ?`, [player_id])
         ]);
 
-        if (trading.enabled()) {
+        if (!currencyOnly && trading.enabled()) {
             const [reserved] = await db.execute(
                 'SELECT m.id FROM owned_morties m WHERE m.player_id=? AND ('+
                 'EXISTS (SELECT 1 FROM trades t WHERE t.morty_trade_id=m.owned_morty_id) OR '+
@@ -1544,12 +1544,14 @@ app.post('/session/player-details', async (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Access-Control-Allow-Origin', '*');
 
-    const { session_id } = req.body ?? {};
+    const { session_id, include } = req.body ?? {};
+    // Android rebuilds its battle members whenever owned_morties is present.
+    const currencyOnly = Array.isArray(include) && include.length===1 && include[0]==='currency';
     if (typeof session_id !== 'string' || !session_id) return res.status(401).json({ error: { code: "NOT_AUTHENTICATED" } });
 
     try {
         const {user,mortyRows,deckRows,itemRows,avatarRows,dexRows,permits,challenge_reward,potionEnd} =
-            await loadPlayerSnapshot(session_id);
+            await loadPlayerSnapshot(session_id,currencyOnly);
         const mortyMap = new Map();
 
         for (const row of mortyRows) {
@@ -1595,7 +1597,7 @@ app.post('/session/player-details', async (req, res) => {
             coupons: parseInt(user.coupons),
             permits,
             challenge_reward,
-            owned_morties: ownedMorties,
+            ...(!currencyOnly && {owned_morties:ownedMorties}),
 			morty_slots: user.morty_slots,
             active_deck_id: parseInt(user.active_deck_id),
             decks_owned: parseInt(user.decks_owned),
