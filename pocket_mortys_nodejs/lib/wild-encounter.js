@@ -112,6 +112,20 @@ function botRoster(spawn) {
     return {enemies,inputs};
 }
 
+// Only paid event receipts reserve the party across a worker restart.
+// Ordinary interrupted wild and bot encounters allow immediate retries.
+// Installations without an event profile do not need its optional tables.
+async function checkEventParty(db,player) {
+    const modes = [];
+    if (arena.enabled()) modes.push('EXISTS (SELECT 1 FROM pit_matches m WHERE m.battle_id=w.battle_id)');
+    if (raid.enabled()) modes.push('EXISTS (SELECT 1 FROM asteroid_matches m WHERE m.battle_id=w.battle_id)');
+    if (moving.enabled()) modes.push('EXISTS (SELECT 1 FROM moving_matches m WHERE m.battle_id=w.battle_id)');
+    if (!modes.length) return;
+    const [active] = await db.execute("SELECT 1 FROM wild_encounters w WHERE w.player_id=? AND w.outcome='ACTIVE' "+
+        "AND w.updated_at>NOW()-INTERVAL 181 SECOND AND ("+modes.join(' OR ')+") LIMIT 1",[player]);
+    check(!active.length);
+}
+
 async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidRequest,hunt,park}={}) {
     const scheduled = pit || raidRequest || hunt || park;
     let admission,admittedRows,legacyTrainer=false;
@@ -121,6 +135,7 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
     spawn.state = 'BATTLE';
     try {
         const payload = await transaction(pool,session,player,room,async (db,user,actions) => {
+            if (!pit && !raidRequest && !hunt) await checkEventParty(db,player);
             if (!bot) actions.WildMorty = 1;
             else {
                 legacyTrainer = !await trainerEnrolled(db,user);
@@ -471,4 +486,4 @@ async function move(pool,session,battle,request,spawn,project) {
         throw error;
     });
 }
-module.exports = {start,move,canReceiveBattle,previewBotMember,defaultBotMember,botFields};
+module.exports = {start,move,checkEventParty,canReceiveBattle,previewBotMember,defaultBotMember,botFields};

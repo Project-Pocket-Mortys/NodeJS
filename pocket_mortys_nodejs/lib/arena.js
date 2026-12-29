@@ -294,4 +294,4 @@ function install(app,pool,start,busy) {
         });
     }
 }
-module.exports = {wire,clock,snapshotHash,subscribe,playable,admit,combatWindow,record,install};
+module.exports = {enabled,wire,clock,snapshotHash,subscribe,playable,admit,combatWindow,record,install};

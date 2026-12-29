@@ -975,3 +975,51 @@ test('a lost raid worker leaves the paid hunt untouched until retry',async t=>{
     assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:3}]);
     assert.deepEqual(await sql('SELECT permits FROM asteroid_players'),[{permits:49}]);
 });
+
+for (const mode of ['wild','campaign bot','legacy bot']) test('interrupted raid reserves the party against '+mode,async t=>{
+    if (mode==='campaign bot') {
+        process.env.PM_NODE_BOTS='campaign-v1';
+        t.after(()=>{ delete process.env.PM_NODE_BOTS; });
+    }
+    const a=await trainer('Red');
+    assert.equal((await a.start()).status,200);
+    const old=a.battle().battle_id;
+    clearTimeout(env.battles.get(old).timeoutId);
+    env.battles.delete(old);
+    const bot=mode!=='wild';
+    const id=randomUUID();
+    const spawn={state:'WORLD',placement:[2,2],...(bot ? {bot_id:id,level:5,username:'Bot',
+        player_avatar_id:'AvatarRickDefault',owned_morties:[
+            {owned_morty_id:randomUUID(),morty_id:'MortyDefault',level:5,hp:20}
+        ]} : {wild_morty_id:id,morty_id:'MortyScruffy'})};
+    env.world.livePlayerPositions.set(a.player_id,{roomId:'Red',x:2,y:2});
+    (bot ? env.world.SpawnedBots : env.world.SpawnedMorties).set('Red',[spawn]);
+    const start=()=>bot ? a.call('session/battle-bot',{bot_id:id}) :
+        a.call('session/battle-wild-morty',{wild_morty_id:id});
+    const count=a.events.length;
+    assert.equal((await start()).status,409);
+    assert.equal(a.events.length,count);
+    assert.equal(spawn.state,'WORLD');
+    assert.deepEqual(await sql('SELECT battle_id,outcome FROM wild_encounters'),[{battle_id:old,outcome:'ACTIVE'}]);
+    await sql('UPDATE wild_encounters SET updated_at=NOW()-INTERVAL 182 SECOND WHERE battle_id=?',[old]);
+    assert.equal((await start()).status,200);
+    assert.equal(a.battle().battle_type,bot ? 'PvB' : 'PvWM');
+    assert.equal(a.battle().player.permits,49);
+    assert.equal(a.events.filter(([name])=>name==='battle:start').length,2);
+});
+
+test('another trainer raid and an interrupted ordinary wild battle allow an immediate wild retry',async ()=>{
+    const a=await trainer('Red'), b=await trainer('Blue');
+    assert.equal((await a.start()).status,200);
+    const wild=async ()=>{
+        const wild_morty_id=randomUUID();
+        env.world.SpawnedMorties.set('Blue',[{wild_morty_id,state:'WORLD',morty_id:'MortyScruffy',placement:[1,2]}]);
+        assert.equal((await b.call('session/battle-wild-morty',{wild_morty_id})).status,200);
+        return b.battle().battle_id;
+    };
+    const first=await wild();
+    clearTimeout(env.battles.get(first).timeoutId);
+    env.battles.delete(first);
+    assert.notEqual(await wild(),first);
+    assert.deepEqual(await sql('SELECT permits FROM asteroid_players'),[{permits:49}]);
+});

@@ -273,8 +273,7 @@ generated hunt opponent. The server sends no second battle start.
 
 This extends the Node recovery policy across modes. A recent unfinished
 wild or bot encounter can also delay event admission for up to 181 seconds
-after its last saved update. Ordinary wild and bot starts retain their
-existing restart behavior. A previously purchased hunt pass remains paid.
+after its last saved update. A previously purchased hunt pass remains paid.
 The check does not resume a battle or provide general multi-worker support.
 
 Run `node --test --test-name-pattern="lost (raid|pit) worker" test/raid.test.js`
@@ -282,6 +281,26 @@ from the server directory. These HTTP tests remove the in-memory battle,
 verify the saved encounter and wallet, then age the receipt and retry.
 They cover both directions between Fight Pit and raids and a raid followed
 by a paid hunt.
+
+### Returning to the world after an interrupted event
+
+With an event profile enabled, an ACTIVE encounter linked to one of its
+matches reserves the trainer's party for the same 181-second interval.
+Wild, bot and campaign quest starts check this before generating opponents
+or publishing a battle. A rejected request returns HTTP 409 and releases
+the spawn. A different trainer can continue playing. An ordinary wild or
+bot receipt alone still allows immediate restart.
+
+Campaign starts check inside the account transaction. The older room bot
+handler checks before assembling the battle and ignores expired receipts
+without changing them. Its in-memory reservation covers only this worker.
+Keep the same event profiles enabled across restarts. Disabled profiles
+do not query their optional match tables.
+
+The raid tests exercise both bot paths, wild entry, expiry, a second
+trainer and immediate wild retry. The Fight Pit and Moving Mortys tests
+also try a wild start while an event receipt survives in MariaDB.
+Run `node --test test/raid.test.js test/arena.test.js test/moving.test.js`.
 
 ## Generated room encounters and Android spawn events
 

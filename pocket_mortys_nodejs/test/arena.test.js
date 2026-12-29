@@ -326,6 +326,10 @@ test('a second worker cannot charge for an active match, and mismatched admissio
     env.battles.delete(id);
     try {
         assert.equal((await enter()).body.error.code,'SENT_INVITE_PENDING');
+        const wild_morty_id=randomUUID();
+        env.world.SpawnedMorties.set('pit',[{wild_morty_id,state:'WORLD',morty_id:'MortyScruffy',placement:[1,2]}]);
+        assert.equal((await post('/session/battle-wild-morty',{wild_morty_id})).status,409);
+        assert.equal(env.world.SpawnedMorties.get('pit')[0].state,'WORLD');
         assert.equal(await energy(),4);
         assert.equal((await sql('SELECT * FROM pit_matches')).length,1);
     } finally { env.battles.set(id,live); }

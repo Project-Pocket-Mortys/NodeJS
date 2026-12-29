@@ -5307,6 +5307,7 @@ app.post('/session/battle-bot', async (req, res) => {
             return res.json({success:true});
         }
 
+        await wild.checkEventParty(pool,playerId);
         // Safely parse owned_morties (handles string, array, undefined, null)
         let morties = [];
         try {

@@ -437,6 +437,10 @@ test('an interrupted hunt protects the current battle but releases it when its e
     // Simulate losing the worker while the encounter remains ACTIVE in MariaDB.
     clearTimeout(env.battles.get(old.battle_id).timeoutId);
     env.battles.delete(old.battle_id);
+    const wild_morty_id=randomUUID();
+    env.world.SpawnedMorties.set('hunt',[{wild_morty_id,state:'WORLD',morty_id:'MortyScruffy',placement:[1,2]}]);
+    assert.equal((await post('session/battle-wild-morty',{session_id,wild_morty_id})).status,409);
+    assert.equal(env.world.SpawnedMorties.get('hunt')[0].state,'WORLD');
     assert.equal((await start()).body.error.code,'PLAYER_ALREADY_IN_EVENT');
     const [original] = await sql('SELECT * FROM moving_passes');
     await sql('UPDATE moving_events SET grace_start=?,event_end=?',[now,now]);
