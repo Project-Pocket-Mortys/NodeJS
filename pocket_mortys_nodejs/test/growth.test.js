@@ -556,3 +556,27 @@ test('bot damage item consumes one stack, switches opponents and gives no interm
     assert.deepEqual(await query('SELECT * FROM bot_xp_awards'),[]);
     assert.equal((await f.move('RUN')).status,200);
 });
+
+test('a stale stream cannot receive a bot start and a dropped write frees the trainer',async t=>{
+    const f = await campaignBot(t,[5]);
+    assert.equal((await f.move('RUN')).status,200);
+    const {session_id,bot_id} = f;
+    const [{player_id}] = await query('SELECT player_id FROM users');
+    const send = env.world.activeSseConnections.get(player_id);
+    const start = ()=>post('/session/battle-bot',{session_id,bot_id});
+    const leaked = [];
+    env.world.activeSseConnections.set(player_id,{sessionHex:'old',sseSend:name=>leaked.push(name)});
+    assert.equal((await start()).status,409);
+    assert.deepEqual(leaked,[]);
+    assert.equal(f.spawn.state,'WORLD');
+    assert.deepEqual(await query('SELECT outcome FROM wild_encounters'),[{outcome:'RUN'}]);
+    env.world.activeSseConnections.set(player_id,()=>false);
+    assert.equal((await start()).status,409);
+    assert.equal(f.spawn.state,'WORLD');
+    assert.equal(env.battles.size,0);
+    assert.deepEqual(await query('SELECT outcome FROM wild_encounters WHERE battle_id<>?',[f.battle_id]),[{outcome:'ABANDONED'}]);
+    assert.deepEqual(await query('SELECT * FROM bot_xp_awards'),[]);
+    env.world.activeSseConnections.set(player_id,send);
+    assert.equal((await start()).status,200);
+    assert.equal(f.spawn.state,'BATTLE');
+});

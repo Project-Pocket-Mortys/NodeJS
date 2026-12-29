@@ -560,3 +560,35 @@ test('generated room opponents occupy separate tiles before and after a capture'
         await join();
     }
 });
+
+test('a disconnected wild retry leaves the spawn free and a reconnected trainer can start',async t=>{
+    const f = await encounter(t);
+    const owner = await stream(t,session);
+    await owner.close();
+    await until(async ()=>(await f.record()).outcome==='ABANDONED' && f.spawn.state==='WORLD');
+    const count = f.publicEvents.length;
+    assert.equal((await f.start()).status,409);
+    assert.equal(f.spawn.state,'WORLD');
+    assert.equal(env.battles.size,0);
+    assert.equal(f.publicEvents.length,count);
+    assert.deepEqual(await query('SELECT outcome FROM wild_encounters'),[{outcome:'ABANDONED'}]);
+    const current = await stream(t,session);
+    assert.equal((await f.start()).status,200);
+    await until(()=>current.messages.some(([name])=>name==='battle:start'));
+    assert.equal(env.battles.size,1);
+    assert.equal(await f.stock(),1);
+});
+
+test('wild start write failure frees the spawn without consuming a chip',async t=>{
+    const f = await encounter(t);
+    assert.equal((await f.move({type:'RUN'})).status,200);
+    const send = env.world.activeSseConnections.get(f.player_id);
+    env.world.activeSseConnections.set(f.player_id,()=>false);
+    assert.equal((await f.start()).status,409);
+    assert.equal(env.battles.size,0);
+    assert.equal(f.spawn.state,'WORLD');
+    assert.deepEqual(await query('SELECT outcome FROM wild_encounters WHERE battle_id<>?',[f.battle_id]),[{outcome:'ABANDONED'}]);
+    assert.equal(await f.stock(),1);
+    env.world.activeSseConnections.set(f.player_id,send);
+    assert.equal((await f.start()).status,200);
+});

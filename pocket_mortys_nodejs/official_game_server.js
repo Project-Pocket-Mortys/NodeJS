@@ -3283,7 +3283,10 @@ app.post('/session/battle-wild-morty', async (req, res) => {
         if (growth.enabled()) {
             const payload = await wild.start(pool,sessionId,playerId,roomId,wildPayload,projectOwnedMorty);
             broadcastRoomSSE(roomId,'room:wild-morty-state-changed',{wild_morty_id:wildMortyIdInput,state:'BATTLE'});
-            sendPrivateSSE(playerId,'battle:start',payload);
+            if (!deliverBattleStart(payload)) {
+                await expireCampaignBattle(Battles.get(payload.battle_id),'undelivered',true);
+                return res.status(409).json({success:false});
+            }
             return res.json({success:true});
         }
 
@@ -3601,7 +3604,12 @@ function finishCampaignBattle(battle,spawn,replace) {
     broadcastRoomSSE(room_id,'room:user-state-changed',{player_id,state:'WORLD'});
 }
 
-async function expireCampaignBattle(battle,reason='timer') {
+function deliverBattleStart(payload) {
+    const {player_id,_meta} = payload.player;
+    return wild.canReceiveStart(player_id,_meta.session_id) && sendPrivateSSE(player_id,'battle:start',payload);
+}
+
+async function expireCampaignBattle(battle,reason='timer',partyReserved=false) {
     const {battle_id,player_id,room_id} = battle;
     const deadline = battle.deadline ?? battle.readyBy;
     if (Battles.get(battle_id) !== battle) return;
@@ -3614,8 +3622,9 @@ async function expireCampaignBattle(battle,reason='timer') {
         if (!deadline) return;
         if (deadline > Date.now()) return retry(deadline-Date.now());
     }
-    const release = reserveParty(player_id);
-    if (!release) return retry(200);
+    // A failed start is settled under the caller's reservation. Timer retries acquire their own.
+    const release = partyReserved ? null : reserveParty(player_id);
+    if (!partyReserved && !release) return retry(200);
     try {
         const [result] = await pool.execute(
             "UPDATE wild_encounters SET outcome='ABANDONED' WHERE battle_id=? AND turn_number=? AND outcome='ACTIVE'",
@@ -3629,7 +3638,7 @@ async function expireCampaignBattle(battle,reason='timer') {
     } catch (err) {
         console.error('Wild timeout failed',err.code);
         if (Battles.has(battle_id)) retry(2000);
-    } finally { release(); }
+    } finally { release?.(); }
 }
 
 app.post('/session/battle/ready', async (req, res) => {
@@ -6726,7 +6735,10 @@ app.post('/session/battle-bot', async (req, res) => {
         if (growth.enabled() && process.env.PM_NODE_BOTS === 'campaign-v1') {
             if (!Number.isFinite(botDistance)) return res.status(403).json({success:false});
             const payload = await wild.start(pool,sessionId,playerId,roomId,botPayload,projectOwnedMorty,true);
-            sendPrivateSSE(playerId,'battle:start',payload);
+            if (!deliverBattleStart(payload)) {
+                await expireCampaignBattle(Battles.get(payload.battle_id),'undelivered',true);
+                return res.status(409).json({success:false});
+            }
             broadcastRoomSSE(roomId,'room:bot-state-changed',{bot_id:botIdInput,state:'BATTLE'});
             return res.json({success:true});
         }
@@ -7506,31 +7518,20 @@ async function startEventBattle(options) {
     const {player_id,room_id} = rows[0];
     const release = reserveParty(player_id);
     if (!release) throw new Rejection(409,'SENT_INVITE_PENDING');
-    // The HTTP response has no battle ID. Only this session's live SSE can deliver it.
-    const canReceive = ()=>{
-        const stream = activeSseConnections.get(String(player_id));
-        return typeof stream==='function' || (stream?.sessionHex===session_id.replaceAll('-','') &&
-            typeof stream.sseSend==='function' && (stream.writable?.() ?? true));
-    };
-    let undelivered;
     try {
         const spawn = !options.pit ? {state:'WORLD'} : {bot_id:is_tutorial ? 'B0700000-0000-0000-0000-000000000001' : crypto.randomUUID(),
             state:'WORLD',username:'Fight Pit Trainer',player_avatar_id:'AvatarRickDefault',placement:[0,0]};
-        const {payload,response} = await wild.start(pool,session_id,player_id,room_id,spawn,projectOwnedMorty,true,
-            {...options,canReceive});
+        const {payload,response} = await wild.start(pool,session_id,player_id,room_id,spawn,projectOwnedMorty,true,options);
         const battle = Battles.get(payload.battle_id);
         waitForEventReady(battle);
-        if (!canReceive() || !sendPrivateSSE(player_id,'battle:start',payload)) {
+        if (!deliverBattleStart(payload)) {
             // COMMIT already succeeded. Apply normal disconnect settlement.
-            undelivered = battle;
+            await expireCampaignBattle(battle,'undelivered',true);
         } else {
             broadcastRoomSSE(room_id,'room:user-state-changed',{player_id,state:'BATTLE'});
         }
         return response;
-    } finally {
-        release();
-        if (undelivered) await expireCampaignBattle(undelivered,'undelivered');
-    }
+    } finally { release(); }
 }
 
 app.post('/arena/events/list', (req, res) => {
