@@ -138,7 +138,10 @@ async function claim(db,user,id) {
         [user.id,id]);
     check(updated.affectedRows === 1);
     const reward = await grant(db,user,row);
-    return {challenge_reward:await available(db,user.id),challenge:wire({...row,claimed_at:true}),reward};
+    const challenge_reward = await available(db,user.id);
+    // A grant can wait for an inventory lock across daily or weekly rollover.
+    check(await timestamp(db) < row.ends_at);
+    return {challenge_reward,challenge:wire({...row,claimed_at:true}),reward};
 }
 
 function install(app,pool,privateSend) {

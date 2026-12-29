@@ -446,3 +446,44 @@ test('profile reads one committed wallet, item stack and challenge state during 
     assert.deepEqual(await snapshot(async ()=>assert.equal((await claim(id)).status,200)),[750,serum,true]);
     assert.deepEqual(await snapshot(),[950,serum,false]);
 });
+
+for (const [kind,template] of [['daily','ChallengeCraft'],['daily','ChallengeItemPurchaseNumber'],['weekly','ChallengeSpendGrind']])
+test(template+' rolls back a reward crossing UTC reset and rotates the board',async t=>{
+    const {target} = catalog[kind].templates[template];
+    const id = await seed(template,target,kind);
+    const [{ends_at}] = await sql('SELECT ends_at FROM challenge_assignments WHERE challenge_id=?',[id]);
+    // Hold a single session clock across sequential HTTP requests, including the retry.
+    const db = await env.pool.getConnection();
+    const acquire = t.mock.method(env.pool,'getConnection',async ()=>db);
+    const release = t.mock.method(db,'release',()=>{});
+    const execute = db.execute.bind(db);
+    let staged = false;
+    try {
+        await db.query('SET timestamp=?',[ends_at-1]);
+        t.mock.method(db,'execute',async (statement,params)=>{
+            const result = await execute(statement,params);
+            if (/^(INSERT INTO owned_items|UPDATE users SET (coins|coupons)=)/.test(statement)) {
+                staged = result[0].affectedRows===1;
+                await db.query('SET timestamp=?',[ends_at]);
+            }
+            return result;
+        });
+        const response = await claim(id);
+        assert.ok(staged);
+        assert.deepEqual(response,{status:409,body:{error:{code:'FAILED'}}});
+        assert.equal((await claim(id)).status,409);
+        const next = await list();
+        assert.equal(next.status,200);
+        assert.equal(next.body.length,9);
+        assert.ok(next.body.every(row=>row.challenge_id!==id && row.progress===0));
+        assert.deepEqual(events,[]);
+    } finally {
+        acquire.mock.restore();
+        release.mock.restore();
+        db.destroy();
+    }
+    assert.deepEqual(await sql('SELECT claimed_at,progress FROM challenge_assignments WHERE challenge_id=?',[id]),
+        [{claimed_at:null,progress:target}]);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users WHERE id=?',[user_id]),[{coins:1000,coupons:5}]);
+    assert.deepEqual(await sql('SELECT * FROM owned_items'),[]);
+});

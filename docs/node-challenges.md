@@ -30,6 +30,12 @@ POST /session/challenge/list with session_id returns an array of challenge_id, t
 
 POST /session/challenge/claim-reward also takes challenge_id. It returns challenge_reward, challenge and reward with type, amount, amount_received, absolute quantity and item_id for items. Missing inputs return 400, invalid sessions 401, unknown or foreign IDs 404 and expired, incomplete, duplicate or blocked claims 409. The account lock and conditional claim update protect the grant. A stack exceeding ten rolls back the claim so the owner can retry before expiry.
 
+### Claims across UTC reset
+
+The isolated server checks the assignment deadline when reserving the claim and again after the payout writes and pending-reward lookup. A request that reaches the second check at or after expiry returns HTTP 409 with FAILED. The transaction restores the original completed assignment with no claim timestamp and reverses the entire grant. The expired ID remains ineligible. The next list draws a fresh board. This applies the chosen UTC rule through the final check before commit. A commit already sent to MariaDB cannot be withdrawn.
+
+Run `node --test --test-name-pattern="crossing UTC reset" test/challenges.test.js` to exercise daily Craft and PurchaseItemNumber and weekly SpendGrind. The tests advance one disposable MariaDB connection from one second before expiry to the exact reset after staging the item, coin or coupon write. They retry the expired ID, reload assignments and inspect the saved balances, stock and claim record. The host clock stays unchanged.
+
 ## Reproduce
 
 From pocket_mortys_nodejs with dependencies installed and Docker running, use the sibling PHP checkout for regeneration only.
