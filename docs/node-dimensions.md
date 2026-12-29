@@ -237,6 +237,26 @@ interrupted invitation, six Meeseeks knockouts, reconnects, three stored
 wins and the separate first-visit award. Unity rendering, actual sprite
 matches, ordinary combat balance and old partial quest saves remain open.
 
+### Ordinary attacks, defeat and replay
+
+Run `node --test --test-name-pattern=ordinary test/park-peer.test.js`
+from the server directory. The HTTP test opens a fresh private SSE stream
+for each invitation and uses Outburst and forced switches. A level-5 starter
+wins the first battle, carries damage into the second and faints. Player
+details must show the HP and AP changes. Stage three and the avatar claim
+remain locked, while the first victory stays recorded.
+
+After healing, the test adds three level-5 MortyDefault reserves through the
+storage helper and selects the party through deck edit. The trainer wins
+stage two, heals and finishes stage three with a forced switch. Each terminal
+turn must match its MariaDB outcome and turn count. A late move cannot
+advance the quest. Only the first claim returns AvatarDrXenonBloom.
+
+The test seeds trainer level 10 and world 6, fixes random draws at their
+midpoint and uses the optional peer teams. It exercises Node combat and
+checkpoint recovery. Original roster selection, difficulty and Unity
+presentation remain open.
+
 ### Interactive Park rehearsal
 
 The isolated launcher accepts `--park-fixture` for a disposable test account
