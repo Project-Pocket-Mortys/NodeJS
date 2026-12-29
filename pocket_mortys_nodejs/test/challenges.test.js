@@ -817,3 +817,61 @@ test('friend sender can use the final reserved slot when the recipient accepts',
     assert.deepEqual(sent,[]);
     assert.equal(friends.length,100);
 });
+
+// Advance only the HTTP connection's clock after the first completed action.
+// Both owners of a friendship still receive credit for the same board day.
+for (const scenario of ['daily only','weekly still live','unrelated weekly','Monday','friend approval'])
+test('completion alert crossing reset: '+scenario,async t=>{
+    const reset=Date.parse(scenario==='Monday'?'2026-12-28T00:00:00Z':'2026-12-29T00:00:00Z')/1000;
+    const friend=scenario==='friend approval';
+    const daily=await seed(friend?'ChallengeFriend':'ChallengeItemPurchaseNumber',friend?0:2);
+    if (friend) {
+        const [{id}]=await sql("SELECT id FROM users WHERE player_id='q'");
+        await seed('ChallengeFriend',0,'daily',id);
+        assert.equal((await invite()).status,200);
+    }
+    const unrelated=scenario==='unrelated weekly';
+    const weekly=unrelated ? await seed('ChallengeWildMorty75',75,'weekly') :
+        await seed('ChallengeSpendGrind',scenario==='daily only'?0:4750,'weekly');
+    await sql('UPDATE challenge_assignments SET ends_at=IF(is_daily,?,?)',[reset,periods(reset-1).weekly]);
+    events.length=0;
+    const db=await env.pool.getConnection();
+    const acquire=t.mock.method(env.pool,'getConnection',async()=>db);
+    const release=t.mock.method(db,'release',()=>{});
+    const execute=db.execute.bind(db);
+    let crossed=false;
+    try {
+        await db.query('SET timestamp=?',[reset-1]);
+        t.mock.method(db,'execute',async (statement,params)=>{
+            const result=await execute(statement,params);
+            if (!crossed && statement.startsWith('UPDATE challenge_assignments SET progress=')) {
+                crossed=true;
+                await db.query('SET timestamp=?',[reset]);
+            }
+            return result;
+        });
+        assert.equal((await (friend?respond(true):buy())).status,200);
+        assert.equal(crossed,true);
+        const live=scenario==='weekly still live';
+        assert.deepEqual(events.filter(([,name])=>name==='challenge:complete'),live?[['p','challenge:complete','[]']]:[]);
+        assert.equal((await post('player-details')).body.challenge_reward,live || unrelated);
+        assert.equal((await claim(daily)).status,409);
+        if (live || unrelated) assert.equal((await claim(weekly)).status,200);
+        const fresh=await list();
+        const nextDay=fresh.body.filter(r=>r.is_daily);
+        assert.equal(nextDay.length,5);
+        assert.ok(nextDay.every(r=>r.progress===0));
+        assert.equal(fresh.body.some(r=>r.challenge_id===weekly),scenario!=='Monday');
+    } finally {
+        acquire.mock.restore();
+        release.mock.restore();
+        db.destroy();
+    }
+    if (friend) {
+        assert.deepEqual(await sql('SELECT pending FROM friend_list'),[{pending:'false'}]);
+        assert.equal((await sql('SELECT challenge_id FROM challenge_assignments WHERE ends_at=? AND progress=target',[reset])).length,2);
+    } else {
+        assert.deepEqual(await sql('SELECT coins FROM users WHERE id=?',[user_id]),[{coins:unrelated?1750:750}]);
+        assert.deepEqual(await sql('SELECT item_id,quantity FROM owned_items'),[{item_id:'ItemSerum',quantity:1}]);
+    }
+});

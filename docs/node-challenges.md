@@ -46,6 +46,29 @@ POST /session/challenge/list with session_id returns an array of challenge_id, t
 
 POST /session/challenge/claim-reward also takes challenge_id. It returns challenge_reward, challenge and reward with type, amount, amount_received, absolute quantity and item_id for items. Missing inputs return 400, invalid sessions 401, unknown or foreign IDs 404 and expired, incomplete, duplicate or blocked claims 409. The account lock and conditional claim update protect the grant. A stack exceeding ten rolls back the claim so the owner can retry before expiry.
 
+### Completion alerts across UTC reset
+
+The board timestamp determines which assignments receive progress. After
+writing progress, Node compares database time with the latest expiry among
+the objectives completed by this action. If all have expired it suppresses
+the private `challenge:complete` alert. An older unclaimed reward alone
+does not justify another notification. The purchase or friend approval
+still commits, and no credit transfers to the next day.
+
+A purchase completing both daily and weekly objectives still sends one
+alert on a weekday reset while the weekly reward remains available. At
+Monday midnight UTC both expire. Friendship approval uses one timestamp
+to assign credit to both players and a second shared timestamp to check
+their new completions after both writes. Delivery follows successful
+commit. The check cannot guarantee a message arrives before expiry if
+commit or network delivery takes longer.
+
+Run `node --test --test-name-pattern=alert.crossing test/challenges.test.js`
+from the server directory. The tests move a disposable MariaDB session to
+midnight on the first progress write. They verify private notifications,
+the pending flag, claim eligibility, next-day assignments and the original
+transaction's persistent effects. This is a Node consistency rule.
+
 ### Claims across UTC reset
 
 The isolated server checks the assignment deadline when reserving the claim and again after the payout writes and pending-reward lookup. A request that reaches the second check at or after expiry returns HTTP 409 with FAILED. The transaction restores the original completed assignment with no claim timestamp and reverses the entire grant. The expired ID remains ineligible. The next list draws a fresh board. This applies the chosen UTC rule through the final check before commit. A commit already sent to MariaDB cannot be withdrawn.

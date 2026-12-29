@@ -83,10 +83,10 @@ async function available(db,id) {
     return rows.length > 0;
 }
 
-async function advance(db,user,actions,now) {
-    if (!enabled() || !Object.values(actions).some(n => n>0)) return false;
+async function advanceAndGetExpiry(db,user,actions,now) {
+    if (!enabled() || !Object.values(actions).some(n => n>0)) return 0;
     const rows = await boards(db,user,now);
-    let completed = false;
+    let latestExpiry = 0;
     for (const row of rows) {
         if (row.claimed_at !== null || row.progress >= row.target || !Object.hasOwn(actions,row.tag)) continue;
         const amount = actions[row.tag];
@@ -96,9 +96,16 @@ async function advance(db,user,actions,now) {
         const [result] = await db.execute('UPDATE challenge_assignments SET progress=? WHERE challenge_id=? AND user_id=? AND progress=?',
             [next,row.challenge_id,user.id,row.progress]);
         check(result.affectedRows === 1);
-        if (next === row.target) completed = true;
+        if (next === row.target) latestExpiry = Math.max(latestExpiry,row.ends_at);
     }
-    return completed;
+    return latestExpiry;
+}
+
+// Progress belongs to the board sampled at action time. Only announce a
+// newly completed reward still available after the progress writes.
+async function advance(db,user,actions,now) {
+    const until = await advanceAndGetExpiry(db,user,actions,now);
+    return until>0 && await timestamp(db)<until;
 }
 
 // A failed write or failed commit must never notify the client.
@@ -118,10 +125,12 @@ async function commitFriendship(db,members) {
     const now = await timestamp(db);
     const completed = [];
     for (const member of members) {
-        if (await advance(db,member,{FriendAdd:1},now)) completed.push(member);
+        const until = await advanceAndGetExpiry(db,member,{FriendAdd:1},now);
+        if (until) completed.push({member,until});
     }
+    const at = completed.length ? await timestamp(db) : now;
     await db.commit();
-    for (const member of completed) alertOwner(member);
+    for (const {member,until} of completed) if (at<until) alertOwner(member);
 }
 
 function alertOwner(user) {
