@@ -1,6 +1,7 @@
 'use strict';
 const {Rejection} = require('./shop');
 const {accountAction,inBattle} = require('./evolution');
+const {decodeAttacks} = require('./attacks');
 const {flags} = require('./wild-effects');
 const maxima = new Map(Object.entries(require('./attack-ap.json')));
 const healing = new Map([
@@ -85,9 +86,7 @@ async function spendChip(db,user) {
 async function apply(db,row,item,target) {
     if (rocks.has(item)) {
         // Projection tolerates legacy formats for display. Validate raw balances before writing.
-        let raw;
-        try { raw = JSON.parse(row.attacks_array); }
-        catch { throw new Rejection(409,'FAILED'); }
+        const raw = decodeAttacks(row.attacks_array);
         requireEffect(Array.isArray(raw) && raw.every(m => m && typeof m.attack_id === 'string' &&
             Number.isInteger(m.position) && Number.isInteger(m.pp)));
         target.owned_attacks = raw;

@@ -422,3 +422,14 @@ test('default bot entry preserves the no-deck fallback and rejects duplicate dec
     await begin();
     assert.equal(frames[0][1].player.active_owned_morty,'lead');
 });
+
+test('single saved attack spends one AP in default bot combat',async()=>{
+    const slot={attack_id:'AttackOutburst',position:2,pp:1,pp_stat:12};
+    await sql("UPDATE owned_morties SET attacks_array=? WHERE player_id='p'",[JSON.stringify(slot)]);
+    await begin();
+    assert.deepEqual(frames[0][1].player.owned_morties[0].owned_attacks,[slot]);
+    await ready();
+    assert.equal((await move()).status,200);
+    const [saved]=await sql("SELECT attacks_array FROM owned_morties WHERE player_id='p'");
+    assert.deepEqual(JSON.parse(saved.attacks_array),[{...slot,pp:0}]);
+});

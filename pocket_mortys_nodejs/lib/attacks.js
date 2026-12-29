@@ -12,11 +12,25 @@ function validate(id,pp) {
     const max = maxima.get(id);
     check(max > 0 && Number.isInteger(pp) && pp >= 0 && pp <= max);
 }
-function slots(row,{repairMaxima=false}={}) {
-    let moves;
-    try { moves = JSON.parse(row.attacks_array); }
-    catch { throw new Rejection(409,'FAILED'); }
-    check(Array.isArray(moves) && moves.length > 0 && moves.length <= 4);
+// MySQL can return decoded JSON. Older rows can contain one attack instead of an array.
+function decodeAttacks(value) {
+    if (typeof value === 'string') {
+        try { value = JSON.parse(value || '[]'); }
+        catch { throw new Rejection(409,'FAILED'); }
+    }
+    if (value == null) return [];
+    if (Array.isArray(value)) return value;
+    check(typeof value.attack_id === 'string');
+    return [value];
+}
+
+function slots(row,{repairMaxima=false,legacyHeal=false}={}) {
+    const moves = decodeAttacks(row.attacks_array).map((move,index)=>{
+        check(move && typeof move === 'object');
+        const position = legacyHeal ? move.position ?? index : move.position;
+        return {...move,position};
+    });
+    check((legacyHeal || moves.length > 0) && moves.length <= 4);
     const ids = new Set(), positions = new Set();
     for (const move of moves) {
         check(move && Number.isInteger(move.position) && move.position >= 0 && move.position < 4);
@@ -54,17 +68,7 @@ async function legacyHistory(db,row,saved,ids) {
 }
 
 async function editLegacy(db,row,ids) {
-    let saved = row.attacks_array;
-    if (typeof saved === 'string') {
-        try { saved = JSON.parse(saved || '[]'); }
-        catch { throw new Rejection(409,'FAILED'); }
-    }
-    // Older player details also accept a single attack object.
-    if (saved == null) saved = [];
-    if (!Array.isArray(saved)) {
-        check(typeof saved.attack_id === 'string');
-        saved = [saved];
-    }
+    const saved = decodeAttacks(row.attacks_array);
     const history = await legacyHistory(db,row,saved,ids);
     const next = [];
     ids.forEach((attack_id,position) => {
@@ -178,4 +182,4 @@ async function spend(db,row,active,moveId,{repairMaxima=false}={}) {
     return moves;
 }
 
-module.exports = {installAttacks,slots,spend};
+module.exports = {installAttacks,slots,spend,decodeAttacks};

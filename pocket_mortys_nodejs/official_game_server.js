@@ -13,7 +13,7 @@ const udpServer = dgram.createSocket('udp4');
 const {livePlayerPositions, activeSseConnections, activeRoomSseConnections, SpawnedMorties, SpawnedItems, SpawnedBots, Battles} = require('./lib/world');
 const wild = require('./lib/wild-encounter');
 const {resolveAttack,legacyBotTrainerXp} = require('./lib/battle-xp');
-const {installAttacks,slots} = require('./lib/attacks');
+const {installAttacks,slots,decodeAttacks} = require('./lib/attacks');
 const challenges = require('./lib/challenges');
 const {UnknownCommit} = require('./lib/commit-receipt');
 const moving = require('./lib/moving');
@@ -1376,7 +1376,7 @@ function projectOwnedMorty(row) {
     let ownedAttacks = [];
 
     try {
-        ownedAttacks = JSON.parse(row.attacks_array || "[]").map(a => ({
+        ownedAttacks = decodeAttacks(row.attacks_array).map(a => ({
             attack_id: String(a.attack_id),
             position: parseInt(a.position),
             pp: parseInt(a.pp),
@@ -3250,13 +3250,7 @@ app.post('/session/battle-wild-morty', async (req, res) => {
             attacksByOwnedMorty[oid] = [];
 
             try {
-                let attacks = a.attacks_array || [];
-
-                // MySQL JSON columns may already be objects
-                if (typeof attacks === "string") {
-                    attacks = JSON.parse(attacks);
-                }
-
+                const attacks = decodeAttacks(a.attacks_array);
                 for (const attack of attacks) {
                     attacksByOwnedMorty[oid].push({
                         attack_id: String(attack.attack_id),
@@ -5688,29 +5682,6 @@ app.post('/session/heal', async (req, res) => {
         catch { return []; }
     };
 
-    const parseAttacksArray = (rawAttacks) => {
-        if (!rawAttacks) return [];
-        let parsed = rawAttacks;
-        if (typeof rawAttacks === 'string') {
-            try {
-                parsed = JSON.parse(rawAttacks);
-            } catch (e) {
-                return [];
-            }
-        }
-        if (!Array.isArray(parsed)) return [];
-
-        return parsed.map((a, idx) => {
-            const maxPp = Number(a.pp_stat ?? a.max_pp ?? a.pp ?? 0);
-            return {
-                attack_id: String(a.attack_id || ''),
-                pp: Number(a.pp ?? maxPp),
-                pp_stat: maxPp,
-                position: Number(a.position ?? idx)
-            };
-        });
-    };
-
     let connection, release;
 
     try {
@@ -5774,7 +5745,7 @@ app.post('/session/heal', async (req, res) => {
         // 3b) Update each Morty's HP to hp_stat and restore PP in attacks_array JSON array
         for (const row of rowsToHeal) {
             const verified = growth.enabled() && await growth.read(connection,row);
-            const attacks = verified ? slots(row,{repairMaxima:true}) : parseAttacksArray(row.attacks_array);
+            const attacks = slots(row,{repairMaxima:true,legacyHeal:!verified});
             const healedAttacks = attacks.map(att => ({
                 attack_id: att.attack_id,
                 pp: att.pp_stat, // Restore PP to full
@@ -5828,7 +5799,7 @@ app.post('/session/heal', async (req, res) => {
                 is_trading_locked: toBool(m.is_trading_locked),
                 fight_pit_id: toNull(m.fight_pit_id),
                 evolution_points: Number(m.evolution_points || 0),
-                owned_attacks: parseAttacksArray(m.attacks_array).map(a => ({
+                owned_attacks: decodeAttacks(m.attacks_array).map(a => ({
                     attack_id: a.attack_id,
                     position: a.position,
                     pp: a.pp_stat, // Returns fully healed PP
@@ -6026,18 +5997,7 @@ app.post('/session/battle-bot', async (req, res) => {
             attacksByOwnedMorty[oid] = [];
 
             try {
-                let attacks = a.attacks_array || [];
-
-                // MySQL JSON columns can come back as an object/array
-                // or as a JSON string depending on configuration.
-                if (typeof attacks === "string") {
-                    attacks = JSON.parse(attacks);
-                }
-
-                if (!Array.isArray(attacks)) {
-                    attacks = [];
-                }
-
+                const attacks = decodeAttacks(a.attacks_array);
                 attacksByOwnedMorty[oid] = attacks
                     .map(attack => ({
                         attack_id: String(attack.attack_id || ""),

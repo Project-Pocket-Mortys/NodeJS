@@ -686,3 +686,62 @@ test('disconnect after the default dex insert rolls back the sighting before pub
     assert.equal(spawn.state,'WORLD');
     assert.equal(env.battles.size,0);
 });
+
+test('single saved attack survives details, wild turns, a rock and full healing',async t=>{
+    await move({type:'RUN'});
+    t.mock.method(Math,'random',()=>0);
+    const slot={attack_id:'AttackOutburst',position:3,pp:2,pp_stat:2};
+    const stage=()=>sql('UPDATE owned_morties SET attacks_array=?',[JSON.stringify(slot)]);
+    const details=async()=>(await post('player-details')).body.owned_morties[0].owned_attacks;
+    await stage();
+    assert.deepEqual(await details(),[slot]);
+    frames.length=0;
+    assert.equal((await wildStart()).status,200);
+    const start=frames.find(([name])=>name==='battle:start')[1];
+    battle_id=start.battle_id;
+    assert.deepEqual(start.player.owned_morties[0].owned_attacks,[slot]);
+    await ready();
+    assert.equal((await attack()).status,200);
+    assert.equal((await move({type:'RUN'})).status,200);
+    assert.deepEqual(await details(),[{...slot,pp:1,pp_stat:12}]);
+    await stage();
+    await give('ItemPlutonicRock');
+    const rock=await post('use-item',{item_id:'ItemPlutonicRock',owned_morty_id:'lead'});
+    assert.equal(rock.status,200);
+    assert.deepEqual(await details(),[{...slot,pp:8,pp_stat:12}]);
+    assert.equal(await count('ItemPlutonicRock'),0);
+    await stage();
+    const healed=await post('heal');
+    assert.equal(healed.status,200);
+    assert.deepEqual(healed.body.owned_morties[0].owned_attacks,[{...slot,pp:12,pp_stat:12}]);
+    assert.deepEqual(await details(),healed.body.owned_morties[0].owned_attacks);
+});
+
+test('legacy healing repairs stale maxima and rolls back damaged reserve slots',async()=>{
+    await withReserve(2,1);
+    await move({type:'RUN'});
+    const slot={attack_id:'AttackOutburst',position:2,pp:1,pp_stat:99};
+    await sql("UPDATE owned_morties SET attacks_array=? WHERE owned_morty_id='lead'",[JSON.stringify([slot])]);
+    for (const raw of ['{',JSON.stringify([slot,slot]),JSON.stringify({...slot,pp:13})]) {
+        await sql("UPDATE owned_morties SET attacks_array=? WHERE owned_morty_id='bench'",[raw]);
+        const read=()=>sql('SELECT id,hp,attacks_array FROM owned_morties ORDER BY id');
+        const before=await read();
+        assert.equal((await post('heal')).status,409);
+        assert.deepEqual(await read(),before);
+    }
+    await sql("UPDATE owned_morties SET attacks_array='[]' WHERE owned_morty_id='bench'");
+    const result=await post('heal');
+    assert.equal(result.status,200);
+    assert.deepEqual(result.body.owned_morties.map(m=>m.owned_attacks),[[{...slot,pp:12,pp_stat:12}],[]]);
+});
+
+test('driver-decoded slots are read without mutation and only legacy healing fills missing positions',()=>{
+    const {slots}=require('../lib/attacks');
+    const single=Object.freeze({attack_id:'AttackOutburst',pp:1,pp_stat:4});
+    const repaired={...single,position:0,pp_stat:12};
+    for (const attacks_array of [single,[single]]) {
+        assert.throws(()=>slots({attacks_array},{repairMaxima:true}),/FAILED/);
+        assert.deepEqual(slots({attacks_array},{repairMaxima:true,legacyHeal:true}),[repaired]);
+    }
+    assert.throws(()=>slots({attacks_array:[]},{repairMaxima:true}),/FAILED/);
+});
