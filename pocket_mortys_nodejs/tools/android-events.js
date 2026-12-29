@@ -5,35 +5,35 @@ const {clock} = require('../lib/arena');
 const {eventId} = require('../lib/raid');
 
 // Only invoked after the Android launcher creates its own empty tmpfs database.
-async function prepare(pool) {
+async function prepare(pool,root='MortyBacterium') {
     // Registration needs the funds before login. Asset loading and the terms
     // screen can take longer than the entire admission window.
     await pool.query('ALTER TABLE users ALTER COLUMN coins SET DEFAULT 1000, ALTER COLUMN coupons SET DEFAULT 5');
     console.log('Test accounts start with 1000 coins and 5 coupons. Events start at first valid login.');
     let start;
-    return ()=>start ??= schedule(pool).catch(error=>{
+    return ()=>start ??= schedule(pool,root).catch(error=>{
         start=undefined;
         throw error;
     });
 }
 
-async function schedule(pool) {
+async function schedule(pool,root) {
     const db=await pool.getConnection();
     try {
         await db.beginTransaction();
         // A lost commit reply can leave all three calendars already saved.
         const [saved]=await db.execute('SELECT event_id FROM asteroid_events WHERE event_id=?',[eventId]);
-        if (!saved.length) await insertCalendars(db);
+        if (!saved.length) await insertCalendars(db,root);
         await db.commit();
     } catch (error) {
         db.destroy();
         throw error;
     }
     db.release();
-    console.log('Three isolated events active for one hour.');
+    console.log('Three isolated events active for one hour. Hunt reward',root);
 }
 
-async function insertCalendars(db) {
+async function insertCalendars(db,root) {
     const now = await clock(db);
     const seconds = Math.floor(now/1000);
     const dates = {visible_at:now,starts_at:now,closes_at:now+3600000,
@@ -41,7 +41,7 @@ async function insertCalendars(db) {
     await db.query('INSERT INTO pit_events SET ?',{event_id:randomUUID(),...dates,kickout_at:now+3900000});
     await db.query('INSERT INTO asteroid_events SET ?',{event_id:eventId,shard_id:randomUUID(),
         ...dates,cleanup_at:now+3900000});
-    await db.query('INSERT INTO moving_events SET ?',{event_id:randomUUID(),reward_morty_id:'MortyBacterium',
+    await db.query('INSERT INTO moving_events SET ?',{event_id:randomUUID(),reward_morty_id:root,
         active_start:seconds,grace_start:seconds+3600,event_end:seconds+7200});
 }
 

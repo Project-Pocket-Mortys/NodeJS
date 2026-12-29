@@ -4,7 +4,7 @@ const {clock} = require('../lib/arena');
 const {eventId,health} = require('../lib/raid');
 
 // Only run after the launcher's retreat checks, on its disposable database.
-async function settle(pool,{session_id,player_id},post,read,reconnect,peer,peerRead) {
+async function settle(pool,{session_id,player_id},post,read,reconnect,peer,peerRead,huntRoot) {
     const call = (path,fields={},expected=200)=>post('/'+path,{session_id,...fields},expected);
     const profile = ()=>call('session/player-details');
     const initial = await profile();
@@ -14,6 +14,7 @@ async function settle(pool,{session_id,player_id},post,read,reconnect,peer,peerR
     const arena = {event_id:pit.event_id};
     const raid = {event_id:eventId};
     const hunt = await call('moving-mortys/events/list',{player_id});
+    assert.equal(hunt.event_data[0].reward_morty_id,huntRoot);
     const huntRequest = {event_id:hunt.update_data.event_id,player_id};
     const rewards = [];
     const lead = initial.decks.find(d=>d.deck_id===initial.active_deck_id).owned_morty_ids[0];
@@ -33,6 +34,7 @@ async function settle(pool,{session_id,player_id},post,read,reconnect,peer,peerR
         assert.equal(player.active_owned_morty,lead);
         if (mode==='PvMM') {
             const [enemy] = opponent.owned_morties;
+            assert.equal(enemy.morty_id,huntRoot);
             assert.deepEqual([enemy.hp,enemy.variant],[pass.remaining_hp,pass.variant]);
         }
         const move = {battle_id,owned_morty_id:player.active_owned_morty,type:item?'ITEM':'ATTACK',
@@ -65,7 +67,7 @@ async function settle(pool,{session_id,player_id},post,read,reconnect,peer,peerR
         assert.equal(pass.remaining_hp,0);
         assert.ok(pass.reward_json);
         const [reward] = turn.player_datas.player.rewards;
-        assert.equal(reward.morty_id,'MortyBacterium');
+        assert.equal(reward.morty_id,huntRoot);
         assert.deepEqual(await read('moving-mortys:claimed-reward'),{});
         rewards.push(reward);
         console.log('Verified full-health Moving Mortys victory after',attempt,'attempts');
@@ -242,7 +244,7 @@ async function settle(pool,{session_id,player_id},post,read,reconnect,peer,peerR
     const refreshed = await reconnect();
     assert.equal((await refreshed('arena:event-started')).event_id,next.event_id);
     const paid = await verifyPitPayments(pool,call,refreshed,reconnect,next,saved,peer);
-    await verifyHardcorePass(pool,call,paid.read,reconnect,hunt.update_data,paid.profile,player_id);
+    await verifyHardcorePass(pool,call,paid.read,reconnect,hunt.update_data,paid.profile,player_id,huntRoot);
     console.log('Verified frozen Fight Pit schedule, rollover, fresh energy and standings, expired claim and reconnect');
     console.log('Verified raid retry after clearing a full item stack and expanding 350 occupied slots to 450');
     console.log('Verified Pit and raid victories, claims, repeats, XP, wallet, inventory and both storage grants');
@@ -310,12 +312,12 @@ async function verifyPitPayments(pool,call,read,reconnect,event,saved,peer) {
 }
 
 // Close the completed easy hunt and spend only coupons already in the settled profile.
-async function verifyHardcorePass(pool,call,read,reconnect,previous,saved,player_id) {
+async function verifyHardcorePass(pool,call,read,reconnect,previous,saved,player_id,huntRoot) {
     const now = Math.floor(await clock(pool)/1000);
     const next = {event_id:require('node:crypto').randomUUID(),player_id};
     assert.equal((await read('moving-mortys:active')).event_id,previous.event_id);
     await pool.execute('UPDATE moving_events SET grace_start=?,event_end=? WHERE event_id=?',[now,now,previous.event_id]);
-    await pool.query('INSERT INTO moving_events SET ?',{event_id:next.event_id,reward_morty_id:'MortyBacterium',
+    await pool.query('INSERT INTO moving_events SET ?',{event_id:next.event_id,reward_morty_id:huntRoot,
         active_start:now,grace_start:now+3600,event_end:now+7200});
     assert.equal((await read('moving-mortys:end')).event_id,previous.event_id);
     const event = await read('moving-mortys:active');
@@ -332,6 +334,7 @@ async function verifyHardcorePass(pool,call,read,reconnect,previous,saved,player
     await call('moving-mortys/battle',next);
     const first = await read('battle:start');
     const [enemy] = first.opponent.owned_morties;
+    assert.equal(enemy.morty_id,huntRoot);
     assert.deepEqual([enemy.level,enemy.variant,enemy.hp],[100,'Pulsing',enemy.hp_stat]);
     await read.disconnect();
     const fresh = await reconnect();

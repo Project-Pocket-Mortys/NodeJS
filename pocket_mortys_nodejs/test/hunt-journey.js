@@ -9,7 +9,13 @@ const env = require('./fixture').setupServer({growth:true,challenges:true});
 process.env.PM_NODE_MOVING = 'hunt-v1';
 const sql = async (...args)=>(await env.pool.query(...args))[0];
 
-test('24 separate paid hunts produce six Land Fish and one persistent Primate', {timeout:120000},async t=>{
+for (const root of require('../tools/hunt-families').roots)
+test('paid hunts through final evolution for '+root, {timeout:120000},async t=>{
+    for (const table of ['wild_encounters','room_ids','owned_items','owned_morties','decks','mortydex',
+        'owned_avatars','users','moving_events']) await sql('DELETE FROM '+table);
+    const stages=family(root);
+    const count=stages.at(-1).copies;
+    assert.deepEqual(stages.map(s=>s.copies),root==='MortyArtCritic'?[1,6]:[1,4,24]);
     t.mock.method(crypto,'randomInt',n=>Math.floor(n/2));
     let session_id;
     async function post(path,fields={},status=200) {
@@ -21,21 +27,29 @@ test('24 separate paid hunts produce six Land Fish and one persistent Primate', 
     }
     await post('user/register',{username:'Hunter',player_avatar_ids:['AvatarRickDefault']});
     const [{player_id,secret}] = await sql('SELECT player_id,secret FROM users');
-    const [{owned_morty_id}] = await sql('SELECT owned_morty_id FROM owned_morties');
+    const [{owned_morty_id:starter}] = await sql('SELECT owned_morty_id FROM owned_morties');
+    let owned_morty_id=starter;
     session_id = crypto.randomUUID();
-    await sql("UPDATE users SET session_id=?,room_id='hunt',state='WORLD',coins=24000,coupons=5",[session_id]);
+    await sql("UPDATE users SET session_id=?,room_id='hunt',state='WORLD',coins=?,coupons=5",[session_id,count*1000]);
     await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('hunt','1','1')");
+    // At the midpoint roll the faster Candelabra knocks out the starter before it can act.
+    // Equip a level-5 wild-pool attacker instead of changing the enemy or any battle roll.
+    if (root==='MortyCandelabra') {
+        const inputs=require('../lib/growth').initial('MortyMascot');
+        const member=require('../lib/wild-combat').generate('MortyMascot','Normal',5,inputs);
+        const {row}=await require('../lib/store-morty')(env.pool,{player_id},member,inputs);
+        owned_morty_id=row.owned_morty_id;
+        await post('session/deck/edit',{deck_id:0,owned_morty_ids:[owned_morty_id]});
+    }
     const events = [], foreign = [];
     env.world.activeSseConnections.set(player_id,(name,json)=>events.push([name,JSON.parse(json)]));
     env.world.activeSseConnections.set('other',name=>foreign.push(name));
     const last = name=>events.findLast(([key])=>key===name)[1];
     const world = id=>sql('UPDATE room_ids SET world_id=?',[String(id)]);
-    const stages = family('MortyBacterium');
-    assert.deepEqual(stages.map(s=>s.copies),[1,4,24]);
-    const calendar = Array.from({length:24},()=>crypto.randomUUID());
+    const calendar = Array.from({length:count},()=>crypto.randomUUID());
     let start = Math.floor(await clock(env.pool)/1000)-30;
     for (const event_id of calendar) {
-        await sql('INSERT INTO moving_events SET ?',{event_id,reward_morty_id:'MortyBacterium',
+        await sql('INSERT INTO moving_events SET ?',{event_id,reward_morty_id:root,
             active_start:start,grace_start:start+3600,event_end:start+7200});
         start += 7200;
     }
@@ -72,15 +86,15 @@ test('24 separate paid hunts produce six Land Fish and one persistent Primate', 
         const buy = ()=>post('moving-mortys/purchase-pass',{...request,mode_id:event.easy_mode.mode_id});
         const paid = await buy();
         assert.deepEqual(await buy(),paid);
-        assert.deepEqual([paid.coins,paid.coupons],[23000-index*1000,5]);
+        assert.deepEqual([paid.coins,paid.coupons],[(count-1-index)*1000,5]);
         await world(paid.update_data.dimension);
         const reward = await fight(request);
-        assert.deepEqual([reward.morty_id,reward.level,reward.variant],['MortyBacterium',5,'Normal']);
+        assert.deepEqual([reward.morty_id,reward.level,reward.variant],[root,5,'Normal']);
         ids.push(reward.owned_morty_id);
         await post('moving-mortys/battle',request,409);
     }
-    assert.equal(new Set(ids).size,24);
-    assert.equal(events.filter(([n])=>n==='moving-mortys:claimed-reward').length,24);
+    assert.equal(new Set(ids).size,count);
+    assert.equal(events.filter(([n])=>n==='moving-mortys:claimed-reward').length,count);
     assert.ok(!foreign.some(n=>n.startsWith('battle:') || n==='moving-mortys:claimed-reward'));
     await post('session/heal');
     const {active_deck_id} = await post('session/player-details');
@@ -93,9 +107,16 @@ test('24 separate paid hunts produce six Land Fish and one persistent Primate', 
         await post(path,fields,404);
         return created.owned_morty_id;
     }
-    const fish = [];
-    for (let i=0;i<24;i+=4) fish.push(await evolve(ids.slice(i,i+4),'MortyLandFish'));
-    const primate = await evolve(fish,'MortyPrimate');
+    let generation=ids;
+    for (let i=1;i<stages.length;i++) {
+        const group=stages[i].copies/stages[i-1].copies;
+        const next=[];
+        for (let j=0;j<generation.length;j+=group)
+            next.push(await evolve(generation.slice(j,j+group),stages[i].id));
+        generation=next;
+    }
+    assert.equal(generation.length,1);
+    const [finalId]=generation;
     env.world.activeSseConnections.delete(player_id);
     const url = new URL((await post('user/login',{secret,consent_identifier:crypto.randomUUID()})).session_url);
     const stream = await openStream(env,t,url.pathname+url.search);
@@ -103,10 +124,12 @@ test('24 separate paid hunts produce six Land Fish and one persistent Primate', 
     await stream.close();
     const profile = await post('session/player-details');
     assert.deepEqual([profile.coins,profile.coupons],[0,5]);
-    assert.deepEqual(profile.decks.find(d=>d.deck_id===active_deck_id).owned_morty_ids,[owned_morty_id,primate]);
-    assert.equal(profile.owned_morties.length,2);
-    assert.equal(profile.owned_morties.find(m=>m.owned_morty_id===primate).morty_id,'MortyPrimate');
-    assert.equal((await sql('SELECT * FROM morty_growth')).length,2);
-    assert.equal((await sql('SELECT shard_id FROM moving_passes WHERE reward_json IS NOT NULL')).length,24);
+    assert.deepEqual(profile.decks.find(d=>d.deck_id===active_deck_id).owned_morty_ids,[owned_morty_id,finalId]);
+    const expectedCount=owned_morty_id===starter?2:3;
+    assert.equal(profile.owned_morties.length,expectedCount);
+    assert.ok(profile.owned_morties.some(m=>m.owned_morty_id===starter));
+    assert.equal(profile.owned_morties.find(m=>m.owned_morty_id===finalId).morty_id,stages.at(-1).id);
+    assert.equal((await sql('SELECT * FROM morty_growth')).length,expectedCount);
+    assert.equal((await sql('SELECT shard_id FROM moving_passes WHERE reward_json IS NOT NULL')).length,count);
     assert.equal((await post('moving-mortys/events/list',{player_id})).update_data.has_claimed_reward,true);
 });

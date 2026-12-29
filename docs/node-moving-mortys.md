@@ -174,24 +174,53 @@ See [event entry with damaged saves](node-integration.md#event-entry-with-damage
 
 ## Paid hunts through evolution
 
-Run `node --test test/hunt-journey.js` from `pocket_mortys_nodejs` with
-the [isolated database prerequisites](node-integration.md). This longer test
-runs separately from npm test. The fixture gives a registered trainer 24,000
-coins and five coupons, controls room location and advances 24 distinct
-two-hour windows in a disposable database. Fixed rolls produce Normal rewards.
-The ordinary launcher still schedules a single Bacterium hunt.
+The disposable Android launcher accepts one `--hunt-family` alongside
+`--events`. It defaults to MortyBacterium. The same selection applies to
+the easy and hardcore checks. The switch takes a root ID from the table.
+It leaves ordinary servers, live schedules and the peer wild pools alone.
+These are test opponents chosen to cover gaps in the
+[peer comparison](node-wild-coverage.md#missing-evolution-families).
+The original rotation is unknown.
 
-The starter heals and fights through HTTP from full enemy HP in each event.
-The test repeats each pass purchase and terminal move, checks private reward
-ordering through the event callbacks and rejects re-entry after each win.
-It earns all donors through play. Six groups of four Bacterium become six
-Land Fish, then one Primate. A fresh login over SSE and profile reload check
-active deck order, two remaining Mortys, zero coins, five coupons and the
-last claim. MariaDB retains two growth records and 24 paid reward records.
+| Root ID | Intermediate | Final evolution | Paid wins |
+| --- | --- | --- | ---: |
+| MortyArtCritic | None | MortyCubism | 6 |
+| MortyBaby | MortyCollege | MortyAdult | 24 |
+| MortyBacterium | MortyLandFish | MortyPrimate | 24 |
+| MortyCandelabra | MortyLamp | MortyDecorativeFireplace | 24 |
+| MortyDapper | MortyPreppy | MortyBoyBand | 24 |
+| MortyHiker | MortyBackpacker | MortyExplorer | 24 |
+| MortyRuby | MortySapphire | MortyEmerald | 24 |
+| MortySandsOfTime | MortyHandsOfTime | MortyManOfTime | 24 |
+| MortyStatic | MortyHighVoltage | MortyElectrokinesis | 24 |
+| MortyStoneAge | MortyBronzeAge | MortyIronAge | 24 |
+| MortyTourist | MortyTourGuide | MortyMountainGuide | 24 |
 
-This checks the server path independently of Android UI playback. The
-[family comparison](node-wild-coverage.md#missing-evolution-families)
-models other possible rewards without changing the event calendar.
+Run from `pocket_mortys_nodejs` with the [database](node-integration.md)
+and [Android launcher](node-android-bootstrap.md) prerequisites.
+
+```sh
+node --test test/hunt-journey.js
+node --test --test-name-pattern=MortyCandelabra test/hunt-journey.js
+node tools/android-server.js --check --events --hunt-family MortyArtCritic --shop-preview
+```
+
+The long test runs separately from npm test. Each family starts with a
+fresh trainer, five coupons and 1,000 coins per event. The fixture controls
+room location and advances distinct two-hour schedules. Fixed midpoint
+rolls give Normal variants. The level-5 starter heals between attempts
+and uses Outburst. With those rolls Candelabra knocks it out before it can
+attack, so that case equips a generated level-5 MortyMascot from the wild
+pool and retains the starter in storage. The Android launcher still uses
+the starter with live rolls and a twelve-attempt limit.
+
+The test earns every donor and target through HTTP battles. It retries
+purchases, terminal turns and old absorption IDs, checks private reward
+ordering and rejects reentry after each victory. A fresh login through SSE
+and profile reload verify the final form in the deck, the remaining
+collection, zero coins, five coupons and the last claim. The database must
+retain exactly one growth row per remaining Morty and a paid reward for
+each completed event. These checks leave native UI playback open.
 
 ## Corrected hunt locations
 

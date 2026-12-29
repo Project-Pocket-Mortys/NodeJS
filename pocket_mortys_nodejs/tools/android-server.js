@@ -12,6 +12,7 @@ const checkOnly = process.argv.includes('--check');
 const storageFixture = process.argv.includes('--storage-tutorial-fixture');
 const routeApp = process.argv.includes('--route-app');
 const events = process.argv.includes('--events') ? require('./android-events') : null;
+const huntRoot = require('./hunt-families').select(process.argv.slice(2));
 const preview = process.argv.includes('--shop-preview') ? require('./shop-preview') : null;
 const trading = process.argv.includes('--trading');
 const {port,udpPort} = require('./emulator-movement').fixturePorts(checkOnly);
@@ -316,7 +317,7 @@ async function verify(content,wildFixture,parkTeams) {
             await require('./room-trade').verifyTrade(database.pool,post,session,peer,streams);
         }
         if (preview) await require('./room-avatars').verifyAvatars(database.pool,session,post,reconnect.get(session),moveTo,parkTeams);
-        if (events) await require('./event-settlement').settle(database.pool,session,post,streams.get(session),reconnect.get(session),peer,streams.get(peer));
+        if (events) await require('./event-settlement').settle(database.pool,session,post,streams.get(session),reconnect.get(session),peer,streams.get(peer),huntRoot);
         await require('./room-evolution').verifyEvolution(database.pool,session,post,reconnect.get(session));
         await require('./room-bot-challenge').verifyBotChallenge(database.pool,session,peer,post,reconnect,moveTo);
         if (events) {
@@ -439,7 +440,7 @@ async function main() {
         try { await launching; } catch {}
         await stop(0);
     });
-    if (events) runtime.startAndroidEvents=await events.prepare(database.pool);
+    if (events) runtime.startAndroidEvents=await events.prepare(database.pool,huntRoot);
     if (preview) await preview.prepare(database.pool);
     for (let world=1;world<=7;world++) {
         await database.pool.execute('INSERT INTO room_ids (room_id,room_udp_host,room_udp_port,world_id,zone_id) VALUES (?,?,?,?,?)',

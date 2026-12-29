@@ -47,7 +47,9 @@ console.log({direct:direct.size,withEvolution:available.size,
 const successors = new Set(Object.values(rules).map(([,next])=>next));
 const hypothetical = new Set(available);
 const roots = Object.keys(rules).filter(id=>!successors.has(id) && !available.has(id));
-for (const root of roots.sort()) {
+require('node:assert/strict').deepEqual(roots.sort(),[...require('./hunt-families').roots].sort(),
+    'Review hunt fixtures against the missing families');
+for (const root of roots) {
     const stages = family(root);
     const missing = stages.filter(stage=>!available.has(stage.id));
     for (const {id} of missing) hypothetical.add(id);

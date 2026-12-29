@@ -195,4 +195,5 @@ over time. They do not imply simultaneous ownership, original event rotations
 or availability on a default installation.
 
 See the [paid hunt progression test](node-moving-mortys.md#paid-hunts-through-evolution)
-for one family collected through battles.
+for all 11 families collected through battles. The comparison also checks
+that the launcher's opt-in hunt choices match these missing roots exactly.

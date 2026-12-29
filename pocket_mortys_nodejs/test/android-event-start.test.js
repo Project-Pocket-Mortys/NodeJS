@@ -3,6 +3,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const events=require('../tools/android-events');
 const {clock}=require('../lib/arena');
+const {select,roots}=require('../tools/hunt-families');
 const env=require('./fixture').setupServer({growth:true,beforeLoad:async pool=>{
     require('../lib/runtime').startAndroidEvents=await events.prepare(pool);
 }});
@@ -15,6 +16,15 @@ async function post(path,body,status=200) {
     return result;
 }
 const calendars=()=>Promise.all(['pit_events','asteroid_events','moving_events'].map(table=>sql('SELECT * FROM '+table)));
+
+test('hunt family selection is restricted to reviewed disposable events',()=>{
+    assert.equal(select(['--events']),'MortyBacterium');
+    assert.equal(roots.length,11);
+    for (const root of roots) assert.equal(select(['--events','--hunt-family',root]),root);
+    for (const args of [['--hunt-family',roots[0]],['--events','--hunt-family'],
+        ['--events','--hunt-family','MortyNoDinos'],['--events','--hunt-family',roots[0],'--hunt-family',roots[1]]])
+        assert.throws(()=>select(args),/--hunt-family/);
+});
 
 test('Android fixture starts all calendars once at login, even after failed scheduling',async ()=>{
     const accounts=[];
@@ -45,7 +55,7 @@ test('Android fixture starts all calendars once at login, even after failed sche
 
 test('a lost event commit reply does not restart the hour on retry',async t=>{
     for (const table of ['pit_events','asteroid_events','moving_events']) await sql('DELETE FROM '+table);
-    const start=await events.prepare(env.pool);
+    const start=await events.prepare(env.pool,'MortyArtCritic');
     const acquire=env.pool.getConnection.bind(env.pool);
     t.mock.method(env.pool,'getConnection',async ()=>{
         const db=await acquire();
@@ -59,6 +69,7 @@ test('a lost event commit reply does not restart the hour on retry',async t=>{
     await assert.rejects(start(),/lost schedule reply/);
     const saved=await calendars();
     assert.deepEqual(saved.map(rows=>rows.length),[1,1,1]);
+    assert.equal(saved[2][0].reward_morty_id,'MortyArtCritic');
     await start();
     assert.deepEqual(await calendars(),saved);
 });
