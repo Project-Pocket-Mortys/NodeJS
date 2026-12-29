@@ -29,3 +29,17 @@ The emulator option requires a dedicated x86_64 Android emulator with shell acce
 The helper accepts exactly 24-byte datagrams on device loopback. It forwards them over a binary ADB shell stream to a dedicated host UDP socket connected to the Node fixture on 127.0.0.1:13001. Replies go to the latest valid sender on device. Use one synthetic client per emulator. This is a test transport. It does not simulate internet UDP packet loss or timing.
 
 In --check mode, toybox nc sends the second synthetic session's movement from inside the emulator. The test checks its position on Node, moves the first player from the host, and compares the returned player UUID and eight movement bytes inside the shell response. The host-only transfer and leave tests then run separately. The helper exits on stream EOF. If interrupted forcibly, inspect the device for the specific temporary movement executable before restarting.
+
+## Optional event rehearsal
+
+From pocket_mortys_nodejs run the following with the same prerequisites as the bootstrap check.
+
+```powershell
+node tools/android-server.js --check --events
+node tools/android-server.js --check --events --emulator ../../pocket-mortys-php-server/.research/emulator/sdk/platform-tools/adb.exe emulator-5616
+node tools/android-server.js --events
+```
+
+Only --events sets up Fight Pit, Killer Asteroid and a MortyBacterium hunt on the launcher's disposable database. It gives new synthetic accounts 1,000 coins and five coupons by changing column defaults inside that database. These are fixture funds. Standard registration, migration defaults and existing saves stay unchanged. Events start at database time and take entries for one hour. Fight Pit and the raid then allow five minutes of grace, a minute for cleanup and one hour for claims. Moving Mortys allows an hour of grace after the first hour. Stop the launcher to discard the fixture.
+
+The automated run uses a single registered trainer and a real session stream. It compares HTTP listings with active events, enters the raid and Fight Pit, buys the easy pass twice to verify retry behavior, follows its teleport to the advertised world and enters the hunt. It verifies the private battle IDs and retreat results and checks four energy, 49 permits, zero coins and five coupons. The driver uses host HTTP and SSE even with --emulator. The emulator shell verifies asset download and UDP relay. Client rendering, navigation and combat animations remain separate acceptance checks.

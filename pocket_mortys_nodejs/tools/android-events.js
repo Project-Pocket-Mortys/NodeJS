@@ -1,0 +1,60 @@
+'use strict';
+const {randomUUID} = require('node:crypto');
+const assert = require('node:assert/strict');
+const {clock} = require('../lib/arena');
+const {eventId} = require('../lib/raid');
+
+// Only invoked after the Android launcher creates its own empty tmpfs database.
+async function schedule(db) {
+    const now = await clock(db);
+    const seconds = Math.floor(now/1000);
+    const dates = {visible_at:now,starts_at:now,closes_at:now+3600000,
+        rewards_at:now+3960000,ends_at:now+7560000};
+    await db.query('INSERT INTO pit_events SET ?',{event_id:randomUUID(),...dates,kickout_at:now+3900000});
+    await db.query('INSERT INTO asteroid_events SET ?',{event_id:eventId,shard_id:randomUUID(),
+        ...dates,cleanup_at:now+3900000});
+    await db.query('INSERT INTO moving_events SET ?',{event_id:randomUUID(),reward_morty_id:'MortyBacterium',
+        active_start:seconds,grace_start:seconds+3600,event_end:seconds+7200});
+    await db.query('ALTER TABLE users ALTER COLUMN coins SET DEFAULT 1000, ALTER COLUMN coupons SET DEFAULT 5');
+    console.log('Three isolated events active for one hour. Test accounts start with 1000 coins and 5 coupons.');
+}
+
+async function verifyEvents(session,post,read) {
+    const {session_id,player_id} = session;
+    const call = (path,fields={})=>post(path,{session_id,...fields});
+    const [pit] = (await call('/arena/events/list')).events;
+    const [hunt] = (await call('/moving-mortys/events/list',{player_id})).event_data;
+    assert.equal(pit.current_phase,'ACTIVE');
+    assert.equal(hunt.phase,'ACTIVE');
+    assert.equal((await read('arena:event-started')).event_id,pit.event_id);
+    assert.deepEqual(await read('moving-mortys:active'),hunt);
+    await call('/event/check');
+    const raid = await read('shard:raid-boss-state-changed');
+    assert.equal(raid.current_state,'active');
+    assert.equal(raid.raid_event_id,eventId);
+    async function battle(path,fields,mode) {
+        await call(path,fields);
+        const start = await read('battle:start');
+        assert.equal(start.battle_type,mode);
+        const {battle_id,player} = start;
+        await call('/session/battle/move',{battle_id,type:'RUN',owned_morty_id:player.active_owned_morty});
+        const turn = await read('battle:turn-result');
+        assert.equal(turn.battle_id,battle_id);
+        assert.equal(turn.outcome,'RUN');
+    }
+    await battle('/session/battle-boss',{raid_boss_id:raid.boss_id,currency:'permits'},'PvRB');
+    await battle('/arena/battle/bot',{event_id:pit.event_id,use_energy:true,is_tutorial:false},'PvA');
+    assert.equal((await call('/arena/energy/fetch',{event_id:pit.event_id})).energy_amount,4);
+    const purchase = {player_id,event_id:hunt.event_id,mode_id:hunt.easy_mode.mode_id};
+    const paid = await call('/moving-mortys/purchase-pass',purchase);
+    assert.deepEqual(await call('/moving-mortys/purchase-pass',purchase),paid);
+    for (const phase of ['pre-teleport','teleport','post-teleport']) {
+        assert.deepEqual(await read('moving-mortys:'+phase),paid.update_data);
+    }
+    await call('/session/join-room',{world_id:String(paid.update_data.dimension)});
+    await battle('/moving-mortys/battle',purchase,'PvMM');
+    const profile = await call('/session/player-details');
+    assert.deepEqual([profile.permits,profile.coins,profile.coupons],[49,0,5]);
+    console.log('Verified Fight Pit, raid and Moving Mortys listings, live events, entries, retreats and persisted balances');
+}
+module.exports = {schedule,verifyEvents};

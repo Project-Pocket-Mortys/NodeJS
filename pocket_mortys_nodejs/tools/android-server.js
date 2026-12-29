@@ -7,9 +7,11 @@ const {assets} = require('./android-assets');
 const {createDatabase} = require('./isolated-db');
 const runtime = require('../lib/runtime');
 const checkOnly = process.argv.includes('--check');
+const events = process.argv.includes('--events') ? require('./android-events') : null;
 const port = 8171;
 const origin = 'http://127.0.0.1:'+port;
 let database,stopping,emulator;
+const activeStreams = new Set();
 const index = process.argv.indexOf('--emulator');
 const udpHost = index===-1 ? '10.0.2.2' : '127.0.0.1';
 async function stop(code) {
@@ -18,6 +20,15 @@ async function stop(code) {
     const server = runtime.android;
     server?.listener?.close();
     server?.listener?.closeAllConnections();
+    // Session event polls unsubscribe on request close, after socket destruction.
+    await Promise.all([...activeStreams].map(req=>new Promise(resolve=>{
+        const timeout = setTimeout(()=>{
+            console.error('Timed out waiting for SSE cleanup');
+            code = 1;
+            resolve();
+        },3000);
+        req.once('close',()=>{ clearTimeout(timeout); resolve(); });
+    })));
     await runtime.stopIntervals();
     try { server?.udpServer?.close(); } catch {}
     const cleanup = await Promise.allSettled([emulator?.close(),database?.close()]);
@@ -127,6 +138,7 @@ async function verify(content) {
     assert.equal(count,155);
     console.log('Verified all 155 local Android bundle responses');
     const controller = new AbortController();
+    const streams = new WeakMap();
     async function openSession(username) {
         const registered = await post('/user/register',{username,player_avatar_ids:['AvatarRickDefault']});
         assert.ok(registered.secret);
@@ -134,17 +146,28 @@ async function verify(content) {
         const url = new URL(login.session_url);
         assert.equal(url.origin,'http://localhost:8087');
         const response = await fetch(origin+url.pathname+url.search,
-            {signal:AbortSignal.any([controller.signal,AbortSignal.timeout(15000)])});
+            {signal:AbortSignal.any([controller.signal,AbortSignal.timeout(30000)])});
         assert.equal(response.status,200);
         const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
         let text = '';
-        while (!text.includes('\n\n')) {
-            const {done,value} = await reader.read();
-            assert.ok(!done);
-            text += value;
+        const queued = [];
+        async function read(event,ordered=false) {
+            for (;;) {
+                if (ordered && queued.length) assert.equal(queued[0].name,event);
+                const index = queued.findIndex(frame=>frame.name===event);
+                if (index>=0) return queued.splice(index,1)[0].data;
+                const {done,value} = await reader.read();
+                assert.ok(!done,'Stream ended before '+event);
+                const frames = (text+value).split('\n\n');
+                text = frames.pop();
+                for (const frame of frames) {
+                    const [name,data] = frame.split('\n');
+                    if (name.startsWith('event: ')) queued.push({name:name.slice(7),data:JSON.parse(data.slice(6))});
+                }
+            }
         }
-        assert.ok(text.startsWith('event: session:start\n'));
-        const session = JSON.parse(text.split('\n')[1].slice(6));
+        const session = await read('session:start',true);
+        streams.set(session,read);
         assert.equal(session.ping_url,'http://localhost:8087/session/ping-dynamic');
         return session;
     }
@@ -162,6 +185,7 @@ async function verify(content) {
         assert.ok(room.wild_morties.length && room.bots.length);
         await post('/session/ping-dynamic',auth);
         await movement(session,content,post,openSession);
+        if (events) await events.verifyEvents(session,post,streams.get(session));
         console.log('Verified registration, login, SSE, player details, friends, dimensions, room entry and ping');
     } finally { controller.abort(); }
 }
@@ -174,6 +198,7 @@ async function main() {
         try { await launching; } catch {}
         await stop(0);
     });
+    if (events) await events.schedule(database.pool);
     for (let world=1;world<=7;world++) {
         await database.pool.execute('INSERT INTO room_ids (room_id,room_udp_host,room_udp_port,world_id,zone_id) VALUES (?,?,?,?,?)',
             [randomUUID(),udpHost,'13001',String(world),'1']);
@@ -181,7 +206,14 @@ async function main() {
     Object.assign(process.env,{PM_NODE_GROWTH:'campaign-v1',PM_NODE_CHALLENGES:'rotate-v1',
         PM_NODE_BOTS:'campaign-v1',PM_NODE_ARENA:'encounter-v1',PM_NODE_RAID:'asteroid-v1',
         PM_NODE_MOVING:'hunt-v1',PM_NODE_DIMENSIONS:'quests-v1',JWT_SECRET:randomUUID()});
-    runtime.android = {pool:database.pool,port,udpHost,install:content.install};
+    runtime.android = {pool:database.pool,port,udpHost,install(app) {
+        app.get('/sse',(req,res,next)=>{
+            activeStreams.add(req);
+            req.once('close',()=>activeStreams.delete(req));
+            next();
+        });
+        content.install(app);
+    }};
     require('../official_game_server');
     const {listener,udpServer} = runtime.android;
     await Promise.all([once(listener,'listening'),once(udpServer,'listening')]);

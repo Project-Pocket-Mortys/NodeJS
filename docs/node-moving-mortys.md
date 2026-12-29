@@ -27,3 +27,7 @@ node --test test/moving.test.js
 ```
 
 Tests cover concurrent debits, replay, privacy, failed writes, damage across defeat and retreat, real SSE ordering, maintenance, expiry and one durable payout. Verify waypoint accessibility, entry, animation and reward display in Android 2.41.0. Exact proximity and teleport animation delays remain unknown. Admission currently validates dimension only.
+
+## Delayed battle cleanup
+
+If a party operation holds the lock at teleport time, the server defers the abandonment. The stream must poll again with fresh event state and wait for the old encounter to close before announcing the new location. The busy-party regression in test/moving.test.js holds the lock for one poll and verifies the abandonment, grace frame, teleport sequence and final end frame on one connection. See [event rehearsal](node-android-bootstrap.md#optional-event-rehearsal) for the combined launcher check.
