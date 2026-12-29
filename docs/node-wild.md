@@ -175,3 +175,24 @@ private abandonment, no captured Morty or extra growth row, unchanged chip
 stock, a released wild spawn and a rejected retry. In Fight Pit the score
 stays at 25 instead of falling to 15 and the entry still costs one energy.
 The Moving Mortys teleport regression is in test/moving.test.js.
+
+## Older saves in campaign encounters
+
+The shared campaign encounter handler validates stored attack IDs, slot
+positions and integer AP before resolving an attack. Duplicate IDs or
+positions, fractional AP and balances above the shipped maximum return
+409 without changing either combatant or consuming the ready turn.
+The trainer can still retreat.
+
+For a Morty without a growth record, a valid attack whose stored maximum
+is stale uses the existing default attack repair rule. After the actor
+takes its turn, the server saves the shipped maxima from
+`lib/attack-ap.json` alongside the resulting balances. A faster opponent
+that knocks out the actor first leaves the attack list untouched.
+Verified Mortys still require matching maxima. No growth data is inferred
+for the old fighter. A newly captured Morty retains its own growth record.
+
+Run `node --test test/wild.test.js` from the server directory. The older
+save cases use HTTP and private event callbacks, reload the profile after
+capture and check MariaDB for growth records. This is a replacement save
+compatibility rule. Android playback remains open.

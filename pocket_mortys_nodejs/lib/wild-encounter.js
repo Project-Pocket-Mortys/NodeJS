@@ -337,11 +337,15 @@ async function move(pool,session,battle,request,spawn,project) {
                 }
             } else {
                 check(type === 'ATTACK');
-                if (verified) slots(row);
+                // Validate raw balances before the wire projection can truncate them.
+                const moves = slots(row,{repairMaxima:!verified});
                 const slot = combat.select(active,move_id);
                 if (!raiding && effects.speed(enemy,state.wild) > effects.speed(active,stages)) retaliate();
                 if (active.hp && enemy.hp) {
                     turn_datas.push(combat.strike(active,enemy,slot,player_id,other,undefined,stages,state.wild));
+                    // An enemy that acts first can prevent the attack. Only repair
+                    // legacy maxima when the actor actually gets its turn.
+                    if (!verified) active.owned_attacks.forEach((move,i)=>{ move.pp_stat = moves[i].pp_stat; });
                     row.attacks_array = JSON.stringify(active.owned_attacks);
                     await db.execute('UPDATE owned_morties SET attacks_array=? WHERE id=?',[row.attacks_array,row.id]);
                 }

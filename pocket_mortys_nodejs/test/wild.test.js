@@ -1377,3 +1377,69 @@ test('Meeseeks clears wild paralysis on knockout and a duplicate cannot spend an
     assert.deepEqual((await f.record()).current_json,{...enemy,hp:0,is_paralysed:false,is_poisoned:false});
     assert.deepEqual(await query("SELECT quantity FROM owned_items WHERE item_id='ItemMrMeeseek'"),[{quantity:1}]);
 });
+
+async function legacyEncounter(t,slots) {
+    return encounter(t,null,async player=>{
+        const [lead]=await query('SELECT id,owned_morty_id FROM owned_morties WHERE player_id=?',[player]);
+        await query('DELETE FROM morty_growth WHERE owned_row_id=?',[lead.id]);
+        await query('DELETE FROM trainer_growth WHERE player_id=?',[player]);
+        await query('UPDATE owned_morties SET attacks_array=? WHERE id=?',[JSON.stringify(slots),lead.id]);
+        return lead.owned_morty_id;
+    });
+}
+
+test('legacy wild lead spends AP and repairs only its maximum before a durable capture',async t=>{
+    const f=await legacyEncounter(t,[{attack_id:'AttackOutburst',position:2,pp:2,pp_stat:2}]);
+    const initial=f.payload.player.owned_morties[0];
+    await f.ready();
+    assert.equal((await f.move({type:'ATTACK',move_id:'AttackOutburst'})).status,200);
+    await f.roll(0);
+    await f.ready();
+    assert.equal((await f.move()).status,200);
+    assert.equal(f.turns().at(-1).outcome,'CAUGHT');
+    assert.equal((await f.move()).status,404);
+    const {body}=await post('/session/player-details',{});
+    const lead=body.owned_morties.find(m=>m.owned_morty_id===f.owned_morty_id);
+    assert.deepEqual(lead.owned_attacks,[{attack_id:'AttackOutburst',position:2,pp:1,pp_stat:12}]);
+    assert.ok(lead.hp<initial.hp);
+    assert.equal(lead.xp,initial.xp);
+    assert.equal(body.owned_morties.length,2);
+    assert.equal(await f.stock(),0);
+    const receipts=await query('SELECT m.owned_morty_id FROM owned_morties m JOIN morty_growth g '+
+        'ON g.owned_row_id=m.id WHERE m.player_id=?',[f.player_id]);
+    assert.deepEqual(receipts,[{owned_morty_id:f.turns().at(-1).player_datas.player.rewards[0].owned_morty.owned_morty_id}]);
+});
+
+for (const [name,slots] of [
+    ['duplicate positions',[{attack_id:'AttackOutburst',position:1,pp:1},{attack_id:'AttackFlail',position:1,pp:2}]],
+    ['duplicate attacks',[{attack_id:'AttackOutburst',position:0,pp:1},{attack_id:'AttackOutburst',position:1,pp:2}]],
+    ['excess AP',[{attack_id:'AttackOutburst',position:0,pp:13}]],
+    ['fractional AP',[{attack_id:'AttackOutburst',position:0,pp:1.5}]]
+]) test('legacy wild attack preserves a save with '+name+' and permits retreat',async t=>{
+    const f=await legacyEncounter(t,slots);
+    const before=await query('SELECT hp,attacks_array FROM owned_morties');
+    const enemy=(await f.record()).current_json;
+    await f.ready();
+    assert.equal((await f.move({type:'ATTACK',move_id:'AttackOutburst'})).status,409);
+    assert.deepEqual(await query('SELECT hp,attacks_array FROM owned_morties'),before);
+    assert.deepEqual((await f.record()).current_json,enemy);
+    assert.deepEqual(f.turns(),[]);
+    assert.equal((await f.move({type:'RUN'})).status,200);
+});
+
+test('an earlier wild knockout leaves the legacy AP maximum and balance untouched',async t=>{
+    const slots=[{attack_id:'AttackOutburst',position:2,pp:2,pp_stat:2}];
+    const f=await encounter(t,null,async player=>{
+        const [lead]=await query('SELECT id,owned_morty_id FROM owned_morties WHERE player_id=?',[player]);
+        await query('DELETE FROM morty_growth WHERE owned_row_id=?',[lead.id]);
+        await query('UPDATE owned_morties SET speed_stat=1,hp=1,attacks_array=? WHERE id=?',[JSON.stringify(slots),lead.id]);
+        return lead.owned_morty_id;
+    });
+    await f.ready();
+    assert.equal((await f.move({type:'ATTACK',move_id:'AttackOutburst'})).status,200);
+    assert.equal(f.turns()[0].outcome,'LOSE');
+    assert.equal(f.turns()[0].turn_datas.length,1);
+    const [saved]=await query('SELECT hp,attacks_array FROM owned_morties');
+    assert.equal(saved.hp,0);
+    assert.deepEqual(JSON.parse(saved.attacks_array),slots);
+});
