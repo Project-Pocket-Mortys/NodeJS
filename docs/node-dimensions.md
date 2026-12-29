@@ -19,3 +19,25 @@ Use JSON POST with a string session_id. Dimension numbers must be integers.
 * /session/player-details exposes the resulting items and avatars. Malformed or ambiguous ownership records reject the mutation. A completion failure rolls back the avatar write.
 
 Run `node --test test/dimensions.test.js` from pocket_mortys_nodejs with Docker running. The isolated MariaDB fixtures exercise all worlds, duplicate requests, wrong levels and rooms, saves, concurrent completion, foreign accounts and rollback. Device verification still needs the three quest dialogues, reload and avatar selection. The server has no independent evidence of Android-only dialogue or navigation steps, particularly in world 6.
+
+## Avatar ownership and selection
+
+With PM_NODE_GROWTH=campaign-v1, POST /session/player-avatar/buy and /session/player-avatar/set-active accept session_id and player_avatar_id. Both share an account lock and the same ownership reader as dimension grants. Corrupt JSON, repeated IDs or multiple inventory rows reject the operation without replacing the save. Existing registration and imported ownership lists are unchanged.
+
+* Buy appends a new catalog ID once, selects it and returns absolute coins and coupons, coins_deducted 0 and the existing AVATAR result. No external payment is involved. Repeating a grant retains one copy. A failed selection rolls back the new ownership entry.
+* Set-active requires prior ownership and returns success true. Unknown catalog IDs return PLAYER_AVATAR_ID_INVALID. An unowned selection returns PLAYER_AVATAR_NOT_OWNED.
+* Pending a policy decision, the quests-v1 fixture blocks a new shop grant for the three rewards above with INVALID_PLAYER_AVATAR. Existing owners may select them. This safeguard is local policy. The client may still present these as free selections. Ownership does not complete the quest and completing it does not change the selected avatar.
+
+### Android 2.41.0 evidence
+
+REA 6.8.0 in default WSL verified ARM64 libil2cpp.so SHA-256 ff773be7d3718ee307f6342358268748e8fa2487460e7b3857715478cb8e4326. The targeted Ghidra export uses native RVAs. Reproduce from the PHP research checkout under Bash with the Android library and dumper output available.
+
+```bash
+bash tools/research/ghidra-targeted.sh "$PWD/.research/ghidra-node-avatars.json" 'NetworkPlayerAPI\$\$(BuyAvatar|UseAvatar|Register)|NetworkPlayerAPI.*<(BuyAvatar|UseAvatar)>b__0|MPSalesmanRickCustomization(State|UI).*\$\$.*|MPPlayerAvatarDefs\$\$.*|MPPlayerData\$\$.*Avatar.*'
+```
+
+* NetworkPlayerAPI.BuyAvatar at 0x17a4ee8 and UseAvatar at 0x17a5110 construct anonymous type 44. The managed BuyAvatarResponse has coins, coupons and result at offsets 0x10, 0x14 and 0x18. The callback at 0x17a9a70 reads avatar and currency data. The managed enums eBuyAvatarError and eUseAvatarError supply the error names.
+* MPSalesmanRickCustomizationUI.AddCell at 0x15e1d28 checks local council eligibility, ownership and cost. A zero cost can produce cell state OWNED even without multiplayer ownership. UIUseHandler at 0x15e111c calls BuyAvatar when the multiplayer list lacks the ID and UseAvatar otherwise. A zero-cost row alone does not prove visibility. The server has no independent local council progress and preserves Node's free selection policy for ordinary catalog IDs.
+* UnityPy identified PlayerAvatarInfo at offset 1161848, length 52985 in the pinned uncompressed Android mpdata. All 202 entries specify coins and zero cost. The exporter verifies both SHA-256 digests before reading IDs. No campaign prices are merged.
+
+From pocket_mortys_nodejs run `node tools/export-avatars.js` to compare the catalog or append `--write` to regenerate it. Run `node tools/android-server.js --check --shop-preview` to exercise the grant, selection, profile reload and replay sequence. After the level-10 rejection in world 7 the launcher sets the disposable trainer to level 15 and 10,500 XP for the last quest. This checks eligibility independently of XP earning. Adding --emulator as described in [Android bootstrap](node-android-bootstrap.md) carries those requests through the shell. Unity menu visibility and quest dialogue remain open.
