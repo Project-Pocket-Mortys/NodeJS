@@ -49,6 +49,22 @@ accounts. They cover races, unauthorized requests, grants in all three
 worlds, prior avatar import, upgrade from legacy stock and a fresh login.
 Unity dialogue and the empty reward screen remain device checks.
 
+## Older saves with both quest items
+
+With migration 012, a successful item callback records every consecutive
+step supported by the locked inventory, even when the callback names the
+first item. Previously, replaying the first callback left the second step
+unrecorded. Removing the second stack then allowed another grant. The
+response still echoes only the requested item. The server leaves existing
+quantities unchanged and waits for the completion request to award the avatar.
+This is a Node save recovery rule. Missing inventory from before the first
+checkpoint cannot establish past ownership.
+
+Run `node --test --test-name-pattern=legacy test/dimensions.test.js` in the
+server directory. The Anime and Froopyland cases simulate removal of the
+second stack, verify rejection of a repeat grant and check completion from
+another room with a renewed session and a separate account.
+
 ## Quest items without migrations
 
 The default /session/dispense-item handler accepts the four quest IDs in the table. The [Android request and callback trace](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/dimension-progress-native.md) identifies the two Anime and two Froopyland calls. The success callback at 0x17aad00 needs an item_id to continue. Restricting the fallback to these IDs is a local policy. The previous handler accepted arbitrary items, including shop stock.

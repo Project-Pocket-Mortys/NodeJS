@@ -306,3 +306,26 @@ test('quest item recovery cannot confirm a replacement stack with the same name'
     assert.deepEqual(await item('ItemDragonsTear'),{status:200,body:{item_id:'ItemDragonsTear'}});
     assert.deepEqual(await sql('SELECT quantity FROM owned_items'),[{quantity:1}]);
 });
+
+for (const [id,first,second] of [
+    [5,'ItemDragonsTear','ItemDragonsSweat'],
+    [7,'ItemSentientSwitchblade','ItemWristMountedMatterScanner']
+]) test('legacy inventory restores both checkpoints on first callback in world '+id,async ()=>{
+    await world(id);
+    await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p',?,2),('p',?,1)",[first,second]);
+    assert.deepEqual(await item(first),{status:200,body:{item_id:first}});
+    assert.equal(await check(id),false);
+    assert.deepEqual(await sql("SELECT quantity FROM owned_items WHERE player_id='p' ORDER BY id"),
+        [{quantity:2},{quantity:1}]);
+    await sql("DELETE FROM owned_items WHERE player_id='p' AND item_id=?",[second]);
+    assert.equal((await item(second)).status,409);
+    assert.deepEqual(await sql('SELECT step FROM dimension_progress'),[{step:2}]);
+    assert.deepEqual(await sql('SELECT item_id FROM owned_items'),[{item_id:first}]);
+    assert.equal((await complete(id)).body.rewards.length,1);
+    await world(1);
+    await sql("UPDATE users SET session_id='fresh' WHERE player_id='p'");
+    assert.equal(await check(id,'fresh'),true);
+    assert.equal(await check(id,'t'),false);
+    assert.deepEqual(await post('dimensions/dispense-dimension-ftue-rewards',{dimension_id:id},'fresh'),
+        {status:200,body:{rewards:[]}});
+});

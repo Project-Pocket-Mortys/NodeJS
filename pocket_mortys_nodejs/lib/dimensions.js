@@ -126,6 +126,7 @@ async function advance(db,user,id,item,battles,parkEnabled,onUncertainCommit) {
 
     // Restore only a consecutive prefix. A consumed checkpoint never grants another copy.
     let step = row.step;
+    let requestedEntry;
     for (const [index,name] of quest.items.entries()) {
         const entry = await questStock(db,player,name);
         if (name===item && !entry?.quantity) {
@@ -134,12 +135,16 @@ async function advance(db,user,id,item,battles,parkEnabled,onUncertainCommit) {
         } else if (index===step && entry?.quantity) ++step;
         if (name===item) {
             check(step>index);
-            const response = await acknowledgeItem(db,user,name,entry,onUncertainCommit,step);
-            await db.execute('UPDATE dimension_progress SET step=? WHERE user_id=? AND dimension_id=?',[step,...key]);
-            return response;
+            // Continue through later legacy stock before saving the checkpoint.
+            requestedEntry = entry;
         }
     }
-    check(!item && step===quest.items.length);
+    if (item) {
+        const response = await acknowledgeItem(db,user,item,requestedEntry,onUncertainCommit,step);
+        await db.execute('UPDATE dimension_progress SET step=? WHERE user_id=? AND dimension_id=?',[step,...key]);
+        return response;
+    }
+    check(step===quest.items.length);
     if (id===6 && parkEnabled) check(await parkProgress(db,user)===3);
     const rewards = await avatars.award(db,player,quest.avatar);
     if (!tracked) return {rewards};
