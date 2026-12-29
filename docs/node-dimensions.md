@@ -40,4 +40,17 @@ bash tools/research/ghidra-targeted.sh "$PWD/.research/ghidra-node-avatars.json"
 * MPSalesmanRickCustomizationUI.AddCell at 0x15e1d28 checks local council eligibility, ownership and cost. A zero cost can produce cell state OWNED even without multiplayer ownership. UIUseHandler at 0x15e111c calls BuyAvatar when the multiplayer list lacks the ID and UseAvatar otherwise. A zero-cost row alone does not prove visibility. The server has no independent local council progress and preserves Node's free selection policy for ordinary catalog IDs.
 * UnityPy identified PlayerAvatarInfo at offset 1161848, length 52985 in the pinned uncompressed Android mpdata. All 202 entries specify coins and zero cost. The exporter verifies both SHA-256 digests before reading IDs. No campaign prices are merged.
 
-From pocket_mortys_nodejs run `node tools/export-avatars.js` to compare the catalog or append `--write` to regenerate it. Run `node tools/android-server.js --check --shop-preview` to exercise the grant, selection, profile reload and replay sequence. After the level-10 rejection in world 7 the launcher sets the disposable trainer to level 15 and 10,500 XP for the last quest. This checks eligibility independently of XP earning. Adding --emulator as described in [Android bootstrap](node-android-bootstrap.md) carries those requests through the shell. Unity menu visibility and quest dialogue remain open.
+From pocket_mortys_nodejs run `node tools/export-avatars.js` to compare the catalog or append `--write` to regenerate it. Run `node tools/android-server.js --check --shop-preview` to exercise the grant, selection, profile reload and replay sequence. After a level-10 rejection in world 7, the launcher sets the disposable trainer to level 14 with 10,499 XP. The first quest item must still fail. The trainer returns to world 1 and beats a room bot with one fixture Mr. Meeseeks per opponent. The winning turn must supply the level-15 snapshot with the earned XP and bounds 10,500 through 12,000. A replay must fail. After a stream reconnect the profile must match that snapshot before the trainer can complete Froopyland and select the reward. Adding --emulator as described in [Android bootstrap](node-android-bootstrap.md) carries those requests through the shell. Unity menu visibility and quest dialogue remain open.
+
+
+## Quest eligibility from trainer victories
+
+Run `node --test --test-name-pattern="bot XP unlocks" test/growth.test.js` from pocket_mortys_nodejs. These disposable trainers use the following fixtures.
+
+| World | Starting level | Starting XP | XP after win | New level | Next threshold |
+| --- | --- | --- | --- | --- | --- |
+| Anime | 4 | 999 | 1,001 | 5 | 1,500 |
+| Anatomy Park | 9 | 4,499 | 4,501 | 10 | 5,500 |
+| Froopyland | 14 | 10,499 | 10,501 | 15 | 12,000 |
+
+Each test checks rejection before the win and verifies that the failed attempt leaves no progress row. A level-5 starter defeats a level-1 MortyDefault using AttackOutburst. The two trainer XP must appear in the battle result, MariaDB and the reloaded profile. Each ordered quest must then award its avatar once. The tests stage the starting XP and room locations, so a complete playthrough from level 1 remains unverified.

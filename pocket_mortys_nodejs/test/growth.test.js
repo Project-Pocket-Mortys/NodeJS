@@ -163,12 +163,13 @@ async function credits() {
     const rows = await query('SELECT tag,progress FROM challenge_assignments WHERE progress>0');
     return Object.fromEntries(rows.map(r=>[r.tag,r.progress]));
 }
-async function botFixture(roster) {
+async function botFixture(roster,prepare) {
     const {session_id,owned_morty_id,events,foreign} = await battleFixture();
     env.battles.clear();
     const [{player_id}] = await query('SELECT player_id FROM users');
     await query("INSERT INTO room_ids (room_id,world_id,zone_id) VALUES ('test','1','1')");
     await query("UPDATE users SET xp=80,streak=3");
+    if (prepare) await prepare(session_id);
     const bot_id = randomUUID();
     env.world.livePlayerPositions.set(player_id,{x:2,y:2});
     env.world.SpawnedBots.set('test',[{bot_id,level:5,state:'WORLD',username:'Bot',player_avatar_id:'AvatarRickDefault',placement:[2,2],owned_morties:roster ?? [
@@ -398,11 +399,11 @@ test('stale AP or a different active identity cannot spend a turn',async () => {
     assert.deepEqual(await persistedAttacks(),old);
 });
 
-async function campaignBot(t,levels) {
+async function campaignBot(t,levels,prepare) {
     process.env.PM_NODE_BOTS = 'campaign-v1';
     t.after(()=>{ delete process.env.PM_NODE_BOTS; });
     t.mock.method(require('node:crypto'),'randomInt',n=>Math.floor(n/2));
-    const f = await botFixture(levels.map(level=>({level,morty_id:'MortyDefault',hp:30,variant:'Normal',owned_morty_id:randomUUID()})));
+    const f = await botFixture(levels.map(level=>({level,morty_id:'MortyDefault',hp:30,variant:'Normal',owned_morty_id:randomUUID()})),prepare);
     const {battle_id,session_id,owned_morty_id} = f;
     const request = {battle_id,session_id,owned_morty_id};
     const ready = () => post('/session/battle/ready',request);
@@ -579,4 +580,43 @@ test('a stale stream cannot receive a bot start and a dropped write frees the tr
     env.world.activeSseConnections.set(player_id,send);
     assert.equal((await start()).status,200);
     assert.equal(f.spawn.state,'BATTLE');
+});
+
+for (const [dimension_id,level,lower,target,upper,items,avatar] of [
+    [5,5,600,1000,1500,['ItemDragonsTear','ItemDragonsSweat'],'AvatarFrank'],
+    [6,10,3600,4500,5500,[],'AvatarDrXenonBloom'],
+    [7,15,9100,10500,12000,['ItemSentientSwitchblade','ItemWristMountedMatterScanner'],'AvatarBethTheDestroyer']
+]) test('bot XP unlocks world '+dimension_id+' quest at trainer level '+level,async t=>{
+    process.env.PM_NODE_DIMENSIONS='quests-v1';
+    t.after(()=>{delete process.env.PM_NODE_DIMENSIONS;});
+    const room = id=>query('UPDATE room_ids SET world_id=? WHERE room_id=?',[String(id),'test']);
+    const complete = session_id=>post('/session/dimensions/dispense-dimension-ftue-rewards',{session_id,dimension_id});
+    const dispense = (session_id,item_id)=>post('/session/dispense-item',{session_id,item_id});
+    const f = await campaignBot(t,[1],async session_id=>{
+        await query('UPDATE users SET level=?,xp=?,xp_lower=?,xp_upper=?',[level-1,target-1,lower,target]);
+        await room(dimension_id);
+        assert.equal((await (items.length?dispense(session_id,items[0]):complete(session_id))).status,409);
+        assert.deepEqual(await query('SELECT * FROM dimension_progress'),[]);
+        await room(1);
+    });
+    for (let turn=0;turn<6;turn++) {
+        assert.equal((await f.ready()).status,200);
+        assert.equal((await f.move()).status,200);
+        if (f.turns().at(-1).outcome==='WIN') break;
+    }
+    const result = f.turns().at(-1);
+    assert.equal(result.outcome,'WIN');
+    const xp = result.player_datas.player.player_xp_datas;
+    assert.equal(xp.xp_earned,2);
+    const step = {level,xp:target+1,xp_lower:target,xp_upper:upper};
+    assert.deepEqual(xp.player_datas,[step]);
+    assert.equal((await f.move()).status,404);
+    assert.deepEqual(await query('SELECT level,xp,xp_lower,xp_upper FROM users'),[step]);
+    await room(dimension_id);
+    for (const item of items) assert.equal((await dispense(f.session_id,item)).status,200);
+    assert.deepEqual((await complete(f.session_id)).body.rewards.map(r=>r.player_avatar_id),[avatar]);
+    assert.deepEqual((await complete(f.session_id)).body.rewards,[]);
+    const {body} = await post('/session/player-details',{session_id:f.session_id});
+    for (const [name,value] of Object.entries(step)) assert.equal(body[name],value,name);
+    assert.equal(body.owned_avatars.filter(a=>a.player_avatar_id===avatar).length,1);
 });

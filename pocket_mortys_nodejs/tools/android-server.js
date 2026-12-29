@@ -273,7 +273,7 @@ async function verify(content) {
             await preview.compareOffers(content.files.get(path),database.pool,peer,post);
         }
         if (trading) await require('./room-trade').verifyTrade(database.pool,post,session,peer,streams);
-        if (preview) await require('./room-avatars').verifyAvatars(database.pool,session,post);
+        if (preview) await require('./room-avatars').verifyAvatars(database.pool,session,post,reconnect.get(session),moveTo);
         if (events) await require('./event-settlement').settle(database.pool,session,post,streams.get(session),reconnect.get(session),peer,streams.get(peer));
         await require('./room-evolution').verifyEvolution(database.pool,session,post,reconnect.get(session));
         await require('./room-bot-challenge').verifyBotChallenge(database.pool,session,peer,post,reconnect,moveTo);

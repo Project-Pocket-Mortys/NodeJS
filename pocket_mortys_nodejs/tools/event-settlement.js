@@ -76,7 +76,8 @@ async function settle(pool,{session_id,player_id},post,read,reconnect,peer,peerR
     await call('moving-mortys/battle',huntRequest,409);
     await call('session/heal');
     await join(1);
-    await pool.execute("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemMrMeeseek',1)",[player_id]);
+    const [stock] = await pool.execute("UPDATE owned_items SET quantity=1 WHERE player_id=? AND item_id='ItemMrMeeseek'",[player_id]);
+    if (!stock.affectedRows) await pool.execute("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemMrMeeseek',1)",[player_id]);
     const victory = await fight('arena/battle/bot',{...arena,use_energy:true,is_tutorial:false},'PvA',true);
     assert.equal(victory.outcome,'WIN');
     const gained = victory.player_datas.player.player_xp_datas.xp_earned;
