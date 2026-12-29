@@ -513,7 +513,12 @@ async function evictIdlePlayer({id,player_id,session_id,room_id}) {
                 [id,player_id,session_id,room_id]);
             if (!removed.affectedRows) return await db.rollback();
             for (const battle of Battles.values()) {
-                if (!battle.campaign || battle.player_id!==player_id || battle.player._meta.session_id!==session_id) continue;
+                if (!belongsToEncounterSession(battle,player_id,session_id)) continue;
+                // Default bot and wild fights have no turn ledger. Release only after the room write commits.
+                if (!battle.campaign) {
+                    expired.push(battle);
+                    continue;
+                }
                 const [result] = await db.execute(
                     "UPDATE wild_encounters SET outcome='ABANDONED' WHERE battle_id=? AND player_id=? "+
                     "AND turn_number=? AND outcome='ACTIVE'",[battle.battle_id,player_id,battle.turn]);
@@ -909,7 +914,12 @@ function invalidateOpeningRoom(session) {
     }
 }
 
-async function rotateCampaignSession(user,sessionId,ip) {
+function belongsToEncounterSession(battle,player,session) {
+    return (battle.campaign || battle.battle_type==='PvWM' || battle.battle_type==='PvB') &&
+        battle.player_id===player && battle.player?._meta?.session_id===session;
+}
+
+async function rotateSession(user,sessionId,ip) {
     const db = await pool.getConnection();
     let previous;
     try {
@@ -941,7 +951,7 @@ async function rotateCampaignSession(user,sessionId,ip) {
     sessionHexToPlayerId.delete(hex);
     livePlayerPositions.delete(player);
     for (const battle of Battles.values()) {
-        if (battle.campaign && battle.player_id===player && battle.player._meta.session_id===previous)
+        if (belongsToEncounterSession(battle,player,previous))
             await expireCampaignBattle(battle,'login');
     }
 }
@@ -979,11 +989,7 @@ app.post('/user/login', async (req, res) => {
         const iat = Math.floor(Date.now() / 1000); 
         const exp = iat + 60; 
 
-        if (growth.enabled()) await rotateCampaignSession(user,session_id,ip);
-        else {
-            await pool.execute('UPDATE users SET last_seen_ip = ? WHERE player_id = ?', [ip,player_id]);
-            await pool.execute('UPDATE users SET session_id = ?, last_seen = NOW() WHERE player_id = ?', [session_id,player_id]);
-        }
+        await rotateSession(user,session_id,ip);
 
         const randomBytes = crypto.randomBytes(32);
         const noshare = base64urlEncode(randomBytes);

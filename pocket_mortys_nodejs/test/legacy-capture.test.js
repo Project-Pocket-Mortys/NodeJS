@@ -598,3 +598,10 @@ test('uncertain default capture with unavailable receipt retires the live turn w
     assert.equal(neighbor.filter(name=>name==='room:wild-morty-removed').length,1);
     assert.deepEqual(turns(),[]);
 });
+
+for (const reason of ['login','idle']) test('default legacy-capture releases a retired session on '+reason,async t=>{
+    await require('./retire-session')(t,reason,{env,ready,battle_id,spawn});
+    assert.notEqual((await move()).status,200);
+    assert.equal(await stock(),2);
+    assert.deepEqual(await sql('SELECT hp FROM owned_morties'),[{hp:20}]);
+});

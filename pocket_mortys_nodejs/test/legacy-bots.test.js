@@ -387,3 +387,10 @@ test('bot victory reports the saved variant, streak and only granted loot',async
     assert.deepEqual([result.player_xp_datas.streak_old,result.player_xp_datas.streak],[4,4]);
     assert.equal((await sql("SELECT streak FROM users WHERE player_id='p'"))[0].streak,4);
 });
+
+for (const reason of ['login','idle']) test('default legacy-bots releases a retired session on '+reason,async t=>{
+    await begin();
+    await require('./retire-session')(t,reason,{env,ready,battle_id,spawn});
+    assert.notEqual((await move()).status,200);
+    assert.equal((await start('t')).status,200);
+});
