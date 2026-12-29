@@ -392,3 +392,47 @@ test('an interrupted hunt protects the current battle but releases it when its e
     assert.equal((await move('RUN')).status,200);
     assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:0}]);
 });
+
+test('hardcore victory from full health keeps damage across losses and grants one Pulsing storage Morty',async t=>{
+    const growth = require('../lib/growth');
+    const stats = growth.stats('MortyDefault',100,growth.initial('MortyDefault'));
+    await sql('UPDATE owned_morties SET ? WHERE owned_morty_id=?',[
+        {...stats,level:100,hp:stats.hp_stat,xp:1000000,xp_lower:1000000,xp_upper:1030301},owned_morty_id]);
+    fixed(t);
+    const paid = (await buy(moving.hard.mode_id)).body;
+    assert.equal(paid.coupons,0);
+    await world(paid.update_data.dimension);
+    let remaining,identity,reward;
+    for (let attempt=0;attempt<12 && !reward;attempt++) {
+        assert.equal((await post('session/heal',{session_id})).status,200);
+        assert.equal((await start()).status,200);
+        const [foe] = last('battle:start').opponent.owned_morties;
+        identity ??= foe.owned_morty_id;
+        assert.deepEqual([foe.level,foe.variant,foe.owned_morty_id,foe.hp],[100,'Pulsing',identity,remaining??foe.hp_stat]);
+        for (let i=0;i<12;i++) {
+            assert.equal((await ready()).status,200);
+            assert.equal((await move()).status,200);
+            const turn = last('battle:turn-result');
+            const [saved] = await sql('SELECT remaining_hp FROM moving_passes');
+            assert.ok(saved.remaining_hp<=(remaining??foe.hp_stat));
+            remaining = saved.remaining_hp;
+            if (turn.outcome==='CONTINUE') continue;
+            if (turn.outcome==='LOSE') break;
+            assert.equal(turn.outcome,'WIN');
+            reward = turn.player_datas.player.rewards[0];
+            break;
+        }
+    }
+    assert.equal(remaining,0);
+    assert.ok(events.some(([name,data])=>name==='battle:turn-result' && data.outcome==='LOSE'));
+    assert.deepEqual([reward.morty_id,reward.level,reward.variant,reward.added_to_active_deck],
+        ['MortyBacterium',5,'Pulsing',false]);
+    assert.equal((await move()).status,404);
+    assert.equal((await start()).status,409);
+    assert.equal((await buy(moving.hard.mode_id)).body.shard_id,paid.shard_id);
+    const {body} = await post('session/player-details',{session_id});
+    assert.deepEqual([body.coins,body.coupons,body.owned_morties.length],[1000,0,2]);
+    assert.deepEqual(body.owned_morties.find(m=>m.morty_id==='MortyBacterium'),reward.owned_morty);
+    assert.deepEqual(body.decks[0].owned_morty_ids,[owned_morty_id]);
+    assert.equal(events.filter(([name])=>name==='moving-mortys:claimed-reward').length,1);
+});

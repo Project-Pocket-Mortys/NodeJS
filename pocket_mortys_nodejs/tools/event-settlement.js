@@ -225,8 +225,51 @@ async function settle(pool,{session_id,player_id},post,read,reconnect,peer,peerR
     assert.deepEqual(await pendingPit(),[]);
     const refreshed = await reconnect();
     assert.equal((await refreshed('arena:event-started')).event_id,next.event_id);
+    await verifyHardcorePass(pool,call,refreshed,reconnect,hunt.update_data,saved,player_id);
     console.log('Verified Fight Pit rollover, fresh energy and standings, expired claim and reconnect');
     console.log('Verified raid retry after clearing a full item stack and expanding 350 occupied slots to 450');
     console.log('Verified Pit and raid victories, claims, repeats, XP, wallet, inventory and both storage grants');
+}
+
+// Close the completed easy hunt and spend only coupons already in the settled profile.
+async function verifyHardcorePass(pool,call,read,reconnect,previous,saved,player_id) {
+    const now = Math.floor(await clock(pool)/1000);
+    const next = {event_id:require('node:crypto').randomUUID(),player_id};
+    assert.equal((await read('moving-mortys:active')).event_id,previous.event_id);
+    await pool.execute('UPDATE moving_events SET grace_start=?,event_end=? WHERE event_id=?',[now,now,previous.event_id]);
+    await pool.query('INSERT INTO moving_events SET ?',{event_id:next.event_id,reward_morty_id:'MortyBacterium',
+        active_start:now,grace_start:now+3600,event_end:now+7200});
+    assert.equal((await read('moving-mortys:end')).event_id,previous.event_id);
+    const event = await read('moving-mortys:active');
+    assert.equal(event.event_id,next.event_id);
+    assert.equal(event.hard_mode.cost_of_entry,5);
+    const purchase = ()=>call('moving-mortys/purchase-pass',{...next,mode_id:event.hard_mode.mode_id});
+    const paid = await purchase();
+    assert.deepEqual([paid.coins,paid.coupons],[saved.coins,saved.coupons-5]);
+    assert.notEqual(paid.shard_id,previous.shard_id);
+    const location = await read('moving-mortys:post-teleport');
+    assert.deepEqual(location,paid.update_data);
+    await call('session/join-room',{world_id:String(location.dimension)});
+    await call('moving-mortys/battle',next);
+    const first = await read('battle:start');
+    const [enemy] = first.opponent.owned_morties;
+    assert.deepEqual([enemy.level,enemy.variant,enemy.hp],[100,'Pulsing',enemy.hp_stat]);
+    await read.disconnect();
+    const fresh = await reconnect();
+    assert.deepEqual(await fresh('moving-mortys:post-teleport'),location);
+    await call('session/battle/ready',{battle_id:first.battle_id},404);
+    await call('session/join-room',{world_id:'1'});
+    assert.deepEqual(await purchase(),paid);
+    await call('session/join-room',{world_id:String(location.dimension)});
+    await call('moving-mortys/battle',next);
+    const retry = await fresh('battle:start');
+    assert.notEqual(retry.battle_id,first.battle_id);
+    assert.deepEqual(retry.opponent.owned_morties,[enemy]);
+    await call('session/battle/move',{battle_id:retry.battle_id,type:'RUN',owned_morty_id:retry.player.active_owned_morty});
+    assert.equal((await fresh('battle:turn-result')).outcome,'RUN');
+    const profile = await call('session/player-details');
+    assert.deepEqual([profile.coins,profile.coupons],[saved.coins,saved.coupons-5]);
+    assert.deepEqual(profile.owned_morties,saved.owned_morties);
+    console.log('Verified raid-funded hardcore entry, disconnect, restored opponent and single five-coupon debit');
 }
 module.exports = {settle};

@@ -37,3 +37,11 @@ A delayed calendar poll can finish after the player buys a pass and starts a bat
 If the worker exits with an active hunt, admission checks the saved battle against its event's current end time, its recorded teleport and the existing 181-second inactivity cutoff. Until the first deadline the player cannot start a duplicate. When an event ends early, the next admission marks the expired encounter abandoned in the same transaction. The interrupted hunt test drops only the in-memory battle and timer, then checks the old pass remains unchanged and the next paid pass can be used immediately.
 
 See [event entry and private stream loss](node-integration.md#event-entry-and-private-stream-loss) for payment rollback, disconnects during commit and retry behavior.
+
+## Hardcore pass and storage reward
+
+The [combined event rehearsal](node-android-bootstrap.md#event-victory-and-claim-checks) uses the raid payout to buy the second hunt. The Fight Pit catalog has no coupon component. The raid fixture stages one remaining boss HP before the winning turn. The subsequent purchase, disconnect, payment replay and retreat use the normal server routes.
+
+Run `node --test --test-name-pattern="hardcore victory" test/moving.test.js` from pocket_mortys_nodejs for a separate endgame combat fixture. It sets the registered starter to level 100 with 1,000,000 XP and the stats for its original IVs and EVs. The fixture starts with five coupons and uses fixed combat draws. The level-100 Pulsing opponent starts at full health. After defeat, the trainer heals through the session route and resumes against the same opponent with the saved HP.
+
+Victory must yield one level-5 Pulsing MortyBacterium in storage and one private claim notification. Check that the original active deck survives, another finishing move and another encounter fail, and replaying the pass leaves the wallet at zero coupons. This test does not establish the number of battles needed with ordinary random rolls or an early-game party.
