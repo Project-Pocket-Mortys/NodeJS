@@ -8026,30 +8026,20 @@ app.post('/moving-mortys/events/list', async (req, res) => {
 
         // If an event is active, return its event data and end timestamp.
         if (activeEvent) {
+            // The legacy table supplies one timestamp and no playable pass ledger.
+            const boundary = new Date(activeEvent.event_state_next_timestamp).toISOString();
             return res.status(200).json({
                 event_data: [{
                     event_id: activeEvent.event_id,
                     reward_morty_id: activeEvent.asset_id,
-
-                    easy_mode: {
-                        mode_id: 'moving-mortys-easy',
-                        cost_of_entry: 10,
-                        dimensions_available: 1,
-                        shiny_reward_chance: 0.01,
-                        pulsing_reward_chance: 0.01
-                    },
-
-                    hard_mode: {
-                        mode_id: 'moving-mortys-hard',
-                        cost_of_entry: 10,
-                        dimensions_available: 1,
-                        shiny_reward_chance: 0.02,
-                        pulsing_reward_chance: 0.02
-                    },
-
-                    event_end: new Date(
-                        activeEvent.event_state_next_timestamp
-                    ).toISOString()
+                    maintenance: true,
+                    phase: 'ACTIVE',
+                    easy_mode: moving.easy,
+                    hard_mode: moving.hard,
+                    active_start: boundary,
+                    grace_start: boundary,
+                    event_end: boundary,
+                    cycle_duration: moving.cycle
                 }]
             });
         }
@@ -8094,7 +8084,7 @@ app.post('/moving-mortys/events/list', async (req, res) => {
 });
 
 
-app.post('/moving-mortys/purchase-pass', async (req, res) => {
+app.post(['/moving-mortys/purchase-pass','/moving-mortys/battle'], async (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Access-Control-Allow-Origin', '*');
 
@@ -8104,7 +8094,7 @@ app.post('/moving-mortys/purchase-pass', async (req, res) => {
 
     try {
         const [rows] = await pool.execute(
-            `SELECT *
+            `SELECT event_id
              FROM events
              WHERE event_id = ? AND ${legacyHuntFilter}
              LIMIT 1`,
@@ -8120,34 +8110,9 @@ app.post('/moving-mortys/purchase-pass', async (req, res) => {
             });
         }
 
-        const now = Math.floor(Date.now() / 1000);
-
-        // Debug-only reconstruction of PurchasePassResponse.
-        const response = {
-            coins: 0,
-            coupons: 0,
-            shard_id: String(event.shard_id ?? ''),
-            update_data: {
-                event_id: String(event.event_id ?? ''),
-                mode_id: String(
-                    req.body?.mode_id ??
-                    req.query?.mode_id ??
-                    ''
-                ),
-                shard_id: String(event.shard_id ?? ''),
-                dimension: Number(event.world_id ?? 1),
-                location: {
-                    x: 35,
-                    z: 56
-                },
-                previous_timestamp: now,
-                timestamp: now,
-                has_claimed_reward: false,
-                next_event_active: null
-            }
-        };
-
-        return res.status(200).json(response);
+        // Android treats success as a durable shard assignment and overwrites
+        // the selected wallet balance. Only hunt-v1 can create that assignment.
+        return res.status(409).json({error:{code:'EVENT_MAINTENANCE'}});
     } catch (err) {
         console.error(
             '[Moving Mortys Purchase Pass] Database error:',

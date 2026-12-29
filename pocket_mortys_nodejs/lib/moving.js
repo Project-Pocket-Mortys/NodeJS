@@ -280,4 +280,4 @@ function install(app,pool,start,busy) {
         });
     }
 }
-module.exports = {currentClaim,stillHere,subscribe,install,enabled,state,admit,receipt,validate,save,variant,easy,hard};
+module.exports = {currentClaim,stillHere,subscribe,install,enabled,state,admit,receipt,validate,save,variant,easy,hard,cycle};

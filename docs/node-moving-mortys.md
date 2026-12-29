@@ -6,7 +6,22 @@ Use migrations 001 through 011 on a disposable database with PM_NODE_GROWTH=camp
 
 With hunt-v1 disabled, POST /moving-mortys/events/list reads the legacy events table. A calendar read previously sent moving-mortys:claimed-reward to the supplied player ID even with an empty calendar. That message clears the hunt on Android. Calendar reads now send no reward frames. The [winning turn contract](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/moving-mortys.md) still applies in hunt-v1.
 
-In pocket_mortys.sql the Killer Asteroid and MortyMiami rows both have is_raid set to zero. Only the asteroid has a boss_id. The legacy calendar and pass lookup exclude marked raids and rows with a nonempty boss_id. The legacy pass response remains a preview without a debit or durable pass. Use hunt-v1 for playable encounters.
+In pocket_mortys.sql the Killer Asteroid and MortyMiami rows both have is_raid set to zero. Only the asteroid has a boss_id. The legacy calendar and pass lookup exclude marked raids and rows with a nonempty boss_id. The default calendar marks active rows as maintenance. Use hunt-v1 for playable encounters.
+
+The [Android pass callback](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/moving-battle-native.md)
+at 0x17a0970 saves the shard, mode and event on success. At 0x17a0b48
+and 0x17a0b9c it assigns the selected absolute balance. The old preview
+reported both balances as zero without granting a pass. A known legacy
+event now returns HTTP 409 EVENT_MAINTENANCE for purchase-pass and battle.
+Unknown events and raids still return 404 EVENT_NOT_FOUND on pass lookup.
+There is no debit or shard assignment in this configuration.
+
+The default calendar keeps the existing event and reward identifiers.
+It supplies the [Android mode fields](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/moving-list-native.md)
+using the existing hunt prices and plural currencies. The old events
+table has just one boundary. For this unavailable listing all three UTC
+dates use that boundary, producing a zero-length purchase window.
+This is a replacement convention pending Android display verification.
 
 Run `node --test test/moving-calendar.test.js test/moving.test.js test/moving-restart.test.js` from pocket_mortys_nodejs. The default fixture checks repeated calendar reads against an open SSE connection, active and upcoming events and pass lookup without campaign migrations. The campaign tests check the separate winning notification, stored damage and recovery after interruption.
 

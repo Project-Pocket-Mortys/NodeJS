@@ -810,3 +810,43 @@ test('mismatched growth receipt cannot charge either Moving Mortys currency',asy
     assert.deepEqual(await sql('SELECT * FROM moving_passes'),[]);
     assert.deepEqual(await sql('SELECT * FROM challenge_assignments'),[]);
 });
+
+for (const [mode,item_id] of [[moving.easy,'ItemSerum'],[moving.hard,'ItemShinyPotion']]) {
+    test('shop and '+mode.mode_id+' cannot spend the same wallet balance',async()=>{
+        const initial=(await sql('SELECT quantity FROM owned_items WHERE item_id=?',[item_id]))[0]?.quantity??0;
+        const [pass,shop]=await Promise.all([buy(mode.mode_id),post('session/buy-item',{session_id,item_id})]);
+        assert.deepEqual([pass.status,shop.status].sort(),[200,409]);
+        const [wallet]=await sql('SELECT coins,coupons FROM users');
+        const [stock]=await sql('SELECT quantity FROM owned_items WHERE item_id=?',[item_id]);
+        const passes=await sql('SELECT shard_id FROM moving_passes');
+        if (pass.status===200) {
+            assert.equal(wallet[mode.currency],0);
+            assert.equal(shop.body.error.code,mode===moving.easy?'NO_COIN':'NO_COUPON');
+            assert.equal(stock?.quantity??0,initial);
+            assert.deepEqual(passes,[{shard_id:pass.body.shard_id}]);
+        } else {
+            assert.equal(pass.body.error.code,'NOT_ENOUGH_CURRENCY');
+            assert.equal(stock.quantity,initial+1);
+            assert.equal(wallet[mode.currency],mode===moving.easy?750:0);
+            assert.deepEqual(passes,[]);
+        }
+        const winner=pass.status===200?pass.body:shop.body;
+        assert.deepEqual(wallet,{coins:winner.coins,coupons:winner.coupons});
+        const reload=(await post('session/player-details',{session_id})).body;
+        assert.deepEqual(wallet,{coins:reload.coins,coupons:reload.coupons});
+    });
+}
+
+test('same-mode replay after shopping returns fresh balances without a second debit',async()=>{
+    await sql('UPDATE users SET coins=3000,coupons=15');
+    const pass=await buy();
+    assert.equal(pass.status,200);
+    for (const item_id of ['ItemSerum','ItemShinyPotion'])
+        assert.equal((await post('session/buy-item',{session_id,item_id})).status,200);
+    const repeat=await buy();
+    assert.equal(repeat.status,200);
+    assert.equal(repeat.body.shard_id,pass.body.shard_id);
+    assert.deepEqual([repeat.body.coins,repeat.body.coupons],[1750,10]);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:1750,coupons:10}]);
+    assert.equal((await sql('SELECT * FROM moving_passes')).length,1);
+});

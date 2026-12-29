@@ -44,5 +44,29 @@ test('legacy calendar and pass lookup exclude both marked raids and the unmarked
     await sql("UPDATE events SET current_state='active' WHERE event_id='moving-mortys'");
     const {event_data} = (await list()).body;
     assert.deepEqual(event_data.map(e=>[e.event_id,e.reward_morty_id]),[['moving-mortys','MortyMiami']]);
-    assert.equal((await buy('moving-mortys')).body.shard_id,'hunt');
+    const [preview]=event_data;
+    assert.equal(preview.maintenance,true);
+    assert.equal(preview.phase,'ACTIVE');
+    assert.equal(preview.cycle_duration,600);
+    assert.ok(Date.parse(preview.event_end)>Date.now());
+    assert.equal(preview.active_start,preview.event_end);
+    assert.equal(preview.grace_start,preview.event_end);
+    assert.deepEqual(event_data[0].easy_mode,require('../lib/moving').easy);
+    assert.deepEqual(event_data[0].hard_mode,require('../lib/moving').hard);
+    assert.deepEqual(await buy('moving-mortys'),{status:409,body:{error:{code:'EVENT_MAINTENANCE'}}});
+});
+
+test('disabled hunts cannot report a successful pass or replace the Android wallet',async()=>{
+    await sql('DELETE FROM users');
+    await sql("INSERT INTO users(secret,player_id,session_id,coins,coupons) VALUES ('fixture',?,?,3500,17)",[player_id,session_id]);
+    await sql("INSERT INTO events(event_id,shard_id,asset_id,current_state,event_state_next_timestamp) "+
+        "VALUES ('preview','hunt','MortyMiami','active',NOW()+INTERVAL 1 DAY)");
+    for (const mode_id of ['moving-mortys-easy','moving-mortys-hard']) {
+        const result=await post('purchase-pass',{session_id,player_id,event_id:'preview',mode_id});
+        assert.deepEqual(result,{status:409,body:{error:{code:'EVENT_MAINTENANCE'}}});
+    }
+    assert.deepEqual(await post('battle',{session_id,player_id,event_id:'preview'}),
+        {status:409,body:{error:{code:'EVENT_MAINTENANCE'}}});
+    assert.equal(env.battles.size,0);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:3500,coupons:17}]);
 });

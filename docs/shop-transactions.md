@@ -22,8 +22,8 @@ and charges five coupons for up to 100 additional slots, capped at 750.
 A pooled connection holds the account row lock through both writes. The
 pickup transaction also reacquires that lock and checks the original room
 before granting resources. Existing pickup position and SSE logic remain
-in place. No schema changes or save conversion. Other writers, including
-recipes and trades, still need integration checks.
+in place. No schema changes or save conversion. The default crafting and shop tests
+also race for the last space in a Serum stack.
 
 ## Consistent profile reloads
 
@@ -110,3 +110,15 @@ In a single Node worker the pickup reservation covers connection acquisition thr
 Android 2.41.0 ARM64 evidence uses REA 6.8.0 and Ghidra on the [same binary as the room encounter checks](node-wild.md#generated-room-encounters-and-android-spawn-events). NetworkRoomAPI.PickupAddedHandler at RVA 0x17b1cf0 passes the decoded payload directly to AddPickupFromDict. PickupRemovedHandler at 0x17b1d78 reads RoomPickupRemovedResponse.pickup_id at offset 0x10. The RequestPickupCollect callback at 0x17b3f94 uses RoomPickupCollectResponse.contents at 0x18 to construct MPRewardData. BotAddedHandler and BotStateChangedHandler at 0x17b16e0 and 0x17b18e0 pass the decoded dictionary to UpdateBotFromDict at 0x17ae448, which reads bot_id directly.
 
 The Android launcher check moves a host UDP peer to a generated pickup, collects it and compares the receipt with the next profile read. The other stream observes the replacement, which must match a fresh join. It also checks BATTLE and WORLD state notifications for each generated bot. The Android client UI is still unverified.
+
+## Shop and Moving Mortys wallet checks
+
+Run `node --test test/moving-calendar.test.js test/moving.test.js`.
+The enabled hunt tests race a 250-coin Serum against an easy pass with
+1,000 coins available, then a five-coupon Shiny Potion against a hardcore
+pass with five coupons available. Exactly one request succeeds in each
+race. The tests compare the receipt to the saved wallet, item stack,
+pass count and profile reload. Another test replays an easy purchase
+after both shop purchases and checks the original shard and current
+balances. The [default calendar](node-moving-mortys.md) rejects purchases
+while playable hunts are disabled. These checks use synthetic accounts.
