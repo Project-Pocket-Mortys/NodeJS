@@ -14,6 +14,7 @@ const ready = (extra={})=>post('battle/ready',extra);
 const stock = async ()=> (await sql("SELECT quantity FROM owned_items WHERE item_id='ItemMortyChip'"))[0]?.quantity;
 const turns = ()=> frames.filter(([name])=>name==='battle:turn-result').map(([,data])=>data);
 beforeEach(async ()=>{
+    for (const battle of env.battles.values()) clearTimeout(battle.timeoutId);
     for (const map of Object.values(env.world)) map.clear();
     for (const table of ['room_ids','users','decks','owned_morties','owned_items','mortydex']) await sql('DELETE FROM '+table);
     await sql("INSERT INTO users(secret,session_id,player_id,room_id,state,active_deck_id) VALUES "+
@@ -456,4 +457,87 @@ test('default wild bench AP requires a matching save and survives switching and 
     assert.equal((await move({type:'RUN',owned_morty_id:'bench'})).status,200);
     const [lead,bench] = (await post('player-details')).body.owned_morties;
     assert.deepEqual([lead.hp,bench.hp,bench.owned_attacks[0].pp],[19,18,max-1]);
+});
+
+test('default wild timers release the spawn and publish one private abandonment per battle',async t=>{
+    await move({type:'RUN'});
+    frames.length = 0;
+    const timers = [],schedule = globalThis.setTimeout;
+    t.mock.method(globalThis,'setTimeout',(callback,delay,...args)=>{
+        if (callback.name==='expireCampaignBattle') timers.push({delay,fire:()=>callback(...args)});
+        return schedule(callback,delay,...args);
+    });
+    for (const stage of ['intro','selection','after move']) {
+        assert.equal((await post('battle-wild-morty',{wild_morty_id:'wild'})).status,200);
+        battle_id = frames.filter(([name])=>name==='battle:start').at(-1)[1].battle_id;
+        const battle = env.battles.get(battle_id);
+        assert.ok(battle.readyBy>Date.now());
+        if (stage!=='intro') {
+            assert.equal((await ready()).status,200);
+            const deadline = battle.deadline;
+            assert.equal((await ready()).status,409);
+            assert.equal(battle.deadline,deadline);
+            if (stage==='after move') assert.equal((await attack()).status,200);
+        }
+        const timer = timers.at(-1);
+        const duration = stage==='selection'?30000:180000;
+        assert.ok(timer.delay<=duration && timer.delay>duration-2000);
+        const before = await savedLead();
+        const key = stage==='selection'?'deadline':'readyBy';
+        assert.ok(battle[key]>Date.now());
+        battle[key] = Date.now()-1;
+        await timer.fire();
+        await timer.fire();
+        assert.equal((await ready()).status,404);
+        assert.equal(spawn.state,'WORLD');
+        assert.deepEqual(await savedLead(),before);
+        assert.equal(await stock(),2);
+        assert.deepEqual(turns().filter(x=>x.battle_id===battle_id && x.outcome==='ABANDONED'),
+            [{battle_id,outcome:'ABANDONED',battle_abandoned:false,turn_datas:[],player_datas:{player:{},opponent:{}}}]);
+    }
+    assert.equal(frames.filter(([name])=>name==='battle:move-timer-started').length,2);
+    assert.ok(!neighbor.includes('battle:turn-result'));
+});
+
+test('default wild capture crossing the turn deadline rolls back all writes and releases the party',async t=>{
+    t.mock.method(Math,'random',()=>0);
+    await ready();
+    const battle = env.battles.get(battle_id);
+    const get = env.pool.getConnection.bind(env.pool);
+    t.mock.method(env.pool,'getConnection',async ()=>{
+        const db = await get();
+        const execute = db.execute.bind(db);
+        db.execute = async (query,args)=>{
+            const result = await execute(query,args);
+            if (query.startsWith('UPDATE decks SET')) battle.deadline = Date.now()-1;
+            return result;
+        };
+        return db;
+    });
+    assert.equal((await move()).status,409);
+    assert.deepEqual(turns().map(x=>x.outcome),['ABANDONED']);
+    assert.equal((await move()).status,404);
+    assert.equal(await stock(),2);
+    assert.deepEqual(await sql('SELECT owned_morty_id FROM owned_morties'),[{owned_morty_id:'lead'}]);
+    assert.deepEqual(await sql('SELECT caught FROM mortydex'),[{caught:'false'}]);
+    assert.equal(spawn.state,'WORLD');
+    assert.equal((await post('heal')).status,200);
+});
+
+test('default wild starts without a recipient and failed dex writes cannot strand a spawn',async ()=>{
+    await move({type:'RUN'});
+    const start = ()=>post('battle-wild-morty',{wild_morty_id:'wild'});
+    const send = env.world.activeSseConnections.get('p');
+    env.world.activeSseConnections.delete('p');
+    assert.equal((await start()).status,409);
+    assert.equal(spawn.state,'WORLD');
+    env.world.activeSseConnections.set('p',send);
+    await sql('DELETE FROM mortydex');
+    await sql("CREATE TRIGGER stop_seen BEFORE INSERT ON mortydex FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try { assert.equal((await start()).status,500); }
+    finally { await sql('DROP TRIGGER stop_seen'); }
+    assert.equal(env.battles.size,0);
+    assert.equal(spawn.state,'WORLD');
+    assert.equal(frames.filter(([name])=>name==='battle:start').length,1);
+    assert.equal((await start()).status,200);
 });

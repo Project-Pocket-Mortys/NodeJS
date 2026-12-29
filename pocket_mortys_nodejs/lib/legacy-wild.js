@@ -98,6 +98,9 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
         }
         check(Battles.get(battle.battle_id)===battle && spawn.state==='BATTLE' &&
             SpawnedMorties.get(battle.room_id)?.includes(spawn));
+        // Inventory and deck locks can outlast the countdown. The route expires
+        // the encounter after rollback while still holding the party reservation.
+        check(battle.deadline>Date.now());
         await db.commit();
         return result;
     } catch (err) {

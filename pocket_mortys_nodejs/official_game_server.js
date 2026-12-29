@@ -3236,7 +3236,7 @@ app.post('/session/battle-wild-morty', async (req, res) => {
         return res.status(400).json({ success: false, error: "Missing session_id or wild_morty_id" });
     }
 
-    let releaseParty;
+    let releaseParty,releaseSpawn;
     try {
         // 1. Resolve active user session context
         const [userRows] = await pool.execute(
@@ -3300,8 +3300,12 @@ app.post('/session/battle-wild-morty', async (req, res) => {
             return res.json({success:true});
         }
 
-        if (inBattle(Battles,playerId)) return res.status(409).json({success:false});
-        // Immediately lock it in memory
+        if (inBattle(Battles,playerId) || !wild.canReceiveBattle(playerId,sessionId)) return res.status(409).json({success:false});
+        // Restore the reservation on any error before publishing the battle.
+        releaseSpawn = ()=>{
+            wildPayload.state = 'WORLD';
+            broadcastRoomSSE(roomId,'room:wild-morty-state-changed',{wild_morty_id:wildMortyIdInput,state:'WORLD'});
+        };
 		wildPayload.state = "BATTLE";
 		wildPayload._updated = new Date().toISOString();
 		
@@ -3530,27 +3534,6 @@ app.post('/session/battle-wild-morty', async (req, res) => {
             }
         };
         
-        const payloadStr = JSON.stringify(finalBroadcastPayload);
-        const conn = activeSseConnections.get(playerId);
-        if (conn) {
-            const sseSend = typeof conn === "function" ? conn : conn.sseSend;
-            sseSend("battle:start", payloadStr);
-        }
-
-        // Store keyed by battleId (was Battles.set(obj) with no value — a bug)
-        Battles.set(battleId, {
-            ...finalBroadcastPayload,
-            player_id:  playerId,
-            room_id:    roomId,
-            state:      "ACTIVE",
-            created_at: new Date().toISOString()
-        });
-
-        SpawnedMorties.set(roomId, roomMorties);
-
-        //console.log(`${playerRow.username} has started a battle with ${wildMortyIdInput} in room ${roomId}`);
-		
-		// stmt_5: Document MortyDex capture reference
         const [existingDex] = await pool.execute(
             'SELECT 1 FROM mortydex WHERE player_id = ? AND morty_id = ? LIMIT 1',
             [playerId, extractedMortyTemplateId]
@@ -3562,6 +3545,15 @@ app.post('/session/battle-wild-morty', async (req, res) => {
             );
         }
 
+        const battle = {...finalBroadcastPayload,player_id:playerId,room_id:roomId,state:'ACTIVE',
+            turn:0,created_at:new Date().toISOString()};
+        Battles.set(battleId,battle);
+        releaseSpawn = null;
+        waitForCampaignReady(battle);
+        if (!deliverCampaignFrame(battle,'battle:start',finalBroadcastPayload)) {
+            await expireCampaignBattle(battle,'undelivered',true);
+            return res.status(409).json({success:false});
+        }
         return res.json({ success: true });
 
     } catch (err) {
@@ -3569,6 +3561,7 @@ app.post('/session/battle-wild-morty', async (req, res) => {
         console.error(">>> [WILD MORTY BATTLE]:", err);
         return res.status(500).json({ success: false, error: "Server error", detail: err.message });
     } finally {
+        releaseSpawn?.();
         releaseParty?.();
     }
 });
@@ -3664,6 +3657,8 @@ async function expireCampaignBattle(battle,reason='timer',partyReserved=false) {
     const release = partyReserved ? null : reserveParty(player_id);
     if (!partyReserved && !release) return retry(200);
     try {
+        // Default wild encounters have no SQL ledger. The live battle owns the timer.
+        if (!battle.campaign && battle.battle_type==='PvWM') return finishAbandonedBattle(battle,reason);
         // A pre-start poll or a deferred cleanup can run after a paid admission.
         if (reason==='pit' && await arena.combatWindow(pool,battle.meta.event_id)) return;
         if (reason==='raid') {
@@ -3721,15 +3716,6 @@ app.post('/session/battle/ready', async (req, res) => {
 		
         const battle = Battles.get(battleId);
         if (!battle) return res.status(404).json({success:false});
-        if (battle.battle_type==='PvWM' && !battle.campaign) {
-            if (battle.player_id!==playerId || battle.room_id!==roomId || battle.player._meta?.session_id!==sessionId)
-                return res.status(403).json({success:false});
-            if (!sameCampaignWindow(arrival,battle) || battle.state!=='ACTIVE') return res.status(409).json({success:false});
-            const release = reserveParty(playerId);
-            if (!release) return res.status(409).json({success:false});
-            battle.wildReady = true;
-            release();
-        }
         if (battle?.battle_type==='PvP' && (battle.state!=='ACTIVE' || battle.room_id!==roomId ||
             ![battle.player.player_id,battle.opponent.player_id].includes(playerId)))
             return res.status(403).json({success:false});
@@ -3738,9 +3724,9 @@ app.post('/session/battle/ready', async (req, res) => {
             if (battle.readyPlayers.has(playerId)) return res.json({success:true});
             battle.readyPlayers.add(playerId);
         }
-        if (battle?.campaign) {
+        if (battle.campaign || battle.battle_type==='PvWM') {
             if (battle.player_id !== playerId || battle.room_id !== roomId ||
-                battle.player._meta.session_id !== sessionId) return res.status(403).json({success:false});
+                battle.player._meta?.session_id !== sessionId) return res.status(403).json({success:false});
             if (battle.battle_type==='PvA' && !await arena.combatWindow(pool,battle.meta.event_id)) {
                 await expireCampaignBattle(battle,'pit');
                 return res.status(409).json({success:false});
@@ -4555,7 +4541,7 @@ app.post('/session/battle/move', async (req, res) => {
             const switching = type==='SWITCH';
             const active = switching ? team.find(m=>m.owned_morty_id===moveId) : current;
             if (switching && (!current || current===active || current.owned_morty_id!==ownedMortyId ||
-                !battle.wildReady || !(active?.hp>0))) return res.status(409).json({success:false});
+                !battle.deadline || !(active?.hp>0))) return res.status(409).json({success:false});
             if (!active) return res.status(409).json({success:false});
             if (battle.room_id!==roomId || battle.player._meta?.session_id!==sessionId ||
                 !sameCampaignWindow(arrival,battle)) return res.status(409).json({success:false});
@@ -4564,6 +4550,11 @@ app.post('/session/battle/move', async (req, res) => {
                 active.owned_morty_id!==ownedMortyId ||
                 (moveId!=='AttackStruggle' && !active.owned_attacks.some(a=>a.attack_id===moveId && a.pp>0)))))
                 return res.status(409).json({success:false});
+
+            if ((battle.deadline ?? battle.readyBy ?? Infinity)<=Date.now()) {
+                await expireCampaignBattle(battle,'timer',true);
+                return res.status(409).json({success:false});
+            }
 
             const opponentId = battle.opponent?.player_id;
 			const wildMorty = battle.opponent?.owned_morties?.[0];
@@ -4643,7 +4634,7 @@ app.post('/session/battle/move', async (req, res) => {
                 const damage = forced ? 0 : Math.floor(Math.random()*3)+1;
                 const hp = Math.max(active.hp-damage,0);
                 await legacyWild(pool,sessionId,battle,wildPayload,active,{hp,switching:true});
-                battle.wildReady = false;
+                battle.deadline = null;
                 battle.turn = (battle.turn ?? 0)+1;
                 battle.player.active_owned_morty = moveId;
                 turnDatas.push({type:'SWITCH',attacker_player_id:playerId,defender_player_id:opponentId,
@@ -4708,13 +4699,13 @@ app.post('/session/battle/move', async (req, res) => {
             if (type==='ITEM' && moveId!=='ItemMortyChip') {
                 const target = team.find(m=>m.owned_morty_id===ownedMortyId);
                 const knockout = moveId==='ItemMrMeeseek';
-                if (!battle.wildReady || !target || !(active.hp>0) || !(enemyHp>0) ||
+                if (!battle.deadline || !target || !(active.hp>0) || !(enemyHp>0) ||
                     wildPayload.morty_id!==wildMortyId) return res.status(409).json({success:false});
                 const damage = knockout ? 0 : Math.floor(Math.random()*3)+1;
                 const {hp,stock,snapshot,effect_value} = await legacyWild(pool,sessionId,battle,wildPayload,active,{
                     item:{id:moveId,target,damage}
                 });
-                battle.wildReady = false;
+                battle.deadline = null;
                 battle.turn = (battle.turn ?? 0)+1;
                 const items = battle.player.owned_items;
                 const previous = items.findIndex(entry=>entry.item_id===moveId);
@@ -4764,7 +4755,7 @@ app.post('/session/battle/move', async (req, res) => {
                 // Roll the random chance (1 to 100)
                 const success = (Math.floor(Math.random() * 100) + 1) <= finalCatchRate;
 
-                if (!battle.wildReady || active.hp<=0 || active.owned_morty_id!==ownedMortyId ||
+                if (!battle.deadline || active.hp<=0 || active.owned_morty_id!==ownedMortyId ||
                     !(enemyHp>0) || wildPayload.morty_id!==wildMortyId) return res.status(409).json({success:false});
                 const aiDamage = success ? 0 : Math.floor(Math.random()*3)+1;
                 const playerHpAfter = Math.max(playerHp-aiDamage,0);
@@ -4772,7 +4763,7 @@ app.post('/session/battle/move', async (req, res) => {
                     hp:playerHpAfter,chip:true,caught:success ? wildMorty : null,
                     readParty:(db,user)=>getActiveDeckMorties(playerId,user.active_deck_id,roomMorty,db)
                 });
-                battle.wildReady = false;
+                battle.deadline = null;
                 battle.turn = (battle.turn ?? 0)+1;
                 battle.player.owned_items = ownedItems;
 
@@ -4865,7 +4856,7 @@ app.post('/session/battle/move', async (req, res) => {
             // CASE B: ATTACK ACTION
             // ------------------------
             if (type === "ATTACK") {
-                if (!growth.enabled() && (!battle.wildReady || active.owned_morty_id!==ownedMortyId ||
+                if (!growth.enabled() && (!battle.deadline || active.owned_morty_id!==ownedMortyId ||
                     !(enemyHp>0) || wildPayload.morty_id!==wildMortyId)) return res.status(409).json({success:false});
                 const playerDamage = 7;
                 const aiDamage = Math.floor(Math.random()*3)+1;
@@ -4875,7 +4866,7 @@ app.post('/session/battle/move', async (req, res) => {
                 const resolved = growth.enabled() ? await resolveAttack(pool,battle,sessionId,
                     active,wildMorty,projectOwnedMorty,moveId,enemyHpAfter === 0) :
                     await legacyWild(pool,sessionId,battle,wildPayload,active,{hp:playerHpAfter,moveId});
-                battle.wildReady = false;
+                battle.deadline = null;
                 battle.turn = (battle.turn ?? 0)+1;
                 reward = resolved.reward;
 
@@ -5022,7 +5013,10 @@ if (outcome === "WIN") {
 				Battles.delete(battleId);
             }
 			
-			if (battle.timeoutId) clearTimeout(battle.timeoutId);
+            if (!growth.enabled() && battle.turn!==arrival.turn) {
+                clearTimeout(battle.timeoutId);
+                if (Battles.get(battleId)===battle) waitForCampaignReady(battle);
+            }
         } // end of PvWM battle
 		
 if (battle.battle_type == "PvB") {
@@ -5334,6 +5328,10 @@ if (battle.battle_type == "PvB") {
         });
 
     } catch (err) {
+        if (releaseMove && arrival?.battle.battle_type==='PvWM' && !arrival.battle.campaign &&
+            arrival.battle.deadline && arrival.battle.deadline<=Date.now()) {
+            await expireCampaignBattle(arrival.battle,'timer',true);
+        }
         if (err instanceof Rejection) return res.status(err.status).json({success:false});
         console.error(">>> [CRITICAL REEVALUATION ROUTE FAILURE]:", err);
         return res.status(500).json({

@@ -27,6 +27,16 @@ The [Android 2.41.0 switching capture against the PHP replacement](https://githu
 
 Run `node --test test/legacy-capture.test.js` for the disposable baseline HTTP checks and private frame assertions. The reserve also attacks and captures in two fixtures. The tests verify the original deck order and saved damage after the battle. Unity playback against Node remains open.
 
+## Default wild countdown and abandoned battles
+
+The [Android timeout rehearsal on the PHP replacement](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/android-battle-timeouts.md) verifies the 30-second selection timer and the ABANDONED result in the client. The 180-second wait for ready follows the Node campaign policy. Both deadlines are process-local on the default server.
+
+The default server requires a live stream for the initiating session. It records the seen species before publishing battle:start and keeps internal session metadata out of that frame. A failed start releases the spawn. A successful start or nonterminal turn allows 180 seconds for ready. One ready opens a 30-second selection window. Another ready cannot extend it. If the turn reaches the deadline before the transaction requests commit, the transaction rolls back. An already issued commit may finish after the deadline.
+
+Expiry releases the trainer and wild Morty in the room and sends the owner a single battle:turn-result with outcome ABANDONED, battle_abandoned false, empty turn_datas and empty player and opponent objects. No item, attack or reward is applied by the timer.
+
+From pocket_mortys_nodejs run `node --test test/legacy-capture.test.js test/wild-countdown.js`. The short tests advance in-memory deadlines and replay timer callbacks. The separate countdown uses real elapsed time and two HTTP event streams, checking privacy, room release and unchanged inventory, party and deck. These are server tests with synthetic accounts. Android UI playback against Node remains open.
+
 ## Evidence
 
 * The [Android capture trace](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/wild-capture-native.md) identifies the campaign chip routine at 0x166a0d0 and multiplayer opponent classification at 0x158cb1c. A private integer from 0 through 254 succeeds at or below floor(1020 times maximum HP divided by 12 times current HP), with binary32 rounding. No tutorial override is applied.
