@@ -1,6 +1,6 @@
 # Killer Asteroid on the isolated Node server
 
-Use migrations 001 through 010 in order on a disposable database. Set PM_NODE_GROWTH=campaign-v1 and PM_NODE_RAID=asteroid-v1. Use a newly enrolled campaign trainer in world 1. PM_NODE_CHALLENGES=rotate-v1 enables item and coupon progress. The regular bot and Fight Pit switches are independent. No live event is installed.
+Use migrations 001 through 010 followed by 017-raid-settlement.sql on a disposable database. Set PM_NODE_GROWTH=campaign-v1 and PM_NODE_RAID=asteroid-v1. Use a newly enrolled campaign trainer in world 1. PM_NODE_CHALLENGES=rotate-v1 enables item and coupon progress. The regular bot and Fight Pit switches are independent. No live event is installed.
 
 ## Local schedule
 
@@ -47,6 +47,12 @@ Only HP removed by the acting player counts. Zero damage can establish participa
 The active board uses live hits. During the reward window the first committed standings read, pending lookup that computes ranks or successful claim records every participant's place in the existing `asteroid_players.final_rank` column under the event lock. A capacity failure on a direct claim also commits these standings. The server rolls back all payout writes to a savepoint and returns `NOT_ENOUGH_SPACE`. Other transaction errors roll back normally. Claims still expire at event end.
 
 This replacement rule prevents a deleted account from changing another player's tier after ranks are recorded. Its removal leaves a gap on the board. Older saves may have final ranks only for paid players. Those ranks are preserved and unranked participants fill the remaining places in damage order. Earlier deletions cannot be reconstructed from missing hit records.
+
+Migration 017 adds asteroid_events.ranks_frozen and marks events with existing ranks or grants. The event lock protects this flag and the first committed standings together. The flag survives removal of the last ranked account. An older save where every record of settlement was already deleted has no evidence to backfill.
+
+If a schedule edit moves a settled event back before rewards, the visible shard reports cleanup until rewards_at. Players can still read their frozen standings. No new entry, permit debit, coupon charge, further damage or early claim is allowed. The original payout tiers remain available during the revised reward window. This is a replacement safeguard against reopening ranked combat.
+
+Run `node --test --test-name-pattern="schedule rewind|settlement migration" test/raid.test.js` from pocket_mortys_nodejs. The HTTP and SSE fixtures check new and returning players, a deleted leader, the revised claim time and second-place payout. The upgrade fixture reruns migration 017 before and after removing the last paid player.
 
 The two pending-rank tests in `test/raid.test.js` exercise a full item stack, leader deletion, a previously paid rank, a direct claim before any pending lookup and concurrent retries. The second-place base payout remains 1,450 coins and 20 coupons plus its other components, even if the first-place account disappears.
 

@@ -341,6 +341,48 @@ async function seedScore(player,credited) {
     await sql('UPDATE asteroid_events SET total_damage=total_damage+?',[credited]);
 }
 
+test('raid settlement migration preserves paid ranks even after the last ranked account leaves',async ()=>{
+    const paid = await trainer('Paid'), fresh = await trainer('Newcomer');
+    await seedScore(paid,50);
+    await sql("UPDATE asteroid_players SET final_rank=1,grants='[]' WHERE user_id=?",[paid.id]);
+    const migration = require('node:fs').readFileSync(require.resolve('../migrations/017-raid-settlement.sql'),'utf8');
+    const upgrade = async ()=>{
+        for (const statement of migration.split(/;\s*(?=UPDATE )/)) await sql(statement);
+    };
+    await upgrade();
+    assert.deepEqual(await sql('SELECT final_rank,grants FROM asteroid_players'),[{final_rank:1,grants:[]}]);
+    await sql('DELETE FROM users WHERE id=?',[paid.id]);
+    await upgrade();
+    assert.deepEqual(await sql('SELECT ranks_frozen,total_damage FROM asteroid_events'),[{ranks_frozen:1,total_damage:50}]);
+    assert.equal((await fresh.start()).status,409);
+    assert.deepEqual(await sql('SELECT * FROM asteroid_players'),[]);
+});
+
+test('a schedule rewind after raid settlement cannot charge entry or change the standings',async t=>{
+    const first = await trainer('Leader'), second = await trainer('Runner');
+    await seedScore(first,50);
+    await seedScore(second,10);
+    await rewardPhase();
+    const board = async ()=> (await second.call('shard/scores',{range:6})).body.results;
+    assert.deepEqual((await board()).map(r=>r.rank_id),[1,2]);
+    await sql('DELETE FROM users WHERE id=?',[first.id]);
+    const fresh = await trainer('Rookie');
+    await sql('UPDATE asteroid_events SET closes_at=?,cleanup_at=?,rewards_at=?',[now+60000,now+90000,now+120000]);
+    assert.equal((await second.start()).status,409);
+    assert.equal((await fresh.start()).status,409);
+    assert.deepEqual(await sql('SELECT permits,final_rank FROM asteroid_players'),[{permits:50,final_rank:2}]);
+    assert.deepEqual((await board()).map(r=>r.rank_id),[2]);
+    assert.equal((await second.claim()).body.error.code,'NO_REWARDS_PENDING');
+    const live = await stream(t,fresh.session_id);
+    const name = 'shard:raid-boss-state-changed';
+    assert.equal((await live.wait(name)).current_state,'cleanup');
+    await rewardPhase();
+    assert.equal((await live.wait(name,2)).current_state,'reward');
+    await live.close();
+    assert.equal((await second.claim()).status,200);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users WHERE id=?',[second.id]),[{coins:1450,coupons:23}]);
+});
+
 test('raid pending rank and full-bag retry keep the original tier after a leader leaves',async ()=>{
     const first = await trainer('Leader'),second = await trainer('Runner');
     await seedScore(first,100);

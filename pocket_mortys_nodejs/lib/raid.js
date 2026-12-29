@@ -13,8 +13,10 @@ const fail = (code='FAILED',status=409)=>{ throw new Rejection(status,code); };
 
 function phase(row,now) {
     if (!row || now<row.visible_at || now>=row.ends_at) return ['inactive'];
-    if (now<row.starts_at) return ['build_up',row.starts_at];
     if (now>=row.rewards_at) return ['reward',row.ends_at];
+    // A schedule correction can postpone claims, but cannot reopen settled combat.
+    if (row.ranks_frozen) return ['cleanup',row.rewards_at];
+    if (now<row.starts_at) return ['build_up',row.starts_at];
     if (row.total_damage>=health) return ['boss_dead',row.rewards_at];
     if (now<row.closes_at) return ['active',row.closes_at];
     if (now<row.cleanup_at) return ['grace',row.cleanup_at];
@@ -121,13 +123,17 @@ async function settleRanks(db,rows) {
     rows.sort((a,b)=>a.final_rank-b.final_rank);
 }
 
-async function scores(db,user,settled) {
+async function scores(db,user,eventRow,rewardWindow) {
     const [rows] = await db.execute('SELECT u.id,u.username,u.player_avatar_id,p.final_rank,SUM(h.credited) AS score,'+
         'COALESCE(MAX(IF(h.credited>0,h.recorded_at,NULL)),MIN(h.recorded_at)) AS achieved '+
         'FROM asteroid_hits h JOIN asteroid_matches m USING(battle_id) JOIN asteroid_players p USING(event_id,user_id) JOIN users u ON u.id=m.user_id '+
         'WHERE m.event_id=? GROUP BY u.id,u.username,u.player_avatar_id,u.player_id,p.final_rank '+
         'ORDER BY score DESC,achieved,BINARY u.player_id',[eventId]);
+    const settled = rewardWindow || eventRow.ranks_frozen;
     if (settled) await settleRanks(db,rows);
+    if (rewardWindow && !eventRow.ranks_frozen) {
+        await db.execute('UPDATE asteroid_events SET ranks_frozen=1 WHERE event_id=?',[eventId]);
+    }
     const place = (row,i)=>settled ? row.final_rank : i+1;
     const index = rows.findIndex(row=>row.id===user.id);
     const rank = index<0 ? 0 : place(rows[index],index);
@@ -169,7 +175,7 @@ async function handle(db,user,route,body,projectOwned,busy) {
     if (route==='shard/scores') {
         if (!wire) fail('FAILED',404);
         if (body.range!==6) fail('FAILED',400);
-        return (await scores(db,user,wire.current_state==='reward')).board;
+        return (await scores(db,user,row,wire.current_state==='reward')).board;
     }
     const claiming = route==='event/claimRewards';
     if (claiming && body.event_id!==eventId) fail('NO_REWARDS_PENDING');
@@ -178,7 +184,7 @@ async function handle(db,user,route,body,projectOwned,busy) {
         if (claiming) fail(player?.grants ? 'ALREADY_CLAIMED' : 'NO_REWARDS_PENDING');
         return {result:[]};
     }
-    const {rank,board} = await scores(db,user,true);
+    const {rank,board} = await scores(db,user,row,true);
     const tier = brackets.filter(r=>r.reward_bracket_start<=rank && rank<=r.reward_bracket_end);
     if (!tier.length) {
         if (claiming) fail('NO_REWARDS_PENDING');
