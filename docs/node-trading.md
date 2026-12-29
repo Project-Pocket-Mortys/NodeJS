@@ -85,3 +85,23 @@ Run `node --test --test-name-pattern="trade acceptance after" test/trading.test.
 The disposable MariaDB tests cover a lost reply after a real commit,
 disconnect before commit, unavailable confirmation and a changed offer ID.
 They compare both physical rows and growth records and replay the old offer.
+
+## Incoming and outgoing deck references
+
+A trade sends the received Morty to storage. If either player's saved
+deck already names the incoming ID, acceptance could silently place that
+Morty on the team. A second spelling of an outgoing ID could also survive
+deck cleanup. The server now checks all retained slots on both accounts
+using the owned ID column's database comparison. Exact outgoing references
+in inactive decks are still removed during transfer.
+
+A conflict returns HTTP 409 FAILED. The offer stays open and no acceptance
+notification is sent. Repair the affected deck through the deck editor,
+then retry the same offer. The server does not change either inventory or
+growth record on rejection. This is a Node consistency rule.
+
+Run `node --test --test-name-pattern="trade deck integrity" test/trading.test.js`
+from the server directory. Six cases cover both accounts, stale active
+and inactive slots, and outgoing case variants. Each retries after an
+HTTP deck repair, checks one private acceptance event and one completion
+record, and compares the transferred growth inputs with their originals.

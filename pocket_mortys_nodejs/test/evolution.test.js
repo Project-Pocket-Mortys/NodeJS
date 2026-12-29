@@ -441,3 +441,13 @@ test('legacy AP history survives evolution and retries and cascades with donors'
     const reloaded = (await details()).owned_morties.find(m=>m.owned_morty_id===owned_morty_id);
     assert.deepEqual(reloaded.owned_attacks,results[0].body.owned_morties[0].owned_attacks);
 });
+
+for (const role of ['target','donor']) test('evolution deck integrity rejects a retained alias of the '+role,async()=>{
+    const key=role==='target'?target:donor;
+    await query('UPDATE decks SET owned_morty_ids=? WHERE deck_id=2',[JSON.stringify([donor,key.toUpperCase()])]);
+    await reject(409);
+    await query('UPDATE decks SET owned_morty_ids=? WHERE deck_id=2',[JSON.stringify([donor])]);
+    const result=await absorb();
+    assert.equal(result.status,200);
+    assert.deepEqual(result.body.decks,updatedDecks(result.body.created.owned_morty_id));
+});

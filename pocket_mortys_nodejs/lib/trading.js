@@ -3,7 +3,7 @@ const {checkEventParty} = require('./encounter-windows');
 const {randomUUID,randomBytes} = require('node:crypto');
 const {Rejection} = require('./account');
 const {readReceipt} = require('./commit-receipt');
-const {reserveParty,inBattle,decodeDeck,tradeLocked,requireUnreserved,markCaught} = require('./evolution');
+const {reserveParty,inBattle,decodeDeck,checkDeckReferences,tradeLocked,requireUnreserved,markCaught} = require('./evolution');
 const growth = require('./growth');
 const board = require('./trade-board');
 const config = {config_id:'DEFAULT',premium_trade_cost:3,max_trades:3,trade_cooldown_minutes:1440};
@@ -47,7 +47,7 @@ async function participant(db,player) {
     check(matches.length===1 && matches[0].player_id===player);
     return matches[0];
 }
-async function spare(db,user,key) {
+async function spare(db,user,key,incoming) {
     const matches = await rows(db,'SELECT * FROM owned_morties WHERE owned_morty_id=? LIMIT 2 FOR UPDATE',[key]);
     check(matches.length===1 && matches[0].owned_morty_id===key);
     const [m] = matches;
@@ -57,16 +57,18 @@ async function spare(db,user,key) {
     const active = decks.filter(d=>d.deck_id===user.active_deck_id);
     check(active.length===1 && decodeDeck(active[0]).length);
     const affected = [];
+    const groups = [];
     for (const deck of decks) {
         check(deck.player_id===user.player_id);
         const ids = decodeDeck(deck);
-        if (!ids.length) continue;
-        const alias = await rows(db,'SELECT id FROM owned_morties WHERE id=? AND owned_morty_id IN (?)',[m.id,ids]);
-        if (alias.length) {
-            check(deck.deck_id!==user.active_deck_id && ids.includes(key));
+        groups.push(ids);
+        if (ids.includes(key)) {
+            check(deck.deck_id!==user.active_deck_id);
             affected.push([deck.id,ids.filter(value=>value!==key)]);
         }
     }
+    // A stale slot must not silently equip the incoming spare.
+    await checkDeckReferences(db,groups,[key],incoming);
     const inputs = await growth.read(db,m);
     board.tradeSlots(m,!inputs);
     return {m,affected,inputs};
@@ -91,8 +93,8 @@ async function transfer(db,{m,affected,inputs},recipient) {
     await markCaught(db,recipient,m.morty_id);
 }
 async function accept(db,parent,offer,owner,bidder) {
-    const a = await spare(db,owner,parent.morty_trade_id);
-    const b = await spare(db,bidder,offer.morty_offer_id);
+    const a = await spare(db,owner,parent.morty_trade_id,offer.morty_offer_id);
+    const b = await spare(db,bidder,offer.morty_offer_id,parent.morty_trade_id);
     criteria(parent,b.m);
     const ids = [a.m.owned_morty_id,b.m.owned_morty_id];
     const listings = await rows(db,'SELECT id FROM trades WHERE morty_trade_id IN (?) FOR UPDATE',[ids]);

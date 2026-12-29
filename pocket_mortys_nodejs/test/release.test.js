@@ -172,3 +172,14 @@ test('collection commit recovery excludes previews and restores confirmed releas
     assert.equal((await request([b,c])).status,404);
     assert.deepEqual(await sql('SELECT operation FROM collection_receipts'),[{operation:'release'}]);
 });
+
+test('release deck integrity rejects an alias in an inactive slot before preview and confirmation',async()=>{
+    await sql('UPDATE decks SET owned_morty_ids=? WHERE deck_id=2',[JSON.stringify([b.toUpperCase(),a])]);
+    const before=await snapshot();
+    for (const preview of [true,false]) {
+        assert.equal((await request([b],preview)).status,409);
+        assert.deepEqual(await snapshot(),before);
+    }
+    await sql('UPDATE decks SET owned_morty_ids=? WHERE deck_id=2',[JSON.stringify([b,a])]);
+    assert.deepEqual(await request([b]),{status:200,body:profile([[c],[c,a],[a]])});
+});

@@ -592,3 +592,40 @@ for (const who of ['First','Second']) test('event reservation protects trade acc
     await sql('UPDATE asteroid_events SET total_damage=?',[require('../lib/raid').health]);
     assert.equal((await decide(key)).status,200);
 });
+
+for (const recipient of ['First','Second'])
+for (const damage of ['active incoming','inactive incoming','inactive outgoing alias'])
+test('trade deck integrity for '+recipient+' with '+damage,async()=>{
+    const [owner,peer]=recipient==='First'?[a,b]:[b,a];
+    const {trade_offer_id}= (await offer()).body.offer;
+    const deck_id=damage==='active incoming'?0:1;
+    const [{owned_morty_ids}]=await sql('SELECT owned_morty_ids FROM decks WHERE player_id=? AND deck_id=?',
+        [owner.player_id,deck_id]);
+    const ids=JSON.parse(owned_morty_ids);
+    const unexpected=damage==='inactive outgoing alias'?owner.key.toUpperCase():peer.key;
+    assert.ok(!ids.includes(unexpected));
+    await sql('UPDATE decks SET owned_morty_ids=? WHERE player_id=? AND deck_id=?',
+        [JSON.stringify([...ids,unexpected]),owner.player_id,deck_id]);
+    const before=await snapshot();
+    const count=events.length;
+    assert.equal((await decide(trade_offer_id)).status,409);
+    assert.deepEqual(await snapshot(),before);
+    assert.equal(events.length,count);
+
+    // Repair with the normal deck editor. A listed spare cannot be re-equipped.
+    const repair=await post('session/deck/edit',{session_id:owner.session_id,deck_id,
+        owned_morty_ids:deck_id===0?ids:[]});
+    assert.equal(repair.status,200);
+    assert.equal((await decide(trade_offer_id)).status,200);
+    assert.equal((await decide(trade_offer_id)).status,404);
+    for (const [from,to] of [[a,b],[b,a]]) {
+        const profile=await to.details();
+        assert.ok(profile.owned_morties.some(m=>m.owned_morty_id===from.key));
+        assert.ok(profile.decks.every(d=>!d.owned_morty_ids.some(id=>[a.key,b.key].includes(id.toLowerCase()))));
+        const [row]=await sql('SELECT * FROM owned_morties WHERE id=?',[from.id]);
+        assert.equal(row.player_id,to.player_id);
+        assert.deepEqual(await growth.read(env.pool,row),from.inputs);
+    }
+    assert.equal((await sql('SELECT * FROM completed_trades')).length,1);
+    assert.deepEqual(events.slice(count),[['Second','trade:offer-accepted',{}]]);
+});

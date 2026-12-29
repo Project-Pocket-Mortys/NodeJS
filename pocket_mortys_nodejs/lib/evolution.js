@@ -53,6 +53,19 @@ function decodeDeck(row) {
     return ids;
 }
 
+// Deck rewrites match exact IDs. Check the slots that will remain using
+// the database collation too, before removing or transferring any instance.
+async function checkDeckReferences(db,groups,outgoing,incoming) {
+    const removed = new Set(outgoing);
+    const retained = new Set();
+    for (const ids of groups) for (const id of ids) if (!removed.has(id)) retained.add(id);
+    if (!retained.size) return;
+    const affected = incoming ? [...outgoing,incoming] : outgoing;
+    const [conflicts] = await db.query('SELECT id FROM owned_morties WHERE owned_morty_id IN (?) '+
+        'AND owned_morty_id IN (?) LIMIT 1',[affected,[...retained]]);
+    requireValid(!conflicts.length);
+}
+
 async function requireUnreserved(db,requested) {
     const [listings] = await db.query('SELECT id FROM trades WHERE morty_trade_id IN (?) LIMIT 1 FOR UPDATE',[requested]);
     const [offers] = await db.query('SELECT id FROM trade_offers WHERE morty_offer_id IN (?) LIMIT 1 FOR UPDATE',[requested]);
@@ -103,6 +116,7 @@ async function releaseBatch(db,user,requested,confirm) {
         return row.id;
     });
     await requireUnreserved(db,requested);
+    await checkDeckReferences(db,slots.values(),requested);
     const members = active.map(id=>party.get(id));
     requireValid(members.every(m=>m?.player_id===player && Number.isInteger(m.hp) && m.hp>=0));
     const remaining = members.filter(m=>!removed.has(m.owned_morty_id));
@@ -151,6 +165,8 @@ async function absorb(db, user, targetId, donorIds, project) {
     const removed = new Set(donorIds);
     requireValid(active.some(id => !removed.has(id) && party.get(id)?.player_id === player && party.get(id).hp > 0));
     await requireUnreserved(db,requested);
+
+    await checkDeckReferences(db,slots.values(),evolve ? requested : donorIds);
 
     // Donor growth records cascade on deletion. Check them and partial
     // targets now. A completed evolution validates its target in evolve().
@@ -280,4 +296,4 @@ function installEvolution(app,pool,battles,project,projectLockProfile) {
     }));
 }
 
-module.exports = {installEvolution,tradeLocked:locked,decodeDeck,requireUnreserved,reserveParty,reserveWriter,accountAction,inBattle,markCaught};
+module.exports = {installEvolution,tradeLocked:locked,decodeDeck,checkDeckReferences,requireUnreserved,reserveParty,reserveWriter,accountAction,inBattle,markCaught};

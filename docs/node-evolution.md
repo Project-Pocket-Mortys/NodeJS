@@ -121,3 +121,21 @@ from the server directory. The Android launcher also tries to absorb a
 legacy donor and a donor with invalid XP together. It checks the deck,
 collection and legacy AP history, restores the synthetic XP and completes
 the partial and final steps through the normal routes.
+
+## Retained deck references during collection changes
+
+The deck editor compares owned IDs exactly. On the baseline database,
+an ID that differs only in letter case can still resolve to the same
+Morty. Previously a donor could disappear from the collection while a
+differently spelled ID remained in an inactive deck.
+
+Before deleting donors, replacing a target ID or releasing a Morty, Node
+checks the slots that will remain against the database's own ID comparison.
+A conflicting reference returns HTTP 409 FAILED. The release preview uses
+the same check. The player can correct the affected deck and retry. The
+server preserves unrelated slots and does not guess which spelling to keep.
+This is a save integrity rule for Node.
+
+Run `node --test --test-name-pattern="deck integrity" test/evolution.test.js test/release.test.js test/trading.test.js`
+from the server directory. The fixtures cover donor and target IDs, release
+preview and confirmation, and [both sides of a trade](node-trading.md#incoming-and-outgoing-deck-references).
