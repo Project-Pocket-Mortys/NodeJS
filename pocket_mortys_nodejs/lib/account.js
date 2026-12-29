@@ -19,12 +19,27 @@ async function lockAccount(db, session) {
     return locked[0];
 }
 
-// Legacy trainers have no receipt. A conflicting receipt is never a legacy save.
-// Call after locking the account on a database with campaign migrations.
-async function trainerEnrolled(db,user) {
-    const [[receipt]] = await db.execute('SELECT player_id FROM trainer_growth WHERE user_id=? FOR UPDATE',[user.id]);
-    if (receipt && receipt.player_id!==user.player_id) throw new Rejection(409,'FAILED');
+const trainerThreshold = level => 50 * level * (level-1);
+
+function validTrainerXp({level,xp,xp_lower,xp_upper}) {
+    return Number.isInteger(level) && level>=1 && level<=100 &&
+        xp_lower===trainerThreshold(level) && xp_upper===trainerThreshold(level+1) &&
+        Number.isInteger(xp) && xp>=xp_lower && xp<xp_upper && xp<=trainerThreshold(100);
+}
+
+async function trainerRecord(db,user,lock=false) {
+    const [[row]] = await db.execute(
+        'SELECT t.player_id,u.level,u.xp,u.xp_lower,u.xp_upper,u.streak FROM trainer_growth t JOIN users u '+
+        'ON t.user_id=u.id WHERE u.id=?'+(lock?' FOR UPDATE':''),[user.id]);
+    return row;
+}
+
+// Only battles which award trainer XP need a usable XP interval.
+async function trainerEnrolled(db,user,awardsXp=false) {
+    const receipt = await trainerRecord(db,user,true);
+    if (receipt && (receipt.player_id!==user.player_id || (awardsXp && !validTrainerXp(receipt))))
+        throw new Rejection(409,'FAILED');
     return !!receipt;
 }
 
-module.exports = {Rejection,lockAccount,trainerEnrolled};
+module.exports = {Rejection,lockAccount,trainerEnrolled,trainerRecord,trainerThreshold,validTrainerXp};

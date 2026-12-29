@@ -86,14 +86,11 @@ async function legacyBotTrainerXp(db,user,botLevel) {
     };
 }
 
-const threshold = level => 50 * level * (level-1);
+const {trainerThreshold:threshold,validTrainerXp,trainerRecord} = require('./account');
 
 function trainerStep(user,amount) {
     let level = user.level;
-    if (!Number.isInteger(level) || level < 1 || level > 100 ||
-        user.xp_lower !== threshold(level) || user.xp_upper !== threshold(level+1) ||
-        !Number.isInteger(user.xp) || user.xp < user.xp_lower || user.xp >= user.xp_upper ||
-        user.xp > threshold(100)) throw new Rejection(409,'FAILED');
+    if (!validTrainerXp(user)) throw new Rejection(409,'FAILED');
     const xp = Math.min(threshold(100),user.xp+amount);
     if (xp === user.xp) return null;
     while (level < 100 && xp >= threshold(level+1)) ++level;
@@ -101,9 +98,7 @@ function trainerStep(user,amount) {
 }
 
 async function awardTrainer(db,user,row,enemy,result) {
-    const [[trainer]] = await db.execute(
-        'SELECT t.player_id,u.level,u.xp,u.xp_lower,u.xp_upper,u.streak FROM trainer_growth t JOIN users u '+
-        'ON t.user_id=u.id WHERE u.id=? FOR UPDATE',[user.id]);
+    const trainer = await trainerRecord(db,user,true);
     if (trainer) {
         if (trainer.player_id!==user.player_id) throw new Rejection(409,'FAILED');
         const step = trainerStep(trainer,growth.earned(row.level,enemy,false));

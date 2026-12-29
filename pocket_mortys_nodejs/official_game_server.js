@@ -5340,6 +5340,7 @@ app.post('/session/battle-bot', async (req, res) => {
         }
         const playerRow = playerRows[0];
 
+        if (growth.enabled()) await require('./lib/account').trainerEnrolled(pool,playerRow,true);
         const {team:ownedMortiesRows,activeOwnedMorty,partyRows} = await legacyBattleParty(pool,playerId,playerRow.active_deck_id);
         const attacksByOwnedMorty = Object.create(null);
         for (const a of ownedMortiesRows) {

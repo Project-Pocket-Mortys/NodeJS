@@ -92,3 +92,27 @@ with Docker running for daily item and weekly coupon claims. The tests
 cover a failed commit, a lost acknowledgement and an unavailable second
 connection. They compare the resulting balance, assignment state and
 receipt owner and check that a second claim fails.
+
+## Trainer XP and playable assignments
+
+An enrolled trainer must have a matching growth record and a valid XP
+interval to finish a room bot or Fight Pit victory. The new-board check,
+both room bot admission paths, Fight Pit entry and victory now share the
+same XP validation. The interval starts at `50 * level * (level - 1)` and
+ends immediately before the next threshold. Level 100 permits exactly
+495,000 XP. A missing enrollment record retains legacy behavior.
+
+For inconsistent enrolled saves the server omits trainer level, trainer
+PvP and Fight Pit objectives from new boards. It preserves assignments
+already drawn, leaves the save intact and rejects trainer combat before
+spending energy or coupons. A conflict introduced after admission still
+blocks the victory transaction. The server does not infer corrected XP.
+Wild encounters, hunts and raids do not award trainer XP and do not use
+the new interval check.
+
+Run `node --test test/arena.test.js test/growth.test.js` from the server
+directory. The fixtures cover both currencies, mismatched ownership,
+a stale upper bound, XP at the next threshold, restoration of valid XP,
+unchanged boards and a fresh draw. In the disposable Android checks,
+`--check --events` temporarily sets the trainer's upper bound to current
+XP and verifies unchanged energy and coupons before restoring the value.

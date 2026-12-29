@@ -138,7 +138,7 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
             if (!pit && !raidRequest && !hunt) await checkEventParty(db,player);
             if (!bot) actions.WildMorty = 1;
             else {
-                legacyTrainer = !await trainerEnrolled(db,user);
+                legacyTrainer = !await trainerEnrolled(db,user,!raidRequest && !hunt && !park);
             }
             const team = await party(db,user);
             admittedRows = partyRows(team);

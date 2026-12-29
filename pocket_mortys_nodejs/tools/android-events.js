@@ -58,6 +58,17 @@ async function verifyEvents(db,session,post,read,reconnect) {
     const arena = {event_id:pit.event_id,use_energy:true,is_tutorial:false};
     const purchase = {player_id,event_id:hunt.event_id,mode_id:hunt.easy_mode.mode_id};
     const prior = await call('/session/player-details');
+    // Exercise the same trainer XP check used by the victory transaction.
+    const initialEnergy = (await call('/arena/energy/fetch',{event_id:pit.event_id})).energy_amount;
+    await db.execute('UPDATE users SET xp_upper=xp WHERE player_id=?',[player_id]);
+    try {
+        await post('/arena/battle/bot',{session_id,...arena},409);
+        assert.equal((await call('/arena/energy/fetch',{event_id:pit.event_id})).energy_amount,initialEnergy);
+        assert.equal((await call('/session/player-details')).coupons,prior.coupons);
+    } finally {
+        await db.execute('UPDATE users SET xp_upper=? WHERE player_id=?',[prior.xp_upper,player_id]);
+    }
+    console.log('Verified inconsistent trainer XP blocks Fight Pit before any debit');
     const active = prior.decks.find(deck=>deck.deck_id===prior.active_deck_id);
     const lead = active.owned_morty_ids.find(id=>prior.owned_morties.some(m=>m.owned_morty_id===id && m.hp>0));
     const [[saved]] = await db.execute('SELECT id,attacks_array FROM owned_morties WHERE player_id=? AND owned_morty_id=?',

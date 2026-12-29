@@ -2,7 +2,7 @@
 const {createHash,randomUUID} = require('node:crypto');
 const payout = require('./grant');
 const catalog = require('./challenge-boards.json');
-const {Rejection,lockAccount} = require('./account');
+const {Rejection,lockAccount,trainerRecord,validTrainerXp} = require('./account');
 const enabled = () => process.env.PM_NODE_GROWTH === 'campaign-v1' &&
     process.env.PM_NODE_CHALLENGES === 'rotate-v1';
 const supported = new Set(['WildMorty','BattleWinPvWM','BattleCatchPvWM','PurchaseItemNumber',
@@ -53,8 +53,8 @@ async function boards(db,user,now) {
         const daily = Number(kind==='daily');
         if (rows.some(row=>row.is_daily===daily && row.ends_at===end)) continue;
         if (enrolled === undefined) {
-            const [[receipt]] = await db.execute('SELECT player_id FROM trainer_growth WHERE user_id=?',[user.id]);
-            enrolled = receipt?.player_id === user.player_id;
+            const receipt = await trainerRecord(db,user);
+            enrolled = !!receipt && receipt.player_id===user.player_id && validTrainerXp(receipt);
             // Older accounts can compete without a trainer XP record. A mismatched
             // record blocks admission, so do not assign an unreachable objective.
             trainerBattles = enrolled || !receipt;

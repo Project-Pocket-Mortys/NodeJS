@@ -342,7 +342,8 @@ test('verified fighter on an older trainer earns bot credit without trainer leve
 });
 
 test('a mismatched trainer receipt cannot fall back to legacy rewards',async()=>{
-    const f=await botFixture(undefined,()=>query("UPDATE trainer_growth SET player_id='other'"));
+    const f=await botFixture();
+    await query("UPDATE trainer_growth SET player_id='other'");
     assert.equal((await f.move()).status,409);
     assert.deepEqual(f.events,[]);
     assert.equal((await persistedAttacks())[0].pp,12);
@@ -1550,4 +1551,32 @@ for (const persisted of [false,true]) test('older bot victory credits both objec
     const claim = ()=>post('/session/challenge/claim-reward',{session_id:f.session_id,challenge_id});
     assert.deepEqual((await Promise.all([claim(),claim()])).map(r=>r.status).sort(),[200,409]);
     assert.deepEqual(await query("SELECT quantity FROM owned_items WHERE item_id='ItemMegaSeedSpeed'"),[{quantity:1}]);
+});
+
+for (const campaign of [true,false]) test('room bot admission validates enrolled trainer XP, campaign '+campaign,async t=>{
+    if (campaign) {
+        process.env.PM_NODE_BOTS='campaign-v1';
+        t.after(()=>{delete process.env.PM_NODE_BOTS;});
+    }
+    const {session_id,events}=await battleFixture();
+    env.battles.clear();
+    const [{player_id}]=await query('SELECT player_id FROM users');
+    await query("INSERT INTO room_ids (room_id,world_id,zone_id) VALUES ('test','1','1')");
+    const bot_id=randomUUID();
+    const bot={bot_id,level:5,state:'WORLD',username:'Bot',player_avatar_id:'AvatarRickDefault',placement:[2,2],
+        owned_morties:[{owned_morty_id:randomUUID(),morty_id:'MortyDefault',level:5,hp:20}]};
+    env.world.livePlayerPositions.set(player_id,{roomId:'test',x:2,y:2});
+    env.world.SpawnedBots.set('test',[bot]);
+    const enter=()=>post('/session/battle-bot',{session_id,bot_id});
+    await query('UPDATE users SET xp_upper=64');
+    assert.equal((await enter()).status,409);
+    await query("UPDATE users SET xp_upper=100");
+    await query("UPDATE trainer_growth SET player_id='other'");
+    assert.equal((await enter()).status,409);
+    assert.equal(bot.state,'WORLD');
+    assert.deepEqual(events,[]);
+    assert.equal(env.battles.size,0);
+    await query('UPDATE trainer_growth SET player_id=?',[player_id]);
+    assert.equal((await enter()).status,200);
+    assert.equal(events[0][0],'battle:start');
 });

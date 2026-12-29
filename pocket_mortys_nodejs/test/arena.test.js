@@ -681,7 +681,7 @@ test('a rescheduled settled Pit cannot supply new challenges while another playa
             if (!['daily','weekly'].every((kind,index)=>draw(player,kind,ends[kind],true,1,true)
                 .some(row=>row.tag===pitTags[index]))) continue;
             const key = randomUUID();
-            const user = await sql("INSERT INTO users(secret,session_id,player_id,level) VALUES ('fixture',?,?,1)",[key,player]);
+            const user = await sql("INSERT INTO users(secret,session_id,player_id,level,xp,xp_lower,xp_upper) VALUES ('fixture',?,?,1,0,0,100)",[key,player]);
             await sql('INSERT INTO trainer_growth(user_id,player_id) VALUES (?,?)',[user.insertId,player]);
             return async ()=>{
                 const response = await post('/session/challenge/list',{session_id:key});
@@ -1142,4 +1142,46 @@ test('changed party retreat before ready settles the Fight Pit penalty exactly o
     assert.deepEqual(await sql('SELECT * FROM decks'),[]);
     assert.equal(last('battle:turn-result').outcome,'RUN');
     assert.deepEqual(foreign,[]);
+});
+
+for (const currency of ['energy','coupons']) test('invalid trainer XP protects Pit '+currency+' before entry',async ()=>{
+    assert.equal(await energy(),5);
+    const useEnergy=currency==='energy';
+    if (!useEnergy) await sql('UPDATE pit_players SET energy=0,due=?',[now+1800000]);
+    const before=await energy();
+    for (const [xp,lower,upper] of [[0,0,64],[27,27,64],[100,0,100],[0,1,100]]) {
+        await sql('UPDATE users SET xp=?,xp_lower=?,xp_upper=?',[xp,lower,upper]);
+        assert.equal((await enter(useEnergy)).status,409);
+        assert.equal(await energy(),before);
+        assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:3}]);
+        assert.deepEqual(await sql('SELECT * FROM pit_matches'),[]);
+        assert.deepEqual(await sql('SELECT * FROM wild_encounters'),[]);
+        assert.equal(last('battle:start'),undefined);
+    }
+    await sql('UPDATE users SET xp=0,xp_lower=0,xp_upper=100');
+    assert.equal((await enter(useEnergy)).status,200);
+    assert.equal(await energy(),useEnergy ? 4 : 0);
+    assert.equal((await move()).status,200);
+    assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:useEnergy ? 3 : 1}]);
+});
+
+test('invalid trainer XP excludes unreachable new objectives without changing existing boards',async ()=>{
+    const {draw,periods}=require('../lib/challenges');
+    const {weekly}=periods(Math.floor(now/1000));
+    const id=Array.from({length:500},(_,i)=>'xp'+i).find(candidate=>{
+        const picks=draw(candidate,'weekly',weekly,true,1,true).map(r=>r.tag);
+        return ['PlayerLevelUp','BattleWinArena','BattleWinPvP'].every(tag=>picks.includes(tag));
+    });
+    assert.ok(id);
+    await sql('UPDATE users SET player_id=?,xp_upper=64',[id]);
+    await sql('UPDATE trainer_growth SET player_id=?',[id]);
+    const list=async()=>(await post('/session/challenge/list')).body;
+    const board=await list();
+    assert.equal(board.length,9);
+    assert.deepEqual(board.filter(r=>/Arena|PvP|PlayerLevelUp/.test(r.tag)),[]);
+    await sql('UPDATE users SET xp_upper=100');
+    assert.deepEqual(await list(),board);
+    await sql('DELETE FROM challenge_assignments');
+    const tags=(await list()).map(r=>r.tag);
+    assert.ok(['PlayerLevelUp','BattleWinArena','BattleWinPvP'].every(tag=>tags.includes(tag)));
 });
