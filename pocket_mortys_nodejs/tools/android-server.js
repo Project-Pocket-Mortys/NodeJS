@@ -291,10 +291,23 @@ async function verify(content) {
             assert.deepEqual(upgraded.decks,original.decks);
             assert.equal(upgraded.active_deck_id,original.active_deck_id);
             console.log('Verified raid-funded deck slot purchase and unchanged party');
+            const purchase = await post('/session/buy-item',{...auth,item_id:'ItemShinyPotion'});
+            assert.equal(purchase.coupons,upgraded.coupons-5);
+            const activated = await post('/session/use-shiny-potion',auth);
+            assert.equal(activated.quantity,purchase.result.quantity-1);
+            assert.ok(activated.end_usage_time.endsWith('Z'));
+            const active = await post('/session/player-details',auth);
+            assert.deepEqual(active.play_shiny_potion,[{end_usage_time:activated.end_usage_time.slice(0,-1)}]);
         }
         const before = await post('/session/player-details',auth);
         const returned = await post('/session/join-room',{...auth,world_id:'1'});
         const {wild_morty_id} = returned.wild_morties[0];
+        if (events) {
+            // Force eligibility only in this temporary room. No probability is assumed.
+            const spawn = require('../lib/world').SpawnedMorties.get(returned.room_id)
+                .find(m=>m.wild_morty_id===wild_morty_id);
+            Object.assign(spawn,{is_shiny:'Normal',shiny_if_potion:true});
+        }
         await moveTo(40);
         await post('/session/battle-wild-morty',{...auth,wild_morty_id});
         const prior = await streams.get(session)('battle:start');
@@ -305,7 +318,7 @@ async function verify(content) {
         routes.delete(session.session_id);
         const fresh = {session_id:current.session_id};
         const saved = await post('/session/player-details',fresh);
-        for (const key of ['owned_morties','owned_items','coins','coupons','xp','decks_owned','active_deck_id','decks'])
+        for (const key of ['owned_morties','owned_items','coins','coupons','xp','decks_owned','active_deck_id','decks','play_shiny_potion'])
             assert.deepEqual(saved[key],before[key]);
         const joined = await post('/session/join-room',{...fresh,world_id:'1'});
         assert.equal(joined.wild_morties.find(m=>m.wild_morty_id===wild_morty_id).state,'WORLD');
@@ -314,6 +327,10 @@ async function verify(content) {
         const read = streams.get(current);
         const next = await read('battle:start');
         assert.notEqual(next.battle_id,prior.battle_id);
+        if (events) {
+            for (const b of [prior,next]) assert.equal(b.opponent.owned_morties[0].variant,'Shiny');
+            console.log('Verified Shiny Potion expiry timestamp and eligible wild battles across login');
+        }
         await post('/session/battle/move',{...fresh,battle_id:next.battle_id,type:'RUN',
             owned_morty_id:next.player.active_owned_morty});
         assert.equal((await read('battle:turn-result')).battle_id,next.battle_id);
@@ -348,6 +365,7 @@ async function main() {
     }
     Object.assign(process.env,{PM_NODE_TRADING:trading?'exchange-v1':'',PM_NODE_GROWTH:'campaign-v1',PM_NODE_CHALLENGES:'rotate-v1',
         PM_NODE_BOTS:'campaign-v1',PM_NODE_ARENA:'encounter-v1',PM_NODE_RAID:'asteroid-v1',
+        PM_NODE_SHINY_POTION:events && checkOnly?'fixtures-v1':'',
         PM_NODE_MOVING:'hunt-v1',PM_NODE_DIMENSIONS:'quests-v1',JWT_SECRET:randomUUID()});
     runtime.android = {pool:database.pool,port,udpHost,install(app) {
         if (routeApp) app.use((req,res,next)=>{

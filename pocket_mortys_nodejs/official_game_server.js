@@ -496,6 +496,7 @@ async function getPublicIP(timeoutMs = 3000) {
 
 // ---------------- HELPERS ----------------
 const dimensions = require('./lib/dimensions');
+const shinyPotion = require('./lib/shiny-potion');
 
 async function requireUserBySession(sessionId) {
     const [rows] = await pool.execute("SELECT * FROM users WHERE session_id = ? LIMIT 1", [sessionId]);
@@ -1538,8 +1539,9 @@ async function loadPlayerSnapshot(session_id) {
         }
         const permits = await raid.permits(db,user);
         const challenge_reward = await challenges.available(db,user.id);
+        const potionEnd = await shinyPotion.deadline(db,user.id);
         await db.commit();
-        return {user,mortyRows,deckRows,itemRows,avatarRows,dexRows,permits,challenge_reward};
+        return {user,mortyRows,deckRows,itemRows,avatarRows,dexRows,permits,challenge_reward,potionEnd};
     } catch (error) {
         try { await db.rollback(); } catch { db.destroy(); }
         throw error;
@@ -1554,7 +1556,7 @@ app.post('/session/player-details', async (req, res) => {
     if (typeof session_id !== 'string' || !session_id) return res.status(401).json({ error: { code: "NOT_AUTHENTICATED" } });
 
     try {
-        const {user,mortyRows,deckRows,itemRows,avatarRows,dexRows,permits,challenge_reward} =
+        const {user,mortyRows,deckRows,itemRows,avatarRows,dexRows,permits,challenge_reward,potionEnd} =
             await loadPlayerSnapshot(session_id);
         const mortyMap = new Map();
 
@@ -1610,7 +1612,7 @@ app.post('/session/player-details', async (req, res) => {
             owned_avatars: avatars,
             mortydex: dexRows.map(r => ({ morty_id: String(r.morty_id), caught: toBool(r.caught) })),
             tags: [],
-            play_shiny_potion: null,
+            play_shiny_potion: potionEnd ? [{end_usage_time:potionEnd}] : null,
             xp_lower: parseInt(user.xp_lower),
             xp_upper: parseInt(user.xp_upper)
         });
@@ -6447,6 +6449,7 @@ app.post('/session/player-avatar/buy', async (req, res) => {
 
 
 installShop(app, pool);
+shinyPotion.install(app,pool,Battles);
 
 // POST /session/heal
 app.post('/session/heal', async (req, res) => {

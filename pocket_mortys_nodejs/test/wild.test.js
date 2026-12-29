@@ -69,6 +69,44 @@ test('campaign chip boundaries and binary32 damage fixtures',() => {
     ]) assert.equal(combat.damage(...args),expected);
 });
 
+test('Shiny Potion promotes only eligible wild snapshots and capture keeps the variant after expiry',async t=>{
+    process.env.PM_NODE_SHINY_POTION='fixtures-v1';
+    t.after(()=>{delete process.env.PM_NODE_SHINY_POTION;});
+    const f = await encounter(t);
+    const use = ()=>post('/session/use-shiny-potion',{});
+    await query("UPDATE users SET coupons=5 WHERE session_id=?",[session]);
+    assert.equal((await post('/session/buy-item',{item_id:'ItemShinyPotion'})).status,200);
+    assert.equal((await use()).status,409);
+    assert.equal((await f.move({type:'RUN'})).status,200);
+    const attempts = await Promise.all([use(),use()]);
+    assert.deepEqual(attempts.map(r=>r.status).sort(),[200,409]);
+    assert.equal(attempts.find(r=>r.status===409).body.error.code,'ALREADY_ACTIVE_SHINY_POTION');
+    const activation = attempts.find(r=>r.status===200).body;
+    const [{seconds}] = await query('SELECT TIMESTAMPDIFF(SECOND,UTC_TIMESTAMP(6),expires_at) AS seconds FROM shiny_potions');
+    assert.ok(seconds>=7190 && seconds<=7200);
+    const {end_usage_time} = activation;
+    assert.match(end_usage_time,/T[0-9:]+[.][0-9]{6}Z$/);
+    assert.deepEqual(activation,{quantity:0,shiny_potion_active:true,end_usage_time,shiny_potion_item_id:'ItemShinyPotion'});
+    const profile = async ()=>(await post('/session/player-details',{})).body;
+    assert.deepEqual((await profile()).play_shiny_potion,[{end_usage_time:end_usage_time.slice(0,-1)}]);
+    assert.equal((await post('/session/player-details',{session_id:other})).body.play_shiny_potion,null);
+    f.spawn.is_shiny = 'Normal';
+    f.spawn.shiny_if_potion = true;
+    assert.equal((await f.start()).status,200);
+    const [[battle_id,battle]] = env.battles;
+    assert.equal(battle.opponent.owned_morties[0].variant,'Shiny');
+    assert.equal(f.spawn.is_shiny,'Normal');
+    await query('UPDATE shiny_potions SET expires_at=UTC_TIMESTAMP(6)');
+    assert.equal((await profile()).play_shiny_potion,null);
+    await query('UPDATE wild_encounters SET next_roll=0 WHERE battle_id=?',[battle_id]);
+    assert.equal((await f.ready({battle_id})).status,200);
+    assert.equal((await f.move({battle_id})).status,200);
+    const captured = f.turns().at(-1).player_datas.player.rewards[0].owned_morty;
+    assert.equal(captured.variant,'Shiny');
+    assert.equal((await profile()).owned_morties.find(m=>m.owned_morty_id===captured.owned_morty_id).variant,'Shiny');
+    assert.equal((await use()).body.error.code,'NOT_ENOUGH_SHINY_POTIONS');
+});
+
 test('capture preserves damaged HP, spent AP, variant and private growth on reload exactly once',async t => {
     const f = await encounter(t);
     const [enemy] = f.payload.opponent.owned_morties;

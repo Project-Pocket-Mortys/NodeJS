@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS shiny_potions (
+    user_id INT UNSIGNED NOT NULL PRIMARY KEY,
+    expires_at DATETIME(6) NOT NULL,
+    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB;

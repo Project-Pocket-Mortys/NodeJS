@@ -34,7 +34,7 @@ async function createDatabase(growth=true) {
         for (const stmt of ddl) await pool.query(stmt);
 
         if (growth) {
-            for (const file of ['001-growth.sql','002-wild-xp.sql','003-trainer.sql','004-bot-xp.sql','005-attack-ap.sql','006-wild-encounters.sql','007-wild-effects.sql','008-challenges.sql','009-arena.sql','010-raids.sql','011-moving.sql','012-dimensions.sql','013-encounter-cleanup.sql']) {
+            for (const file of ['001-growth.sql','002-wild-xp.sql','003-trainer.sql','004-bot-xp.sql','005-attack-ap.sql','006-wild-encounters.sql','007-wild-effects.sql','008-challenges.sql','009-arena.sql','010-raids.sql','011-moving.sql','012-dimensions.sql','013-encounter-cleanup.sql','014-shiny-potions.sql']) {
                 const sql = readFileSync(require.resolve('../migrations/'+file),'utf8');
                 for (let pass=0;pass<2;pass++) {
                     for (const statement of sql.split(/;\s*(?=CREATE TABLE)/)) await pool.query(statement);

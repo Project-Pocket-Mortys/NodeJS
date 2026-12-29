@@ -1,5 +1,6 @@
 'use strict';
 const moving = require('./moving');
+const potion = require('./shiny-potion');
 const raid = require('./raid');
 const boss = require('./raid-combat');
 const arena = require('./arena');
@@ -110,7 +111,7 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
                 ({enemies,inputs} = botRoster(spawn));
             } else {
                 inputs = growth.initial(spawn.morty_id);
-                enemies = [combat.generate(spawn.morty_id,spawn.is_shiny ?? spawn.variant ?? 'Normal',lead.level,inputs)];
+                enemies = [combat.generate(spawn.morty_id,await potion.variant(db,user.id,spawn),lead.level,inputs)];
             }
             const [enemy] = enemies;
             const battle_id = crypto.randomUUID();

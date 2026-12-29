@@ -135,6 +135,31 @@ test('deck expansion and weekly spend credit roll back together before a success
     assert.equal((await upgrade()).body.error.code,'NOT_ENOUGH_COUPONS');
 });
 
+test('Shiny Potion activation is private and atomic with item use progress',async t=>{
+    const use = (fields={})=>post('use-shiny-potion',fields);
+    assert.equal((await use()).body.error.code,'SHINY_POTIONS_IN_MAINTENANCE_MODE');
+    process.env.PM_NODE_SHINY_POTION='fixtures-v1';
+    t.after(()=>{delete process.env.PM_NODE_SHINY_POTION;});
+    await seed('ChallengeItemUseNumber3',2);
+    await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p','ItemShinyPotion',2)");
+    assert.equal((await use({duration:10})).status,400);
+    assert.equal((await use({session_id:'unknown'})).status,401);
+    await sql("UPDATE users SET state='WORLD'");
+    await sql("CREATE TRIGGER reject_potion BEFORE UPDATE ON challenge_assignments FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try {
+        assert.equal((await use()).status,500);
+        assert.deepEqual(await sql('SELECT quantity FROM owned_items'),[{quantity:2}]);
+        assert.deepEqual(await sql('SELECT * FROM shiny_potions'),[]);
+        assert.deepEqual(events,[]);
+    } finally { await sql('DROP TRIGGER reject_potion'); }
+    assert.equal((await use()).body.quantity,1);
+    assert.equal((await use()).body.error.code,'ALREADY_ACTIVE_SHINY_POTION');
+    assert.deepEqual(events,[['p','challenge:complete','[]']]);
+    await sql('UPDATE shiny_potions SET expires_at=UTC_TIMESTAMP(6)');
+    assert.equal((await use()).body.quantity,0);
+    assert.equal(events.length,1);
+});
+
 test('a full stack keeps the grant pending and a later retry credits exactly one',async ()=>{
     const id = await seed('ChallengeWildMorty',5);
     await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p','ItemSerum',10)");

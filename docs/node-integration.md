@@ -4,6 +4,8 @@ The local hayward/node-integration branch includes the stacked feature commits t
 
 See [deck slot purchases](node-deck-slots.md) for the Android callback, shop contract and raid-funded expansion check.
 
+See [Shiny Potion fixtures](node-shiny-potion.md) for the activation and wild encounter checks.
+
 ## Reproduce the server checks
 
 Use Node 24.20.0 and Docker with Linux containers. From the Node repository root run the following in a disposable checkout.
@@ -23,7 +25,7 @@ The standard suite checks [world selection above level 50](node-dimensions.md#wo
 
 For a separate multi-minute journey from a new account through all three dimension quests, run `node --test test/trainer-journey.js`. See [From registration to Froopyland](node-dimensions.md#from-registration-to-froopyland) for the setup and checks.
 
-The fixture creates temporary MariaDB 10.11 containers with loopback ports and in-memory data directories. It imports schema definitions from the Node dump and applies migrations 001 through 013 twice in campaign fixtures. It replaces startup network calls, UDP sockets, background intervals and production listeners. Tests exercise the Express routes on loopback. Some cases deliberately trigger SQL exceptions to prove rollback. Use the test runner totals to distinguish those from failures.
+The fixture creates temporary MariaDB 10.11 containers with loopback ports and in-memory data directories. It imports schema definitions from the Node dump and applies migrations 001 through 014 twice in campaign fixtures. It replaces startup network calls, UDP sockets, background intervals and production listeners. Tests exercise the Express routes on loopback. Some cases deliberately trigger SQL exceptions to prove rollback. Use the test runner totals to distinguish those from failures.
 
 The combined scenario uses a single registered account with synthetic starting XP and funds, four forced successful capture rolls, seeded challenge and event schedules, and fixture room changes. It checks three purchases, four captures, evolution, challenge payout, bot and event entry conflicts, energy, permits, a pass, quest completion and a final player-details reload. It retreats from the trainer and event encounters. The dedicated fixtures test combat, earnings and claims separately.
 
