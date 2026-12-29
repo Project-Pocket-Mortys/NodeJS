@@ -93,6 +93,14 @@ The check expects ITEM_NOT_AVAILABLE on the preview trainer and verifies the wal
 
 Before enabling sales, inspect the Sensational Serum row in the Android multiplayer shop on an eligible disposable trainer. Confirm the rendered 1,000-coin label and level gate. A later paired implementation must also verify the debit, grant and reload. A request carries no manifest version, so a server cannot infer what a particular client displayed.
 
+### Testing the proposed price before UI verification
+
+Run `node --test test/serum-preview.js` from pocket_mortys_nodejs with Docker running and Git blob `87c73334aaeef61ea20e107c52fb2398f07ec5c4` available locally. The test builds the reviewed preview in memory and rejects the original bundle as an offer source. It substitutes only the catalog lookup for one synthetic account in the disposable test process. The actual purchase handler, MariaDB writes, challenge completion callback, profile reload and healing handler run normally. The production catalog and interactive preview still reject this item.
+
+The fixture checks rejection at level 9, at 999 coins and with ten items. A deliberate SQL trigger failure logs ER_SIGNAL_EXCEPTION and must leave inventory, money and pending challenge progress unchanged. Two concurrent requests at level 10 with exactly 1,000 coins must produce one Serum, zero coins and five unchanged coupons. The two purchase and spending objectives complete with one private alert. The test restores the regular catalog and checks that a full-health use preserves the item and a damaged starter can use it once.
+
+This rehearsal does not establish what Unity displays. The [Android trace](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/shop-transactions.md) identifies the level and price consumers. Keep sales disabled until the displayed offer is verified.
+
 ## Room pickups
 
 POST /session/collect-pickup accepts session_id and pickup_id. Only the collecting account receives its absolute wallet or stack quantities in contents. Each row includes type, amount, amount_received and quantity. Item rows include item_id. A full ten-unit stack still reports zero received while other rewards commit. The local safeguard rejects ambiguous, invalid or already oversized stock with 409 FAILED, rolls back the whole crate and keeps it available. This does not change pending-claim rules for event and challenge rewards.

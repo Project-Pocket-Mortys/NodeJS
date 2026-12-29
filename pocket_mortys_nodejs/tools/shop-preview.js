@@ -45,9 +45,13 @@ async function verify(profile,auth,post) {
     assert.deepEqual(reload.owned_items,profile.owned_items);
     console.log('Verified preview eligibility, disabled purchase and unchanged wallet and inventory');
 }
-async function compareOffers(bytes,pool,peer,post) {
+function previewRows(bytes) {
     assert.equal(digest(bytes),preview);
-    const offers = JSON.parse(info(bytes)).filter(row=>
+    return JSON.parse(info(bytes));
+}
+
+async function compareOffers(bytes,pool,peer,post) {
+    const offers = previewRows(bytes).filter(row=>
         row.type==='ITEM' && row.store_level>=0 && row.item_id!==item);
     assert.equal(new Set(offers.map(row=>row.item_id)).size,8);
     assert.equal(offers.length,8);
@@ -81,4 +85,4 @@ async function compareOffers(bytes,pool,peer,post) {
     console.log('Verified eight Android ItemInfo prices, concurrent profile snapshots and final stock');
 }
 
-module.exports = {build,prepare,verify,compareOffers};
+module.exports = {build,prepare,verify,compareOffers,previewRows};
