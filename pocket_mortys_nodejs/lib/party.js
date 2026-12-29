@@ -46,11 +46,11 @@ async function activeParty(db, playerId, deckId) {
 async function legacyBattleParty(db,playerId,deckId) {
     const {Rejection} = require('./account');
     const [decks] = await db.execute(
-        'SELECT owned_morty_ids FROM decks WHERE player_id=? AND deck_id=? LIMIT 2',[playerId,deckId ?? 0]);
+        'SELECT owned_morty_ids,id FROM decks WHERE player_id=? AND deck_id=? LIMIT 2',[playerId,deckId ?? 0]);
     if (decks.length>1) throw new Rejection(409,'FAILED');
     const ids = parseIdList(decks[0]?.owned_morty_ids);
     if (new Set(ids).size!==ids.length) throw new Rejection(409,'FAILED');
-    const fields = 'SELECT player_id,owned_morty_id,morty_id,level,xp,hp,variant,hp_stat,attack_stat,defence_stat,speed_stat,xp_lower,xp_upper,'+
+    const fields = 'SELECT id,player_id,owned_morty_id,morty_id,level,xp,hp,variant,hp_stat,attack_stat,defence_stat,speed_stat,xp_lower,xp_upper,'+
         'is_locked,is_trading_locked,attacks_array FROM owned_morties WHERE player_id=?';
     // Preserve the original first-owned fallback on accounts with no configured team.
     const [rows] = ids.length
@@ -64,7 +64,9 @@ async function legacyBattleParty(db,playerId,deckId) {
     const team = ids.length ? ids.map(id=>members.get(id)) : rows;
     const lead = team.find(m=>m.hp>0);
     if (!lead) throw new Rejection(409,'FAILED');
-    return {team,activeOwnedMorty:lead.owned_morty_id};
+    // Keep database identities private. A fallback lead does not prove deck membership.
+    const captureDeck = ids.length ? {row:decks[0].id,slot:deckId,rows:team.map(m=>m.id)} : null;
+    return {team,activeOwnedMorty:lead.owned_morty_id,captureDeck};
 }
 
 module.exports = {parseIdList, activeParty, parseDeckArray, legacyBattleParty};

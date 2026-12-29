@@ -2864,7 +2864,7 @@ app.post('/session/battle-wild-morty', async (req, res) => {
         }
         const playerRow = playerRows[0];
 
-        const {team:ownedMortiesRows,activeOwnedMorty} = await legacyBattleParty(pool,playerId,playerRow.active_deck_id);
+        const {team:ownedMortiesRows,activeOwnedMorty,captureDeck} = await legacyBattleParty(pool,playerId,playerRow.active_deck_id);
         const attacksByOwnedMorty = Object.create(null);
         for (const a of ownedMortiesRows) {
             const oid = a.owned_morty_id;
@@ -3021,7 +3021,7 @@ app.post('/session/battle-wild-morty', async (req, res) => {
             throw err;
         } finally { db.release(); }
 
-        const battle = {...finalBroadcastPayload,player_id:playerId,room_id:roomId,state:'ACTIVE',
+        const battle = {...finalBroadcastPayload,captureDeck,player_id:playerId,room_id:roomId,state:'ACTIVE',
             turn:0,created_at:new Date().toISOString()};
         Battles.set(battleId,battle);
         releaseSpawn = null;

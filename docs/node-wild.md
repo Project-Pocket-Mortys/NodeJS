@@ -43,7 +43,10 @@ captures, signs in again and compares the full owned record, including
 remaining HP and AP. After the catch, the fixture puts the starter at
 1 HP and zero AP and starts another encounter. It checks that Struggle
 forces a switch to the caught reserve without a counterattack. After
-retreat and login, the starter must remain fainted with no AP.
+retreat, the fixture supplies a second chip and reorders the deck directly
+in the disposable database during a new encounter. The next catch must
+go to storage. After login the starter must remain fainted with no AP,
+both catches must be present and the changed deck must keep its order.
 The emulator command uses shell HTTP and SSE
 transport. Neither command drives the Unity battle screen.
 
@@ -86,6 +89,20 @@ reward with the profile after rejoining the room.
 The owner sends /session/battle/ready and then /session/battle/move with type ITEM, move_id ItemMortyChip and the living lead's owned_morty_id. One ready permits one ITEM, ATTACK or SWITCH. See [default wild battle items](node-items.md#default-wild-battles) for healing, revival, AP and Meeseeks. A resolved attack closes that opportunity. A missing chip, full collection or failed SQL write leaves the opportunity open. A missed catch requires another ready. Requests bind to the current encounter and turn before the session lookup. There is no client nonce to distinguish a retry sent after the next ready from a new request.
 
 The account lock covers the chip, collection, MortyDex and optional active deck update. A full, missing, ambiguous or unreadable deck leaves the new Morty in storage. A disconnect detected before commit rolls back the transaction. The room replacement and private turn frames follow commit. A disconnect during or after commit can lose the response. Reload player details to recover the durable inventory. The default battle itself is in memory and cannot resume after process loss.
+
+Default capture records the deck slot, deck row and ordered member row
+IDs privately at admission. Before adding the catch it locks the current
+deck and verifies those identities, ownership, species and order. A
+different active deck, a replaced row, a missing member or an empty deck
+using the first-owned fallback leaves the catch in storage. The private
+reward reports `added_to_active_deck: false` and no party update is
+broadcast for that catch. Switching fighters during battle leaves the
+saved order intact and still permits automatic placement. This is a Node
+save-preservation rule. Campaign captures continue to go to storage.
+
+Run `node --test test/legacy-capture.test.js` for replacement, reorder,
+missing reserve, fallback, switch and duplicate request checks. The
+`--default-capture` rehearsal above covers both placement outcomes.
 
 The default wild resolver now saves retaliation damage with the chip or attack cost. It locks the living lead and checks its saved HP against the battle snapshot. Attacks also check the equipped slot and AP, consume one point and send the remaining AP in the private action. Struggle requires all equipped moves to be exhausted. A winning attack receives no counterattack. A knockout leaves zero HP until revival or healing. A failed write leaves the same ready turn available and sends no result.
 

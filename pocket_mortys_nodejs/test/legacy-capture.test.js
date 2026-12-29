@@ -1236,3 +1236,62 @@ test('fallback hit reports immediate damage separately from the subsequent poiso
     assert.equal(tick.defender_morty_datas[0].hp,enemy.hp);
     assert.equal(enemy.hp,enemy.hp_stat-7-Math.floor(enemy.hp_stat/10));
 });
+
+for (const change of ['active deck','replacement row','reordered','missing reserve','replacement reserve','empty fallback']) {
+    test('default capture preserves changed party and stores the catch once: '+change,async t=>{
+        if (change==='empty fallback') {
+            await move({type:'RUN'});
+            await sql("UPDATE decks SET owned_morty_ids='[]'");
+            frames.length=0;
+            assert.equal((await wildStart()).status,200);
+            battle_id=frames.find(([name])=>name==='battle:start')[1].battle_id;
+        } else await withReserve(10);
+        await ready();
+        if (change==='active deck') {
+            await sql("INSERT INTO decks(player_id,deck_id,owned_morty_ids) SELECT player_id,1,owned_morty_ids FROM decks");
+            await sql("UPDATE users SET active_deck_id=1 WHERE player_id='p'");
+        } else if (change==='replacement row') {
+            await sql('DELETE FROM decks');
+            await sql("INSERT INTO decks(player_id,deck_id,owned_morty_ids) VALUES ('p',0,?)",[JSON.stringify(['lead','bench'])]);
+        } else if (change==='reordered') {
+            await sql('UPDATE decks SET owned_morty_ids=?',[JSON.stringify(['bench','lead'])]);
+        } else if (change==='replacement reserve') {
+            const [{id,...member}] = await sql("SELECT * FROM owned_morties WHERE owned_morty_id='bench'");
+            await sql('DELETE FROM owned_morties WHERE id=?',[id]);
+            await sql('INSERT INTO owned_morties SET ?',member);
+        } else if (change==='missing reserve') {
+            await sql("DELETE FROM owned_morties WHERE owned_morty_id='bench'");
+        }
+        const decks = ()=>sql('SELECT * FROM decks ORDER BY id');
+        const before = await decks();
+        neighbor.length=0;
+        t.mock.method(Math,'random',()=>0);
+        assert.equal((await move()).status,200);
+        assert.equal((await move()).status,404);
+        assert.equal(turns()[0].outcome,'CAUGHT');
+        const [reward]=turns()[0].player_datas.player.rewards;
+        assert.equal(reward.added_to_active_deck,false);
+        assert.deepEqual(await decks(),before);
+        assert.equal(await stock(),1);
+        assert.deepEqual(await sql("SELECT owned_morty_id FROM owned_morties WHERE owned_morty_id NOT IN ('lead','bench')"),
+            [{owned_morty_id:reward.owned_morty.owned_morty_id}]);
+        assert.equal(neighbor.includes('room:user-modified'),false);
+        assert.equal(neighbor.includes('battle:turn-result'),false);
+    });
+}
+
+test('in-battle switch keeps capture placement on the unchanged ordered deck',async t=>{
+    await withReserve(20);
+    const start=frames.find(([name])=>name==='battle:start')[1];
+    assert.equal(Object.hasOwn(start,'captureDeck'),false);
+    assert.ok(start.player.owned_morties.every(m=>!Object.hasOwn(m,'id')));
+    t.mock.method(Math,'random',()=>0);
+    await ready();
+    assert.equal((await swap()).status,200);
+    await ready();
+    assert.equal((await move({owned_morty_id:'bench'})).status,200);
+    const [reward]=turns()[1].player_datas.player.rewards;
+    assert.equal(reward.added_to_active_deck,true);
+    const profile=(await post('player-details')).body;
+    assert.deepEqual(profile.decks[0].owned_morty_ids,['lead','bench',reward.owned_morty.owned_morty_id]);
+});

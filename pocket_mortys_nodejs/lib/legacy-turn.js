@@ -16,7 +16,7 @@ function check(ok) {
     if (!ok) throw new Rejection(409,'FAILED');
 }
 
-async function store(db,user,enemy,readParty,project) {
+async function store(db,user,enemy,readParty,project,battle) {
     const id = randomUUID();
     const {morty_id,level,xp,xp_lower,xp_upper,hp,hp_stat,attack_stat,defence_stat,speed_stat,variant} = enemy;
     const owned_attacks = enemy.owned_attacks.map(({attack_id,pp,pp_stat,position})=>
@@ -26,18 +26,25 @@ async function store(db,user,enemy,readParty,project) {
     const [insert] = await db.query('INSERT INTO owned_morties SET ?',[row]);
     await markCaught(db,user.player_id,morty_id);
 
+    const result = {capturedRowId:insert.insertId,newMorty:project(row)};
+    const {captureDeck,player:{owned_morties:team}} = battle;
+    if (!captureDeck || captureDeck.slot!==user.active_deck_id) return result;
     const [decks] = await db.execute('SELECT * FROM decks WHERE player_id=? AND deck_id=? LIMIT 2 FOR UPDATE',
         [user.player_id,user.active_deck_id]);
-    const result = {capturedRowId:insert.insertId,newMorty:project(row)};
-    // A missing, ambiguous or unreadable deck must stay intact. Keep the catch in storage.
-    if (decks.length!==1 || decks[0].player_id!==user.player_id) return result;
+    // Only append to the same deck and ordered party that entered combat.
+    if (decks.length!==1 || decks[0].id!==captureDeck.row || decks[0].player_id!==user.player_id) return result;
     let ids;
     try { ids = decodeDeck(decks[0]); }
     catch (err) {
         if (err instanceof Rejection) return result;
         throw err;
     }
-    if (ids.length>=5) return result;
+    if (ids.length>=5 || ids.length!==team.length || ids.some((id,i)=>id!==team[i].owned_morty_id)) return result;
+    const [members] = await db.query('SELECT id,player_id,owned_morty_id,morty_id FROM owned_morties '+
+        'WHERE player_id=? AND owned_morty_id IN (?) FOR UPDATE',[user.player_id,ids]);
+    if (members.length!==ids.length || !team.every((m,i)=>members.some(row=>
+        row.id===captureDeck.rows[i] && row.player_id===user.player_id &&
+        row.owned_morty_id===m.owned_morty_id && row.morty_id===m.morty_id))) return result;
     const [updated] = await db.execute('UPDATE decks SET owned_morty_ids=? WHERE id=?',
         [JSON.stringify([...ids,id]),decks[0].id]);
     check(updated.affectedRows===1);
@@ -100,7 +107,7 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
             hp = result.hp = item.counter ? item.counter(row.hp,result.snapshot) : Math.max(0,row.hp-item.damage);
         } else if (chip) {
             await spendChip(db,user);
-            result = caught ? await store(db,user,caught,readParty,project) : {};
+            result = caught ? await store(db,user,caught,readParty,project,battle) : {};
             [result.ownedItems] = await db.execute('SELECT item_id,quantity FROM owned_items WHERE player_id=? ORDER BY item_id',
                 [user.player_id]);
         } else if (interrupted) {

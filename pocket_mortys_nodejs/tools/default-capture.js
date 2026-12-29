@@ -122,10 +122,29 @@ module.exports = async function verify(pool,session,post,read,login) {
     assert.equal(forced.outcome,'CONTINUE');
     assert.deepEqual(forced.turn_datas.map(a=>a.type),['SWITCH']);
     assert.equal((await next('RUN',undefined,caught.owned_morty_id)).outcome,'RUN');
+    // Simulate an external reorder during a second catch on the disposable database.
+    await pool.execute("UPDATE owned_items SET quantity=1 WHERE player_id=? AND item_id='ItemMortyChip'",[player_id]);
+    await call('battle-wild-morty',{wild_morty_id:room.wild_morties[4].wild_morty_id});
+    const third = await read('battle:start');
+    assert.equal(Object.hasOwn(third,'captureDeck'),false);
+    assert.equal(third.player.active_owned_morty,caught.owned_morty_id);
+    const reordered = [caught.owned_morty_id,lead.owned_morty_id];
+    await pool.execute('UPDATE decks SET owned_morty_ids=? WHERE player_id=? AND deck_id=?',
+        [JSON.stringify(reordered),player_id,initial.active_deck_id]);
+    await call('battle/ready',{battle_id:third.battle_id});
+    await call('battle/move',{battle_id:third.battle_id,owned_morty_id:caught.owned_morty_id,
+        type:'ITEM',move_id:'ItemMortyChip'});
+    const storage = await read('battle:turn-result');
+    assert.equal(storage.outcome,'CAUGHT');
+    const [stored] = storage.player_datas.player.rewards;
+    assert.equal(stored.added_to_active_deck,false);
     const fresh = await login();
     assert.notEqual(fresh.session_id,session_id);
     const saved = await post('/session/player-details',{session_id:fresh.session_id});
     assert.deepEqual(saved.owned_morties.find(m=>m.owned_morty_id===caught.owned_morty_id),caught);
+    assert.deepEqual(saved.decks.find(d=>d.deck_id===saved.active_deck_id).owned_morty_ids,reordered);
+    assert.deepEqual(saved.owned_morties.filter(m=>m.owned_morty_id===stored.owned_morty.owned_morty_id),[stored.owned_morty]);
+    console.log('Verified storage capture after a deck reorder and reload');
     const fainted = saved.owned_morties.find(m=>m.owned_morty_id===lead.owned_morty_id);
     assert.equal(fainted.hp,0);
     assert.deepEqual(fainted.owned_attacks,exhausted);
