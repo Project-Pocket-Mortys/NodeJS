@@ -368,3 +368,27 @@ test('a delayed calendar poll cannot abandon a battle admitted in the next hunt'
     assert.deepEqual(await sql('SELECT * FROM moving_passes WHERE event_id=?',[previous]),[original]);
     assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:0}]);
 });
+
+test('an interrupted hunt protects the current battle but releases it when its event ends early',async ()=>{
+    const paid = (await buy()).body;
+    await world(paid.update_data.dimension);
+    assert.equal((await start()).status,200);
+    const old = request();
+    // Simulate losing the worker while the encounter remains ACTIVE in MariaDB.
+    clearTimeout(env.battles.get(old.battle_id).timeoutId);
+    env.battles.delete(old.battle_id);
+    assert.equal((await start()).body.error.code,'PLAYER_ALREADY_IN_EVENT');
+    const [original] = await sql('SELECT * FROM moving_passes');
+    await sql('UPDATE moving_events SET grace_start=?,event_end=?',[now,now]);
+    event_id = randomUUID();
+    await sql('INSERT INTO moving_events SET ?',{event_id,reward_morty_id:'MortyBacterium',active_start:now,
+        grace_start:now+3600,event_end:now+7200});
+    await world(1);
+    const second = (await buy(moving.hard.mode_id)).body;
+    await world(second.update_data.dimension);
+    assert.equal((await start()).status,200);
+    assert.deepEqual(await sql('SELECT outcome FROM wild_encounters WHERE battle_id=?',[old.battle_id]),[{outcome:'ABANDONED'}]);
+    assert.deepEqual(await sql('SELECT * FROM moving_passes WHERE shard_id=?',[paid.shard_id]),[original]);
+    assert.equal((await move('RUN')).status,200);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:0}]);
+});

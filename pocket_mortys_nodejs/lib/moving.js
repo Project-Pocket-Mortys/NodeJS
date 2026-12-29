@@ -100,10 +100,11 @@ async function admit(db,user,body,team) {
     if (user.state!=='WORLD') fail('PLAYER_ALREADY_IN_EVENT');
     const update = list.update_data;
     if (await room(db,user)!==update.dimension) fail('NOT_IN_CORRECT_DIMENSION');
-    const [prior] = await db.execute("SELECT m.battle_id,m.teleport_at,w.turn_number,UNIX_TIMESTAMP(w.updated_at) AS updated "+
-        "FROM moving_matches m JOIN wild_encounters w USING(battle_id) WHERE m.user_id=? AND w.outcome='ACTIVE'",[user.id]);
+    const [prior] = await db.execute("SELECT m.battle_id,m.teleport_at,e.event_end,w.turn_number,UNIX_TIMESTAMP(w.updated_at) AS updated "+
+        "FROM moving_matches m JOIN moving_events e ON e.event_id=m.event_id "+
+        "JOIN wild_encounters w ON w.battle_id=m.battle_id WHERE m.user_id=? AND w.outcome='ACTIVE'",[user.id]);
     for (const old of prior) {
-        if (now<Math.min(old.teleport_at,Number(old.updated)+181)) fail('PLAYER_ALREADY_IN_EVENT');
+        if (now<Math.min(old.event_end,old.teleport_at,Number(old.updated)+181)) fail('PLAYER_ALREADY_IN_EVENT');
         const [closed] = await db.execute("UPDATE wild_encounters SET outcome='ABANDONED' "+
             "WHERE battle_id=? AND turn_number=? AND outcome='ACTIVE'",[old.battle_id,old.turn_number]);
         check(closed.affectedRows===1);

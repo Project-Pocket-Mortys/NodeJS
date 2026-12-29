@@ -34,4 +34,6 @@ If a party operation holds the lock at teleport time, the server defers the aban
 
 A delayed calendar poll can finish after the player buys a pass and starts a battle in the next hunt. Before abandoning a mismatched battle, the stream checks the live event, shard, dimension, claim and teleport deadline again. If the battle is current, the server discards the stale poll. The delayed calendar test exercises two separate passes and verifies that the level-100 Pulsing opponent remains playable after the old poll returns.
 
+If the worker exits with an active hunt, admission checks the saved battle against its event's current end time, its recorded teleport and the existing 181-second inactivity cutoff. Until the first deadline the player cannot start a duplicate. When an event ends early, the next admission marks the expired encounter abandoned in the same transaction. The interrupted hunt test drops only the in-memory battle and timer, then checks the old pass remains unchanged and the next paid pass can be used immediately.
+
 See [event entry and private stream loss](node-integration.md#event-entry-and-private-stream-loss) for payment rollback, disconnects during commit and retry behavior.
