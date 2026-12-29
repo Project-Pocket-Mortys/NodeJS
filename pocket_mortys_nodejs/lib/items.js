@@ -129,7 +129,7 @@ function installItems(app,pool,battles,project,trading) {
         await trading.projectReservations(db,user.player_id,rows);
         if (item_id===levelSeed || statSeeds.has(item_id)) {
             requireEffect(previewSeed(item_id));
-            const inputs = await growth.read(db,row);
+            const inputs = await growth.read(db,row,{requireSeedBonuses:statSeeds.has(item_id)});
             const current = project(row);
             requireEffect(inputs && !current.is_trading_locked && !current.fight_pit_id);
             const equipped = slots(row);

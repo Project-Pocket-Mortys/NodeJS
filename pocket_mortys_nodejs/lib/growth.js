@@ -111,8 +111,10 @@ async function record(db,id,player,name,{ivs,evs}) {
     await db.execute('INSERT INTO morty_growth (owned_row_id,player_id,species,ivs,evs) VALUES (?,?,?,?,?)',
         [id,player,name,JSON.stringify(ivs),JSON.stringify(evs)]);
 }
-async function read(db,row) {
+async function read(db,row,{requireSeedBonuses=false}={}) {
     const [[receipt]] = await db.execute('SELECT * FROM morty_growth WHERE owned_row_id=? FOR UPDATE',[row.id]);
+    // Older growth tables support leveling but cannot persist additive seed stats.
+    if (requireSeedBonuses) check(receipt && Object.hasOwn(receipt,'seed_bonuses'));
     return validateReceipt(row,receipt);
 }
 // A migrated database can contain both enrolled and pre-campaign saves.

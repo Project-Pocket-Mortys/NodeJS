@@ -140,3 +140,13 @@ back on a failed bonus write. Tests cover two concurrent Attack uses, a
 last-Speed-seed race, a trade reservation, a transfer, invalid growth data,
 migration replay and a subsequent level increase. Unity presentation and
 multiplayer policy approval remain open.
+
+## Older growth tables
+
+A stat seed needs migration 020 to preserve its bonus across growth. With
+the stat rehearsal active, the server now checks the locked growth record
+for the column before debiting the item. An absent column returns HTTP 409
+FAILED without changing stock, stats or challenge progress. A null column
+is valid and means no prior bonus. The Level Up rehearsal can still use
+the older table. Run `node --test --test-name-pattern=020 test/growth.test.js`
+to exercise the old schema, apply the migration and retry the same seed.

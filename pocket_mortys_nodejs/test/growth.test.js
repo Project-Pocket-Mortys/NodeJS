@@ -1813,3 +1813,26 @@ for (const record of ['trainer','fighter']) test('disabled growth protects wild 
     assert.deepEqual((await growth.read(env.pool,saved)).ivs,inputs.ivs);
     assert.deepEqual(foreign,[]);
 });
+
+test('stat seed needs migration 020 while ordinary leveling still works without it',async t=>{
+    const f=await seedFixture(t);
+    const runtime=require('../lib/runtime');
+    runtime.statSeedFixture=true;
+    t.after(()=>{delete runtime.statSeedFixture;});
+    const item_id='ItemMegaSeedAttack';
+    await query('INSERT INTO owned_items(player_id,item_id,quantity) SELECT player_id,?,1 FROM users',[item_id]);
+    const migration=require('node:fs').readFileSync(require.resolve('../migrations/020-seed-bonuses.sql'),'utf8');
+    await query('ALTER TABLE morty_growth DROP COLUMN seed_bonuses');
+    try {
+        assert.equal((await f.use({item_id})).status,409);
+        assert.deepEqual(await query('SELECT quantity FROM owned_items WHERE item_id=?',[item_id]),[{quantity:1}]);
+        assert.deepEqual(await credits(),{});
+        const level=await f.use();
+        assert.equal(level.status,200);
+        assert.equal(level.body.owned_morties[0].attack_stat,12);
+    } finally { await query(migration); }
+    const retry=await f.use({item_id});
+    assert.equal(retry.status,200);
+    assert.equal(retry.body.owned_morties[0].attack_stat,22);
+    assert.deepEqual(retry.body.owned_items,[{item_id,quantity:0}]);
+});
