@@ -586,7 +586,7 @@ test('a player leaving during Fight Pit settlement cancels the stale snapshot',a
 });
 
 test('Fight Pit entry crossing close before commit rolls back energy and admission',async t=>{
-    require('./late-entry')(t,Math.ceil(now/1000)+60);
+    require('./late-event')(t,Math.ceil(now/1000)+60);
     assert.equal((await enter()).status,409);
     assert.equal(await energy(),5);
     assert.deepEqual(await sql('SELECT * FROM pit_matches'),[]);
@@ -594,4 +594,22 @@ test('Fight Pit entry crossing close before commit rolls back energy and admissi
     assert.equal(last('battle:start'),undefined);
     assert.equal((await enter()).status,200);
     assert.equal(await energy(),4);
+});
+
+test('Fight Pit turn crossing kickout rolls back the finishing item, score and XP',async t=>{
+    await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemMrMeeseek',1)",[player_id]);
+    assert.equal((await enter()).status,200);
+    assert.equal((await ready()).status,200);
+    await sql('UPDATE pit_events SET closes_at=?,kickout_at=?',[now-1,now+45000]);
+    require('./late-event')(t,Math.ceil(now/1000)+45);
+    assert.equal((await move('ITEM','ItemMrMeeseek')).status,409);
+    assert.deepEqual(await sql("SELECT quantity FROM owned_items WHERE item_id='ItemMrMeeseek'"),[{quantity:1}]);
+    assert.deepEqual(await sql('SELECT xp FROM users'),[{xp:0}]);
+    assert.deepEqual(await sql('SELECT score_after FROM pit_matches'),[{score_after:null}]);
+    assert.deepEqual(await sql('SELECT score,energy FROM pit_players'),[{score:0,energy:4}]);
+    assert.deepEqual(await sql('SELECT turn_number,outcome FROM wild_encounters'),[{turn_number:0,outcome:'ACTIVE'}]);
+    assert.equal(last('battle:turn-result'),undefined);
+    assert.equal(last('challenge:complete'),undefined);
+    assert.equal((await move('ITEM','ItemMrMeeseek')).status,200);
+    assert.deepEqual(await sql('SELECT score,energy FROM pit_players'),[{score:25,energy:4}]);
 });

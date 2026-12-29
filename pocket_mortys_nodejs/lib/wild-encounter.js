@@ -242,13 +242,15 @@ async function move(pool,session,battle,request,spawn,project) {
         check(enemy && enemy.owned_morty_id === battle.opponent.active_owned_morty &&
             equal(enemies,battle.opponent.owned_morties));
         const pass = hunt ? await moving.validate(db,user,entry,enemy) : null;
+        let eventDeadline;
         if (special) {
-            const hp = raiding ? await raid.refresh(db,user,entry,battle) : pass?.remaining_hp ?? null;
-            if (hp===null) {
+            const shard = raiding ? await raid.refresh(db,user,entry,battle) : null;
+            if (!shard && !pass) {
                 await db.execute("UPDATE wild_encounters SET outcome='ABANDONED' WHERE battle_id=?",[battle_id]);
                 return {abandoned:true};
             }
-            enemy.hp = hp;
+            enemy.hp = raiding ? shard.hp : pass.remaining_hp;
+            eventDeadline = raiding ? shard.cleanup : battle.kickout;
         }
         const initialHP = enemy.hp;
         const opponent = {};
@@ -376,17 +378,19 @@ async function move(pool,session,battle,request,spawn,project) {
         if (bot && earnsProgress && ['WIN','LOSE'].includes(outcome)) actions.BattleCompletePvP = 1;
         if (park && outcome==='WIN') await dimensions.recordParkWin(db,user,spawn.parkStage,battle_id);
         if (hunt) await moving.save(db,user,pass,enemy,player,project,battle.kickout);
-        if (pit) await arena.record(db,user,battle,outcome,actions,entry);
+        if (pit) eventDeadline = await arena.record(db,user,battle,outcome,actions,entry);
         const [saved] = await db.execute('UPDATE wild_encounters SET current_json=?,outcome=?,captured_row_id=?,'+
             'turn_number=turn_number+1,next_roll=? WHERE battle_id=? AND turn_number=? AND outcome=\'ACTIVE\'',
             [JSON.stringify(currentRoster),['CONTINUE','FORCE_SWITCH'].includes(outcome) ? 'ACTIVE' : outcome,captured,crypto.randomInt(255),battle_id,turn]);
         check(saved.affectedRows === 1);
-        return {active,enemies,bench,event:{battle_id,outcome,turn_datas,player_datas:{player,opponent},
+        return {active,enemies,bench,eventDeadline,event:{battle_id,outcome,turn_datas,player_datas:{player,opponent},
             ...(outcome === 'RUN' ? {battle_abandoned:true} : {})}};
-    },result=>{
-        // Encounter and challenge writes can cross the teleport after moving.save.
-        // Expired hunts still need to commit their abandonment.
-        if (battle.battle_type==='PvMM' && !result.abandoned) check(Date.now()<battle.kickout);
+    },async (result,db)=>{
+        // Hold the event lock through challenge writes. A shortened schedule can
+        // end combat before the original timer. Abandonment must still commit.
+        if (result.abandoned || result.eventDeadline===undefined) return;
+        const deadline = Math.min(result.eventDeadline,battle.kickout);
+        check(await arena.clock(db)<deadline && Date.now()<deadline);
     });
 }
 module.exports = {start,move,canReceiveBattle};

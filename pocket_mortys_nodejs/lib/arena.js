@@ -153,7 +153,7 @@ async function record(db,user,battle,outcome,actions,entry) {
     const [[match]] = await db.execute('SELECT score_after,start_hash FROM pit_matches WHERE battle_id=? AND event_id=? AND user_id=? FOR UPDATE',
         [battle.battle_id,id,user.id]);
     check(match && match.score_after===null && match.start_hash===snapshotHash(entry));
-    if (!['WIN','LOSE','RUN'].includes(outcome)) return;
+    if (!['WIN','LOSE','RUN'].includes(outcome)) return event.kickout_at;
     const win = outcome==='WIN';
     const [[row]] = await db.execute('SELECT score,achieved_at,streak FROM pit_players WHERE event_id=? AND user_id=? FOR UPDATE',
         [id,user.id]);
@@ -164,6 +164,7 @@ async function record(db,user,battle,outcome,actions,entry) {
     await db.execute('UPDATE pit_matches SET score_after=? WHERE battle_id=?',[score,battle.battle_id]);
     if (outcome!=='RUN') actions.BattleCompleteArena = 1;
     if (win) actions.BattleWinArena = 1;
+    return event.kickout_at;
 }
 const tier = (catalog,rank) => catalog.filter(t=>rank>=t.bracket_start && rank<=t.bracket_end);
 async function settle(db,event,rows) {

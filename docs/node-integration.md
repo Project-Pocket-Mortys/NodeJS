@@ -76,6 +76,12 @@ An existing pass survives a rejected battle start. Purchases that cross a jump w
 
 Run `node --test --test-name-pattern=crossing test/arena.test.js test/raid.test.js test/moving.test.js` from the server directory. The helper advances only the test transaction's MariaDB clock during challenge accounting and restores it before releasing the connection. Normal-time retries and the next scheduled stop are checked separately.
 
+## Combat deadlines
+
+The initial admission and each turn have distinct cutoffs. Fight Pit permits ongoing fights until kickout, raids until cleanup and Moving Mortys until the next jump or event end. For a turn, the server checks the earlier of the original battle cutoff and the deadline read under the event lock. It checks MariaDB and process time after challenge accounting and before requesting commit. Abandonment may still be recorded after expiry.
+
+The `crossing` tests above also cover a Fight Pit finishing item, a final raid hit and a hunt storage grant. They move only the transaction's database clock to the boundary. The late attempt returns HTTP 409 without publishing victory, spending the item or AP, recording points, paying XP or granting the reward. The original entry cost stays paid. The tests restore the clock to show that an otherwise legal turn can still succeed once. This does not allow a retry after the actual deadline.
+
 ## Event entry and private stream loss
 
 The Fight Pit, Killer Asteroid and Moving Mortys battle entry responses omit the battle ID. The client needs the private `battle:start` frame to submit readiness and moves. Before this fix a missing stream could leave an inaccessible ACTIVE encounter and consume a payment. A prior login's stream could also receive a new battle.

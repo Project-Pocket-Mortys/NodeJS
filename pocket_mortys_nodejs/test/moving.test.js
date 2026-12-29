@@ -601,7 +601,7 @@ for (const change of ['teleport','replacement','overlap','maintenance','calendar
 }
 
 test('a new pass crossing grace during challenge accounting leaves no charge or board',async t=>{
-    require('./late-entry')(t,now+3600);
+    require('./late-event')(t,now+3600);
     const result = await buy();
     assert.equal(result.status,409);
     assert.equal(result.body.error.code,'EVENT_INACTIVE');
@@ -615,7 +615,7 @@ test('a new pass crossing grace during challenge accounting leaves no charge or 
 test('a hunt crossing teleport during admission keeps the paid pass for a retry',async t=>{
     const {update_data} = (await buy()).body;
     await world(update_data.dimension);
-    require('./late-entry')(t,update_data.timestamp);
+    require('./late-event')(t,update_data.timestamp);
     assert.equal((await start()).status,409);
     assert.deepEqual(await sql('SELECT enemy_json,remaining_hp FROM moving_passes'),[{enemy_json:null,remaining_hp:null}]);
     assert.deepEqual(await sql('SELECT * FROM moving_matches'),[]);
@@ -629,7 +629,7 @@ test('a hunt crossing teleport during admission keeps the paid pass for a retry'
 });
 
 test('pass purchase crossing a teleport before commit returns the new location',async t=>{
-    require('./late-entry')(t,now+570);
+    require('./late-event')(t,now+570);
     const paid = await buy();
     assert.equal(paid.status,200);
     assert.equal(paid.body.update_data.previous_timestamp,now+570);
@@ -702,4 +702,23 @@ test('full storage at the final hit survives teleport, login and one paid expans
     assert.equal((await start()).status,409);
     await final.close();
     await until(()=>!env.world.activeSseConnections.has(player_id));
+});
+
+test('hunt turn crossing the database teleport deadline rolls back a storage grant',async t=>{
+    fixed(t);
+    const {update_data} = (await buy()).body;
+    await world(update_data.dimension);
+    assert.equal((await start()).status,200);
+    assert.equal((await move('RUN')).status,200);
+    await sql('UPDATE moving_passes SET remaining_hp=1');
+    assert.equal((await start()).status,200);
+    assert.equal((await ready()).status,200);
+    require('./late-event')(t,update_data.timestamp);
+    assert.equal((await move()).status,409);
+    assert.deepEqual(await sql('SELECT remaining_hp,reward_json FROM moving_passes'),[{remaining_hp:1,reward_json:null}]);
+    assert.deepEqual(await sql('SELECT owned_morty_id FROM owned_morties'),[{owned_morty_id}]);
+    assert.equal(last('moving-mortys:claimed-reward'),undefined);
+    assert.equal(last('battle:turn-result').outcome,'RUN');
+    assert.equal((await move()).status,200);
+    assert.equal(last('battle:turn-result').outcome,'WIN');
 });

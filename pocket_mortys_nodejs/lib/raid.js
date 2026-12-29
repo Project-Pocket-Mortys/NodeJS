@@ -83,11 +83,11 @@ async function refresh(db,user,entry,battle) {
     const [[match]] = await db.execute('SELECT start_hash FROM asteroid_matches WHERE battle_id=? AND user_id=? AND event_id=?',
         [entry.battle_id,user.id,eventId]);
     check(match && match.start_hash===snapshotHash(entry));
-    const {wire} = await event(db,true);
+    const {wire,row} = await event(db,true);
     if (!wire || !['active','grace'].includes(wire.current_state)) return null;
     check(wire.shard_id===entry.spawn_id && battle.opponent.shard_id===wire.shard_id &&
         battle.opponent.raid_event_id===eventId);
-    return wire.current_health;
+    return {hp:wire.current_health,cleanup:row.cleanup_at};
 }
 async function record(db,entry,before,after) {
     const credited = before-after;

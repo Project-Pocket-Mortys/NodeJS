@@ -649,7 +649,7 @@ test('raid payout survives login, frees '+blocked+' space through HTTP and reloa
 
 test('raid entry crossing close before commit rolls back permit and admission',async t=>{
     const a = await trainer('Red');
-    require('./late-entry')(t,Math.ceil(now/1000)+60);
+    require('./late-event')(t,Math.ceil(now/1000)+60);
     assert.equal((await a.start()).status,409);
     assert.deepEqual(await sql('SELECT * FROM asteroid_matches'),[]);
     assert.deepEqual(await sql('SELECT * FROM asteroid_players'),[]);
@@ -657,4 +657,24 @@ test('raid entry crossing close before commit rolls back permit and admission',a
     assert.equal(a.battle(),undefined);
     assert.equal((await a.start()).status,200);
     assert.equal(a.battle().player.permits,49);
+});
+
+test('raid turn crossing cleanup rolls back shared damage, hit credit and AP',async t=>{
+    deterministic(t);
+    const a = await trainer('Red');
+    await sql('UPDATE asteroid_events SET total_damage=?',[raid.health-1]);
+    assert.equal((await a.start()).status,200);
+    assert.equal((await a.ready()).status,200);
+    await sql('UPDATE asteroid_events SET closes_at=?,cleanup_at=?',[now-1,now+45000]);
+    require('./late-event')(t,Math.ceil(now/1000)+45);
+    assert.equal((await a.move()).status,409);
+    assert.deepEqual(await sql('SELECT total_damage FROM asteroid_events'),[{total_damage:raid.health-1}]);
+    assert.deepEqual(await sql('SELECT * FROM asteroid_hits'),[]);
+    assert.deepEqual(await sql('SELECT permits FROM asteroid_players'),[{permits:49}]);
+    assert.equal(JSON.parse((await sql('SELECT attacks_array FROM owned_morties'))[0].attacks_array)[0].pp,12);
+    assert.deepEqual(await sql('SELECT turn_number,outcome FROM wild_encounters'),[{turn_number:0,outcome:'ACTIVE'}]);
+    assert.equal(a.last('battle:turn-result'),undefined);
+    assert.equal((await a.move()).status,200);
+    assert.deepEqual(await sql('SELECT credited FROM asteroid_hits'),[{credited:1}]);
+    assert.equal(a.last('battle:turn-result').outcome,'WIN');
 });
