@@ -1,0 +1,241 @@
+'use strict';
+const crypto = require('node:crypto');
+const {crc32} = require('node:zlib');
+const {clock,snapshotHash} = require('./arena');
+const {lockAccount,Rejection} = require('./account');
+const challenges = require('./challenges');
+const {generate,check} = require('./wild-combat');
+const growth = require('./growth');
+const storeMorty = require('./store-morty');
+const tiles = require('./moving-tiles.json');
+const enabled = ()=>process.env.PM_NODE_GROWTH==='campaign-v1' && process.env.PM_NODE_MOVING==='hunt-v1';
+const cycle = 600;
+const easy = {mode_id:'moving-mortys-easy',currency:'coins',cost_of_entry:1000,dimensions_available:2,
+    shiny_reward_chance:0.1,pulsing_reward_chance:0};
+const hard = {mode_id:'moving-mortys-hard',currency:'coupons',cost_of_entry:5,dimensions_available:4,
+    shiny_reward_chance:0,pulsing_reward_chance:1};
+const iso = time=>new Date(time*1000).toISOString();
+const fail = (code,status=409)=>{throw new Rejection(status,code);};
+const decode = x=>typeof x==='string' ? JSON.parse(x) : x;
+const timestamp = async db=>Math.floor(await clock(db)/1000);
+const variant = (mode,roll)=>mode===hard ? 'Pulsing' : roll<1000 ? 'Shiny' : 'Normal';
+
+function wire(event,now) {
+    return {event_id:event.event_id,maintenance:!!event.maintenance,phase:now<event.grace_start?'ACTIVE':'GRACE',
+        reward_morty_id:event.reward_morty_id,active_start:iso(event.active_start),grace_start:iso(event.grace_start),
+        event_end:iso(event.event_end),cycle_duration:cycle,easy_mode:easy,hard_mode:hard};
+}
+function location(event,pass,now,next) {
+    const {event_id,mode_id,shard_id} = pass;
+    const count = Math.floor((now-event.active_start)/cycle);
+    const previous_timestamp = event.active_start+cycle*count;
+    const dimension = 1+(crc32(shard_id)+count)%(mode_id===easy.mode_id?2:4);
+    const points = tiles[dimension];
+    const [x,z] = points[crc32(shard_id+':'+count)%points.length];
+    return {event_id,mode_id,shard_id,dimension,location:{x,z},previous_timestamp,
+        timestamp:Math.min(previous_timestamp+cycle,event.event_end),has_claimed_reward:pass.reward_json!==null,
+        next_event_active:next};
+}
+async function state(db,id,lock=false) {
+    const now = await timestamp(db);
+    const [events] = await db.execute('SELECT * FROM moving_events WHERE active_start<=? AND event_end>? LIMIT 2'+
+        (lock?' FOR UPDATE':''),[now,now]);
+    if (events.length>1) fail('EVENT_MAINTENANCE');
+    const [[{upcoming}]] = await db.execute('SELECT MIN(active_start) AS upcoming FROM moving_events WHERE active_start>?',[now]);
+    const event = events[0], next = upcoming ? iso(upcoming) : null;
+    let pass;
+    if (event && id) {
+        [[pass]] = await db.execute('SELECT * FROM moving_passes WHERE event_id=? AND user_id=?'+(lock?' FOR UPDATE':''),
+            [event.event_id,id]);
+        if (pass && pass.reward_morty_id!==event.reward_morty_id) fail('EVENT_MAINTENANCE');
+    }
+    return {now,event,next,pass,list:{event_data:event?[wire(event,now)]:[],
+        update_data:pass?location(event,pass,now,next):null,next_event_active:next}};
+}
+async function room(db,user) {
+    const [rows] = await db.execute('SELECT room_id,world_id FROM room_ids WHERE room_id=? FOR UPDATE',[user.room_id]);
+    if (rows.length!==1 || rows[0].room_id!==user.room_id) fail('NOT_IN_CORRECT_DIMENSION');
+    return Number(rows[0].world_id);
+}
+function current(event,body) {
+    if (!event || event.event_id!==body.event_id) fail('EVENT_INACTIVE');
+    if (event.maintenance) fail('EVENT_MAINTENANCE');
+}
+async function purchase(db,user,body,busy,actions) {
+    const {event,pass,next,now} = await state(db,user.id,true);
+    current(event,body);
+    const mode = [easy,hard].find(m=>m.mode_id===body.mode_id);
+    if (!mode) fail('INVALID_MODE',400);
+    if (pass && pass.mode_id!==mode.mode_id) fail('PLAYER_ALREADY_IN_EVENT');
+    let saved = pass;
+    if (!pass) {
+        if (now>=event.grace_start) fail('EVENT_INACTIVE');
+        if (await room(db,user)!==1) fail('NOT_IN_CORRECT_DIMENSION');
+        if (user.state!=='WORLD' || busy(user.player_id)) fail('UNKNOWN');
+        const id = event.reward_morty_id;
+        const species = require('./growth.json')[id];
+        if (!species?.learnset?.some(a=>a.level<=4) || !Object.hasOwn(require('./single-hits.json').species,id) ||
+            !species.learnset.every(a=>require('./attack-ap.json')[a.attack_id])) fail('EVENT_MAINTENANCE');
+        generate(id,'Normal',5,growth.initial(id));
+        const {currency,cost_of_entry:cost,mode_id} = mode;
+        const [paid] = await db.execute('UPDATE users SET '+currency+'='+currency+'-? WHERE id=? AND '+currency+'>=?',
+            [cost,user.id,cost]);
+        if (paid.affectedRows!==1) fail('NOT_ENOUGH_CURRENCY');
+        user[currency] -= cost;
+        actions[mode===easy?'SpendGrind':'SpendPremium'] = cost;
+        saved = {event_id:event.event_id,user_id:user.id,shard_id:crypto.randomUUID(),mode_id,currency,cost,
+            reward_morty_id:id,variant:variant(mode,crypto.randomInt(10000)),reward_json:null};
+        await db.query('INSERT INTO moving_passes SET ?',saved);
+    }
+    const at = await timestamp(db);
+    if (at>=(pass?event.event_end:event.grace_start)) fail('EVENT_INACTIVE');
+    return {coins:user.coins,coupons:user.coupons,shard_id:saved.shard_id,update_data:location(event,saved,at,next)};
+}
+
+async function admit(db,user,body,team) {
+    if (user.player_id!==body.player_id) fail('NO_SUCH_PLAYER',403);
+    const {event,pass,list,now} = await state(db,user.id,true);
+    current(event,body);
+    if (!pass || pass.reward_json) fail('EVENT_INACTIVE');
+    if (user.state!=='WORLD') fail('PLAYER_ALREADY_IN_EVENT');
+    const update = list.update_data;
+    if (await room(db,user)!==update.dimension) fail('NOT_IN_CORRECT_DIMENSION');
+    const [prior] = await db.execute("SELECT m.battle_id,m.teleport_at,w.turn_number,UNIX_TIMESTAMP(w.updated_at) AS updated "+
+        "FROM moving_matches m JOIN wild_encounters w USING(battle_id) WHERE m.user_id=? AND w.outcome='ACTIVE'",[user.id]);
+    for (const old of prior) {
+        if (now<Math.min(old.teleport_at,Number(old.updated)+181)) fail('PLAYER_ALREADY_IN_EVENT');
+        const [closed] = await db.execute("UPDATE wild_encounters SET outcome='ABANDONED' "+
+            "WHERE battle_id=? AND turn_number=? AND outcome='ACTIVE'",[old.battle_id,old.turn_number]);
+        check(closed.affectedRows===1);
+    }
+    let enemy = decode(pass.enemy_json);
+    if (!enemy) {
+        const level = pass.mode_id===hard.mode_id ? 100 : Math.min(100,Math.max(...team.map(m=>m.level))+3);
+        const id = pass.reward_morty_id;
+        enemy = {...generate(id,pass.variant,level,growth.initial(id)),owned_morty_id:crypto.randomUUID()};
+        await db.execute('UPDATE moving_passes SET enemy_json=?,remaining_hp=? WHERE shard_id=?',
+            [JSON.stringify(enemy),enemy.hp,pass.shard_id]);
+    } else {
+        check(enemy.morty_id===pass.reward_morty_id && enemy.variant===pass.variant &&
+            pass.remaining_hp>0 && pass.remaining_hp<=enemy.hp_stat);
+        enemy.hp = pass.remaining_hp;
+    }
+    return {enemy,update,userId:user.id,kickout:update.timestamp*1000,response:{success:true}};
+}
+async function stillHere(db,battle) {
+    const {event,list} = await state(db,battle.huntUser);
+    const update = list.update_data;
+    return event?.event_id===battle.huntEvent && !event.maintenance && update?.shard_id===battle.bot_id &&
+        !update.has_claimed_reward && update.timestamp*1000===battle.kickout && update.dimension===battle.huntDimension;
+}
+
+async function receipt(db,user,battle,update) {
+    const [[entry]] = await db.execute('SELECT * FROM wild_encounters WHERE battle_id=?',[battle]);
+    await db.execute('INSERT INTO moving_matches SET battle_id=?,user_id=?,event_id=?,teleport_at=?,start_hash=?',
+        [battle,user.id,update.event_id,update.timestamp,snapshotHash(entry)]);
+    if (await timestamp(db)>=update.timestamp) fail('EVENT_INACTIVE');
+}
+async function validate(db,user,entry,enemy) {
+    const [[match]] = await db.execute('SELECT * FROM moving_matches WHERE battle_id=? AND user_id=?',[entry.battle_id,user.id]);
+    check(match && match.start_hash===snapshotHash(entry));
+    const {event,pass,list} = await state(db,user.id,true);
+    if (!event || event.event_id!==match.event_id || !pass || event.maintenance ||
+        list.update_data.timestamp!==match.teleport_at || await room(db,user)!==list.update_data.dimension) return null;
+    check(pass.shard_id===entry.spawn_id && !pass.reward_json && enemy.hp===pass.remaining_hp &&
+        enemy.owned_morty_id===decode(pass.enemy_json).owned_morty_id);
+    return pass;
+}
+async function save(db,user,pass,enemy,player,projectOwned,kickout) {
+    let reward = null;
+    if (enemy.hp===0) {
+        const [[{total}]] = await db.execute('SELECT COUNT(*) AS total FROM owned_morties WHERE player_id=?',[user.player_id]);
+        if (total>=user.morty_slots) fail('NOT_ENOUGH_SPACE');
+        const id = pass.reward_morty_id,inputs = growth.initial(id);
+        const {row} = await storeMorty(db,user,generate(id,pass.variant,5,inputs),inputs);
+        reward = {type:'MORTY',morty_id:id,level:5,variant:pass.variant,added_to_active_deck:false,
+            owned_morty_limit_reached:false,owned_morty:projectOwned(row)};
+        player.rewards = [reward];
+    }
+    if (await clock(db)>=kickout) fail('EVENT_INACTIVE');
+    const [saved] = await db.execute('UPDATE moving_passes SET remaining_hp=?,reward_json=? WHERE shard_id=? AND reward_json IS NULL',
+        [enemy.hp,reward?JSON.stringify(reward):null,pass.shard_id]);
+    check(saved.affectedRows===1);
+}
+
+function credentials(req,list) {
+    const values = [];
+    const auth = req.headers.authorization;
+    if (auth!==undefined) values.push(/^Bearer (\S+)$/i.exec(auth)?.[1]);
+    for (const field of (req.headers.cookie ?? '').split(';')) {
+        if (field.trim().startsWith('session_id=')) values.push(field.trim().slice(11));
+    }
+    if (!list || Object.hasOwn(req.body ?? {},'session_id')) values.push(req.body?.session_id);
+    if (values.some(v=>typeof v!=='string' || !v || v!==values[0])) fail('NO_SUCH_PLAYER',401);
+    return values[0];
+}
+function subscribe(pool,user,send,drain) {
+    if (!enabled()) return ()=>{};
+    let closed = false,timer,old,previous;
+    const emit = (kind,value)=>send('moving-mortys:'+kind,JSON.stringify(value));
+    async function poll() {
+        try {
+            const [[owner]] = await pool.execute('SELECT id FROM users WHERE id=? AND session_id=?',[user.id,user.session_id]);
+            if (!owner) { closed = true; return; }
+            const {list} = await state(pool,user.id);
+            const [event] = list.event_data;
+            const update = list.update_data;
+            if (closed || !await drain(event,update) || closed) return;
+            if (old && old.event_id!==event?.event_id) {
+                emit('end',{...old,phase:'END'});
+                old = null;
+            }
+            if (event && JSON.stringify(event)!==JSON.stringify(old)) {
+                emit(event.phase.toLowerCase(),event);
+                if (event.maintenance || old?.maintenance) emit('maintenance',event);
+            }
+            if (update && !update.has_claimed_reward && !event.maintenance &&
+                JSON.stringify(update)!==JSON.stringify(previous)) {
+                for (const part of ['pre-teleport','teleport','post-teleport']) emit(part,update);
+            }
+            old = event;
+            previous = event?.maintenance ? null : update;
+        } catch (err) { if (!closed) console.error('Moving stream',err.code ?? err.name); }
+        if (!closed) timer = setTimeout(poll,1000).unref();
+    }
+    void poll();
+    return ()=>{closed=true;clearTimeout(timer);};
+}
+
+function install(app,pool,start,busy) {
+    for (const route of ['events/list','purchase-pass','battle']) {
+        app.post('/moving-mortys/'+route,async (req,res,next)=>{
+            if (!enabled()) return next();
+            let db;
+            try {
+                const list = route==='events/list';
+                const session = credentials(req,list);
+                const player = req.body?.player_id;
+                if (!player || typeof player!=='string') fail('NO_SUCH_PLAYER',400);
+                if (!session) return res.json((await state(pool,null)).list);
+                if (route==='battle') return res.json(await start(req.body));
+                db = await pool.getConnection();
+                await db.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+                await db.beginTransaction();
+                const user = await lockAccount(db,session);
+                if (user.player_id!==player) fail('NO_SUCH_PLAYER',403);
+                const actions = {};
+                const payload = list ? (await state(db,user.id)).list : await purchase(db,user,req.body,busy,actions);
+                await challenges.commit(db,user,actions);
+                return res.json(payload);
+            } catch (err) {
+                if (db) {
+                    try { await db.rollback(); } catch { db.destroy(); db=null; }
+                }
+                const status = err instanceof Rejection ? err.status : 500;
+                if (status===500) console.error('Moving Mortys',err.code ?? err.name);
+                return res.status(status).json({error:{code:status===401?'NO_SUCH_PLAYER':status===500?'UNKNOWN':err.message}});
+            } finally { db?.release(); }
+        });
+    }
+}
+module.exports = {stillHere,subscribe,install,enabled,state,admit,receipt,validate,save,variant,easy,hard};

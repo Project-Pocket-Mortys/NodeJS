@@ -1,0 +1,269 @@
+'use strict';
+const {test,beforeEach} = require('node:test');
+const assert = require('node:assert/strict');
+const {randomUUID} = require('node:crypto');
+const moving = require('../lib/moving');
+const env = require('./fixture').setupServer({growth:true,challenges:true});
+process.env.PM_NODE_MOVING = 'hunt-v1';
+const sql = async (...args)=>(await env.pool.query(...args))[0];
+let player_id,session_id,event_id,owned_morty_id,events,foreign,now;
+async function post(path,body,headers={}) {
+    const response = await fetch(env.origin+'/'+path,{method:'POST',headers:{'Content-Type':'application/json',...headers},
+        body:JSON.stringify(body)});
+    return {status:response.status,body:await response.json()};
+}
+const list = (fields={},headers)=>post('moving-mortys/events/list',{player_id,...fields},headers);
+const buy = (mode_id=moving.easy.mode_id)=>post('moving-mortys/purchase-pass',{session_id,player_id,event_id,mode_id});
+const start = ()=>post('moving-mortys/battle',{session_id,player_id,event_id});
+const last = name=>events.filter(([n])=>n===name).at(-1)?.[1];
+const request = ()=>({session_id,battle_id:last('battle:start').battle_id});
+const ready = ()=>post('session/battle/ready',request());
+const move = (type='ATTACK',move_id='AttackOutburst')=>post('session/battle/move',{...request(),owned_morty_id,type,move_id});
+const world = id=>sql('UPDATE room_ids SET world_id=?',[String(id)]);
+const fixed = t=>t.mock.method(require('node:crypto'),'randomInt',n=>Math.floor(n/2));
+beforeEach(async ()=>{
+    for (const b of env.battles.values()) clearTimeout(b.timeoutId);
+    for (const map of Object.values(env.world)) map.clear();
+    for (const table of ['moving_passes','moving_events','wild_encounters','room_ids','owned_items','owned_morties',
+        'decks','mortydex','owned_avatars','users']) await sql('DELETE FROM '+table);
+    assert.equal((await post('user/register',{username:'Hunter',player_avatar_ids:['AvatarRickDefault']})).status,200);
+    [{player_id,owned_morty_id}] = await sql('SELECT player_id,owned_morty_id FROM owned_morties');
+    session_id = randomUUID();
+    event_id = randomUUID();
+    await sql("UPDATE users SET session_id=?,room_id='hunt',state='WORLD',coins=1000,coupons=5",[session_id]);
+    await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('hunt','1','1')");
+    now = Math.floor(await require('../lib/arena').clock(env.pool)/1000);
+    await sql('INSERT INTO moving_events SET ?',{event_id,reward_morty_id:'MortyBacterium',active_start:now-30,
+        grace_start:now+3600,event_end:now+7200});
+    events = [];
+    foreign = [];
+    env.world.activeSseConnections.set(player_id,(name,json)=>events.push([name,JSON.parse(json)]));
+    env.world.activeSseConnections.set('other',name=>foreign.push(name));
+});
+
+test('public calendar excludes private location, credentials agree and racing purchases charge once',async ()=>{
+    const initial = await list();
+    assert.equal(initial.status,200);
+    assert.equal(initial.body.event_data[0].phase,'ACTIVE');
+    assert.equal(initial.body.event_data[0].cycle_duration,600);
+    const [first,second] = await Promise.all([buy(),buy()]);
+    assert.equal(first.status,200);
+    assert.deepEqual(first,second);
+    assert.deepEqual([first.body.coins,first.body.coupons],[0,5]);
+    assert.equal((await list()).body.update_data,null);
+    const update = first.body.update_data;
+    assert.ok([1,2].includes(update.dimension));
+    assert.equal(update.timestamp,now+570);
+    assert.deepEqual((await list({session_id})).body.update_data,update);
+    assert.deepEqual((await list({},{Cookie:'session_id='+session_id})).body.update_data,update);
+    assert.deepEqual((await list({},{Authorization:'Bearer '+session_id})).body.update_data,update);
+    assert.equal((await list({session_id},{Authorization:'Bearer invalid'})).status,401);
+    assert.equal((await list({session_id,player_id:'other'})).status,403);
+    assert.equal((await buy(moving.hard.mode_id)).body.error.code,'PLAYER_ALREADY_IN_EVENT');
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
+    assert.deepEqual(events,[]);
+});
+
+test('unsupported schedule, funds and failed pass writes leave balances unchanged',async ()=>{
+    await world(2);
+    assert.equal((await buy()).body.error.code,'NOT_IN_CORRECT_DIMENSION');
+    await world(1);
+    await sql('UPDATE users SET coupons=4');
+    assert.equal((await buy(moving.hard.mode_id)).body.error.code,'NOT_ENOUGH_CURRENCY');
+    await sql('UPDATE moving_events SET maintenance=1');
+    assert.equal((await buy()).body.error.code,'EVENT_MAINTENANCE');
+    await sql('UPDATE moving_events SET maintenance=0');
+    await sql("CREATE TRIGGER no_pass BEFORE INSERT ON moving_passes FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try { assert.equal((await buy()).status,500); }
+    finally { await sql('DROP TRIGGER no_pass'); }
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:1000,coupons:4}]);
+    assert.deepEqual(await sql('SELECT * FROM moving_passes'),[]);
+    await sql('INSERT INTO moving_events SET ?',{event_id:'overlap',reward_morty_id:'MortyBacterium',
+        active_start:now-10,grace_start:now+200,event_end:now+300});
+    assert.equal((await list()).body.error.code,'EVENT_MAINTENANCE');
+});
+
+test('easy damage persists through retreat and teleport, grace retry pays one storage grant',async t=>{
+    fixed(t);
+    const {dimension} = (await buy()).body.update_data;
+    await world(dimension===1?2:1);
+    assert.equal((await start()).body.error.code,'NOT_IN_CORRECT_DIMENSION');
+    await world(dimension);
+    assert.equal((await start()).status,200);
+    const first = last('battle:start');
+    assert.equal(first.battle_type,'PvMM');
+    assert.equal(first.opponent.level,8);
+    assert.equal(first.opponent.morty_id,'MortyBacterium');
+    assert.equal((await ready()).status,200);
+    for (const id of ['ItemMortyChip','ItemMrMeeseek']) assert.equal((await move('ITEM',id)).status,409);
+    assert.equal((await move()).status,200);
+    const [{remaining_hp}] = await sql('SELECT remaining_hp FROM moving_passes');
+    assert.ok(remaining_hp>0 && remaining_hp<first.opponent.owned_morties[0].hp);
+    assert.equal((await move('RUN')).status,200);
+    await sql('UPDATE moving_events SET active_start=active_start-600,grace_start=?',[now]);
+    const current = (await list({session_id})).body;
+    assert.equal(current.event_data[0].phase,'GRACE');
+    assert.notEqual(current.update_data.dimension,dimension);
+    await world(current.update_data.dimension);
+    assert.equal((await start()).status,200);
+    const retry = last('battle:start').opponent;
+    assert.equal(retry.owned_morties[0].hp,remaining_hp);
+    assert.equal(retry.active_owned_morty,first.opponent.active_owned_morty);
+    assert.ok(retry.owned_morties[0].owned_attacks.every(a=>a.pp===a.pp_stat));
+    assert.equal((await move('RUN')).status,200);
+    await sql('UPDATE moving_passes SET remaining_hp=1');
+    await sql('UPDATE owned_morties SET hp=hp_stat');
+    assert.equal((await start()).status,200);
+    assert.equal((await ready()).status,200);
+    await sql("CREATE TRIGGER reject_reward BEFORE UPDATE ON moving_passes FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try {
+        assert.equal((await move()).status,500);
+        assert.deepEqual(await sql('SELECT remaining_hp,reward_json FROM moving_passes'),[{remaining_hp:1,reward_json:null}]);
+        assert.equal((await sql('SELECT * FROM owned_morties')).length,1);
+        assert.equal(last('moving-mortys:claimed-reward'),undefined);
+    } finally { await sql('DROP TRIGGER reject_reward'); }
+    assert.equal((await move()).status,200);
+    assert.equal((await move()).status,404);
+    const turn = last('battle:turn-result');
+    assert.equal(turn.outcome,'WIN');
+    assert.deepEqual(events.slice(-2).map(e=>e[0]),['battle:turn-result','moving-mortys:claimed-reward']);
+    assert.deepEqual(last('moving-mortys:claimed-reward'),{});
+    assert.equal(turn.player_datas.player.rewards[0].added_to_active_deck,false);
+    assert.equal((await start()).status,409);
+    assert.equal((await list({session_id})).body.update_data.has_claimed_reward,true);
+    assert.deepEqual(await sql("SELECT level,variant,xp FROM owned_morties WHERE morty_id='MortyBacterium'"),
+        [{level:5,variant:'Normal',xp:125}]);
+    assert.equal((await sql('SELECT * FROM morty_growth')).length,2);
+    assert.deepEqual(foreign,[]);
+});
+
+test('variant thresholds, hardcore pricing and abandonment at the jump',async ()=>{
+    assert.equal(moving.variant(moving.easy,999),'Shiny');
+    assert.equal(moving.variant(moving.easy,1000),'Normal');
+    const paid = await buy(moving.hard.mode_id);
+    assert.deepEqual([paid.body.coins,paid.body.coupons],[1000,0]);
+    await world(paid.body.update_data.dimension);
+    assert.equal((await start()).status,200);
+    const opponent = last('battle:start').opponent;
+    assert.equal(opponent.level,100);
+    assert.equal(opponent.owned_morties[0].variant,'Pulsing');
+    assert.equal((await ready()).status,200);
+    await sql('UPDATE moving_events SET active_start=active_start-60');
+    assert.equal((await move()).status,409);
+    assert.equal(last('battle:turn-result').outcome,'ABANDONED');
+    assert.equal((await buy(moving.hard.mode_id)).body.coupons,0);
+    assert.equal((await sql('SELECT remaining_hp FROM moving_passes'))[0].remaining_hp,opponent.owned_morties[0].hp);
+});
+
+async function stream(t,session_id) {
+    const token = require('jsonwebtoken').sign({session_id},'local-fixture');
+    const controller = new AbortController();
+    const r = await fetch(env.origin+'/sse?since=1&token='+encodeURIComponent(token),{signal:controller.signal});
+    assert.equal(r.status,200);
+    const messages = [];
+    const done = (async ()=>{
+        let pending = '';
+        try {
+            for await (const chunk of r.body.pipeThrough(new TextDecoderStream())) {
+                pending += chunk;
+                const frames = pending.split('\n\n');
+                pending = frames.pop();
+                for (const frame of frames) {
+                    const [name,data] = frame.split('\n');
+                    if (/^event: (moving-mortys:|battle:)/.test(name)) messages.push([name.slice(7),JSON.parse(data.slice(6))]);
+                }
+            }
+        } catch (err) { if (!controller.signal.aborted) throw err; }
+    })();
+    const close = async ()=>{controller.abort();await done;};
+    t.after(close);
+    const wait = async (name,n=1)=>{
+        for (let i=0;i<160;i++) {
+            const hits = messages.filter(([event])=>event===name);
+            if (hits.length>=n) return hits[n-1][1];
+            await new Promise(resolve=>setTimeout(resolve,30));
+        }
+        assert.fail('Missing '+name);
+    };
+    return {wait,messages,close};
+}
+
+
+test('real moving stream reconnects, abandons before teleport and sends end once',async t=>{
+    const paid = await buy();
+    await world(paid.body.update_data.dimension);
+    const old = await stream(t,session_id);
+    assert.deepEqual(await old.wait('moving-mortys:teleport'),paid.body.update_data);
+    await old.close();
+    const current = await stream(t,session_id);
+    await current.wait('moving-mortys:post-teleport');
+    assert.deepEqual(current.messages.map(e=>e[0]),['moving-mortys:active','moving-mortys:pre-teleport',
+        'moving-mortys:teleport','moving-mortys:post-teleport']);
+    assert.equal((await start()).status,200);
+    await current.wait('battle:start');
+    await sql('UPDATE moving_events SET active_start=active_start-660,grace_start=?',[now]);
+    await current.wait('moving-mortys:post-teleport',2);
+    assert.deepEqual(current.messages.slice(-5).map(e=>e[0]),['battle:turn-result','moving-mortys:grace',
+        'moving-mortys:pre-teleport','moving-mortys:teleport','moving-mortys:post-teleport']);
+    assert.equal(current.messages.at(-5)[1].outcome,'ABANDONED');
+    assert.notEqual(current.messages.at(-1)[1].dimension,paid.body.update_data.dimension);
+    await sql('UPDATE moving_events SET event_end=?',[now]);
+    assert.equal((await current.wait('moving-mortys:end')).phase,'END');
+    assert.equal((await list({session_id})).body.update_data,null);
+    assert.equal((await buy()).status,409);
+});
+
+test('defeat leaves pass damage intact after healing and retry',async t=>{
+    fixed(t);
+    const paid = await buy();
+    await world(paid.body.update_data.dimension);
+    assert.equal((await start()).status,200);
+    const initial = last('battle:start').opponent.owned_morties[0];
+    for (let i=0;i<5 && env.battles.size;i++) {
+        assert.equal((await ready()).status,200);
+        assert.equal((await move()).status,200);
+    }
+    assert.equal(last('battle:turn-result').outcome,'LOSE');
+    const [{remaining_hp}] = await sql('SELECT remaining_hp FROM moving_passes');
+    assert.ok(remaining_hp>0 && remaining_hp<initial.hp);
+    assert.deepEqual(await sql('SELECT hp FROM owned_morties'),[{hp:0}]);
+    await sql('UPDATE owned_morties SET hp=hp_stat');
+    assert.equal((await start()).status,200);
+    assert.equal(last('battle:start').opponent.owned_morties[0].hp,remaining_hp);
+    assert.equal((await move('RUN')).status,200);
+    assert.equal((await buy()).body.coins,0);
+});
+
+test('new purchases end at grace, existing pass can retry and maintenance closes readiness',async ()=>{
+    await sql('UPDATE moving_events SET grace_start=?',[now]);
+    assert.equal((await buy()).body.error.code,'EVENT_INACTIVE');
+    await sql('UPDATE moving_events SET grace_start=?',[now+60]);
+    const paid = await buy();
+    await world(paid.body.update_data.dimension);
+    await sql('UPDATE moving_events SET grace_start=?',[now]);
+    assert.equal((await start()).status,200);
+    await sql('UPDATE moving_events SET maintenance=1');
+    assert.equal((await ready()).status,409);
+    assert.equal(last('battle:turn-result').outcome,'ABANDONED');
+    assert.equal(env.battles.size,0);
+    assert.deepEqual(await sql('SELECT coins FROM users'),[{coins:0}]);
+});
+
+test('new pass and final hit serialize across duplicates and full storage rolls back the turn',async t=>{
+    fixed(t);
+    const paid = await buy();
+    await world(paid.body.update_data.dimension);
+    assert.equal((await start()).status,200);
+    assert.equal((await move('RUN')).status,200);
+    await sql('UPDATE moving_passes SET remaining_hp=1');
+    await sql('UPDATE users SET morty_slots=1');
+    assert.equal((await start()).status,200);
+    assert.equal((await ready()).status,200);
+    assert.equal((await move()).status,409);
+    assert.deepEqual(await sql('SELECT remaining_hp,reward_json FROM moving_passes'),[{remaining_hp:1,reward_json:null}]);
+    await sql('UPDATE users SET morty_slots=2');
+    const replies = await Promise.all([move(),move()]);
+    assert.equal(replies.filter(r=>r.status===200).length,1);
+    assert.equal((await sql('SELECT * FROM owned_morties')).length,2);
+    assert.equal(events.filter(([name])=>name==='moving-mortys:claimed-reward').length,1);
+});

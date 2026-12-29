@@ -1,0 +1,29 @@
+# Moving Mortys on isolated Node
+
+Use migrations 001 through 011 on a disposable database with PM_NODE_GROWTH=campaign-v1 and PM_NODE_MOVING=hunt-v1. Use a new campaign trainer. PM_NODE_CHALLENGES=rotate-v1 optionally counts pass payments. No event is installed by default.
+
+This SQL starts a local event immediately, opens grace after an hour and ends after two hours. All times are UTC Unix seconds. Supply unique IDs and avoid overlapping windows.
+
+```sql
+SET @t = UNIX_TIMESTAMP();
+INSERT INTO moving_events (event_id,reward_morty_id,active_start,grace_start,event_end)
+VALUES (UUID(),'MortyBacterium',@t,@t+3600,@t+7200);
+```
+
+The [PHP comparison and linked Android studies](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/moving-mortys.md) describe the native event, pass and turn callbacks. Prices, levels, rotation and payouts use the approved replacement policy.
+
+* POST /moving-mortys/events/list with player_id for the public schedule. A matching session_id in the body or cookie, or a bearer session, restores private update_data. Conflicting credentials fail.
+* POST /moving-mortys/purchase-pass with session_id, player_id, event_id and mode_id in world 1. moving-mortys-easy costs 1,000 coins and gives a 10 percent Shiny chance. moving-mortys-hard costs five coupons and guarantees Pulsing. Only one mode can be purchased per event. A repeat returns current balances and the same shard.
+* POST /moving-mortys/battle with session_id, player_id and event_id from the displayed dimension. PvMM uses the campaign ready and move routes. Easy uses the highest party level plus three capped at 100. Hard uses 100. The first enemy roll and remaining HP persist. Reentry restores enemy AP and clears transient effects. Capture and Meeseeks are unavailable.
+* Each ten-minute jump rotates through two or four worlds. The private shard and cycle select an Android patrol waypoint. An open battle ends before the stream sends pre-teleport, teleport and post-teleport. Grace allows existing passes to retry. Reconnection restores the current location.
+* The winning transaction grants one level-5 storage Morty with fresh IVs, zero EVs and learned attacks. The private turn result precedes moving-mortys:claimed-reward with an empty object. Full storage rolls back the turn. No duplicate claim or further encounter is allowed.
+
+From pocket_mortys_nodejs run the following with Docker and Node dependencies installed. The exporter uses the pinned PHP clone. The server uses Node's zlib.crc32, tested with Node 24.20.0.
+
+```powershell
+node tools/export-moving.js ../../pocket-mortys-php-server
+git diff --exit-code -- lib/moving-tiles.json
+node --test test/moving.test.js
+```
+
+Tests cover concurrent debits, replay, privacy, failed writes, damage across defeat and retreat, real SSE ordering, maintenance, expiry and one durable payout. Verify waypoint accessibility, entry, animation and reward display in Android 2.41.0. Exact proximity and teleport animation delays remain unknown. Admission currently validates dimension only.

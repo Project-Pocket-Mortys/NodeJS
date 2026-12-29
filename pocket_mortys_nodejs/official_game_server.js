@@ -14,6 +14,7 @@ const wild = require('./lib/wild-encounter');
 const {resolveAttack} = require('./lib/battle-xp');
 const {installAttacks,slots} = require('./lib/attacks');
 const challenges = require('./lib/challenges');
+const moving = require('./lib/moving');
 const raid = require('./lib/raid');
 const arena = require('./lib/arena');
 const growth = require('./lib/growth');
@@ -1188,6 +1189,17 @@ app.get('/sse', async (req, res) => {
 
     sseSend("session:start", JSON.stringify(sessionPayload));
     req.once("close",arena.subscribe(pool,sseSend));
+    req.once("close",moving.subscribe(pool,user,sseSend,async (event,update)=>{
+        for (const battle of Battles.values()) {
+            if (battle.player_id!==player_id || !battle.huntEvent) continue;
+            if (battle.huntEvent!==event?.event_id || event.maintenance || battle.kickout!==update?.timestamp*1000 ||
+                battle.huntDimension!==update?.dimension) {
+                await expireCampaignBattle(battle,'teleport');
+                if (Battles.has(battle.battle_id)) return false;
+            }
+        }
+        return true;
+    }));
     req.once("close",raid.subscribe(pool,user,sseSend,async ()=>{
         for (const battle of Battles.values()) {
             if (battle.player_id===player_id && battle.battle_type==='PvRB') await expireCampaignBattle(battle,'raid');
@@ -3183,8 +3195,9 @@ function formatDbTimestamp(dateVal) {
     return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`;
 }
 
-raid.install(app,pool,request=>startEventBattle(request,true),projectOwnedMorty,player=>inBattle(Battles,player));
-arena.install(app,pool,request=>startEventBattle(request,false),player=>inBattle(Battles,player));
+moving.install(app,pool,request=>startEventBattle({hunt:request}),player=>inBattle(Battles,player));
+raid.install(app,pool,request=>startEventBattle({raidRequest:request}),projectOwnedMorty,player=>inBattle(Battles,player));
+arena.install(app,pool,request=>startEventBattle({pit:request}),player=>inBattle(Battles,player));
 
 app.post('/event/check', async (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -3895,6 +3908,10 @@ app.post('/session/battle/ready', async (req, res) => {
         if (battle?.campaign) {
             if (battle.player_id !== playerId || battle.room_id !== roomId ||
                 battle.player._meta.session_id !== sessionId) return res.status(403).json({success:false});
+            if (battle.huntEvent && !await moving.stillHere(pool,battle)) {
+                await expireCampaignBattle(battle,'teleport');
+                return res.status(409).json({success:false});
+            }
             if (battle.battle_type==='PvRB') {
                 const {wire} = await raid.event(pool);
                 if (!['active','grace'].includes(wire?.current_state)) {
@@ -4722,6 +4739,9 @@ app.post('/session/battle/move', async (req, res) => {
             battle.opponent.owned_morties = enemies;
             Object.assign(battle.opponent,event.player_datas.opponent);
             sendPrivateSSE(playerId,'battle:turn-result',event);
+            if (battle.huntEvent && event.outcome==='WIN' && Date.now()<battle.kickout) {
+                sendPrivateSSE(playerId,'moving-mortys:claimed-reward',{});
+            }
             if (!['CONTINUE','FORCE_SWITCH'].includes(event.outcome)) {
                 finishCampaignBattle(battle,spawn,['WIN','CAUGHT'].includes(event.outcome));
             } else if (battle.eventSpawn) waitForEventReady(battle);
@@ -7716,7 +7736,8 @@ app.post('/session/battle-invite/revoke', async (req, res) => {
 
 
 
-async function startEventBattle(request,raiding) {
+async function startEventBattle(options) {
+    const request = options.pit ?? options.raidRequest ?? options.hunt;
     const {session_id,is_tutorial} = request;
     const [rows] = await pool.execute('SELECT player_id,room_id FROM users WHERE session_id=? LIMIT 2',[session_id]);
     if (rows.length!==1) throw new Rejection(401,'FAILED');
@@ -7724,10 +7745,9 @@ async function startEventBattle(request,raiding) {
     const release = reserveParty(player_id);
     if (!release) throw new Rejection(409,'SENT_INVITE_PENDING');
     try {
-        const spawn = raiding ? {state:'WORLD'} : {bot_id:is_tutorial ? 'B0700000-0000-0000-0000-000000000001' : crypto.randomUUID(),
+        const spawn = !options.pit ? {state:'WORLD'} : {bot_id:is_tutorial ? 'B0700000-0000-0000-0000-000000000001' : crypto.randomUUID(),
             state:'WORLD',username:'Fight Pit Trainer',player_avatar_id:'AvatarRickDefault',placement:[0,0]};
-        const {payload,response} = await wild.start(pool,session_id,player_id,room_id,spawn,projectOwnedMorty,true,
-            raiding ? null : request,raiding ? request : null);
+        const {payload,response} = await wild.start(pool,session_id,player_id,room_id,spawn,projectOwnedMorty,true,options);
         waitForEventReady(Battles.get(payload.battle_id));
         sendPrivateSSE(player_id,'battle:start',payload);
         broadcastRoomSSE(room_id,'room:user-state-changed',{player_id,state:'BATTLE'});
