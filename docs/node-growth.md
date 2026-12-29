@@ -51,3 +51,24 @@ capture receives a growth row. The trainer and earlier fighters retain
 their existing progression status. This check covers the forward transition
 on a test account. Keep the original service offline when switching a
 database to campaign mode to avoid concurrent writes under different rules.
+
+## Checking the lead before a room battle
+
+With campaign growth enabled, wild and room bot admission reads the first
+living party member's growth record before publishing the encounter.
+Campaign starts validate within the account transaction. The older room
+bot handler checks its selected lead before assembling the battle. Both
+still validate saved data on the turn. An older fighter without a record
+keeps its existing behavior. The check does not backfill or change stats.
+
+A mismatched record, inconsistent level bounds, invalid recorded stats
+or JSON null in the IV or EV data returns HTTP 409. The opponent remains
+available. No encounter, dex entry or wild challenge credit is created.
+This is independent of attack slot validation and does not block a valid
+lead because of a damaged reserve.
+
+Run `node --test --test-name-pattern="inconsistent lead growth" test/growth.test.js`.
+The three fixtures restore the original row and retry the same spawn.
+The disposable Android room check temporarily sets starter XP to the
+next level threshold and verifies both rejected starts and unchanged
+challenge progress before restoring XP and entering the same encounters.

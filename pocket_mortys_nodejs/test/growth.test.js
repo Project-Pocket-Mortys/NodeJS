@@ -1580,3 +1580,48 @@ for (const campaign of [true,false]) test('room bot admission validates enrolled
     assert.equal((await enter()).status,200);
     assert.equal(events[0][0],'battle:start');
 });
+
+for (const mode of ['wild','campaign bot','older bot']) test('inconsistent lead growth blocks '+mode+' before spawn or credit',async t=>{
+    if (mode==='campaign bot') {
+        process.env.PM_NODE_BOTS='campaign-v1';
+        t.after(()=>{ delete process.env.PM_NODE_BOTS; });
+    }
+    const {session_id,events,foreign}=await battleFixture();
+    env.battles.clear();
+    const [{player_id}]=await query('SELECT player_id FROM users');
+    await query("INSERT INTO room_ids (room_id,world_id,zone_id) VALUES ('test','1','1')");
+    await assign('daily','ChallengeWildMorty');
+    const id=randomUUID();
+    const wild=mode==='wild';
+    const spawn={state:'WORLD',placement:[2,2],...(wild ? {wild_morty_id:id,morty_id:'MortyScruffy'} :
+        {bot_id:id,level:5,username:'Bot',player_avatar_id:'AvatarRickDefault',
+            owned_morties:[{owned_morty_id:randomUUID(),morty_id:'MortyDefault',level:5,hp:20}]})};
+    env.world.livePlayerPositions.set(player_id,{roomId:'test',x:2,y:2});
+    (wild ? env.world.SpawnedMorties : env.world.SpawnedBots).set('test',[spawn]);
+    const enter=()=>wild ? post('/session/battle-wild-morty',{session_id,wild_morty_id:id}) :
+        post('/session/battle-bot',{session_id,bot_id:id});
+    const [saved]=await query('SELECT * FROM owned_morties');
+    const [record]=await query('SELECT * FROM morty_growth');
+    const dex=await query('SELECT * FROM mortydex');
+    for (const [write,repair] of [
+        ['UPDATE owned_morties SET xp=xp_upper','UPDATE owned_morties SET xp=200'],
+        ['UPDATE owned_morties SET attack_stat=attack_stat+1','UPDATE owned_morties SET attack_stat=attack_stat-1'],
+        ["UPDATE morty_growth SET species='MortyScruffy'","UPDATE morty_growth SET species='MortyDefault'"],
+        ["UPDATE morty_growth SET ivs='null'",'UPDATE morty_growth SET ivs=?']
+    ]) {
+        await query(write);
+        assert.equal((await enter()).status,409,write);
+        assert.equal(spawn.state,'WORLD');
+        assert.equal(env.battles.size,0);
+        assert.deepEqual(events,[]);
+        assert.deepEqual(foreign,[]);
+        assert.deepEqual(await query('SELECT * FROM wild_encounters'),[]);
+        assert.deepEqual(await query('SELECT * FROM mortydex'),dex);
+        assert.deepEqual(await templateProgress(),{ChallengeWildMorty:0});
+        await query(repair,repair.endsWith('?')?[record.ivs]:[]);
+    }
+    assert.deepEqual(await query('SELECT * FROM owned_morties'),[saved]);
+    assert.equal((await enter()).status,200);
+    assert.equal(events[0][0],'battle:start');
+    assert.equal((await templateProgress()).ChallengeWildMorty,wild?1:0);
+});

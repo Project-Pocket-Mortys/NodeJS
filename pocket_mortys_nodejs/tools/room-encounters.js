@@ -14,6 +14,21 @@ async function checkRoom(pool,session,room,post,read,reconnect,neighbor) {
     // room paths before actually engaging the same opponents below.
     const {bot_id} = room.bots[0];
     const {wild_morty_id} = room.wild_morties[0];
+    // Only the disposable starter is present before this account's first capture.
+    const [[starter]] = await pool.execute('SELECT id,xp FROM owned_morties WHERE player_id=?',[player_id]);
+    const board = async ()=>(await pool.execute('SELECT challenge_id,progress FROM challenge_assignments c '+
+        'JOIN users u ON u.id=c.user_id WHERE u.player_id=? ORDER BY challenge_id',[player_id]))[0];
+    const prior = await board();
+    await pool.execute('UPDATE owned_morties SET xp=xp_upper WHERE id=?',[starter.id]);
+    try {
+        await post('/session/battle-bot',{session_id,bot_id},409);
+        await post('/session/battle-wild-morty',{session_id,wild_morty_id},409);
+        assert.deepEqual(await board(),prior);
+        neighbor.assertNoBattle();
+    } finally {
+        await pool.execute('UPDATE owned_morties SET xp=? WHERE id=?',[starter.xp,starter.id]);
+    }
+    console.log('Verified inconsistent starter XP blocks wild and bot entry without challenge credit');
     await read.disconnect();
     assert.deepEqual(await post('/session/battle-bot',{session_id,bot_id},409),{success:false});
     assert.deepEqual(await post('/session/battle-wild-morty',{session_id,wild_morty_id},409),{success:false});

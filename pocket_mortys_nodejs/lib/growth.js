@@ -29,6 +29,8 @@ function initial(name, draw = () => randomInt(17)) {
     return {ivs,evs:mapStats(() => 0)};
 }
 function stats(name,level,{ivs,evs,bonuses}) {
+    // SQL JSON NOT NULL still permits a JSON null value.
+    check(ivs && evs);
     if (bonuses!==undefined) {
         check(bonuses && typeof bonuses==='object' && Object.keys(bonuses).length===3);
         for (const key of ['attack','defence','speed']) integer(bonuses[key],0,2147483647);

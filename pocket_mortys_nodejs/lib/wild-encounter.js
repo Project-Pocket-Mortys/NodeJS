@@ -145,6 +145,7 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
             const lead = team.find(m => m.hp > 0);
             check(lead);
             if (pit || raidRequest || hunt) await validateFighter(db,lead);
+            else await growth.read(db,lead);
             if (pit) {
                 spawn.level = lead.level;
                 spawn.owned_morties = [{morty_id:'MortyGunk'}];
