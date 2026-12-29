@@ -6,6 +6,27 @@ Use a disposable Node database with migrations 001 through 007 in order and PM_N
 
 The default PvWM resolver now charges one ItemMortyChip on each resolved attempt, including a miss. It shares the [campaign stock and capacity rules](node-items.md) without requiring growth tables. The default HP-based catch roll, opponent generation and retaliation remain legacy behavior. None of these defaults establishes original server probabilities.
 
+New default encounters and campaign encounters use the same cumulative XP
+bounds from `lib/growth.js`. For level L, starting XP and the lower bound
+are L cubed. The upper bound is (L + 1) cubed. At level 100 the upper
+bound is 1,030,301 and the level cap still applies. This is the existing
+Node campaign convention. The former default used 5 XP at every level
+and wrote null bounds on capture.
+
+A default capture saves the encounter XP and both bounds with zero
+evolution points. The private CAUGHT reward uses the same owned fighter
+fields as player-details, including attack positions, lock flags and
+evolution progress. This replaces the internal player_id field in that
+nested reward. The public party update and deck placement rules are
+unchanged. No existing saves are rewritten. Default captures still lack
+verified IVs and EVs and do not qualify for campaign growth.
+
+Run `node --test test/legacy-capture.test.js` from pocket_mortys_nodejs.
+The default tests compare levels 1, 5 and 100 at battle start, capture and
+profile reload. They also cover storage fallback and commit recovery.
+The Android shell room check uses campaign mode and compares its capture
+reward with the profile after rejoining the room.
+
 The owner sends /session/battle/ready and then /session/battle/move with type ITEM, move_id ItemMortyChip and the living lead's owned_morty_id. One ready permits one ITEM, ATTACK or SWITCH. See [default wild battle items](node-items.md#default-wild-battles) for healing, revival, AP and Meeseeks. A resolved attack closes that opportunity. A missing chip, full collection or failed SQL write leaves the opportunity open. A missed catch requires another ready. Requests bind to the current encounter and turn before the session lookup. There is no client nonce to distinguish a retry sent after the next ready from a new request.
 
 The account lock covers the chip, collection, MortyDex and optional active deck update. A full, missing, ambiguous or unreadable deck leaves the new Morty in storage. A disconnect detected before commit rolls back the transaction. The room replacement and private turn frames follow commit. A disconnect during or after commit can lose the response. Reload player details to recover the durable inventory. The default battle itself is in memory and cannot resume after process loss.

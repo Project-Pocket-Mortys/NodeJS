@@ -57,10 +57,35 @@ test('default capture spends one chip per ready turn and saves a single Shiny ca
     const profile = (await post('player-details')).body;
     assert.deepEqual(profile.owned_morties.map(m=>m.owned_morty_id),['lead',id]);
     assert.equal(profile.owned_morties[1].variant,'Shiny');
+    const enemy = frames.find(([name])=>name==='battle:start')[1].opponent.owned_morties[0];
+    assert.deepEqual([enemy.level,enemy.xp,enemy.xp_lower,enemy.xp_upper],[5,125,125,216]);
+    const caught = player.rewards[0].owned_morty;
+    assert.deepEqual([caught.xp,caught.xp_lower,caught.xp_upper,caught.evolution_points],[125,125,216,0]);
+    assert.deepEqual(profile.owned_morties[1],caught);
     assert.deepEqual(await sql('SELECT morty_id,caught FROM mortydex'),[{morty_id:'MortyScruffy',caught:'true'}]);
     assert.equal(neighbor.filter(n=>n==='room:wild-morty-removed').length,1);
     assert.ok(!neighbor.includes('battle:turn-result'));
 });
+
+for (const [level,lower,upper] of [[1,1,8],[100,1000000,1030301]]) {
+    test('default capture at level '+level+' keeps its XP bounds without changing the lead',async t=>{
+        t.mock.method(Math,'random',()=>0);
+        assert.equal((await move({type:'RUN'})).status,200);
+        await sql("UPDATE owned_morties SET level=? WHERE owned_morty_id='lead'",[level]);
+        assert.equal((await post('battle-wild-morty',{wild_morty_id:'wild'})).status,200);
+        const start = frames.filter(([name])=>name==='battle:start').at(-1)[1];
+        battle_id = start.battle_id;
+        assert.equal((await ready()).status,200);
+        assert.equal((await move()).status,200);
+        const caught = turns().at(-1).player_datas.player.rewards[0].owned_morty;
+        const [lead,saved] = (await post('player-details')).body.owned_morties;
+        for (const m of [start.opponent.owned_morties[0],caught,saved]) {
+            assert.deepEqual([m.level,m.xp,m.xp_lower,m.xp_upper],[level,lower,lower,upper]);
+        }
+        assert.deepEqual(caught,saved);
+        assert.deepEqual([lead.xp_lower,lead.xp_upper],[null,null]);
+    });
+}
 
 test('default capture rejects unready, foreign, empty and full-storage attempts without closing the turn',async t=>{
     t.mock.method(Math,'random',()=>0);
@@ -105,7 +130,11 @@ test('legacy storage capture preserves an unreadable deck and accepts an oversiz
     await ready();
     assert.equal((await move()).status,200);
     assert.equal(await stock(),10);
-    assert.equal(turns()[0].player_datas.player.rewards[0].added_to_active_deck,false);
+    const reward = turns()[0].player_datas.player.rewards[0];
+    assert.equal(reward.added_to_active_deck,false);
+    const [stored] = await sql("SELECT xp,xp_lower,xp_upper,evolution_points FROM owned_morties WHERE owned_morty_id=?",
+        [reward.owned_morty.owned_morty_id]);
+    assert.deepEqual(stored,{xp:125,xp_lower:125,xp_upper:216,evolution_points:0});
     assert.deepEqual(await sql('SELECT owned_morty_ids FROM decks'),[{owned_morty_ids:'lead'}]);
     assert.equal((await sql('SELECT id FROM owned_morties')).length,2);
 });
@@ -583,7 +612,9 @@ for (const persisted of [false,true]) test('uncertain default capture commit, pe
     const reward = turns()[0].player_datas.player.rewards[0].owned_morty;
     assert.deepEqual(await sql("SELECT owned_morty_id FROM owned_morties WHERE player_id='p' AND owned_morty_id<>'lead'"),
         [{owned_morty_id:reward.owned_morty_id}]);
-    assert.deepEqual((await post('player-details')).body.owned_morties.map(m=>m.owned_morty_id),['lead',reward.owned_morty_id]);
+    const saved = (await post('player-details')).body.owned_morties;
+    assert.deepEqual(saved.map(m=>m.owned_morty_id),['lead',reward.owned_morty_id]);
+    assert.deepEqual(saved[1],reward);
     assert.equal(neighbor.filter(name=>name==='room:wild-morty-removed').length,1);
 });
 

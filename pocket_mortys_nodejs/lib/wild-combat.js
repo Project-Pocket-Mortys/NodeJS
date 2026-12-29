@@ -24,7 +24,7 @@ function generate(morty_id,variant,level,inputs) {
             return {attack_id,position,pp:ap[attack_id],pp_stat:ap[attack_id]};
         });
     check(owned_attacks.length > 0);
-    return {owned_morty_id:model,morty_id,variant,level,xp:level**3,xp_lower:level**3,xp_upper:(level+1)**3,
+    return {owned_morty_id:model,morty_id,variant,level,...growth.startingXp(level),
         ...stats,hp:stats.hp_stat,evolution_points:0,is_locked:false,is_trading_locked:false,
         is_poisoned:false,is_paralysed:false,fight_pit_id:null,owned_attacks};
 }

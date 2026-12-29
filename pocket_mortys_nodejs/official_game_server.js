@@ -2963,7 +2963,7 @@ app.post('/session/battle-wild-morty', async (req, res) => {
                 owned_morty_id: wildMortyIdInput,
                 morty_id: extractedMortyTemplateId,
                 level: wildMortyLevel,
-                xp: 5,
+                ...growth.startingXp(wildMortyLevel),
                 hp: opponentHP,
                 variant: wildPayload.is_shiny,
                 hp_stat: opponentHP,
@@ -4218,7 +4218,7 @@ app.post('/session/battle/move', async (req, res) => {
                 const aiDamage = success ? 0 : Math.floor(Math.random()*3)+1;
                 const playerHpAfter = Math.max(playerHp-aiDamage,0);
                 const {ownedItems,newMorty,party} = await legacyTurn(pool,sessionId,battle,wildPayload,active,{
-                    hp:playerHpAfter,chip:true,caught:success ? wildMorty : null,
+                    hp:playerHpAfter,chip:true,caught:success ? wildMorty : null,project:projectOwnedMorty,
                     readParty:(db,user)=>getActiveDeckMorties(playerId,user.active_deck_id,roomMorty,db)
                 });
                 battle.deadline = null;

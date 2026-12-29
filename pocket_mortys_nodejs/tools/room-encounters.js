@@ -32,6 +32,7 @@ async function checkRoom(pool,session,room,post,read,reconnect,neighbor) {
     read = await reconnect();
     console.log('Verified disconnected room starts, private wild interruption and public spawn release');
 
+    let captureReward;
     async function resolve(start,capture=false) {
         const {battle_id,player} = start;
         const owned_morty_id = player.active_owned_morty;
@@ -51,6 +52,12 @@ async function checkRoom(pool,session,room,post,read,reconnect,neighbor) {
         const turn = await read('battle:turn-result');
         assert.equal(turn.battle_id,battle_id);
         assert.equal(turn.outcome,capture?'CAUGHT':'RUN');
+        if (capture) {
+            captureReward = turn.player_datas.player.rewards[0].owned_morty;
+            const {level} = start.opponent.owned_morties[0];
+            assert.deepEqual([captureReward.level,captureReward.xp,captureReward.xp_lower,captureReward.xp_upper],
+                [level,level**3,level**3,(level+1)**3]);
+        }
     }
     for (const bot of room.bots) {
         await call('battle-bot',{bot_id:bot.bot_id});
@@ -96,7 +103,7 @@ async function checkRoom(pool,session,room,post,read,reconnect,neighbor) {
     assert.deepEqual(restored,profile);
     console.log('Verified currency refresh during battle and full post-capture collection');
     const captured = profile.owned_morties.find(m=>m.morty_id===target.morty_id);
-    assert.ok(captured);
+    assert.deepEqual(captured,captureReward);
     const second = {deck_id:1,owned_morty_ids:[captured.owned_morty_id]};
     assert.equal((await call('deck/edit',second)).active_deck_id,1);
     assert.equal((await call('deck/set-active',{deck_id:0})).active_deck_id,0);

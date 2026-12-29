@@ -16,19 +16,19 @@ function check(ok) {
     if (!ok) throw new Rejection(409,'FAILED');
 }
 
-async function store(db,user,enemy,readParty) {
+async function store(db,user,enemy,readParty,project) {
     const id = randomUUID();
-    const {morty_id,level,xp,hp,hp_stat,attack_stat,defence_stat,speed_stat,variant} = enemy;
+    const {morty_id,level,xp,xp_lower,xp_upper,hp,hp_stat,attack_stat,defence_stat,speed_stat,variant} = enemy;
     const owned_attacks = enemy.owned_attacks.map(({attack_id,pp,pp_stat,position})=>
         ({attack_id,pp,pp_stat:pp_stat ?? pp,position}));
-    const row = {player_id:user.player_id,owned_morty_id:id,morty_id,level,xp,hp,hp_stat,
-        attack_stat,defence_stat,speed_stat,variant};
-    const [insert] = await db.query('INSERT INTO owned_morties SET ?',[{...row,attacks_array:JSON.stringify(owned_attacks)}]);
+    const row = {player_id:user.player_id,owned_morty_id:id,morty_id,level,xp,xp_lower,xp_upper,hp,hp_stat,
+        attack_stat,defence_stat,speed_stat,variant,evolution_points:0,attacks_array:JSON.stringify(owned_attacks)};
+    const [insert] = await db.query('INSERT INTO owned_morties SET ?',[row]);
     await markCaught(db,user.player_id,morty_id);
 
     const [decks] = await db.execute('SELECT * FROM decks WHERE player_id=? AND deck_id=? LIMIT 2 FOR UPDATE',
         [user.player_id,user.active_deck_id]);
-    const result = {capturedRowId:insert.insertId,newMorty:{...row,owned_attacks}};
+    const result = {capturedRowId:insert.insertId,newMorty:project(row)};
     // A missing, ambiguous or unreadable deck must stay intact. Keep the catch in storage.
     if (decks.length!==1 || decks[0].player_id!==user.player_id) return result;
     let ids;
@@ -95,7 +95,7 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
             hp = result.hp = Math.max(0,row.hp-item.damage);
         } else if (chip) {
             await spendChip(db,user);
-            result = caught ? await store(db,user,caught,readParty) : {};
+            result = caught ? await store(db,user,caught,readParty,project) : {};
             [result.ownedItems] = await db.execute('SELECT item_id,quantity FROM owned_items WHERE player_id=? ORDER BY item_id',
                 [user.player_id]);
         } else if (!switching) {

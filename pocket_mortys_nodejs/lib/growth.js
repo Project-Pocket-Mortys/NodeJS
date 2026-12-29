@@ -13,6 +13,10 @@ function integer(value,min,max) {
     check(Number.isInteger(value) && value >= min && value <= max);
     return value;
 }
+function startingXp(level) {
+    integer(level,1,100);
+    return {xp:level**3,xp_lower:level**3,xp_upper:(level+1)**3};
+}
 function species(name) {
     check(catalog.has(name));
     return catalog.get(name);
@@ -120,4 +124,4 @@ async function evolve(db,row,name) {
     await db.execute('UPDATE morty_growth SET species=? WHERE owned_row_id=?',[name,row.id]);
     Object.assign(row,next);
 }
-module.exports = {enabled,seedLevel,attacksToLearn,initial,stats,earned,victory,record,read,evolve};
+module.exports = {enabled,startingXp,seedLevel,attacksToLearn,initial,stats,earned,victory,record,read,evolve};
