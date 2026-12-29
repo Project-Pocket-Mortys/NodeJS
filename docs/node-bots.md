@@ -1,0 +1,21 @@
+# Isolated trainer battles
+
+Use the disposable [campaign database](node-growth.md) with migrations 001 through 008, PM_NODE_GROWTH=campaign-v1 and PM_NODE_BOTS=campaign-v1. Add PM_NODE_CHALLENGES=rotate-v1 to test [challenge credit](node-challenges.md). Only trainers with a trainer_growth receipt enter the new bot mode. Leave the bot switch off on mixed legacy databases. No save conversion runs.
+
+## Contract and provenance
+
+[Android 2.41.0 trainer start](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/bot-start-native.md) describes the PvB parser, trainer identity, placement and owned roster. [Room state and item restrictions](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/bot-state-native.md) distinguish capture from ordinary trainer item use. These analyses establish client behavior. They do not identify the original combat AI or payouts.
+
+* POST /session/battle-bot uses session_id and bot_id. The existing room and 60-unit distance checks precede reservation. Only the owner receives battle:start. The opponent has matching bot_id and player_id, placement.coord, state BATTLE and independent owned Morty IDs. The room receives room:bot-state-changed.
+* POST /session/battle/ready opens a 30-second selection. POST /session/battle/move shares the [campaign resolver](node-wild.md) for attacks, switching, items and retreat. Capture chips are rejected before any debit. A replacement bot member starts with fresh stages and takes no extra attack on the switch. The private battle:turn-result reports the new active ID and roster.
+* The wild_encounters and wild_effects tables also store PvB turns. For trainers the three JSON snapshots hold arrays in roster order. The live battle keeps the mode and active ID. No restart resume is implemented. A timeout or final stream disconnect abandons the encounter. The room bot returns to WORLD after any terminal outcome.
+
+## Replacement decisions
+
+Use Node's one to three preview species and trainer level capped at 100, ignoring placeholder HP. Generate stats and attacks using the existing campaign rules. Use the same move scoring, statuses, AP and damage logic as wild combat. Allow restorative items and the Meeseeks Box following the isolated PHP bot handler. A win against the last opponent grants one trainer award and one eligible active Morty award using that opponent's yield. Commit the bot_xp_awards receipt, progress, inventory, HP and AP together. No Circuit Board, currency or other unverified loot is reported. Approved trainer challenge credit counts a win or loss as completion and only a victory as a win.
+
+## Verification
+
+Run the [full isolated suite](node-challenges.md) or run `node --test test/growth.test.js` from pocket_mortys_nodejs with Docker running. The HTTP fixtures check trainer-shaped starts, competing players, duplicate moves, team switching, chip refusal, item debits, timeout, retreat, defeat and a failed victory write followed by retry. The tests inspect private event callbacks and persisted rows.
+
+Still verify Android entry, AI switch animation, forced player switch, timed disconnect and the returning room snapshot. Check real bot streams with two devices. Original multiplayer AI, respawn schedule and item payouts remain unknown.

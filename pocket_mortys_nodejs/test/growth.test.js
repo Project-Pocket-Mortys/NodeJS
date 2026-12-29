@@ -184,6 +184,7 @@ async function botFixture(roster) {
 }
 test('bot start, rollback, retry and reload keep trainer and Morty progression together',async () => {
     const {move,events,foreign,session_id} = await botFixture();
+    await assign('daily','ChallengeLevelMorty');
     await assign('weekly','ChallengePvPWin','ChallengePvPComplete50','ChallengeLevelPlayer');
     await query("CREATE TRIGGER no_bot BEFORE INSERT ON bot_xp_awards FOR EACH ROW SIGNAL SQLSTATE '45000'");
     try {
@@ -208,7 +209,7 @@ test('bot start, rollback, retry and reload keep trainer and Morty progression t
     assert.equal(events[0][1].turn_datas[0].attacker_morty_datas[0].owned_attacks[0].pp,11);
     assert.deepEqual(body.owned_morties,reward.xp_datas[0].owned_morty_datas);
     assert.equal((await query('SELECT * FROM bot_xp_awards')).length,1);
-    assert.deepEqual(await credits(),{BattleCompletePvP:1,BattleWinPvP:1,PlayerLevelUp:1});
+    assert.deepEqual(await credits(),{BattleCompletePvP:1,BattleWinPvP:1,PlayerLevelUp:1,MortyLevelUp:1});
 });
 test('bot retreats award neither trainer nor Morty XP',async () => {
     const {move} = await botFixture();
@@ -373,6 +374,7 @@ async function campaignBot(t,levels) {
 
 test('campaign bot switches once, rejects chips and retries a rolled back final KO without extra AP or XP',async t=>{
     const f = await campaignBot(t,[1,1]);
+    await assign('daily','ChallengeLevelMorty');
     await assign('weekly','ChallengePvPWin','ChallengePvPComplete50');
     const {opponent,battle_type} = f.startEvent;
     assert.equal(battle_type,'PvB');
@@ -433,6 +435,7 @@ test('campaign bot switches once, rejects chips and retries a rolled back final 
 
 test('campaign bot loss records damage and completion without a win',async t=>{
     const f = await campaignBot(t,[100]);
+    await assign('daily','ChallengeLevelMorty');
     await assign('weekly','ChallengePvPWin','ChallengePvPComplete50');
     for (let i=0;i<6 && f.spawn.state==='BATTLE';i++) {
         assert.equal((await f.ready()).status,200);
@@ -475,4 +478,41 @@ test('room preview uses trainer identity and placement, ignores placeholder HP a
     assert.deepEqual(await credits(),{});
     assert.equal((await query('SELECT outcome FROM wild_encounters'))[0].outcome,'RUN');
     assert.deepEqual(await query('SELECT * FROM bot_xp_awards'),[]);
+});
+
+test('another trainer cannot ready, move or reserve a busy bot and concurrent moves spend one turn',async t=>{
+    const f = await campaignBot(t,[5]);
+    const player_id = randomUUID(), session_id = randomUUID();
+    await query("INSERT INTO users(player_id,session_id,room_id,secret,state) VALUES (?,?,'test','fixture','WORLD')",
+        [player_id,session_id]);
+    env.world.livePlayerPositions.set(player_id,{x:2,y:2});
+    const request = {session_id,battle_id:f.battle_id,bot_id:f.bot_id,owned_morty_id:f.owned_morty_id,
+        type:'ATTACK',move_id:'AttackOutburst'};
+    assert.equal((await post('/session/battle-bot',request)).status,409);
+    assert.equal((await post('/session/battle/ready',request)).status,403);
+    assert.equal((await f.ready()).status,200);
+    assert.equal((await post('/session/battle/move',request)).status,403);
+    const replies = await Promise.all([f.move(),f.move()]);
+    assert.deepEqual(replies.map(r=>r.status).sort(),[200,409]);
+    assert.equal(f.turns().length,1);
+    assert.equal((await persistedAttacks())[0].pp,11);
+    const [saved] = await query('SELECT current_json,turn_number FROM wild_encounters');
+    assert.equal(saved.turn_number,1);
+    const [enemy] = typeof saved.current_json==='string' ? JSON.parse(saved.current_json) : saved.current_json;
+    assert.equal(enemy.owned_attacks[0].pp,11);
+    assert.equal((await f.move('RUN')).status,200);
+});
+
+test('bot damage item consumes one stack, switches opponents and gives no intermediate XP',async t=>{
+    const f = await campaignBot(t,[5,5]);
+    await assign('daily','ChallengeItemUseNumber3');
+    await query("INSERT INTO owned_items(player_id,item_id,quantity) SELECT player_id,'ItemMrMeeseek',1 FROM users");
+    assert.equal((await f.ready()).status,200);
+    assert.equal((await f.use('ItemMrMeeseek')).status,200);
+    assert.equal((await f.use('ItemMrMeeseek')).status,409);
+    assert.equal(f.turns()[0].outcome,'CONTINUE');
+    assert.deepEqual(f.turns()[0].player_datas.player.owned_items,[{item_id:'ItemMrMeeseek',quantity:0}]);
+    assert.deepEqual(await credits(),{UseItemNumber:1});
+    assert.deepEqual(await query('SELECT * FROM bot_xp_awards'),[]);
+    assert.equal((await f.move('RUN')).status,200);
 });

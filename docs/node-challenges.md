@@ -9,7 +9,7 @@ The [PHP comparison and Android evidence](https://github.com/Project-Pocket-Mort
 * A shop item purchase credits one purchase and the actual coins or coupons debited. Storage expansion is excluded.
 * Wild starts, wins and successful captures count separately. A spent chip also counts as an item use, including a failed capture. Party and battle item uses, successful crafts and completed evolutions count on commit.
 * Morty levels count by levels gained. Enrolled trainers receive bot completion credit on a win or loss with a verified actor and win credit on victory. Retreat gives no credit. The weekly trainer objective requires enrollment and level 95 or below when drawn.
-* Friend and arena assignments stay excluded pending transactional friend approval and playable arena battles. Existing bot damage and rewards still require work.
+* Friend and arena assignments stay excluded pending transactional friend approval and playable arena battles. See [trainer battles](node-bots.md) for opt-in combat and victory awards.
 
 ## HTTP and events
 
@@ -27,4 +27,4 @@ git diff --exit-code -- lib/challenge-boards.json
 node --test test/shop.test.js test/evolution.test.js test/growth.test.js test/wild.test.js test/effects.test.js test/items.test.js test/challenges.test.js
 ```
 
-The isolated fixtures exercise concurrent list and claim requests, expiry, shop rollback, stack retry, private notification across real SSE reconnects, chip and capture credit, bot rollback and wild progression. Still verify the board, claim UI, reward reload and expiry on Android 2.41.0. Dedicated progress tests for crafting, evolution, party items and bot losses remain open.
+The isolated fixtures exercise concurrent list and claim requests, expiry, shop rollback, stack retry, private notification across real SSE reconnects, chip and capture credit, bot rollback and wild progression. Still verify the board, claim UI, reward reload and expiry on Android 2.41.0. Dedicated progress tests for crafting, evolution and party items remain open.

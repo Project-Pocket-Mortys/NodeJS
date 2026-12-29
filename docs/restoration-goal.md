@@ -20,3 +20,4 @@ See [Node evolution](node-evolution.md) for the catalog, transaction tests and r
 See [Node growth](node-growth.md) for starter, evolution, wild and trainer progression checks.
 See [wild effects and capture](node-wild.md) and [party items](node-items.md) for combat verification and remaining emulator checks.
 See [Node challenges](node-challenges.md) for board eligibility, progression and reward verification.
+See [Node trainer battles](node-bots.md) for the isolated PvB resolver and device checks.
