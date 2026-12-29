@@ -1,9 +1,9 @@
 'use strict';
 const {accountAction,inBattle} = require('./evolution');
-const {Rejection,storageConfig,expandedCapacity} = require('./shop');
+const {Rejection,storageConfig,expandedCapacity,recordPurchase} = require('./shop');
 
 function install(app,pool,battles) {
-    const complete = accountAction(pool,async (db,user)=>{
+    const complete = accountAction(pool,async (db,user,fields,onUncertainCommit)=>{
         const [[receipt]] = await db.execute('SELECT user_id FROM storage_tutorials WHERE user_id=? FOR UPDATE',[user.id]);
         if (receipt) throw new Rejection(409,'ALREADY_COMPLETED_FTUE');
         if (user.state!=='WORLD' || inBattle(battles,user.player_id) ||
@@ -24,6 +24,8 @@ function install(app,pool,battles) {
         if (spent.affectedRows!==1 || expanded.affectedRows!==1) throw new Rejection(409,'FAILED');
         await db.execute('INSERT INTO storage_tutorials(user_id,completed_at,slots_before,slots_after,batteries_spent) '+
             'VALUES (?,UTC_TIMESTAMP(6),?,?,?)',[user.id,user.morty_slots,morty_slots,cost]);
+        const confirm = await recordPurchase(db,user,'MORTY_SLOTS_FTUE',0,0);
+        if (confirm) onUncertainCommit(confirm);
         return {morty_slots};
     },{unauthorized:'FAILED'});
 

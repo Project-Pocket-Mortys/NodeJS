@@ -143,3 +143,41 @@ test('new trainer earns ten batteries from world pickups and retains the upgrade
     await next.live.close();
     await until(()=>!env.world.activeSseConnections.has(auth.player_id));
 });
+
+for (const mode of ['committed','rollback','outage'])
+test('Storage Rick confirms only this battery exchange after commit loss: '+mode,async t=>{
+    // A previous coupon purchase cannot confirm this request.
+    assert.deepEqual(await paid(),{status:200,body:{morty_slots:450,coupons:0}});
+    const saved=mode!=='rollback';
+    require('./commit-fault')(t,saved,mode==='outage'?env.pool:undefined);
+    const result=await complete();
+    assert.deepEqual(result,mode==='committed'?{status:200,body:{morty_slots:550}}:
+        {status:500,body:{error:{code:'FAILED'}}});
+    assert.deepEqual(await state(),[{morty_slots:saved?550:450,coupons:0,coins:125,quantity:saved?0:10}]);
+    assert.equal((await sql('SELECT * FROM storage_tutorials')).length,Number(saved));
+    const retry=await complete();
+    if (saved) assert.equal(retry.body.error.code,'ALREADY_COMPLETED_FTUE');
+    else assert.deepEqual(retry,{status:200,body:{morty_slots:550}});
+    assert.deepEqual(await state(),[{morty_slots:550,coupons:0,coins:125,quantity:0}]);
+    assert.deepEqual(await sql('SELECT product,coins_spent,coupons_spent FROM shop_receipts ORDER BY product'),[
+        {product:'MORTY_SLOTS',coins_spent:0,coupons_spent:5},
+        {product:'MORTY_SLOTS_FTUE',coins_spent:0,coupons_spent:0}
+    ]);
+    assert.deepEqual(await sql('SELECT slots_before,slots_after,batteries_spent FROM storage_tutorials'),
+        [{slots_before:450,slots_after:550,batteries_spent:10}]);
+});
+
+test('Storage Rick rolls back on receipt write failure and still supports migration 015 alone',async ()=>{
+    await sql("CREATE TRIGGER reject_exchange BEFORE INSERT ON shop_receipts FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try {
+        assert.equal((await complete()).status,500);
+        assert.deepEqual(await state(),initial);
+        assert.deepEqual(await sql('SELECT * FROM storage_tutorials'),[]);
+    } finally { await sql('DROP TRIGGER reject_exchange'); }
+    await sql('RENAME TABLE shop_receipts TO later_shop_receipts');
+    try {
+        assert.deepEqual(await complete(),{status:200,body:{morty_slots:450}});
+        assert.equal((await complete()).body.error.code,'ALREADY_COMPLETED_FTUE');
+        assert.deepEqual(await state(),[{morty_slots:450,coupons:5,coins:125,quantity:0}]);
+    } finally { await sql('RENAME TABLE later_shop_receipts TO shop_receipts'); }
+});

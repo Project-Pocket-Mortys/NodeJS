@@ -81,7 +81,11 @@ async function recordPurchase(db,user,product,coins,coupons) {
     const id = randomUUID();
     await db.execute('INSERT INTO shop_receipts (receipt_id,user_id,product,coins_spent,coupons_spent) VALUES (?,?,?,?,?)',
         [id,user.id,product,coins,coupons]);
-    return id;
+    return async pool=>{
+        const saved = await readReceipt(pool,
+            'SELECT user_id,product FROM shop_receipts WHERE receipt_id=?',id);
+        return saved?.user_id===user.id && saved.product===product;
+    };
 }
 
 function handler(pool, action) {
@@ -109,15 +113,13 @@ function handler(pool, action) {
                 actions.SpendGrind = user.coins-body.coins;
             }
             const product = action===purchase ? item_id : storage ? 'MORTY_SLOTS' : 'DECK_SLOT';
-            const id = await recordPurchase(db,user,product,actions.SpendGrind ?? 0,actions.SpendPremium);
+            const confirm = await recordPurchase(db,user,product,actions.SpendGrind ?? 0,actions.SpendPremium);
             const verify = async ()=>{
                 db.destroy();
                 db = null;
-                const saved = await readReceipt(pool,
-                    'SELECT user_id,product FROM shop_receipts WHERE receipt_id=?',id);
-                return saved?.user_id===user.id && saved.product===product;
+                return confirm(pool);
             };
-            await challenges.commit(db,user,actions,undefined,id ? verify : undefined);
+            await challenges.commit(db,user,actions,undefined,confirm ? verify : undefined);
             return res.json(body);
         } catch (err) {
             if (db) {
@@ -147,4 +149,4 @@ function installShop(app, pool) {
     app.post('/session/morty/slots/buy', handler(pool, buyStorage));
 }
 
-module.exports = {installShop, lockAccount, Rejection, deckSlotConfig, storageConfig, expandedCapacity};
+module.exports = {installShop, recordPurchase, lockAccount, Rejection, deckSlotConfig, storageConfig, expandedCapacity};
