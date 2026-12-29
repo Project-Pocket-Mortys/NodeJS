@@ -101,3 +101,11 @@ randomness and starts the event 90 seconds before a jump into grace.
 
 This tests a fresh battle after teleport. The interrupted turn does not
 resume. Unity recovery after a dropped response still needs device testing.
+
+### Victory during a location poll
+
+The [Android claim handler at RVA 0x179fcb0](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/moving-list-native.md) marks the reward claimed and removes the saved event node. A location poll can read an unclaimed pass, wait for battle cleanup and resume after the server sends the win and claim. Sending that location would advertise a defeated opponent.
+
+Each SSE connection counts its own written claim notifications. A poll compares that count before reading the calendar and after cleanup. If it changed, the stream drops that snapshot and retries on the next poll. The counter stays internal. Reconnects read the durable pass and reward.
+
+Run `node --test --test-name-pattern="delayed location poll" test/moving.test.js`. The test holds an unclaimed location while a one-HP fixture loses a real HTTP turn, then resumes polling through grace. The winning stream must receive no stale teleport frames, admission must reject another battle and the account must hold one reward. A second hunt on the same stream must still deliver the three location frames for its own shard. This covers server ordering. Unity map rendering remains unverified.

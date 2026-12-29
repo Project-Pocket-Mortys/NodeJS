@@ -335,7 +335,7 @@ test('busy party delays teleport until abandonment without stopping subsequent s
     const subscribe = moving.subscribe;
     let release,blocked = 0;
     t.after(()=>release?.());
-    t.mock.method(moving,'subscribe',(pool,user,send,drain)=>subscribe(pool,user,send,async (...args)=>{
+    t.mock.method(moving,'subscribe',(pool,user,send,drain,claimRevision)=>subscribe(pool,user,send,async (...args)=>{
         const ready = await drain(...args);
         if (!ready) {
             blocked++;
@@ -343,7 +343,7 @@ test('busy party delays teleport until abandonment without stopping subsequent s
             release = null;
         }
         return ready;
-    }));
+    },claimRevision));
     const current = await stream(t,session_id);
     await current.wait('moving-mortys:post-teleport');
     assert.equal((await start()).status,200);
@@ -393,13 +393,13 @@ test('a delayed calendar poll cannot abandon a battle admitted in the next hunt'
     const subscribe = moving.subscribe;
     const sampled = Promise.withResolvers(),resume = Promise.withResolvers(),drained = Promise.withResolvers();
     t.after(()=>resume.resolve());
-    t.mock.method(moving,'subscribe',(pool,user,send,drain)=>subscribe(pool,user,send,async (...args)=>{
+    t.mock.method(moving,'subscribe',(pool,user,send,drain,claimRevision)=>subscribe(pool,user,send,async (...args)=>{
         sampled.resolve(args[0]);
         await resume.promise;
         const result = await drain(...args);
         drained.resolve(result);
         return result;
-    }));
+    },claimRevision));
     const live = await stream(t,session_id);
     assert.equal(await sampled.promise,undefined);
     event_id = randomUUID();
@@ -721,4 +721,53 @@ test('hunt turn crossing the database teleport deadline rolls back a storage gra
     assert.equal(last('battle:turn-result').outcome,'RUN');
     assert.equal((await move()).status,200);
     assert.equal(last('battle:turn-result').outcome,'WIN');
+});
+
+test('a delayed location poll cannot restore a claimed hunt after victory',{timeout:15000},async t=>{
+    fixed(t);
+    const paid = (await buy()).body;
+    await world(paid.update_data.dimension);
+    assert.equal((await start()).status,200);
+    assert.equal((await move('RUN')).status,200);
+    await sql('UPDATE moving_passes SET remaining_hp=1');
+
+    const subscribe = moving.subscribe;
+    const sampled = Promise.withResolvers(),resume = Promise.withResolvers();
+    t.after(()=>resume.resolve());
+    t.mock.method(moving,'subscribe',(pool,user,send,drain,claimRevision)=>subscribe(pool,user,send,async (event,update)=>{
+        sampled.resolve(update);
+        await resume.promise;
+        return drain(event,update);
+    },claimRevision));
+    const live = await stream(t,session_id);
+    assert.deepEqual(await sampled.promise,paid.update_data);
+    assert.equal((await start()).status,200);
+    const {battle_id} = await live.wait('battle:start');
+    const turn = {session_id,battle_id,owned_morty_id,type:'ATTACK',move_id:'AttackOutburst'};
+    assert.equal((await post('session/battle/ready',turn)).status,200);
+    assert.equal((await post('session/battle/move',turn)).status,200);
+    assert.equal((await live.wait('battle:turn-result')).outcome,'WIN');
+    await live.wait('moving-mortys:claimed-reward');
+    resume.resolve();
+    // Grace acts as a barrier proving the stream completed another calendar read.
+    await sql('UPDATE moving_events SET grace_start=?',[now]);
+    await live.wait('moving-mortys:grace');
+    assert.deepEqual(live.messages.filter(([name])=>name.includes('teleport')),[]);
+    assert.equal((await list({session_id})).body.update_data.has_claimed_reward,true);
+    assert.equal((await start()).status,409);
+    assert.equal((await sql("SELECT id FROM owned_morties WHERE morty_id='MortyBacterium'")).length,1);
+    const previous = event_id;
+    await sql('UPDATE moving_events SET event_end=?',[now]);
+    event_id = randomUUID();
+    await sql('INSERT INTO moving_events SET ?',{event_id,reward_morty_id:'MortyBacterium',active_start:now,
+        grace_start:now+3600,event_end:now+7200});
+    await world(1);
+    const second = await buy(moving.hard.mode_id);
+    assert.equal(second.status,200);
+    assert.equal((await live.wait('moving-mortys:end')).event_id,previous);
+    assert.deepEqual(await live.wait('moving-mortys:post-teleport'),second.body.update_data);
+    assert.notEqual(second.body.shard_id,paid.shard_id);
+    assert.deepEqual(live.messages.filter(([name])=>name.includes('teleport')).map(([,data])=>data.shard_id),
+        Array(3).fill(second.body.shard_id));
+    await live.close();
 });

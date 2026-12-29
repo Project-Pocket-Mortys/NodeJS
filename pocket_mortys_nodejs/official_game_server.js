@@ -1120,6 +1120,7 @@ app.get('/sse', async (req, res) => {
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
 
+    let huntClaimRevision = 0;
     const sseSend = (event, dataJson, id = null) => {
         // Stream already closed — drop silently instead of throwing
         if (!res.writable || res.writableEnded || res.destroyed) return false;
@@ -1127,6 +1128,7 @@ app.get('/sse', async (req, res) => {
             //if (id !== null) res.write(`id: ${id}\n`);
             res.write(`event: ${event}\n`);
             res.write(`data: ${dataJson}\n\n`);
+            if (event==='moving-mortys:claimed-reward') ++huntClaimRevision;
             return true;
         } catch (err) {
             if (err.code !== 'ERR_STREAM_WRITE_AFTER_END') {
@@ -1226,7 +1228,7 @@ app.get('/sse', async (req, res) => {
             }
         }
         return true;
-    }));
+    },()=>huntClaimRevision));
     req.once("close",raid.subscribe(pool,user,sseSend,async ()=>{
         for (const battle of Battles.values()) {
             if (battle.player_id===player_id && battle.battle_type==='PvRB') await expireCampaignBattle(battle,'raid');

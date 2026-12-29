@@ -205,7 +205,7 @@ function sameStop(a,b) {
         a.dimension===b.dimension && a.location.x===b.location.x && a.location.z===b.location.z;
 }
 
-function subscribe(pool,user,send,drain) {
+function subscribe(pool,user,send,drain,claimRevision) {
     if (!enabled()) return ()=>{};
     let closed = false,timer,old,previous;
     const emit = (kind,value)=>send('moving-mortys:'+kind,JSON.stringify(value));
@@ -213,10 +213,14 @@ function subscribe(pool,user,send,drain) {
         try {
             const [[owner]] = await pool.execute('SELECT id FROM users WHERE id=? AND session_id=?',[user.id,user.session_id]);
             if (!owner) { closed = true; return; }
+            const revision = claimRevision();
             const {list} = await state(pool,user.id);
             const [event] = list.event_data;
             const update = list.update_data;
             if (closed || !await drain(event,update) || closed) return;
+            // Android has already cleared this hunt. Retry the calendar rather than
+            // publishing a pre-victory location after the private reward frame.
+            if (revision!==claimRevision()) return;
             if (old && old.event_id!==event?.event_id) {
                 emit('end',{...old,phase:'END'});
                 old = null;
