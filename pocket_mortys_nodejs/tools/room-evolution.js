@@ -122,6 +122,18 @@ async function verifyEvolution(db,{session_id,player_id},post,reconnect) {
     const learned = {...snapshot,owned_attacks:[...attacks,{attack_id:'AttackFixerUpper',position:1,pp:18,pp_stat:18}]};
     assert.deepEqual((await learn()).owned_morties,[learned]);
     await checkSave(learned);
+    // Save Slam's actual balance via the editor, then simulate lost equipped slots.
+    const edit = attack_ids=>call('owned_morties/learn-attacks',{owned_morties:[{owned_morty_id:id,attack_ids}]});
+    await edit(['AttackFixerUpper']);
+    await db.execute("UPDATE owned_morties SET attacks_array='[]' WHERE id=?",[rowId]);
+    await learn(409); // No saved AP for the lost Fixer Upper slot.
+    await checkSave({...learned,owned_attacks:[]});
+    const recovered = {...learned,owned_attacks:[{...attacks[0],position:2}]};
+    assert.deepEqual((await edit([null,null,'AttackSlam'])).owned_morties,[recovered]);
+    await reconnect();
+    await checkSave(recovered);
+    assert.deepEqual((await learn()).owned_morties,[learned]);
+    console.log('Verified empty-slot recovery of seven recorded Slam AP after evolution and reconnect');
     const [[saved]] = await db.execute('SELECT * FROM owned_morties WHERE id=?',[rowId]);
     assert.equal(saved.owned_morty_id,id);
     const enemy = opponent.owned_morties[0];

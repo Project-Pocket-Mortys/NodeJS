@@ -1836,3 +1836,44 @@ test('stat seed needs migration 020 while ordinary leveling still works without 
     assert.equal(retry.body.owned_morties[0].attack_stat,22);
     assert.deepEqual(retry.body.owned_items,[{item_id,quantity:0}]);
 });
+
+for (const pp of [0,11]) test('empty verified slots restore recorded AP '+pp+' only on an explicit eligible edit',async ()=>{
+    const f=await battleFixture();
+    assert.equal((await f.move()).status,200);
+    const [slot]=await persistedAttacks();
+    assert.equal(slot.pp,11);
+    if (!pp) await query('UPDATE owned_morties SET attacks_array=?',[JSON.stringify([{...slot,pp}])]);
+    assert.equal((await learn(f,['AttackCry'])).status,200);
+    const history=()=>query('SELECT attack_id,pp FROM morty_attack_ap');
+    const remembered=[{attack_id:'AttackOutburst',pp}];
+    assert.deepEqual(await history(),remembered);
+    await query("UPDATE owned_morties SET attacks_array='[]'");
+    const restore=()=>learn(f,[null,null,'AttackOutburst',null]);
+    assert.equal((await learn(f,['AttackCry'])).status,409);
+    assert.equal((await learn(f,['AttackOutburst','AttackCry'])).status,409);
+    const missing=randomUUID();
+    assert.equal((await learn(f,['AttackOutburst'],[{owned_morty_id:missing,attack_ids:['AttackCry']}])).status,409);
+    assert.deepEqual(await persistedAttacks(),[]);
+    assert.deepEqual(await history(),remembered);
+    const expected=[{...slot,position:2,pp}];
+    const response=await restore();
+    assert.equal(response.status,200);
+    assert.deepEqual(response.body.owned_morties[0].owned_attacks,expected);
+    assert.deepEqual(await persistedAttacks(),expected);
+    assert.deepEqual(await history(),[]);
+    assert.equal((await restore()).status,200);
+    const saved=await post('/session/player-details',{session_id:f.session_id});
+    assert.deepEqual(saved.body.owned_morties[0].owned_attacks,expected);
+});
+
+test('empty verified slots reject ineligible history and damaged AP without consuming it',async ()=>{
+    const f=await battleFixture();
+    assert.equal((await f.move()).status,200);
+    await query("UPDATE owned_morties SET attacks_array='[]'");
+    await query("INSERT INTO morty_attack_ap(owned_row_id,attack_id,pp) SELECT id,'AttackFlail',1 FROM owned_morties");
+    await query("INSERT INTO morty_attack_ap(owned_row_id,attack_id,pp) SELECT id,'AttackOutburst',13 FROM owned_morties");
+    const before=await query('SELECT * FROM morty_attack_ap ORDER BY attack_id');
+    for (const id of ['AttackFlail','AttackOutburst']) assert.equal((await learn(f,[id])).status,409);
+    assert.deepEqual(await persistedAttacks(),[]);
+    assert.deepEqual(await query('SELECT * FROM morty_attack_ap ORDER BY attack_id'),before);
+});

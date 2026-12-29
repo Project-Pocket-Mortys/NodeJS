@@ -1349,3 +1349,39 @@ test('raid status chains credit direct hits and force one replacement, first mis
     assert.deepEqual(await sql('SELECT total_damage FROM asteroid_events'),
         [{total_damage:hits.reduce((sum,h)=>sum+h.credited,0)}]);
 });
+
+test('recorded zero AP restores a raid reserve that can switch and use Struggle',async t=>{
+    deterministic(t);
+    const a=await trainer('Repair');
+    const [lead]=await sql('SELECT owned_morty_id FROM owned_morties');
+    await sql('UPDATE owned_morties SET hp=1');
+    const inputs=require('../lib/growth').initial('MortyBandanaJerry',()=>8);
+    const fighter=require('../lib/wild-combat').generate('MortyBandanaJerry','Normal',5,inputs);
+    fighter.owned_attacks.find(m=>m.attack_id==='AttackFanArt').pp=0;
+    const {row,id}=await require('../lib/store-morty')(env.pool,a,fighter,inputs);
+    const owned_morty_id=row.owned_morty_id;
+    const edit=attack_ids=>a.call('session/owned_morties/learn-attacks',{owned_morties:[{owned_morty_id,attack_ids}]});
+    assert.equal((await edit(['AttackSoCold'])).status,200);
+    await sql("UPDATE owned_morties SET attacks_array='[]' WHERE id=?",[id]);
+    assert.equal((await edit(['AttackSoCold'])).status,409);
+    const restored=await edit([null,'AttackFanArt']);
+    assert.equal(restored.status,200);
+    const slots=[{attack_id:'AttackFanArt',pp:0,pp_stat:5,position:1}];
+    assert.deepEqual(restored.body.owned_morties[0].owned_attacks,slots);
+    assert.equal((await a.call('session/deck/edit',{deck_id:0,
+        owned_morty_ids:[lead.owned_morty_id,owned_morty_id]})).status,200);
+    assert.equal((await a.start()).status,200);
+    assert.equal((await edit(['AttackSoCold'])).status,409);
+    await a.ready();
+    assert.equal((await a.move()).status,200);
+    assert.equal(a.last('battle:turn-result').outcome,'FORCE_SWITCH');
+    await a.ready();
+    assert.equal((await a.move('SWITCH',owned_morty_id)).status,200);
+    await a.ready();
+    assert.equal((await a.call('session/battle/move',{battle_id:a.battle().battle_id,
+        owned_morty_id,type:'ATTACK',move_id:'AttackStruggle'})).status,200);
+    assert.equal(a.last('battle:turn-result').turn_datas[0].attack_id,'AttackStruggle');
+    const [{attacks_array}]=await sql('SELECT attacks_array FROM owned_morties WHERE id=?',[id]);
+    assert.deepEqual(JSON.parse(attacks_array),slots);
+    assert.deepEqual(await sql('SELECT permits FROM asteroid_players'),[{permits:49}]);
+});

@@ -93,7 +93,11 @@ async function editLegacy(db,row,ids) {
 async function editVerified(db,row,ids) {
     const eligible = new Set(species.get(row.morty_id).learnset.filter(m => m.level <= row.level)
         .map(m => m.attack_id));
-    const equipped = slots(row);
+    // Only an explicit empty array is recoverable. Missing and malformed
+    // values still go through strict slot validation.
+    const raw = row.attacks_array;
+    const empty = Array.isArray(raw) ? raw.length===0 : typeof raw==='string' && /^\s*\[\s*\]\s*$/.test(raw);
+    const equipped = empty ? [] : slots(row);
     // Android resubmits unchanged slots, including attacks inherited through evolution.
     check(ids.every((id,position) => id === null || eligible.has(id) ||
         equipped.some(move => move.position === position && move.attack_id === id)));
@@ -105,6 +109,9 @@ async function editVerified(db,row,ids) {
     ids.forEach((attack_id,position) => {
         if (attack_id === null) return;
         const pp_stat = maxima.get(attack_id);
+        // An empty saved list has lost its equipped balances. Only recover
+        // known unequipped moves, never infer a refill for a missing slot.
+        if (empty) check(Number.isInteger(balances.get(attack_id)));
         const pp = balances.get(attack_id) ?? pp_stat;
         validate(attack_id,pp);
         next.push({attack_id,position,pp,pp_stat});

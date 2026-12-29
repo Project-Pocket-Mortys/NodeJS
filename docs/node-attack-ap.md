@@ -105,3 +105,39 @@ Node uses the same fallback as the existing legacy heal path. A missing or null 
 Previously an omitted position could become null in player details or wild battle entry. Bot entry placed all such attacks at zero. The read paths now project the same positions without rewriting stored JSON. For legacy fighters, a successful AP debit or rock use saves the resolved positions. If the inferred position collides with an explicit one, the server rejects the AP change and leaves the inventory and move data intact. In the campaign profile, fighters with growth records still need explicit positions for spending AP or using a rock.
 
 Run `node --test test/legacy-capture.test.js test/legacy-bots.test.js test/items.test.js test/wild.test.js`. These cases cover a single object, two unnumbered attacks, mixed sparse slots, collisions, campaign capture and a damaged verified fighter. The Android shell evolution scenario starts with a single unnumbered donor move, checks the profile, swaps moves and verifies retained AP after reconnect. The shell test does not exercise Unity's attack menu.
+
+## Recovering an empty campaign move list
+
+A verified campaign Morty with an explicit empty `attacks_array` can
+recover a previously unequipped move through an ordinary
+`POST /session/owned_morties/learn-attacks` edit in WORLD. This is a
+Node save recovery rule. Android establishes the slot and AP fields.
+The original service's handling of damaged saves is unknown.
+
+Every selected move must be eligible for the current species and level,
+with a valid balance in migration 005's `morty_attack_ap` for the same
+physical Morty. The edit moves each selected balance back into its
+requested slot. Zero stays zero and qualifies for Struggle when all
+equipped attacks are exhausted. If a selected move lacks a balance,
+the batch fails with HTTP 409 and leaves the history intact. A lost
+equipped move has no history by default. The server cannot recover its
+old AP. Once a valid list exists, ordinary learning rules apply again,
+including full AP for newly selected moves with no history.
+
+This path does not change malformed nonempty slots, legacy edits, combat
+admission or forced-switch rules. No repair happens on login or during a
+battle. An empty list with no eligible history remains unresolved.
+
+From the server directory run
+
+```sh
+node --test --test-name-pattern="empty verified slots|recorded zero AP" test/growth.test.js test/raid.test.js
+node tools/android-server.js --check --events --shop-preview --trading --emulator "$adb" emulator-5616
+```
+
+The database tests cover partial and exhausted balances, failed batches,
+ineligible moves, invalid AP, a forced raid switch and Struggle. The
+disposable Android check unequips Slam after evolution and leveling,
+stages a lost list, rejects an unknown balance, restores seven AP in
+slot 2 and reloads after reconnect. Whether Unity exposes the editor for
+a damaged instance remains unverified.
