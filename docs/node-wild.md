@@ -58,3 +58,5 @@ The former replacement event nested the spawn under wild_morty. Use the same top
 Node's placement pools overlap at (49,84), (24,57) and (24,76). Filter occupied tiles when generating bots, wild opponents or a single replacement. This is a local collision rule. The existing spawn counts, tile pools, species weights and variant odds are unchanged. The seeded HTTP regression reproduced a bot and wild spawn sharing (49,84) before the fix.
 
 Run `node tools/android-server.js --check` against the disposable launcher. It uses the normal room population and host UDP position, opens and retreats from all three bots and seven wild opponents, then captures the eighth with a fixture roll of zero. It checks the replacement SSE against a fresh join and reloads the collection and chip count. The optional emulator transport check does not establish Unity rendering or tile accessibility.
+
+See [room battle delivery](node-integration.md#room-battle-delivery) for disconnected starts, spawn release and same-session retries.

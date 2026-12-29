@@ -27,3 +27,5 @@ The [paired Android check](node-android-bootstrap.md) uses one disposable traine
 Each intermediate knockout must switch opponents without a trainer XP award or win credit. The final knockout completes the weekly goal. Verify one XP receipt, the trainer XP delta, spent boxes, the private challenge alert and the observer's BATTLE and WORLD transitions. The observer cannot claim the reward. After replacing the owner's SSE stream, the pending reward is claimable once. A duplicate claim fails and the inventory grows by one speed seed. Rejoining exposes the bot in WORLD state.
 
 This scenario exercises real HTTP, UDP, MariaDB and SSE via scripted shell transports. It stages earlier progress and does not establish how Unity renders switches or claims.
+
+See [room battle delivery](node-integration.md#room-battle-delivery) for disconnected starts, spawn release and same-session retries.

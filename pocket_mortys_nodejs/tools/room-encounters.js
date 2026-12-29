@@ -10,6 +10,28 @@ async function checkRoom(pool,session,room,post,read,reconnect,neighbor) {
     const original = new Set(room.wild_morties.map(m=>m.wild_morty_id));
     assert.equal(original.size,8);
     assert.equal(room.bots.length,3);
+    // An HTTP start without a stream cannot deliver a battle ID. Check both
+    // room paths before actually engaging the same opponents below.
+    const {bot_id} = room.bots[0];
+    const {wild_morty_id} = room.wild_morties[0];
+    await read.disconnect();
+    assert.deepEqual(await post('/session/battle-bot',{session_id,bot_id},409),{success:false});
+    assert.deepEqual(await post('/session/battle-wild-morty',{session_id,wild_morty_id},409),{success:false});
+    const [unseen] = await pool.execute('SELECT battle_id FROM wild_encounters WHERE player_id=?',[player_id]);
+    assert.deepEqual(unseen,[]);
+    read = await reconnect();
+    await call('battle-wild-morty',{wild_morty_id});
+    const interrupted = await read('battle:start');
+    assert.deepEqual(await neighbor('room:wild-morty-state-changed'),{wild_morty_id,state:'BATTLE'});
+    await read.disconnect();
+    assert.deepEqual(await neighbor('room:wild-morty-state-changed'),{wild_morty_id,state:'WORLD'});
+    neighbor.assertNoBattle();
+    const [receipts] = await pool.execute('SELECT outcome,turn_number FROM wild_encounters WHERE battle_id=?',
+        [interrupted.battle_id]);
+    assert.deepEqual(receipts,[{outcome:'ABANDONED',turn_number:0}]);
+    read = await reconnect();
+    console.log('Verified disconnected room starts, private wild interruption and public spawn release');
+
     async function resolve(start,capture=false) {
         const {battle_id,player} = start;
         const owned_morty_id = player.active_owned_morty;
