@@ -1,0 +1,47 @@
+# Killer Asteroid on the isolated Node server
+
+Use migrations 001 through 010 in order on a disposable database. Set PM_NODE_GROWTH=campaign-v1 and PM_NODE_RAID=asteroid-v1. Use a newly enrolled campaign trainer in world 1. PM_NODE_CHALLENGES=rotate-v1 enables item and coupon progress. The regular bot and Fight Pit switches are independent. No live event is installed.
+
+## Local schedule
+
+This example creates one instance, active immediately for one hour followed by five minutes of grace, a minute of cleanup and one hour for claims. UTC boundaries are Unix milliseconds. Use a fresh isolated database to repeat the event. Reusing its ID would retain wallets, hits and claims.
+
+```sql
+SET @t = CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000 AS UNSIGNED);
+INSERT INTO asteroid_events (event_id,shard_id,visible_at,starts_at,closes_at,cleanup_at,rewards_at,ends_at)
+VALUES ('RaidBossKillerAsteroid_2025',UUID(),@t,@t,@t+3600000,@t+3900000,@t+3960000,@t+7560000);
+```
+
+## Contracts
+
+The [PHP raid event study](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/raid-events.md) and [PvRB evidence](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/raid-battles.md) link to the Android 2.41.0 native analyses and historical data. The game supplies the boss and asset identifiers. The schedule, pricing, shared combat arithmetic and reward policy are replacement choices.
+
+All requests below use POST and session_id.
+
+| Route | Additional fields and behavior |
+| --- | --- |
+| /event/check | Initialize the event wallet once and request a private stream refresh. Player details report 50 before initialization and restore the previous balance after expiry. |
+| /event/brackets | results contains 50 historical rows while visible and an empty array otherwise. |
+| /session/battle-boss | raid_boss_id killer_asteroid and currency permits or coupons. Spend one permit, or two coupons only at zero permits. The private battle:start contains absolute balances and shard identity. |
+| /session/battle/ready and /session/battle/move | Use the existing campaign fields. Allow 180 seconds to ready and 30 to select, bounded by cleanup. Grace accepts ongoing turns. Capture and Meeseeks are unavailable. |
+| /shard/scores | Integer range 6. Return the first three and up to six neighbors on either side of the player. |
+| /event/pendingRewards | result contains the score window, ladder, event_data and nested did_win. Only the reward window allows claims. |
+| /event/claimRewards | Supply event_id RaidBossKillerAsteroid_2025. Grant all base components plus bonuses on defeat. A full stack or storage leaves the entire tier pending. |
+
+A room stream projects shard:raid-boss-state-changed on connection, event check, room or state change and damage. A one-second poll emits shard:raid-boss-removed on expiry or leaving the room. Private battle turns use separate enemy instances. Losing the last stream abandons a battle. Another player's final blow closes remaining encounters on stream polling, readiness, action or timeout. Live battles require the same Node worker. A restart cannot resume a battle. A later admission can retire a stale receipt after the previous 180-second readiness window plus timestamp precision. No entry refund is issued.
+
+## Rules and tests
+
+One shard starts at 30,860,800 HP. Each committed turn locks the event and refreshes HP before combat. The player acts first. The Rock boss mirrors the lead's level and defence, ignores poison and paralysis, and chooses uniformly among four historical percentage moves with AP. The server floors the percentage of maximum HP before applying element and stage multipliers, then floors again. A miss costs AP. There is no immediate XP or trainer challenge credit.
+
+Only HP removed by the acting player counts. Zero damage can establish participation. Retreat, timeout and forced switches do not count. Ranking uses damage descending, earliest achievement and then player ID. Ranks 1 through 100 get a normal level-5 MortyNoDinos with fresh IVs, zero EVs and learned attacks in storage. Ranks above 750 have no historical tier.
+
+Run from pocket_mortys_nodejs with Docker running and Node dependencies installed. The PHP clone is only needed for regeneration.
+
+```powershell
+node tools/export-raid.js ../../pocket-mortys-php-server
+git diff --exit-code -- lib/raid-brackets.json
+node --test test/shop.test.js test/evolution.test.js test/growth.test.js test/wild.test.js test/effects.test.js test/items.test.js test/challenges.test.js test/arena.test.js test/raid.test.js
+```
+
+The fixtures cover competing final hits, zero damage, late write rollback, stale payments, timeout, score ties, base and bonus claims, full inventory and real SSE across rooms. Remaining checks include emulator discovery at 37,58, the boss model and animations, permit display after reconnect and reward presentation. The shard health endpoint remains unverified. Multiple scheduled instances and other bosses remain open.

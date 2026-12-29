@@ -22,3 +22,4 @@ See [wild effects and capture](node-wild.md) and [party items](node-items.md) fo
 See [Node challenges](node-challenges.md) for board eligibility, progression and reward verification.
 See [Node trainer battles](node-bots.md) for the isolated PvB resolver and device checks.
 See [Node Fight Pit](node-fight-pit.md) for isolated schedules, pricing, combat and settlement.
+See [Node Killer Asteroid raids](node-raids.md) for shared health, entry, rewards and device checks.
