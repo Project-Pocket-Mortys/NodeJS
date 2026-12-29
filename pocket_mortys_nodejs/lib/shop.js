@@ -1,5 +1,7 @@
 'use strict';
 
+const {randomUUID} = require('node:crypto');
+const {readReceipt} = require('./commit-receipt');
 const offers = require('./shop-catalog');
 const {Rejection,lockAccount} = require('./account');
 const challenges = require('./challenges');
@@ -69,6 +71,19 @@ async function buyDeckSlot(db,user) {
     return {deck_slots,coupons};
 }
 
+// Android sends no purchase nonce. Each accepted request gets a distinct
+// receipt, even if the same player buys the same item twice in one second.
+async function recordPurchase(db,user,product,coins,coupons) {
+    const [[table]] = await db.query("SELECT ENGINE FROM information_schema.TABLES "+
+        "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='shop_receipts'");
+    if (!table) return null; // Unmigrated baseline schema.
+    if (table.ENGINE!=='InnoDB') throw new Error('Shop receipts require InnoDB');
+    const id = randomUUID();
+    await db.execute('INSERT INTO shop_receipts (receipt_id,user_id,product,coins_spent,coupons_spent) VALUES (?,?,?,?,?)',
+        [id,user.id,product,coins,coupons]);
+    return id;
+}
+
 function handler(pool, action) {
     const storage = action === buyStorage;
     return async (req, res) => {
@@ -93,7 +108,16 @@ function handler(pool, action) {
                 actions.PurchaseItemNumber = 1;
                 actions.SpendGrind = user.coins-body.coins;
             }
-            await challenges.commit(db,user,actions);
+            const product = action===purchase ? item_id : storage ? 'MORTY_SLOTS' : 'DECK_SLOT';
+            const id = await recordPurchase(db,user,product,actions.SpendGrind ?? 0,actions.SpendPremium);
+            const verify = async ()=>{
+                db.destroy();
+                db = null;
+                const saved = await readReceipt(pool,
+                    'SELECT user_id,product FROM shop_receipts WHERE receipt_id=?',id);
+                return saved?.user_id===user.id && saved.product===product;
+            };
+            await challenges.commit(db,user,actions,undefined,id ? verify : undefined);
             return res.json(body);
         } catch (err) {
             if (db) {

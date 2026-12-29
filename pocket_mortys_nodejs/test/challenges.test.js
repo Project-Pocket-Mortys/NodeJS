@@ -109,6 +109,7 @@ test('storage upgrade rolls back with progress and stops credit at the slot cap'
     try {
         assert.equal((await upgrade()).status,500);
         assert.deepEqual(await state(),[{morty_slots:650,coupons:10,progress:0}]);
+        assert.deepEqual(await sql('SELECT * FROM shop_receipts'),[]);
     } finally { await sql('DROP TRIGGER reject_storage_progress'); }
     assert.equal((await upgrade()).status,200);
     assert.equal((await upgrade()).status,400);
@@ -508,4 +509,93 @@ test('older trainers can draw bot objectives only with playable campaign bots an
     await sql('DELETE FROM challenge_assignments');
     await sql("INSERT INTO trainer_growth(user_id,player_id) VALUES (?,'other')",[user_id]);
     assert.ok(!(await tags()).includes(tag));
+});
+
+for (const persisted of [false,true]) test('uncertain shop commit keeps the grant, debit and completion alert together, persisted '+persisted,async t=>{
+    const id = await seed('ChallengeItemPurchaseNumber',2);
+    require('./commit-fault')(t,persisted);
+    let response = await buy();
+    assert.equal(response.status,persisted ? 200 : 500);
+    if (!persisted) {
+        assert.deepEqual(events,[]);
+        assert.deepEqual(await sql('SELECT * FROM shop_receipts'),[]);
+        assert.deepEqual(await sql('SELECT * FROM owned_items'),[]);
+        assert.equal((await post('player-details')).body.coins,1000);
+        assert.equal((await sql('SELECT progress FROM challenge_assignments WHERE challenge_id=?',[id]))[0].progress,2);
+        response = await buy();
+    }
+    assert.equal(response.status,200);
+    assert.deepEqual(response.body,{coins:750,coupons:5,result:{
+        type:'ITEM',item_id:'ItemSerum',quantity:1,amount_received:1,amount:1}});
+    assert.deepEqual(events,[['p','challenge:complete','[]']]);
+    const profile = (await post('player-details')).body;
+    assert.equal(profile.coins,750);
+    assert.equal(profile.challenge_reward,true);
+    assert.deepEqual(await sql('SELECT quantity FROM owned_items'),[{quantity:1}]);
+    assert.deepEqual(await sql('SELECT user_id,product,coins_spent,coupons_spent FROM shop_receipts'),
+        [{user_id,product:'ItemSerum',coins_spent:250,coupons_spent:0}]);
+    assert.equal((await claim(id)).status,200);
+    assert.equal((await claim(id)).status,409);
+});
+
+for (const [route,product,body] of [
+    ['morty/slots/buy','MORTY_SLOTS',{morty_slots:450,coupons:5}],
+    ['decks/slots/buy','DECK_SLOT',{deck_slots:4,coupons:0}]
+]) test('uncertain shop commit recovers '+product,async t=>{
+    await sql('UPDATE users SET coupons=10,decks_owned=3,morty_slots=350 WHERE id=?',[user_id]);
+    require('./commit-fault')(t,true);
+    assert.deepEqual(await post(route),{status:200,body});
+    const profile = (await post('player-details')).body;
+    assert.equal(profile.coupons,body.coupons);
+    assert.deepEqual(await sql('SELECT decks_owned,morty_slots FROM users WHERE id=?',[user_id]),
+        [{decks_owned:body.deck_slots??3,morty_slots:body.morty_slots??350}]);
+    assert.deepEqual(await sql('SELECT product,coins_spent,coupons_spent FROM shop_receipts'),
+        [{product,coins_spent:0,coupons_spent:10-body.coupons}]);
+});
+
+test('uncertain shop commit still permits independent identical purchases',async t=>{
+    require('./commit-fault')(t,true);
+    const replies = await Promise.all([buy(),buy()]);
+    assert.deepEqual(replies.map(r=>r.status),[200,200]);
+    assert.deepEqual(replies.map(r=>[r.body.result.quantity,r.body.coins]).sort(),[[1,750],[2,500]]);
+    assert.equal((await post('player-details')).body.coins,500);
+    assert.equal((await sql('SELECT COUNT(DISTINCT receipt_id) AS n FROM shop_receipts'))[0].n,2);
+});
+
+test('uncertain shop commit never reports success from a previous receipt',async t=>{
+    assert.equal((await buy()).status,200);
+    require('./commit-fault')(t,false);
+    assert.equal((await buy()).status,500);
+    assert.equal((await post('player-details')).body.coins,750);
+    assert.deepEqual(await sql('SELECT quantity FROM owned_items'),[{quantity:1}]);
+    assert.equal((await sql('SELECT * FROM shop_receipts')).length,1);
+});
+
+test('shop receipt insert failure rolls back inventory and wallet before any challenge notification',async ()=>{
+    const id = await seed('ChallengeItemPurchaseNumber',2);
+    await sql("CREATE TRIGGER reject_sale BEFORE INSERT ON shop_receipts FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try {
+        assert.equal((await buy()).status,500);
+        assert.equal((await post('player-details')).body.coins,1000);
+        assert.deepEqual(await sql('SELECT * FROM shop_receipts'),[]);
+        assert.deepEqual(await sql('SELECT * FROM owned_items'),[]);
+        assert.equal((await sql('SELECT progress FROM challenge_assignments WHERE challenge_id=?',[id]))[0].progress,2);
+        assert.deepEqual(events,[]);
+    } finally { await sql('DROP TRIGGER reject_sale'); }
+});
+
+test('shop receipt read outage leaves a committed coupon purchase visible on reload without replay',async t=>{
+    const id = await seed('ChallengeSpendPremium',10,'weekly');
+    require('./commit-fault')(t,true,env.pool);
+    const potion = ()=>post('buy-item',{item_id:'ItemShinyPotion'});
+    assert.equal((await potion()).status,500);
+    assert.deepEqual(events,[]);
+    const profile = (await post('player-details')).body;
+    assert.equal(profile.coupons,0);
+    assert.equal(profile.challenge_reward,true);
+    assert.equal((await potion()).status,409);
+    assert.deepEqual(await sql('SELECT item_id,quantity FROM owned_items'),[{item_id:'ItemShinyPotion',quantity:1}]);
+    assert.deepEqual(await sql('SELECT product,coupons_spent FROM shop_receipts'),[{product:'ItemShinyPotion',coupons_spent:5}]);
+    assert.equal((await claim(id)).status,200);
+    assert.equal((await claim(id)).status,409);
 });

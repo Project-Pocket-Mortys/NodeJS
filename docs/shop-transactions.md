@@ -22,8 +22,39 @@ and charges five coupons for up to 100 additional slots, capped at 750.
 A pooled connection holds the account row lock through both writes. The
 pickup transaction also reacquires that lock and checks the original room
 before granting resources. Existing pickup position and SSE logic remain
-in place. No schema changes or save conversion. The default crafting and shop tests
+in place. The baseline shop requires no save conversion. The default crafting and shop tests
 also race for the last space in a Serum stack.
+
+## Recovering a lost purchase confirmation
+
+Apply `migrations/018-shop-receipts.sql` to a disposable copy of the
+Node schema for receipt recovery. The migration creates one InnoDB table
+and leaves existing saves intact. It also works without the campaign
+tables. The server detects the table in the active database. Without
+it, the baseline routes keep their original transaction behavior and an
+unconfirmed COMMIT still returns an error.
+
+For an item, deck slot or Morty storage purchase the server creates a
+fresh UUID. The receipt records the account key, product, coin and coupon
+costs and timestamp. The receipt, debit, grant and challenge progress
+commit together. A receipt insert failure rolls them all back. Receipts
+are retained until account deletion. No session secret is stored.
+
+If COMMIT throws, the worker discards that connection and checks the
+specific receipt under a lock on a new connection. Only a match for that
+account and product allows the staged response and challenge alert.
+A missing receipt or a second database outage returns the existing HTTP
+500 error shape. Reload player details before deciding whether to buy
+again. A confirmed transaction can still lose its HTTP response. Android
+supplies no purchase ID to deduplicate a later HTTP request.
+
+Run `node --test test/shop.test.js test/challenges.test.js` in the server
+directory. The baseline tests omit the migration. The campaign fixture
+applies it twice and tests interrupted purchases before and after COMMIT,
+two simultaneous identical requests, failed receipt writes, failed
+challenge writes and a lost confirmation followed by an unavailable
+receipt lookup. Tests use synthetic coins and coupons. Android retry
+behavior remains unverified.
 
 ## Consistent profile reloads
 

@@ -5,7 +5,7 @@
 // before we decide whether the server can publish the staged result.
 class UnknownCommit extends Error {
     constructor(cause,replaceSpawn) {
-        super('Could not confirm encounter commit',{cause});
+        super('Could not confirm database commit',{cause});
         this.replaceSpawn = replaceSpawn;
     }
 }

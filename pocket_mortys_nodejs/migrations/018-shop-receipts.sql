@@ -1,0 +1,9 @@
+CREATE TABLE IF NOT EXISTS shop_receipts (
+    receipt_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    user_id INT UNSIGNED NOT NULL,
+    product VARCHAR(64) CHARACTER SET ascii NOT NULL,
+    coins_spent INT UNSIGNED NOT NULL,
+    coupons_spent INT UNSIGNED NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT shop_receipt_owner FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB;

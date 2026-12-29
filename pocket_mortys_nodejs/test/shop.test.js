@@ -374,3 +374,24 @@ test('profile read errors roll back and release the connection before the next p
     assert.deepEqual(calls,['rollback','release']);
     assert.equal((await post('ItemSerum')).body.coins,750);
 });
+
+test('shop receipt migration works independently on an existing baseline save',async t=>{
+    assert.equal((await post('ItemSerum')).status,200);
+    const data = require('node:fs').readFileSync(require.resolve('../migrations/018-shop-receipts.sql'),'utf8');
+    const [before] = await pool.query('SELECT * FROM users');
+    await pool.query(data);
+    try {
+        assert.deepEqual((await pool.query('SELECT * FROM users'))[0],before);
+        assert.deepEqual((await pool.query('SELECT * FROM shop_receipts'))[0],[]);
+        require('./commit-fault')(t,true);
+        const sale = await post('ItemSerum');
+        assert.equal(sale.status,200);
+        assert.equal(sale.body.coins,500);
+        assert.equal(sale.body.result.quantity,2);
+        await pool.query(data);
+        const [rows] = await pool.query('SELECT user_id,product FROM shop_receipts');
+        assert.deepEqual(rows,[{user_id:before[0].id,product:'ItemSerum'}]);
+        await pool.query('DELETE FROM users WHERE id=?',[before[0].id]);
+        assert.deepEqual((await pool.query('SELECT * FROM shop_receipts'))[0],[]);
+    } finally { await pool.query('DROP TABLE shop_receipts'); }
+});

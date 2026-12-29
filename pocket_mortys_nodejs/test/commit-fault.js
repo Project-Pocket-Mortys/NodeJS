@@ -1,7 +1,7 @@
 'use strict';
 
 // Drop the acknowledgement from a real MariaDB commit, or disconnect
-// immediately before sending COMMIT. Only affect the next encounter.
+// immediately before sending COMMIT. Only affect the next transaction using challenges.commit.
 module.exports = function interruptCommit(t,persist,unavailablePool) {
     const challenges = require('../lib/challenges');
     const commit = challenges.commit;

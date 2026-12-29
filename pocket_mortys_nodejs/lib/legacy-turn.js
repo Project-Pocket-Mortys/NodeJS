@@ -1,6 +1,6 @@
 'use strict';
 const challenges = require('./challenges');
-const {readReceipt} = require('./encounter-commit');
+const {readReceipt} = require('./commit-receipt');
 const growth = require('./growth');
 const {settleBot} = require('./battle-xp');
 const {randomUUID} = require('node:crypto');
