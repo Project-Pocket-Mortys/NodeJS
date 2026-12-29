@@ -56,7 +56,7 @@ async function checkParty(db,user,team) {
     return rows;
 }
 
-module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chip,caught,readParty,moveId,switching,item,award,enemy,project}) {
+module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chip,caught,readParty,moveId,interrupted,switching,item,award,enemy,project}) {
     let db = await pool.getConnection();
     try {
         await db.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
@@ -70,7 +70,8 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
             row.morty_id===active.morty_id && row.hp===active.hp && row.hp>0 && row.hp<=row.hp_stat);
         if (battle.battle_type==='PvWM' && !growth.enabled()) {
             check(Object.is(parseInt(row.level,10),active.level) &&
-                row.hp_stat===active.hp_stat && row.attack_stat===active.attack_stat && row.defence_stat===active.defence_stat);
+                row.hp_stat===active.hp_stat && row.speed_stat===active.speed_stat &&
+                row.attack_stat===active.attack_stat && row.defence_stat===active.defence_stat);
         }
         if (switching || (hp===0 && battle.player.owned_morties.length>1))
             await checkParty(db,user,battle.player.owned_morties);
@@ -102,6 +103,11 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
             result = caught ? await store(db,user,caught,readParty,project) : {};
             [result.ownedItems] = await db.execute('SELECT item_id,quantity FROM owned_items WHERE player_id=? ORDER BY item_id',
                 [user.player_id]);
+        } else if (interrupted) {
+            // A faster knockout still requires a legal selection, but costs no player AP.
+            const moves = battleSlots(row,active,{repairMaxima:true,legacyPositions:true});
+            check(moveId==='AttackStruggle' ? moves.every(m=>m.pp===0) :
+                moves.some(m=>m.attack_id===moveId && m.pp>0));
         } else if (!switching) {
             result = {attacks:await spend(db,row,active,moveId,{repairMaxima:!inputs,legacyPositions:!inputs})};
         }

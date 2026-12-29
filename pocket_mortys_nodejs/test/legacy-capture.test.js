@@ -871,10 +871,14 @@ for (const [species,expected] of [['MortyScruffy',[113,40,53,61]],['MortyRabbit'
     });
 }
 
-async function startStatBattle(t,slot,hp=20) {
+async function startStatBattle(t,slot,hp=20,second) {
     assert.equal((await move({type:'RUN'})).status,200);
-    if (slot) await sql("UPDATE owned_morties SET hp=?,attacks_array=? WHERE owned_morty_id='lead'",
-        [hp,JSON.stringify([{position:0,pp:1,pp_stat:require('../lib/attack-ap.json')[slot],attack_id:slot}])]);
+    if (slot) {
+        const moves = [slot,second].filter(Boolean).map((attack_id,position)=>({
+            position,pp:1,pp_stat:require('../lib/attack-ap.json')[attack_id],attack_id
+        }));
+        await sql("UPDATE owned_morties SET hp=?,attacks_array=? WHERE owned_morty_id='lead'",[hp,JSON.stringify(moves)]);
+    }
     await sql("UPDATE owned_morties SET attack_stat=40,defence_stat=10,speed_stat=9 WHERE owned_morty_id='lead'");
     const growth = require('../lib/growth');
     const initial = growth.initial;
@@ -945,12 +949,12 @@ test('default counter uses healed HP, then the defence of a switched-in fighter'
 });
 
 test('a direct chain stops after a missed second hit and leaves live slots untouched during planning',()=>{
-    const {planHpMove} = require('../lib/wild-combat');
+    const {planWildMove} = require('../lib/wild-combat');
     const attack_id = 'Attack100YearsForever';
     const actor = {level:5,attack_stat:40,owned_morty_id:'a',owned_attacks:[{attack_id,pp:2}],hp:20};
     const target = {level:5,morty_id:'MortyScruffy',owned_morty_id:'b',defence_stat:9,hp:19};
     const rolls = [0,0,0.5,0.99];
-    const {action,hp} = planHpMove(actor,target,attack_id,'p','q',()=>rolls.shift());
+    const {action,hp} = planWildMove(actor,target,attack_id,'p','q',()=>rolls.shift());
     assert.deepEqual(action.effect_datas.map(e=>[e.is_accurate,e.is_critical]),[[true,true],[false,false]]);
     assert.equal(hp,19-action.effect_datas[0].damage);
     assert.equal(action.attacker_morty_datas[0].owned_attacks[0].pp,1);
@@ -1025,4 +1029,83 @@ test('wild Struggle recoil after a failed chip ends the battle once with the spe
     assert.equal(await stock(),1);
     assert.equal((await move()).status,404);
     assert.equal(neighbor.filter(n=>n==='room:wild-morty-removed').length,1);
+});
+
+test('wild self buff survives a switch, affects retaliation and never leaks from a rollback',async t=>{
+    await withReserve(20);
+    const enemy = await startStatBattle(t,'AttackAfternoonDelight',20,'AttackOutburst');
+    t.mock.method(Math,'random',()=>0.5);
+    await ready();
+    await sql("CREATE TRIGGER reject_buff BEFORE UPDATE ON owned_morties FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try { assert.equal((await attack('AttackAfternoonDelight')).status,500); }
+    finally { await sql('DROP TRIGGER reject_buff'); }
+    assert.deepEqual(await savedLead(),[20,1]);
+    assert.equal((await attack('AttackAfternoonDelight')).status,200);
+    const [buff,reply] = turns().at(-1).turn_datas;
+    assert.deepEqual(buff.effect_datas.map(d=>[d.type,d.stat,d.amount]),[['Stat','Attack',3],['Stat','Defence',3]]);
+    assert.equal(reply.effect_datas[0].damage,4);
+    assert.equal(enemy.hp,19);
+    await ready();
+    assert.equal((await swap()).status,200);
+    assert.equal(turns().at(-1).turn_datas[1].effect_datas[0].damage,2);
+    await ready();
+    assert.equal((await swap('bench','lead')).status,200);
+    assert.equal(turns().at(-1).turn_datas[1].effect_datas[0].damage,4);
+    await ready();
+    assert.equal((await attack()).status,200);
+    assert.equal(turns().at(-1).outcome,'WIN');
+    assert.deepEqual(await sql("SELECT attack_stat,defence_stat,hp FROM owned_morties WHERE owned_morty_id='lead'"),
+        [{attack_stat:40,defence_stat:10,hp:12}]);
+});
+
+test('speed debuff takes effect next turn and a faster knockout preserves the queued AP',async t=>{
+    const enemy = await startStatBattle(t,'AttackBrotherhood',5,'AttackOutburst');
+    t.mock.method(Math,'random',()=>0.5);
+    enemy.owned_attacks = [{attack_id:'AttackLick',position:0,pp:18,pp_stat:18}];
+    await ready();
+    assert.equal((await attack('AttackBrotherhood')).status,200);
+    const first = turns().at(-1);
+    assert.deepEqual(first.turn_datas.map(a=>a.attack_id),['AttackBrotherhood','AttackLick']);
+    assert.equal(first.turn_datas[1].effect_datas[0].stat,'Speed');
+    assert.deepEqual(await savedLead(),[5,0]);
+    enemy.owned_attacks = [{attack_id:'AttackSlam',position:0,pp:12,pp_stat:12}];
+    await ready();
+    assert.equal((await attack('AttackCry')).status,409);
+    assert.equal(enemy.owned_attacks[0].pp,12);
+    assert.equal((await attack()).status,200);
+    const last = turns().at(-1);
+    assert.equal(last.outcome,'LOSE');
+    assert.deepEqual(last.turn_datas.map(a=>a.attack_id),['AttackSlam']);
+    const lead = (await post('player-details')).body.owned_morties[0];
+    assert.equal(lead.hp,0);
+    assert.deepEqual(lead.owned_attacks.map(a=>a.pp),[0,1]);
+    assert.equal(enemy.hp,19);
+});
+
+test('faster opponent stat change precedes the player hit without spending extra AP',async t=>{
+    const enemy = await startStatBattle(t);
+    t.mock.method(Math,'random',()=>0.5);
+    enemy.speed_stat = 12;
+    enemy.owned_attacks = [{attack_id:'AttackAcceptEverything',position:0,pp:10,pp_stat:10}];
+    await ready();
+    assert.equal((await attack()).status,200);
+    const [buff,hit] = turns().at(-1).turn_datas;
+    assert.deepEqual([buff.attack_id,hit.attack_id],['AttackAcceptEverything','AttackOutburst']);
+    assert.equal(hit.effect_datas[0].damage,8);
+    assert.deepEqual([enemy.hp,enemy.owned_attacks[0].pp],[11,9]);
+    assert.deepEqual(await savedLead(),[20,1]);
+});
+
+test('a wild stat change expires on retreat even when the next battle reuses both IDs',async t=>{
+    const enemy = await startStatBattle(t,'AttackCry',20,'AttackOutburst');
+    t.mock.method(Math,'random',()=>0.5);
+    await ready();
+    assert.equal((await attack('AttackCry')).status,200);
+    assert.equal(enemy.hp,19);
+    assert.equal((await move({type:'RUN'})).status,200);
+    assert.equal((await post('battle-wild-morty',{wild_morty_id:'wild'})).status,200);
+    battle_id = frames.filter(([key])=>key==='battle:start').at(-1)[1].battle_id;
+    await ready();
+    assert.equal((await attack()).status,200);
+    assert.equal(turns().at(-1).turn_datas[0].effect_datas[0].damage,13);
 });

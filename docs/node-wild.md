@@ -31,7 +31,10 @@ node tools/android-server.js --check --default-capture --emulator "$adb" emulato
 ```
 
 The launcher imports only the original schema, registers a fresh test
-account, gives it one chip and fixes the catch roll at zero and direct hit rolls at 0.5. The room
+account, gives it one chip and fixes the catch roll at zero and move rolls
+at 0.5. It sets the starter's speed to 30 for predictable ordering, stages
+a level-six Cry, checks the Defence reduction and AP debit, then retreats
+and restores the level-five moves and health for the catch. The room
 spawn and stat rolls are normal. It checks the stat range, attacks once,
 captures, signs in again and compares the full owned record, including
 remaining HP and AP. After the catch, the fixture puts the starter at
@@ -45,8 +48,8 @@ Both paths use the [multiplayer learnsets](node-growth.md) and AP maxima.
 The replacement selection rule equips the last four eligible attacks in
 level order, keeping source order for ties. Default encounters formerly
 gave every species Fan Art, Wet Tongue, Scratch and Sniff and Lick.
-The default resolver supports damage, recoil and drain. Use campaign mode for the
-full move effects and persistent growth inputs.
+The default resolver supports damage, recoil, drain and temporary stat
+changes. Use campaign mode for ailments and persistent growth inputs.
 
 Each committed counterattack spends one AP on the selected slot and
 reports its remaining balance in the private turn. With no AP left, the
@@ -90,7 +93,11 @@ moves with recoil or drain in the current catalog. It applies accuracy, critical
 variance, level, attack, defence and elemental modifiers. A miss costs
 AP. Damage stops at remaining HP. Retaliation uses the healed HP after
 an item and the incoming fighter's defence on a voluntary switch.
-The player still acts first. The resolver plans on copies, checks the
+Attack order follows effective speed at turn start. The player acts first
+on a tie or when speed is absent. A faster knockout cancels the slower
+action without spending the slower fighter's AP. The server still checks
+that the interrupted move was legal. Items and switches retain priority.
+The resolver plans on copies, checks the
 locked fighter's stats and applies the live turn only after commit.
 
 A level-5 Outburst with 40 attack against 9 defence deals 13 at neutral
@@ -111,7 +118,21 @@ knockouts give a win only with a living reserve. A wild opponent that
 faints from its own counter ends the battle in the same turn, retaining
 the item or switch result. These are replacement server rules.
 
-Missing combat stats and moves with status or stage effects still use
+The default resolver also supports 320 moves that include Stat effects
+without ailments. They share the [campaign arithmetic](#temporary-battle-effects).
+Modifiers live on the battle, with a separate set for the wild opponent
+and each owned ID. The first attack can change the second attack's damage
+in the same turn. Speed changes affect ordering from the next turn.
+Only a committed turn updates these modifiers. They follow the fighter
+across switches and expire with the battle. No base stat is rewritten.
+
+Run `node --test test/wild-stage-catalog.test.js test/legacy-capture.test.js`.
+The catalog test uses an accurate, nonlethal turn for each stat chain.
+HTTP tests cover switching, rollback, retreat and re-entry, a faster
+defence buff, and a speed reduction followed by a knockout. The Android
+shell check covers Cry, AP and retreat. Stat animations remain unverified.
+
+Missing damage inputs and moves with poison or paralysis still use
 the previous fallback of seven damage on player attacks and one to
 three on retaliation.
 The default resolver does not award campaign growth.

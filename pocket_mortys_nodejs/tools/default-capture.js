@@ -13,6 +13,32 @@ module.exports = async function verify(pool,session,post,read,login) {
     await pool.execute("DELETE FROM owned_items WHERE player_id=? AND item_id='ItemMortyChip'",[player_id]);
     await pool.execute("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemMortyChip',1)",[player_id]);
     const room = await call('join-room',{world_id:'1'});
+    // A disposable level-six starter can use Cry. Keep it faster than
+    // the room pool to make action order deterministic across stat rolls.
+    const pp = require('../lib/attack-ap.json').AttackCry;
+    const prepared = [...lead.owned_attacks,{attack_id:'AttackCry',position:1,pp,pp_stat:pp}];
+    const updateLead = (level,attacks)=>pool.execute(
+        'UPDATE owned_morties SET level=?,xp=?,xp_lower=?,xp_upper=?,speed_stat=30,hp=hp_stat,attacks_array=? '+
+        'WHERE player_id=? AND owned_morty_id=?',
+        [level,level**3,level**3,(level+1)**3,JSON.stringify(attacks),player_id,lead.owned_morty_id]);
+    await updateLead(6,prepared);
+    await call('battle-wild-morty',{wild_morty_id:room.wild_morties[2].wild_morty_id});
+    const staged = await read('battle:start');
+    const selection = {battle_id:staged.battle_id,owned_morty_id:lead.owned_morty_id};
+    await call('battle/ready',{battle_id:staged.battle_id});
+    await call('battle/move',{...selection,type:'ATTACK',move_id:'AttackCry'});
+    const debuff = await read('battle:turn-result');
+    assert.equal(debuff.battle_id,staged.battle_id);
+    assert.equal(debuff.outcome,'CONTINUE');
+    const [cry] = debuff.turn_datas;
+    assert.equal(cry.attack_id,'AttackCry');
+    const [effect] = cry.effect_datas;
+    assert.deepEqual([effect.type,effect.stat,effect.amount,effect.is_accurate],['Stat','Defence',-1,true]);
+    assert.equal(cry.attacker_morty_datas[0].owned_attacks[0].pp,pp-1);
+    await call('battle/move',{...selection,type:'RUN'});
+    assert.equal((await read('battle:turn-result')).outcome,'RUN');
+    await updateLead(lead.level,lead.owned_attacks);
+    console.log('Verified Cry defence change, AP and retreat on the default schema');
     const [spawn] = room.wild_morties;
     await call('battle-wild-morty',{wild_morty_id:spawn.wild_morty_id});
     const {battle_id,opponent} = await read('battle:start');

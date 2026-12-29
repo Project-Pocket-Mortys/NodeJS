@@ -178,19 +178,22 @@ function strike(actor,target,slot,from,to,random = draw,actorStages={},targetSta
         attacker_morty_datas,defender_morty_datas:[],effect_datas};
 }
 
-// Plan HP and AP changes on copies. Status and stage effects require campaign state.
-function planHpMove(actor,target,id,from,to,random) {
+// HP and AP use copies. The caller supplies turn-local stage maps.
+function planWildMove(actor,target,id,from,to,random,actorStages={},targetStages={}) {
     const move = definition(id);
     const stat = n=>Number.isInteger(n) && n>0 && n<=2147483647;
-    if (!move || !move.effects.every(e=>['Hit','Absorb'].includes(e.type ?? 'Hit')) ||
+    if (!move || !move.effects.every(e=>['Hit','Absorb','Stat'].includes(e.type ?? 'Hit')) ||
+        !Object.hasOwn(species,target.morty_id)) return null;
+    const damage = move.effects.filter(e=>e.type!=='Stat');
+    if (damage.length && (
         ![actor.level,target.level].every(n=>Number.isInteger(n) && n>=1 && n<=100) ||
-        !stat(actor.attack_stat) || !stat(target.defence_stat) || !Object.hasOwn(species,target.morty_id) ||
-        (move.effects.some(e=>e.to_self) && (!stat(actor.defence_stat) || !Object.hasOwn(species,actor.morty_id))) ||
-        (move.effects.some(e=>e.type==='Absorb') && (!stat(actor.hp_stat) || actor.hp>actor.hp_stat))) return null;
+        !stat(actor.attack_stat) || !stat(target.defence_stat) ||
+        (damage.some(e=>e.to_self) && (!stat(actor.defence_stat) || !Object.hasOwn(species,actor.morty_id))) ||
+        (move.effects.some(e=>e.type==='Absorb') && (!stat(actor.hp_stat) || actor.hp>actor.hp_stat)))) return null;
     const copy = {...actor,owned_attacks:actor.owned_attacks.map(slot=>({...slot}))};
     const defender = {...target};
-    const action = strike(copy,defender,select(copy,id),from,to,random);
+    const action = strike(copy,defender,select(copy,id),from,to,random,actorStages,targetStages);
     return {action,hp:defender.hp,actorHp:copy.hp};
 }
 
-module.exports = {planHpMove,generate,learnedAttacks,canAttack,caught,damage,choose,select,strike,check,model,modifier};
+module.exports = {planWildMove,generate,learnedAttacks,canAttack,caught,damage,choose,select,strike,check,model,modifier};
