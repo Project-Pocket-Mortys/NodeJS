@@ -13,6 +13,7 @@ module.exports = async function verify(pool,session,post,read,login) {
     await pool.execute("DELETE FROM owned_items WHERE player_id=? AND item_id='ItemMortyChip'",[player_id]);
     await pool.execute("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemMortyChip',1)",[player_id]);
     const room = await call('join-room',{world_id:'1'});
+    await verifyBot(pool,player_id,room,lead,call,read);
     // A disposable level-six starter can use Cry. Keep it faster than
     // the room pool to make action order deterministic across stat rolls.
     const pp = require('../lib/attack-ap.json').AttackCry;
@@ -132,3 +133,48 @@ module.exports = async function verify(pool,session,post,read,login) {
     assert.equal(saved.owned_items.find(i=>i.item_id==='ItemMortyChip')?.quantity??0,0);
     console.log('Verified default schema wild stats, damage, spent AP, forced capture and fresh login');
 };
+
+// Stage proximity and one healing item to trigger a counter even when a
+// low-level opponent would faint to the first attack.
+async function verifyBot(pool,player_id,room,lead,call,read) {
+    const [bot] = room.bots;
+    const {livePlayerPositions} = require('../lib/world');
+    const [x,y] = bot.placement;
+    livePlayerPositions.set(player_id,{roomId:room.room_id,x,y});
+    await pool.execute('UPDATE owned_morties SET hp=10 WHERE owned_morty_id=? AND player_id=?',
+        [lead.owned_morty_id,player_id]);
+    await pool.execute("DELETE FROM owned_items WHERE player_id=? AND item_id='ItemSerum'",[player_id]);
+    await pool.execute("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemSerum',1)",[player_id]);
+    let original;
+    for (let round=0;round<2;round++) {
+        await call('battle-bot',{bot_id:bot.bot_id});
+        const {battle_id,opponent} = await read('battle:start');
+        assert.equal(opponent.level,bot.level);
+        assert.deepEqual([opponent.bot_id,opponent.player_id,opponent.state],[bot.bot_id,bot.bot_id,'BATTLE']);
+        assert.deepEqual(opponent.placement.coord,bot.placement);
+        assert.deepEqual(opponent.owned_items,[]);
+        assert.equal(opponent.owned_morties.length,bot.owned_morties.length);
+        for (const [i,m] of opponent.owned_morties.entries()) {
+            const preview = bot.owned_morties[i];
+            assert.deepEqual([m.morty_id,m.level,m.hp,m.hp_stat],[preview.morty_id,bot.level,preview.hp,preview.hp]);
+            assert.deepEqual(m.owned_attacks,require('../lib/wild-combat').learnedAttacks(m.morty_id,m.level));
+        }
+        const fields = {battle_id,owned_morty_id:lead.owned_morty_id};
+        if (!round) {
+            original = opponent.owned_morties;
+            await call('battle/ready',{battle_id});
+            await call('battle/move',{...fields,type:'ITEM',move_id:'ItemSerum'});
+            const result = await read('battle:turn-result');
+            assert.equal(result.battle_id,battle_id);
+            const [item,reply] = result.turn_datas;
+            assert.equal(item.type,'ITEM');
+            const slot = original[0].owned_attacks.find(a=>a.attack_id===reply.attack_id);
+            assert.ok(slot);
+            assert.deepEqual(reply.attacker_morty_datas[0].owned_attacks,[{attack_id:slot.attack_id,pp:slot.pp-1}]);
+        } else assert.deepEqual(opponent.owned_morties,original);
+        await call('battle/move',{...fields,type:'RUN'});
+        assert.equal((await read('battle:turn-result')).outcome,'RUN');
+    }
+    livePlayerPositions.delete(player_id);
+    console.log('Verified original schema bot preview, learned counter, spent AP and fresh rematch');
+}

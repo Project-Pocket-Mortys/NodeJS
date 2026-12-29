@@ -344,7 +344,6 @@ const BOT_AVATARS = [
 function populateRoomBots(roomId, playerLevel = 1) {
     const key = String(roomId);
     const bots = [];
-    const campaignBots = growth.enabled() && process.env.PM_NODE_BOTS === 'campaign-v1';
     const botCount = 3; // Adjust how many bots you want per room
     const shuffledPlacements = vacantPlacements(BOT_PLACEMENTS, SpawnedMorties.get(key) || []);
 
@@ -354,7 +353,7 @@ function populateRoomBots(roomId, playerLevel = 1) {
         
         // Fluctuate the bot's level slightly around the player's level (e.g., -1 to +2)
         const rolledLevel = Math.max(1, playerLevel + getRandomInt(-1, 2));
-        const botLevel = campaignBots ? Math.min(100,rolledLevel) : rolledLevel;
+        const botLevel = Math.min(100,rolledLevel);
         
         // Give the bot 1 to 3 random Morties
         const numMorties = getRandomInt(1, 3);
@@ -368,8 +367,7 @@ function populateRoomBots(roomId, playerLevel = 1) {
                 morty_id: String(selectedMorty.morty_id),
                 variant: "Normal"
             };
-            if (campaignBots) wild.previewBotMember(member,botLevel);
-            else member.hp = 20 + (botLevel * 2);
+            wild.previewBotMember(member,botLevel);
             owned_morties.push(member);
         }
 
@@ -4485,11 +4483,6 @@ if (outcome === "WIN") {
         } // end of PvWM battle
 		
 if (battle.battle_type == "PvB") {
-    const getAiMove = () => {
-        const moves = ["AttackBatteringRam", "AttackVileSpew"];
-        return moves[Math.floor(Math.random() * moves.length)];
-    };
-
     let outcome = "CONTINUE";
     let turnDatas = [];
     let campaignReward;
@@ -4521,7 +4514,11 @@ if (battle.battle_type == "PvB") {
         return res.status(409).json({success:false});
     let xpDatas = [];
 
-    const aiMove = getAiMove();
+    const botTeam = battle.opponent_morties;
+    const enemy = botTeam.find(m=>m.owned_morty_id===battle.opponent_active_morty);
+    const available = enemy.owned_attacks.filter(slot=>slot.pp>0);
+    const counter = available.length ? available[Math.floor(Math.random()*available.length)] : null;
+    const aiMove = counter?.attack_id ?? 'AttackStruggle';
 
     // PvB battle uses flat fields, not nested player/opponent objects
     const opponentId        = battle.bot_id;
@@ -4542,6 +4539,7 @@ if (battle.battle_type == "PvB") {
     }
 
     function retaliate(target,aiDamage,playerHpAfter) {
+        if (counter) counter.pp--;
         turnDatas.push({
             type: "ATTACK",
             attacker_player_id: opponentId,
@@ -4560,13 +4558,10 @@ if (battle.battle_type == "PvB") {
                     hp: playerHpAfter
                 }]
             }],
-            attacker_morty_datas: [{
+            attacker_morty_datas: counter ? [{
                 owned_morty_id: wildOwnedMortyId,
-                owned_attacks: [{
-                    attack_id: aiMove,
-                    pp: 1
-                }]
-            }]
+                owned_attacks: [{attack_id:aiMove,pp:counter.pp}]
+            }] : []
         });
 
         playerHp = playerHpAfter;
@@ -4604,10 +4599,8 @@ if (battle.battle_type == "PvB") {
         const enemyHpAfter  = Math.max(enemyHp - playerDamage, 0);
         const playerHpAfter = Math.max(playerHp - aiDamage, 0);
 
-        const botTeam = Array.isArray(battle.opponent_morties) ? battle.opponent_morties : [];
         const nextBotMorty = botTeam.find(m =>
             String(m.owned_morty_id) !== String(wildOwnedMortyId) && Number(m.hp || 0) > 0);
-        const enemy = botTeam.find(m => m.owned_morty_id === wildOwnedMortyId);
         const won = enemyHpAfter===0 && !nextBotMorty;
         const hp = enemyHpAfter>0 ? playerHpAfter : playerHp;
         const award = won ? {
@@ -4660,7 +4653,7 @@ if (battle.battle_type == "PvB") {
             });
         }
 
-        enemyHp = enemyHpAfter;
+        enemy.hp = enemyHp = enemyHpAfter;
 
         // Step 2: AI counter if still alive
         if (enemyHp > 0) {
@@ -4684,12 +4677,6 @@ if (battle.battle_type == "PvB") {
             // The active bot Morty fainted. Automatically bring in the next
             // living Morty; only award victory after the entire bot team is down.
             if (nextBotMorty) {
-                // Persist the defeated Morty's zero HP in the battle team.
-                const defeatedBotMorty = botTeam.find(m =>
-                    String(m.owned_morty_id) === String(wildOwnedMortyId)
-                );
-                if (defeatedBotMorty) defeatedBotMorty.hp = 0;
-
                 battle.opponent_active_morty = String(nextBotMorty.owned_morty_id);
                 battle.opponent_morty_id = nextBotMorty.morty_id;
                 battle.opponent_hp = Number(nextBotMorty.hp);
@@ -5595,16 +5582,7 @@ app.post('/session/battle-bot', async (req, res) => {
         }
 
         // 1. Collect ALL Morties formatted for the opponent payload
-        const opponentOwnedMorties = morties.map((m) => ({
-            owned_morty_id: m.owned_morty_id || crypto.randomUUID(),
-            morty_id: m.morty_id || botPayload.morty_id || "MortyAndroid",
-            level: parseInt(m.level || 5, 10),
-            xp: parseInt(m.xp || 5, 10),
-            hp: parseInt(m.hp ?? 20, 10),
-            variant: m.variant || botPayload.variant || "Normal",
-            hp_stat: parseInt(m.hp_stat ?? m.hp ?? 20, 10)
-        }));
-
+        const opponentOwnedMorties = morties.map(m=>wild.defaultBotMember(m,botPayload));
 
         // 4. Gather full target player information parameters
         const [playerRows] = await pool.execute(`
@@ -5714,6 +5692,7 @@ app.post('/session/battle-bot', async (req, res) => {
 
         const opponentPayload = {
             player_id: botPayload.bot_id,
+            ...wild.botFields(botPayload),
             username: botPayload.username,
             player_avatar_id: botPayload.player_avatar_id,
             owned_morties: opponentOwnedMorties,

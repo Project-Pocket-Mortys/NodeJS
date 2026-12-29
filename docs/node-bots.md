@@ -57,6 +57,47 @@ new identities with identical starting combat stats, and refreshes the
 roster. Another forces a level-102 roll and compares the level-100 room
 response with fresh SSE bot events. Neither test verifies Unity rendering.
 
+## Default bot rosters
+
+The original schema can use the same room preview calculation as campaign
+mode. A generated fighter keeps its species, member ID and stat roll for
+the lifetime of the room bot. The default battle uses the trainer's level
+capped at 100, with matching HP, combat stats, XP bounds and up to four
+learned moves. IVs and EVs stay out of the response. A supplied roster
+without preview inputs keeps its existing HP and level when available.
+
+The [Android bot parser](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/bot-start-native.md)
+recognizes bot_id and player_id as aliases. The start frame supplies both
+with the same value, state BATTLE, placement.coord and an empty owned_items
+array. These fields match the campaign response. The parser alone does
+not establish which fields the original service always sent.
+
+Default bots choose from the active member's moves with AP remaining.
+The private turn reports the selected slot after one AP is spent. An
+exhausted member uses Struggle without adding an equipped slot. Failed
+writes, forced switches and a knockout before retaliation cost no bot AP.
+The switch frame reflects the defeated fighter's spent AP. A rematch
+recreates the full roster from the unchanged preview.
+
+These checks cover the roster, move selection and AP. The default damage
+handler still applies a 20-point player hit and one to three points on
+retaliation, even for moves with other effects. Use campaign bots for
+the complete move resolver. Low-level generated opponents with at most
+20 HP can faint to one default attack.
+
+Run from pocket_mortys_nodejs using the [Android setup](node-android-bootstrap.md).
+
+```sh
+node --test test/legacy-bots.test.js
+node tools/android-server.js --check --default-capture --emulator "$adb" emulator-5616
+```
+
+The default emulator check sets a synthetic position at a generated bot,
+damages the starter and stages one Serum. It checks the room preview
+against the private start, uses the Serum to draw a counter, retreats
+and verifies the fresh roster on rematch. These are shell HTTP and SSE
+checks. They do not establish Unity animation or UDP movement behavior.
+
 ## Default bot reservations
 
 With campaign bots off, the server keeps each fight in memory. A living

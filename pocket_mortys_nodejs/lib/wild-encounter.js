@@ -73,6 +73,29 @@ function previewBotMember(member,level) {
     member.hp = growth.stats(member.morty_id,level,inputs).hp_stat;
 }
 
+function botFields(spawn) {
+    return {bot_id:spawn.bot_id,level:Math.min(100,Number(spawn.level ?? 5)),state:'BATTLE',
+        placement:{coord:[...spawn.placement]},owned_items:[]};
+}
+
+// Default rooms retain their member IDs. Recreate each battle from the
+// private preview roll so a previous opponent cannot exhaust the room bot.
+function defaultBotMember(member,spawn) {
+    const morty_id = member.morty_id || spawn.morty_id || 'MortyAndroid';
+    const level = Math.min(100,Number(member.level ?? spawn.level ?? 5));
+    const variant = member.variant || spawn.variant || 'Normal';
+    const inputs = roomInputs.get(member);
+    const owned_morty_id = member.owned_morty_id || crypto.randomUUID();
+    if (inputs) return {...combat.generate(morty_id,variant,level,inputs),owned_morty_id};
+
+    // Older supplied rosters may include damage and omit growth inputs.
+    const hp = Number(member.hp ?? member.hp_stat ?? 20);
+    const hp_stat = Number(member.hp_stat ?? Math.max(1,hp));
+    check(Number.isSafeInteger(hp) && Number.isSafeInteger(hp_stat) && hp>=0 && hp<=hp_stat);
+    return {owned_morty_id,morty_id,level,variant,hp,hp_stat,...growth.startingXp(level),
+        xp:Number(member.xp ?? level**3),owned_attacks:combat.learnedAttacks(morty_id,level)};
+}
+
 // Keep the room roster unchanged. Each battle gets its own HP, AP and temporary effects.
 function botRoster(spawn) {
     check(Array.isArray(spawn.placement) && spawn.placement.length === 2 && spawn.placement.every(Number.isInteger));
@@ -179,8 +202,7 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
                     move_log:{cooldown:{},count:{},cooldown_next:{ITEM:1},last_move_type:{}},
                     _meta:{session_id:session,isPlayerInDB:true,isControlledByAI:false,isRaidBoss:false}},
                 opponent:{...(park ? {type:8,state:'BATTLE',owned_items:[]} : hunt ? {morty_id:enemy.morty_id,level:enemy.level,state:'BATTLE',owned_items:[]} :
-                    raidRequest ? {...admission.wire,state:'BATTLE',owned_items:[]} : pit ? {level:lead.level,state:'BATTLE',owned_items:[]} : bot ? {bot_id:spawn.bot_id,level:Math.min(spawn.level,100),state:'BATTLE',
-                    placement:{coord:[...spawn.placement]},owned_items:[]} : {}),
+                    raidRequest ? {...admission.wire,state:'BATTLE',owned_items:[]} : pit ? {level:lead.level,state:'BATTLE',owned_items:[]} : bot ? botFields(spawn) : {}),
                     player_id:bot ? spawn.bot_id : crypto.randomUUID(),
                     ...(raidRequest || hunt || park ? {} : {username:bot ? spawn.username : 'AWILDMORTY',
                         player_avatar_id:bot ? spawn.player_avatar_id : 'NOAVATAR'}),
@@ -433,4 +455,4 @@ async function move(pool,session,battle,request,spawn,project) {
         throw error;
     });
 }
-module.exports = {start,move,canReceiveBattle,previewBotMember};
+module.exports = {start,move,canReceiveBattle,previewBotMember,defaultBotMember,botFields};

@@ -480,3 +480,76 @@ for (const persisted of [false,true]) test('bot victory confirmation without a l
     } else assert.deepEqual(after,before);
     assert.equal((await start('t')).status,200);
 });
+
+test('generated bot keeps preview stats and uses a fresh species loadout on rematch',async t=>{
+    const wild = require('../lib/wild-encounter');
+    const growth = require('../lib/growth');
+    const initial = growth.initial;
+    t.mock.method(growth,'initial',name=>initial(name,()=>8));
+    spawn.level = 50;
+    const member = {owned_morty_id:'enemy',morty_id:'MortyScruffy',variant:'Normal'};
+    wild.previewBotMember(member,50);
+    spawn.owned_morties = [member];
+    const preview = structuredClone(spawn.owned_morties);
+    await begin();
+    const opponent = frames[0][1].opponent;
+    const [fighter] = opponent.owned_morties;
+    assert.equal(opponent.level,50);
+    assert.deepEqual([opponent.bot_id,opponent.player_id,opponent.state],['bot','bot','BATTLE']);
+    assert.deepEqual(opponent.placement,{coord:[2,2]});
+    assert.deepEqual(opponent.owned_items,[]);
+    assert.deepEqual([fighter.level,fighter.hp,fighter.hp_stat,fighter.attack_stat,fighter.defence_stat,fighter.speed_stat],
+        [50,113,113,48,53,53]);
+    assert.deepEqual([fighter.xp,fighter.xp_lower,fighter.xp_upper],[125000,125000,132651]);
+    assert.deepEqual(fighter.owned_attacks,require('../lib/wild-combat').learnedAttacks('MortyScruffy',50));
+    assert.equal(Object.hasOwn(fighter,'ivs'),false);
+    assert.equal(Object.hasOwn(fighter,'evs'),false);
+    await ready();
+    assert.equal((await move()).status,200);
+    const counter = turns()[0].turn_datas[1];
+    const selected = fighter.owned_attacks.find(a=>a.attack_id===counter.attack_id);
+    assert.ok(selected);
+    assert.deepEqual(counter.attacker_morty_datas[0].owned_attacks,[{attack_id:selected.attack_id,pp:selected.pp-1}]);
+    assert.equal((await move('RUN')).status,200);
+    assert.deepEqual(spawn.owned_morties,preview);
+    frames.length=0;
+    await begin();
+    assert.deepEqual(frames[0][1].opponent.owned_morties,[fighter]);
+});
+
+test('bot AP only advances on committed counters, exhausts into Struggle and stays spent on a roster switch',async t=>{
+    t.mock.method(Math,'random',()=>0);
+    spawn.owned_morties = [
+        {owned_morty_id:'enemy',morty_id:'MortyScruffy',hp:45,level:5},
+        {owned_morty_id:'other',morty_id:'MortyRabbit',hp:25,level:5}
+    ];
+    await give('ItemMrMeeseek');
+    await begin();
+    const [first,second] = env.battles.get(battle_id).opponent_morties;
+    assert.deepEqual(first.owned_attacks,[{attack_id:'AttackSlam',position:0,pp:12,pp_stat:12}]);
+    first.owned_attacks[0].pp=1;
+    await ready();
+    await sql("CREATE TRIGGER reject_bot_hp BEFORE UPDATE ON owned_morties FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try { assert.equal((await move()).status,500); }
+    finally { await sql('DROP TRIGGER reject_bot_hp'); }
+    assert.equal(first.owned_attacks[0].pp,1);
+    assert.equal((await move()).status,200);
+    const slam = turns()[0].turn_datas[1];
+    assert.deepEqual(slam.attacker_morty_datas[0].owned_attacks,[{attack_id:'AttackSlam',pp:0}]);
+    assert.equal(first.owned_attacks[0].pp,0);
+    assert.equal(first.hp,25);
+    await ready();
+    assert.equal((await move()).status,200);
+    const struggle = turns()[1].turn_datas[1];
+    assert.equal(struggle.attack_id,'AttackStruggle');
+    assert.deepEqual(struggle.attacker_morty_datas,[]);
+    await ready();
+    assert.equal((await use('ItemMrMeeseek')).status,200);
+    const roster = turns()[2].player_datas.opponent.owned_morties;
+    assert.deepEqual(roster.map(m=>m.hp),[0,25]);
+    assert.deepEqual(roster[0].owned_attacks,first.owned_attacks);
+    assert.deepEqual(roster[1].owned_attacks,second.owned_attacks);
+    assert.ok(second.owned_attacks.every(a=>a.pp===a.pp_stat));
+    assert.equal(spawn.owned_morties[0].hp,45);
+    assert.equal(neighbor.some(([key])=>key==='battle:turn-result'),false);
+});
