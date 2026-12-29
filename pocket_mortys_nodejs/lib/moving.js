@@ -250,27 +250,34 @@ function sameStop(a,b) {
 }
 
 // Calendar phases use ISO dates, while private waypoint timestamps are seconds.
-async function needsRefresh(db,payload,userId) {
+function refreshDeadline(payload) {
     const event = payload.event_data?.[0];
     const phaseEnd = event && (event.phase==='ACTIVE' ? event.grace_start : event.event_end);
-    const until = Math.min(payload.update_data?.timestamp ?? Infinity,
+    return Math.min(payload.update_data?.timestamp ?? Infinity,
         phaseEnd ? Date.parse(phaseEnd)/1000 : Infinity,
         payload.next_event_active ? Date.parse(payload.next_event_active)/1000 : Infinity);
-    const update=payload.update_data;
-    if (userId!=null && update && !update.has_claimed_reward) {
-        // A winning turn can commit after this request releases the account
-        // lock, even if the waypoint has not changed. Sample both in one read.
-        const [[pass]]=await db.query('SELECT UNIX_TIMESTAMP() AS now_sec,reward_json IS NOT NULL AS claimed '+
-            'FROM moving_passes WHERE user_id=? AND event_id=? AND shard_id=?',
-            [userId,update.event_id,update.shard_id]);
-        return !pass || !!pass.claimed || pass.now_sec>=until;
-    }
+}
+
+async function needsRefresh(db,payload) {
+    const until = refreshDeadline(payload);
     return Number.isFinite(until) && await timestamp(db)>=until;
 }
 
 async function refreshResponse(db,userId,payload,list) {
     try {
-        if (!await needsRefresh(db,payload,userId)) return payload;
+        const stop = payload.update_data;
+        if (stop) {
+            // A shop debit or hunt victory can finish after commit releases
+            // the account lock. Read the wallet and claim marker together.
+            const [[pass]] = await db.query('SELECT UNIX_TIMESTAMP() AS now_sec,p.reward_json IS NOT NULL AS claimed,'+
+                'u.coins,u.coupons FROM moving_passes p JOIN users u ON u.id=p.user_id '+
+                'WHERE p.user_id=? AND p.event_id=? AND p.shard_id=?',
+                [userId,stop.event_id,stop.shard_id]);
+            if (pass) {
+                if (!list) payload = {...payload,coins:pass.coins,coupons:pass.coupons};
+                if (!!pass.claimed===stop.has_claimed_reward && pass.now_sec<refreshDeadline(payload)) return payload;
+            }
+        } else if (!await needsRefresh(db,payload)) return payload;
         const {list:current} = await state(db,userId);
         if (list) return current;
         // Payment already committed. Never attach a different season's pass.

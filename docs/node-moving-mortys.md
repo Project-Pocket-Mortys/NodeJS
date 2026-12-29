@@ -145,6 +145,27 @@ A real attack against a one-HP fixture wins before the reply resumes.
 The tests check a single claim notification, a claimed waypoint in the
 delayed response and on reload, one stored reward and one debit.
 
+### Shop spending while a pass reply is pending
+
+The Android pass callback at 0x17a0b48 and 0x17a0b9c assigns absolute
+balances. A delayed pass response could undo the displayed effect of a
+later shop purchase even though both debits were correct in MariaDB.
+Node now reads the wallet and claim marker together after commit, matching
+the account, event and shard. Only purchase-pass returns the balances.
+A retry after victory keeps the claimed waypoint and the original shard.
+
+Run `node --test --test-name-pattern=debits test/moving.test.js` from
+the server directory. Each case starts with 3,000 coins and 15 coupons,
+pauses after the pass transaction and buys Serum and Shiny Potion over
+HTTP. The initial purchase, replay and post-victory replay must all agree
+with the saved wallet. Easy ends at 1,750 coins and ten coupons. Hardcore
+ends at 2,750 coins and five coupons. Each account has one paid pass.
+
+The refresh reflects commits visible at that read. Later network delivery
+can still reorder messages. If the refresh fails, the successful purchase
+retains its committed response. A same-mode retry or profile reload reads
+the current wallet without another pass debit.
+
 ### Victory during a location poll
 
 The [Android claim handler at RVA 0x179fcb0](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/moving-list-native.md) marks the reward claimed and removes the saved event node. A location poll can read an unclaimed pass, wait for battle cleanup and resume after the server sends the win and claim. Sending that location would advertise a defeated opponent.

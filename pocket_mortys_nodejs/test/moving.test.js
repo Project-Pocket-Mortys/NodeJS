@@ -460,11 +460,15 @@ test('an interrupted hunt protects the current battle but releases it when its e
     assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:0}]);
 });
 
-test('hardcore victory from full health keeps damage across losses and grants one Pulsing storage Morty',async t=>{
+async function level100Starter() {
     const growth = require('../lib/growth');
     const stats = growth.stats('MortyDefault',100,growth.initial('MortyDefault'));
     await sql('UPDATE owned_morties SET ? WHERE owned_morty_id=?',[
         {...stats,level:100,hp:stats.hp_stat,xp:1000000,xp_lower:1000000,xp_upper:1030301},owned_morty_id]);
+}
+
+test('hardcore victory from full health keeps damage across losses and grants one Pulsing storage Morty',async t=>{
+    await level100Starter();
     fixed(t);
     const paid = (await buy(moving.hard.mode_id)).body;
     assert.equal(paid.coupons,0);
@@ -1330,4 +1334,50 @@ test('hunt victory during delayed '+route+' response keeps the claimed marker',a
     assert.equal((await start()).status,409);
     assert.equal((await sql("SELECT id FROM owned_morties WHERE morty_id='MortyBacterium'")).length,1);
     assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
+});
+
+for (const mode of [moving.easy,moving.hard]) for (const stage of ['purchase','replay','claimed'])
+test('delayed '+mode.currency+' hunt '+stage+' follows later shop debits',async t=>{
+    await sql('UPDATE users SET coins=3000,coupons=15');
+    const original=stage==='purchase' ? null : (await buy(mode.mode_id)).body;
+    if (stage==='claimed') {
+        if (mode===moving.hard) await level100Starter();
+        fixed(t);
+        await world(original.update_data.dimension);
+        assert.equal((await start()).status,200);
+        assert.equal((await move('RUN')).status,200);
+        await sql('UPDATE moving_passes SET remaining_hp=1');
+        assert.equal((await start()).status,200);
+        assert.equal((await ready()).status,200);
+        assert.equal((await move()).status,200);
+        assert.equal(last('battle:turn-result').outcome,'WIN');
+    }
+    const acquire=env.pool.getConnection.bind(env.pool);
+    let shopping;
+    t.mock.method(env.pool,'getConnection',async ()=>{
+        const db=await acquire();
+        const commit=db.commit.bind(db);
+        t.mock.method(db,'commit',async ()=>{
+            await commit();
+            // Both transactions finish after payment but before the pass reply.
+            shopping=[];
+            for (const item_id of ['ItemSerum','ItemShinyPotion'])
+                shopping.push(await post('session/buy-item',{session_id,item_id}));
+        },{times:1});
+        return db;
+    },{times:1});
+    const delayed=await buy(mode.mode_id);
+    assert.deepEqual(shopping.map(r=>r.status),[200,200]);
+    const wallet=mode===moving.easy ? {coins:1750,coupons:10} : {coins:2750,coupons:5};
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[wallet]);
+    assert.equal(delayed.status,200);
+    const {coins,coupons,shard_id}=delayed.body;
+    assert.deepEqual({coins,coupons},wallet);
+    if (original) assert.equal(shard_id,original.shard_id);
+    assert.equal(delayed.body.update_data.has_claimed_reward,stage==='claimed');
+    assert.deepEqual(await sql('SELECT shard_id,cost FROM moving_passes'),[{shard_id,cost:mode.cost_of_entry}]);
+    assert.deepEqual(await buy(mode.mode_id),delayed);
+    const calendar=await list({session_id});
+    assert.equal(calendar.body.update_data.shard_id,shard_id);
+    for (const key of ['coins','coupons']) assert.ok(!Object.hasOwn(calendar.body,key));
 });
