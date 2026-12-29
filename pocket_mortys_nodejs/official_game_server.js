@@ -1524,14 +1524,7 @@ async function loadPlayerSnapshot(session_id, currencyOnly) {
             db.execute(`SELECT morty_id, caught FROM mortydex WHERE player_id = ?`, [player_id])
         ]);
 
-        if (!currencyOnly && trading.enabled()) {
-            const [reserved] = await db.execute(
-                'SELECT m.id FROM owned_morties m WHERE m.player_id=? AND ('+
-                'EXISTS (SELECT 1 FROM trades t WHERE t.morty_trade_id=m.owned_morty_id) OR '+
-                'EXISTS (SELECT 1 FROM trade_offers o WHERE o.morty_offer_id=m.owned_morty_id))',[player_id]);
-            const ids = new Set(reserved.map(row=>row.id));
-            for (const row of mortyRows) if (ids.has(row.id)) row.is_trading_locked = 'true';
-        }
+        await trading.projectReservations(db,player_id,mortyRows);
         const permits = await raid.permits(db,user);
         const challenge_reward = await challenges.available(db,user.id);
         const potionEnd = await shinyPotion.deadline(db,user.id);
@@ -8653,7 +8646,7 @@ app.post('/session/incentive/reject', async (req, res) => {
 
 });
 
-installAttacks(app,pool,Battles,projectOwnedMorty);
+installAttacks(app,pool,Battles,projectOwnedMorty,{raid,trading});
 require('./lib/items').installItems(app,pool,Battles,projectOwnedMorty);
 
 require('./lib/crafting').install(app,pool,Battles);

@@ -92,7 +92,18 @@ async function verifyTrade(db,post,first,second,streams) {
     const {offer} = await call(second,'trading/offer-morty',{player_id:second.player_id,
         offered_morty_id:b.owned_morty_id,trade_request_id});
     assert.deepEqual(await streams.get(first)('trade:offer-submit'),{});
-    assert.ok(spare(await details(second)).is_trading_locked);
+    for (const actor of [first,second]) {
+        const profile = await details(actor);
+        const reserved = spare(profile);
+        assert.equal(reserved.is_trading_locked,true);
+        const attack_ids = Array(4).fill(null);
+        for (const slot of reserved.owned_attacks) attack_ids[slot.position] = slot.attack_id;
+        const edit = await call(actor,'session/owned_morties/learn-attacks',{morty_labs:true,
+            owned_morties:[{owned_morty_id:reserved.owned_morty_id,attack_ids}]});
+        assert.deepEqual(edit.owned_morties,[reserved]);
+        assert.equal(edit.permits,profile.permits);
+    }
+    console.log('Verified private permit totals and both trade reservations through attack edits');
     const decision = {trade_request_id,trade_offer_id:offer.trade_offer_id,request_accepted:true};
     assert.deepEqual(await post('/trading/offer-response',decision,200,{authorization:'Bearer '+first.session_id}),[null,null]);
     assert.deepEqual(await read('trade:offer-accepted'),{});

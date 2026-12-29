@@ -542,3 +542,29 @@ test('shared victory preserves damage from another active fighter and grants bot
     await live.close();
     await require('./stream').until(()=>!env.world.activeSseConnections.has(a.player_id));
 });
+
+test('attack edit snapshots retain the depleted raid wallet and restore legacy permits on expiry',async ()=>{
+    const a = await trainer('Red');
+    const edit = async expected=>{
+        const {body:profile} = await a.call('session/player-details');
+        assert.equal(profile.permits,expected);
+        const [lead] = profile.owned_morties;
+        const attack_ids = Array(4).fill(null);
+        for (const move of lead.owned_attacks) attack_ids[move.position]=move.attack_id;
+        const {status,body} = await a.call('session/owned_morties/learn-attacks',{morty_labs:false,
+            owned_morties:[{owned_morty_id:lead.owned_morty_id,attack_ids}]});
+        assert.equal(status,200);
+        assert.equal(body.permits,expected);
+        assert.deepEqual(body.owned_morties,[lead]);
+        assert.deepEqual(await sql('SELECT permits FROM users'),[{permits:8}]);
+    };
+    await edit(50);
+    assert.equal((await a.start()).status,200);
+    assert.equal((await a.move('RUN')).status,200);
+    await edit(49);
+    await sql('UPDATE asteroid_players SET permits=0');
+    await edit(0);
+    await rewardPhase();
+    await sql('UPDATE asteroid_events SET ends_at=?',[now+1]);
+    await edit(8);
+});

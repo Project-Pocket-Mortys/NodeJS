@@ -232,4 +232,14 @@ function install(app,pool,send) {
         });
     }
 }
-module.exports = {enabled,install};
+// Only the outgoing snapshot includes live trade reservations. Preserve the stored flag.
+async function projectReservations(db,player_id,mortyRows) {
+    if (!enabled() || !mortyRows.length) return;
+    const [reserved] = await db.execute(
+        'SELECT m.id FROM owned_morties m WHERE m.player_id=? AND ('+
+        'EXISTS (SELECT 1 FROM trades t WHERE t.morty_trade_id=m.owned_morty_id) OR '+
+        'EXISTS (SELECT 1 FROM trade_offers o WHERE o.morty_offer_id=m.owned_morty_id))',[player_id]);
+    const ids = new Set(reserved.map(row=>row.id));
+    for (const row of mortyRows) if (ids.has(row.id)) row.is_trading_locked = 'true';
+}
+module.exports = {enabled,install,projectReservations};

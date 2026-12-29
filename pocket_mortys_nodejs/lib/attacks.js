@@ -59,7 +59,7 @@ async function editVerified(db,row,ids) {
     return next;
 }
 
-function installAttacks(app,pool,battles,project) {
+function installAttacks(app,pool,battles,project,{raid,trading}) {
     const learn = accountAction(pool, async (db,user,body) => {
         check(user.state !== 'BATTLE' && !inBattle(battles,user.player_id));
         const [[profile]] = await db.execute(
@@ -94,10 +94,13 @@ function installAttacks(app,pool,battles,project) {
             }
             row.attacks_array = JSON.stringify(attacks);
             await db.execute('UPDATE owned_morties SET attacks_array=? WHERE id=?',[row.attacks_array,row.id]);
-            updated.set(id,project(row));
+            updated.set(id,row);
         }
+        const rows = [...updated.values()];
+        await trading.projectReservations(db,user.player_id,rows);
+        if (raid.enabled()) profile.permits = await raid.permits(db,{id:user.id,permits:profile.permits});
         return {...profile,player_avatar_id:profile.player_avatar_id || 'AvatarRickDefault',
-            owned_morties:[...updated.values()],tags:[]};
+            owned_morties:rows.map(row=>project(row)),tags:[]};
     },{unauthorized:'NOT_AUTHENTICATED',failure:'SERVER_ERROR'});
     app.post('/session/owned_morties/learn-attacks',(req,res) => {
         res.vary('Accept-Encoding');

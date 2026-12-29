@@ -50,3 +50,11 @@ Reproduce the editor trace from the prepared PHP research checkout with REA 6.8.
 ```powershell
 wsl.exe --exec bash tools/research/ghidra-targeted.sh /tmp/node-inherited-moves.json 'MPMortyLabAttacksState.*|MPMortyLabAttacksUI.*|MPLearnAttacksUI.*|MPMortyData.*Attack.*|MPOwnedMortyData.*Attack.*'
 ```
+
+### Player state returned by attack edits
+
+The learn-attacks response includes a wallet and the changed Mortys. Under exchange-v1 the same reservation lookup as player details overlays open listings and offers on the stored is_trading_locked flag. This matches the [PHP response projection](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/session/owned_morties/learn-attacks/index.php#L194-L242). Resubmitting a reserved Morty's attacks leaves the reservation in place. Withdrawing an offer clears its temporary flag on the next edit. No derived flag is written to the collection.
+
+With isolated raids enabled, edits return the active event permit count, including zero, using the same lookup as player details. On expiry the saved account balance becomes visible again. The edit does not grant or spend permits. These projection rules keep the replacement server consistent across requests.
+
+Run `node --test --test-name-pattern="attack edit snapshots" test/raid.test.js test/trading.test.js` from the server directory. The [Android check](node-android-bootstrap.md) with `--events --trading` resubmits both trainers' existing slots before settling a trade. It compares the private balances and full returned members against the pre-edit profiles. The same check later reconnects after an evolved Morty levels up and equips AttackFixerUpper. Rendering in the Unity attack editor still needs verification.

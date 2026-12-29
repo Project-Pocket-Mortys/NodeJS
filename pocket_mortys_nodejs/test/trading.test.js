@@ -238,3 +238,27 @@ test('login without a secret cannot issue a trading cookie or replace a session'
     assert.equal(result.cookie,null);
     assert.deepEqual(await snapshot(),before);
 });
+
+test('attack edit snapshots retain listing and offer locks until withdrawal',async ()=>{
+    await sql("UPDATE users SET state='WORLD'");
+    const submitted = await offer();
+    assert.equal(submitted.status,200);
+    const edit = async (actor,expected)=>{
+        const before = (await actor.details()).owned_morties.find(m=>m.owned_morty_id===actor.key);
+        assert.equal(before.is_trading_locked,expected);
+        const attack_ids = Array(4).fill(null);
+        for (const slot of before.owned_attacks) attack_ids[slot.position]=slot.attack_id;
+        const result = await post('session/owned_morties/learn-attacks',{session_id:actor.session_id,
+            morty_labs:true,owned_morties:[{owned_morty_id:actor.key,attack_ids}]});
+        assert.equal(result.status,200);
+        assert.deepEqual(result.body.owned_morties,[before]);
+        assert.deepEqual((await actor.details()).owned_morties.find(m=>m.owned_morty_id===actor.key),before);
+    };
+    await edit(a,true);
+    await edit(b,true);
+    const cancel = await post('trading/cancel-trade-offer',
+        {trade_offer_id:submitted.body.offer.trade_offer_id},{cookie:b.cookie});
+    assert.equal(cancel.status,200);
+    await edit(b,false);
+    await edit(a,true);
+});
