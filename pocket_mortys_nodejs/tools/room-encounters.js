@@ -32,7 +32,9 @@ async function checkRoom(pool,session,room,post,read) {
         assert.equal(start.battle_type,'PvB');
         assert.equal(start.opponent.bot_id,bot.bot_id);
         assert.deepEqual(start.opponent.owned_morties.map(m=>m.morty_id),bot.owned_morties.map(m=>m.morty_id));
+        assert.deepEqual(await read('room:bot-state-changed'),{bot_id:bot.bot_id,state:'BATTLE'});
         await resolve(start);
+        assert.deepEqual(await read('room:bot-state-changed'),{bot_id:bot.bot_id,state:'WORLD'});
     }
     const target = room.wild_morties.at(-1);
     for (const wild of room.wild_morties) {
@@ -61,4 +63,41 @@ async function checkRoom(pool,session,room,post,read) {
     assert.equal(profile.owned_items.find(m=>m.item_id==='ItemMortyChip')?.quantity??0,0);
     console.log('Verified all three room bots, eight wild encounters, one forced capture and the replacement spawn');
 }
-module.exports = {checkRoom};
+async function checkPickup(auth,room,post,read) {
+    const {pickup_id,contents} = room.pickups[0];
+    const load = ()=>post('/session/player-details',auth);
+    const before = await load();
+    const stock = profile=>new Map(profile.owned_items.map(row=>[row.item_id,row.quantity]));
+    const items = stock(before);
+    let coins = before.coins;
+    const collect = code=>post('/session/collect-pickup',{...auth,pickup_id},code);
+    const receipt = await collect(200);
+    assert.equal(receipt.pickup_id,pickup_id);
+    assert.equal(receipt.contents.length,contents.length);
+    for (const [index,{type,item_id,amount}] of contents.entries()) {
+        const reward = receipt.contents[index];
+        if (type==='COIN') {
+            coins += amount;
+            assert.deepEqual(reward,{type,amount,amount_received:amount,quantity:coins});
+        } else {
+            const current = items.get(item_id)??0;
+            const quantity = Math.min(10,current+amount);
+            items.set(item_id,quantity);
+            assert.deepEqual(reward,{type,item_id,amount,amount_received:quantity-current,quantity});
+        }
+    }
+    assert.equal((await collect(409)).error.code,'PICKUP_ALREADY_COLLECTED');
+    const after = await load();
+    assert.equal(after.coins,coins);
+    assert.deepEqual(stock(after),items);
+    assert.deepEqual(await read('room:pickup-removed'),{pickup_id});
+    let added;
+    do { added = await read('room:pickup-added'); }
+    while (room.pickups.some(row=>row.pickup_id===added.pickup_id));
+    const rejoin = await post('/session/join-room',{...auth,world_id:room.world_id});
+    assert.equal(rejoin.pickups.length,room.pickups.length);
+    assert.deepEqual(rejoin.pickups.find(row=>row.pickup_id===added.pickup_id),added);
+    assert.ok(!rejoin.pickups.some(row=>row.pickup_id===pickup_id));
+    console.log('Verified pickup receipt, duplicate rejection, balance reload and peer replacement event');
+}
+module.exports = {checkRoom,checkPickup};

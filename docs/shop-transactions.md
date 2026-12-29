@@ -43,8 +43,7 @@ produces ER_SIGNAL_EXCEPTION. The cleanup removes the container.
 On 2026-12-28 the original isolated handlers allowed 14 successful purchases
 against a ten-unit cap and two successful charges against five coupons.
 A failed insert left 750 of 1,000 coins and no item. All ten tests passed
-after the repair on Node 24.20.0. Android UI, live pickup movement and
-competing non-shop inventory writers remain unverified.
+after the repair on Node 24.20.0. Android UI and competing inventory writers outside pickups and purchases still need verification.
 
 ## Android display preview
 
@@ -63,3 +62,13 @@ The launcher generates manifest 1016 and mpdata 1054 in memory. The Node baselin
 The check expects ITEM_NOT_AVAILABLE on the preview trainer and verifies the wallet and inventory after reload. After movement checks, the peer trainer receives exactly the cost of one of each enabled offer. The driver reads the eight prices from the bundle and checks HTTP receipts and persisted quantities, including the starter chip. No external store is contacted. The emulator shell download verifies transport only.
 
 Before enabling sales, inspect the Sensational Serum row in the Android multiplayer shop on an eligible disposable trainer. Confirm the rendered 1,000-coin label and level gate. A later paired implementation must also verify the debit, grant and reload. A request carries no manifest version, so a server cannot infer what a particular client displayed.
+
+## Room pickups
+
+POST /session/collect-pickup accepts session_id and pickup_id. Only the collecting account receives its absolute wallet or stack quantities in contents. Each row includes type, amount, amount_received and quantity. Item rows include item_id. A full ten-unit stack still reports zero received while other rewards commit. The local safeguard rejects ambiguous, invalid or already oversized stock with 409 FAILED, rolls back the whole crate and keeps it available. This does not change pending-claim rules for event and challenge rewards.
+
+In a single Node worker the pickup reservation covers connection acquisition through commit and removal. A failed acquisition releases the reservation for retry. The room receives room:pickup-removed with pickup_id followed by room:pickup-added with the replacement's pickup_id, placement and contents. A duplicate after removal returns 409 PICKUP_ALREADY_COLLECTED. The fixture races two trainers for one crate and races pickup collection against buying the last open stack slot. Cross-worker synchronization and restoration of in-memory room state are outside this check.
+
+Android 2.41.0 ARM64 evidence uses REA 6.8.0 and Ghidra on the [same binary as the room encounter checks](node-wild.md#generated-room-encounters-and-android-spawn-events). NetworkRoomAPI.PickupAddedHandler at RVA 0x17b1cf0 passes the decoded payload directly to AddPickupFromDict. PickupRemovedHandler at 0x17b1d78 reads RoomPickupRemovedResponse.pickup_id at offset 0x10. The RequestPickupCollect callback at 0x17b3f94 uses RoomPickupCollectResponse.contents at 0x18 to construct MPRewardData. BotAddedHandler and BotStateChangedHandler at 0x17b16e0 and 0x17b18e0 pass the decoded dictionary to UpdateBotFromDict at 0x17ae448, which reads bot_id directly.
+
+The Android launcher check moves a host UDP peer to a generated pickup, collects it and compares the receipt with the next profile read. The other stream observes the replacement, which must match a fresh join. It also checks BATTLE and WORLD state notifications for each generated bot. The Android client UI is still unverified.

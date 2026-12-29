@@ -40,7 +40,7 @@ async function stop(code) {
     process.exit(code);
 }
 
-async function movement(session,content,post,openSession) {
+async function movement(session,content,post,openSession,read) {
     const packet = Buffer.alloc(24);
     Buffer.from(session.session_id.replaceAll('-',''),'hex').copy(packet);
     packet.writeUInt16LE(1,16);
@@ -70,14 +70,16 @@ async function movement(session,content,post,openSession) {
     const positions = require('../lib/world').livePlayerPositions;
     const bytes = id=>Buffer.from(id.replaceAll('-',''),'hex');
     const delay = require('node:timers/promises').setTimeout;
-    async function send(socket,user,x) {
+    async function send(socket,user,x,y=58) {
         const msg = Buffer.from(packet);
         bytes(user.session_id).copy(msg);
         msg[18] = x;
+        msg[20] = y;
         msg.writeUInt16LE(x,16);
         await new Promise((ok,fail)=>socket.send(msg,13001,'127.0.0.1',err=>err?fail(err):ok()));
         for (let i=0;i<80 && positions.get(user.player_id)?.x!==x;i++) await delay(25);
         assert.equal(positions.get(user.player_id)?.x,x);
+        assert.equal(positions.get(user.player_id)?.y,y);
         return Buffer.concat([bytes(user.player_id),msg.subarray(16)]);
     }
     async function relay(x,expected) {
@@ -106,8 +108,13 @@ async function movement(session,content,post,openSession) {
         await join('2');
         await relay(38,false);
         assert.ok(!positions.has(peer.player_id));
-        await join('1');
+        const room = await join('1');
         await send(receiver,peer,21);
+        const pickup = room.pickups[0];
+        await send(receiver,peer,...pickup.placement);
+        await require('./room-encounters').checkPickup(auth,room,post,read);
+        // The pickup reload rejoins the room, so register the UDP address again.
+        await send(receiver,peer,22);
         await relay(39,true);
         assert.equal((await post('/session/leave-room',auth)).success,true);
         await relay(40,false);
@@ -188,7 +195,7 @@ async function verify(content) {
         assert.equal(room.room_udp_host,udpHost);
         assert.ok(room.wild_morties.length && room.bots.length);
         await post('/session/ping-dynamic',auth);
-        const peer = await movement(session,content,post,openSession);
+        const peer = await movement(session,content,post,openSession,streams.get(session));
         await require('./room-encounters').checkRoom(database.pool,session,room,post,streams.get(session));
         if (events) await events.verifyEvents(session,post,streams.get(session));
         if (preview) {
@@ -232,7 +239,11 @@ async function main() {
     if (index!==-1) {
         launching = require('./emulator-movement').bridge(...process.argv.slice(index+1,index+3));
         emulator = await launching;
-        emulator.child.once('exit',()=>{ if (!stopping) void stop(1); });
+        emulator.child.once('exit',(code,signal)=>{
+            if (stopping) return;
+            console.error('Emulator movement relay exited unexpectedly',code,signal);
+            void stop(1);
+        });
     }
     if (checkOnly) {
         await verify(content);
