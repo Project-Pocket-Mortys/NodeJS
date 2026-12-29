@@ -9,6 +9,7 @@ const {slots,spend} = require('./attacks');
 const {spendChip,apply,debit} = require('./items');
 const {markCaught,decodeDeck} = require('./evolution');
 const {Battles,SpawnedMorties,SpawnedBots} = require('./world');
+const {canReceiveBattle} = require('./battle-stream');
 
 function check(ok) {
     if (!ok) throw new Rejection(409,'FAILED');
@@ -118,6 +119,7 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
         }
         const validate = ()=>{
             const spawns = battle.battle_type==='PvB' ? SpawnedBots : SpawnedMorties;
+            check(canReceiveBattle(user.player_id,session));
             check(Battles.get(battle.battle_id)===battle && spawn.state==='BATTLE' &&
                 spawns.get(battle.room_id)?.includes(spawn) && battle.deadline>Date.now());
         };

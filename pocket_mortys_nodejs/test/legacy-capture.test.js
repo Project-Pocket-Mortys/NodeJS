@@ -541,3 +541,27 @@ test('default wild starts without a recipient and failed dex writes cannot stran
     assert.equal(frames.filter(([name])=>name==='battle:start').length,1);
     assert.equal((await start()).status,200);
 });
+
+test('default wild timer and capture require the private stream through commit',async t=>{
+    t.mock.method(Math,'random',()=>0);
+    const streams = env.world.activeSseConnections;
+    const send = streams.get('p');
+    streams.set('p',()=>false);
+    assert.equal((await ready()).status,409);
+    streams.set('p',send);
+    assert.equal((await ready()).status,200);
+    const challenges = require('../lib/challenges');
+    const commit = challenges.commit;
+    t.mock.method(challenges,'commit',async (...args)=>{
+        streams.delete('p');
+        return commit(...args);
+    },{times:1});
+    assert.equal((await move()).status,409);
+    assert.equal(await stock(),2);
+    assert.equal(turns().length,0);
+    assert.equal(spawn.state,'BATTLE');
+    streams.set('p',send);
+    assert.equal((await move()).status,200);
+    assert.equal(await stock(),1);
+    assert.deepEqual(turns().map(r=>r.outcome),['CAUGHT']);
+});

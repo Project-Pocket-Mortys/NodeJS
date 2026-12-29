@@ -196,3 +196,27 @@ Run `node --test test/wild.test.js` from the server directory. The older
 save cases use HTTP and private event callbacks, reload the profile after
 capture and check MariaDB for growth records. This is a replacement save
 compatibility rule. Android playback remains open.
+
+## Interrupted timer and capture delivery
+
+For solo battles, Node now writes the private battle:move-timer-started
+frame before it starts the selection clock and announces the room state.
+A missing stream, a stream from another session or a rejected write
+returns HTTP 409 with success false. The original ready cutoff stays in
+force. After a successful write another ready request cannot reset the
+clock. Human PvP uses its own two-player timer.
+
+The default turn transaction and campaign non-retreat moves check the
+current private stream again immediately before commit. If that check
+fails the transaction rolls back. A replacement stream for the same
+session can retry while the encounter is active and the original deadline
+has time left. Normal disconnect cleanup can still abandon the encounter.
+A successful server write cannot prove the client processed a frame.
+A disconnect during or after commit can still require a profile reload.
+These are local recovery rules. Android retry behavior remains unverified.
+
+Run `node --test test/wild.test.js test/legacy-capture.test.js` from
+pocket_mortys_nodejs. The fixtures inject a timer write failure and remove
+the stream after capture writes. They verify chip stock and retry the
+turn. The campaign fixture also checks session isolation, the saved
+encounter and a single capture result over a new loopback SSE stream.

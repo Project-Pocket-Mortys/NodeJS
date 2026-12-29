@@ -13,7 +13,8 @@ const {lockAccount,Rejection,trainerEnrolled} = require('./account');
 const {inBattle} = require('./evolution');
 const {slots} = require('./attacks');
 const {awardMorty,awardTrainer,legacyBotTrainerXp} = require('./battle-xp');
-const {Battles,SpawnedMorties,SpawnedBots,activeSseConnections} = require('./world');
+const {Battles,SpawnedMorties,SpawnedBots} = require('./world');
+const {canReceiveBattle} = require('./battle-stream');
 const growth = require('./growth');
 const combat = require('./wild-combat');
 const effects = require('./wild-effects');
@@ -75,14 +76,6 @@ function botRoster(spawn) {
         return {...enemy,owned_morty_id:crypto.randomUUID()};
     });
     return {enemies,inputs};
-}
-
-// HTTP admission responses omit the battle ID. Resolve the current stream again
-// at delivery so a same-session reconnect can take over while SQL is pending.
-function canReceiveBattle(player,session) {
-    const stream = activeSseConnections.get(String(player));
-    return typeof stream==='function' || (stream?.sessionHex===session.replaceAll('-','') &&
-        typeof stream.sseSend==='function' && (stream.writable?.() ?? true));
 }
 
 async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidRequest,hunt,park}={}) {
@@ -418,6 +411,7 @@ async function move(pool,session,battle,request,spawn,project) {
             const deadline = Math.min(result.eventDeadline,battle.kickout);
             check(await arena.clock(db)<deadline && Date.now()<deadline);
         }
+        if (type!=='RUN') check(canReceiveBattle(player_id,session));
         // Inventory, party and challenge locks can also outlast the turn.
         if (Date.now() >= (battle.deadline ?? battle.readyBy ?? Infinity)) throw new TurnExpired();
     }).catch(error=>{

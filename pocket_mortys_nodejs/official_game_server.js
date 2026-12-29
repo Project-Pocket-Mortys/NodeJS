@@ -3689,28 +3689,26 @@ app.post('/session/battle/ready', async (req, res) => {
                     await expireCampaignBattle(battle,'timer',true);
                     return res.status(409).json({success:false});
                 }
+                // Keep the original ready cutoff if the private timer cannot be
+                // written. A retry must never extend the selection window.
+                const now = Date.now();
+                const deadline = Math.min(battle.kickout ?? Infinity,now+30000);
+                const timeout = Math.max(0,Math.ceil((deadline-now)/1000));
+                if (!deliverCampaignFrame(battle,'battle:move-timer-started',{battle_id:battleId,timeout}))
+                    return res.status(409).json({success:false});
                 clearTimeout(battle.timeoutId);
                 battle.readyBy = null;
-                battle.deadline = Math.min(battle.kickout ?? Infinity,Date.now()+30000);
-                battle.timeoutId = setTimeout(expireCampaignBattle,Math.max(1,battle.deadline-Date.now()),battle).unref();
+                battle.deadline = deadline;
+                battle.timeoutId = setTimeout(expireCampaignBattle,Math.max(1,deadline-Date.now()),battle).unref();
             } finally { release(); }
         }
 
         await broadcastRoomSSE(roomId, "room:user-state-changed", { player_id: playerId, state: "BATTLE" });
 
-        // 4. Construct payload tracking the specific battle details
-        const battlePayload = {
-            battle_id: battleId,
-            timeout: battle?.eventSpawn ? Math.max(0,Math.ceil((battle.deadline-Date.now())/1000)) : 30
-        };
-
-        // 6. Broadcast the clock frame to kick off the client UI clock tracking 
         if (battle?.battle_type==='PvP') {
             if (battle.readyPlayers.size===2 && !pvpAwaitingAnyResponse(battle)) startPvpTurnTimer(battleId);
             return res.json({success:true});
         }
-        if (battle.campaign) deliverCampaignFrame(battle,'battle:move-timer-started',battlePayload);
-        else await sendPrivateSSE(playerId, "battle:move-timer-started", battlePayload);
 
         return res.json({ success: true });
 

@@ -1492,3 +1492,55 @@ test('an older trainer can win with a new catch and keep both progression system
     assert.deepEqual(await query('SELECT xp_earned,trainer_xp FROM bot_xp_awards WHERE battle_id=?',[battle_id]),
         [{xp_earned:53,trainer_xp:68}]);
 });
+
+test('failed private timer leaves the original ready window available to the same session',async t=>{
+    const f = await encounter(t);
+    const battle = env.battles.get(f.battle_id);
+    const {readyBy,timeoutId} = battle;
+    const streams = env.world.activeSseConnections;
+    const count = f.publicEvents.length;
+    const foreign = [];
+    for (const stream of [()=>false,{sessionHex:'other',sseSend:name=>foreign.push(name)}]) {
+        streams.set(f.player_id,stream);
+        assert.equal((await f.ready()).status,409);
+        assert.equal(battle.readyBy,readyBy);
+        assert.equal(battle.timeoutId,timeoutId);
+        assert.equal(battle.deadline,null);
+        assert.equal(f.publicEvents.length,count);
+    }
+    assert.deepEqual(foreign,[]);
+    const current = await stream(t,session);
+    assert.equal((await f.ready()).status,200);
+    assert.equal((await f.ready()).status,409);
+    await until(()=>current.messages.some(([name])=>name==='battle:move-timer-started'));
+    assert.equal(current.messages.filter(([name])=>name==='battle:move-timer-started').length,1);
+    assert.equal((await f.move({type:'RUN'})).status,200);
+});
+
+test('stream loss before capture commit rolls back the chip and the same turn can retry',async t=>{
+    const f = await encounter(t);
+    await f.roll(0);
+    await f.ready();
+    const before = await f.record();
+    const battle = env.battles.get(f.battle_id);
+    const deadline = battle.deadline;
+    const challenges = require('../lib/challenges');
+    const commit = challenges.commit;
+    t.mock.method(challenges,'commit',async (db,user,actions,validate)=>{
+        assert.equal(actions.BattleCatchPvWM,1);
+        env.world.activeSseConnections.delete(f.player_id);
+        return commit(db,user,actions,validate);
+    },{times:1});
+    assert.equal((await f.move()).status,409);
+    assert.deepEqual(await f.record(),before);
+    assert.equal(await f.stock(),1);
+    assert.equal(battle.deadline,deadline);
+    assert.equal(f.turns().length,0);
+    const current = await stream(t,session);
+    assert.equal((await f.move()).status,200);
+    assert.equal((await f.move()).status,404);
+    await until(()=>current.messages.some(([name])=>name==='battle:turn-result'));
+    assert.deepEqual(current.messages.filter(([name])=>name==='battle:turn-result').map(([,data])=>data.outcome),['CAUGHT']);
+    assert.equal(await f.stock(),0);
+    assert.equal((await f.record()).turn_number,1);
+});
