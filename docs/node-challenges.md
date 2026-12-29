@@ -31,7 +31,9 @@ From pocket_mortys_nodejs with dependencies installed and Docker running, use th
 ```powershell
 node tools/export-challenges.js ../../pocket-mortys-php-server
 git diff --exit-code -- lib/challenge-boards.json
-node --test test/shop.test.js test/evolution.test.js test/growth.test.js test/wild.test.js test/effects.test.js test/items.test.js test/challenges.test.js
+node --test test/shop.test.js test/evolution.test.js test/growth.test.js test/wild.test.js test/effects.test.js test/items.test.js test/crafting.test.js test/challenges.test.js
 ```
 
-The isolated fixtures exercise concurrent list and claim requests, expiry, shop rollback, stack retry, private notification across real SSE reconnects, chip and capture credit, bot rollback and wild progression. Still verify the board, claim UI, reward reload and expiry on Android 2.41.0. Dedicated progress tests for crafting, evolution and party items remain open.
+The isolated fixtures exercise concurrent list and claim requests, expiry, shop rollback, stack retry, private notification across real SSE reconnects, chip and capture credit, bot rollback and wild progression. The [crafting fixture](node-crafting.md) verifies progress on a successful recipe. A party heal can complete both daily and weekly item objectives in one action, with one alert. A no-effect heal earns nothing. Partial absorption earns no evolution credit. The species change earns one. Forced progress failures restore the consumed stock, HP, donors, deck references and growth records in the corresponding tests.
+
+Still verify the board, claim UI, reward reload and expiry on Android 2.41.0.

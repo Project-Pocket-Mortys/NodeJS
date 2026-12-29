@@ -8,7 +8,7 @@ const env = require('./fixture').setupServer({growth:true,challenges:true});
 const sql = async (...args) => (await env.pool.query(...args))[0];
 let user_id,events;
 beforeEach(async () => {
-    await sql('DELETE FROM friend_list');
+    for (const table of ['friend_list','owned_morties','mortydex','decks']) await sql('DELETE FROM '+table);
     await sql('DELETE FROM owned_items');
     await sql('DELETE FROM users');
     user_id = (await sql("INSERT INTO users(secret,session_id,player_id,level,coins,coupons,room_id) VALUES "+
@@ -196,4 +196,61 @@ test('two private completion streams, a silent neighbor and pending friendship p
     await stream(env,t,'u');
     await neighbor.done;
     assert.deepEqual(completions(neighbor),[]);
+});
+
+async function addScruffy() {
+    const inputs=require('../lib/growth').initial('MortyScruffy');
+    const enemy=require('../lib/wild-combat').generate('MortyScruffy','Normal',5,inputs);
+    return (await require('../lib/store-morty')(env.pool,{player_id:'p'},enemy,inputs)).row.owned_morty_id;
+}
+async function failCredit(action) {
+    await sql("CREATE TRIGGER reject_progress BEFORE UPDATE ON challenge_assignments FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try { assert.equal((await action()).status,500); }
+    finally { await sql('DROP TRIGGER reject_progress'); }
+    assert.deepEqual(events,[]);
+}
+
+test('one successful heal advances both periods once and late credit failure restores HP and stock',async ()=>{
+    const daily=await seed('ChallengeItemUseNumber3',2);
+    const weekly=await seed('ChallengeItemUseNumber40',39,'weekly');
+    const owned_morty_id=await addScruffy();
+    await sql("UPDATE users SET state='WORLD' WHERE player_id='p'");
+    await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p','ItemSerum',2)");
+    const use=()=>post('use-item',{owned_morty_id,item_id:'ItemSerum'});
+    const counts=()=>sql('SELECT progress FROM challenge_assignments ORDER BY is_daily DESC');
+    assert.equal((await use()).status,409);
+    await sql('UPDATE owned_morties SET hp=hp_stat-1');
+    await failCredit(use);
+    assert.deepEqual(await counts(),[{progress:2},{progress:39}]);
+    assert.deepEqual(await sql('SELECT hp_stat-hp AS damage FROM owned_morties'),[{damage:1}]);
+    assert.deepEqual(await sql('SELECT quantity FROM owned_items'),[{quantity:2}]);
+    const attempts=await Promise.all([use(),use()]);
+    assert.deepEqual(attempts.map(r=>r.status).sort(),[200,409]);
+    assert.deepEqual(await counts(),[{progress:3},{progress:40}]);
+    assert.deepEqual(await sql('SELECT quantity FROM owned_items'),[{quantity:1}]);
+    assert.deepEqual(events,[['p','challenge:complete','[]']]);
+    assert.equal((await claim(daily)).body.reward.quantity,2);
+    assert.equal((await claim(weekly)).status,200);
+});
+test('only a committed species change counts and failed challenge credit restores donor and growth',async ()=>{
+    const objective=await seed('ChallengeEvolveMorty',0);
+    const target=await addScruffy(), first=await addScruffy(), second=await addScruffy(), last=await addScruffy();
+    await sql("UPDATE users SET state='WORLD',active_deck_id=0 WHERE player_id='p'");
+    await sql("INSERT INTO decks(player_id,deck_id,owned_morty_ids) VALUES ('p',0,?)",[JSON.stringify([target,last])]);
+    const absorb=(...ids)=>post('owned_morties/absorb',{owned_morty_id:target,absorb_owned_morty_ids:ids});
+    assert.equal((await absorb(first,second)).body.modified.evolution_points,2);
+    assert.deepEqual(await sql('SELECT progress FROM challenge_assignments'),[{progress:0}]);
+    const snapshot=()=>Promise.all(['owned_morties','decks','morty_growth','mortydex','challenge_assignments']
+        .map(table=>sql('SELECT * FROM '+table+' ORDER BY 1')));
+    const before=await snapshot();
+    await failCredit(()=>absorb(last));
+    assert.deepEqual(await snapshot(),before);
+    const evolved=(await absorb(last)).body.created;
+    assert.equal(evolved.morty_id,'MortyUnkempt');
+    assert.equal((await absorb(last)).status,404);
+    assert.deepEqual(await sql('SELECT challenge_id,progress FROM challenge_assignments WHERE progress>0'),
+        [{challenge_id:objective,progress:1}]);
+    assert.deepEqual(events,[['p','challenge:complete','[]']]);
+    assert.equal((await claim(objective)).body.reward.quantity,1500);
+    assert.equal((await claim(objective)).status,409);
 });
