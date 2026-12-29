@@ -196,3 +196,17 @@ victories and claims, overlap rejection and rollover during live combat.
 The Android launcher additionally opens a second season after settlement
 and checks live removal, new health, two fresh permit balances, empty
 scores and rejection of the old claim.
+
+## Pending rewards at the end of a raid
+
+Before returning a nonempty `/event/pendingRewards` result, Node checks
+the current calendar after the ranking transaction commits. The same
+event and shard must still be in the reward phase. An expired or
+ambiguous calendar gives an empty result. The read preserves the frozen
+ranks and grants nothing. A separate claim still checks the deadline.
+
+Run `node --test --test-name-pattern=raid.pending.list test/raid.test.js`
+to advance a disposable MariaDB connection to the exact deadline during
+commit. The Android launcher with `--check --events` verifies a live
+pending reward's `event_state_next_timestamp` against the saved end time.
+These checks cover server timing and transport. Unity display remains open.

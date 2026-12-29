@@ -276,6 +276,14 @@ function install(app,pool,start,projectOwned,busy) {
                     return res.json(await grant.commitPayout(pool,payoutDb,payload));
                 }
                 await db.commit();
+                // Freezing the standings can span the last instant of the claim window.
+                if (route==='event/pendingRewards' && payload.result.length) {
+                    const {wire:current} = await event(db);
+                    const [pending] = payload.result;
+                    if (current?.current_state!=='reward' || current.raid_event_id!==pending.event_id ||
+                        current.shard_id!==pending.event_data.shard_id) return res.json({result:[]});
+                    pending.event_data = current;
+                }
                 if (payload instanceof Rejection) return res.status(payload.status).json({error:{code:payload.message}});
                 return res.json(payload);
             } catch (err) {

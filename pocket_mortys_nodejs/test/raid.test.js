@@ -1299,3 +1299,27 @@ for (const first of ['shop','raid']) test('Great Serum shop and raid share the l
     assert.deepEqual(await sql('SELECT product,coins_spent FROM shop_receipts'),
         first==='shop'?[{product:item_id,coins_spent:500}]:[]);
 });
+
+test('raid pending list drops a reward expiring during rank settlement commit',async t=>{
+    const owner=await trainer('LateRaid');
+    await seedScore(owner,100);
+    await rewardPhase();
+    const end=Math.ceil(now/1000)+60;
+    await sql('UPDATE asteroid_events SET ends_at=?',[end*1000]);
+    const db=await env.pool.getConnection();
+    const commit=db.commit.bind(db);
+    t.mock.method(env.pool,'getConnection',async ()=>db,{times:1});
+    t.mock.method(db,'release',()=>{});
+    try {
+        await db.query('SET timestamp=?',[end-1]);
+        t.mock.method(db,'commit',async ()=>{
+            await commit();
+            await db.query('SET timestamp=?',[end]);
+        });
+        const response=await owner.call('event/pendingRewards');
+        assert.equal(response.status,200);
+        assert.deepEqual(response.body.result,[]);
+    } finally { db.destroy(); }
+    assert.deepEqual(await sql('SELECT final_rank,grants FROM asteroid_players'),[{final_rank:1,grants:null}]);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:3}]);
+});
