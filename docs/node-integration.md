@@ -13,7 +13,7 @@ npm.cmd test
 node --test test/integration.test.js
 ```
 
-The fixture creates temporary MariaDB 10.11 containers with loopback ports and in-memory data directories. It imports schema definitions from the Node dump and applies migrations 001 through 012 twice in campaign fixtures. It replaces startup network calls, UDP sockets, background intervals and production listeners. Tests exercise the Express routes on loopback. Some cases deliberately trigger SQL exceptions to prove rollback. Use the test runner totals to distinguish those from failures.
+The fixture creates temporary MariaDB 10.11 containers with loopback ports and in-memory data directories. It imports schema definitions from the Node dump and applies migrations 001 through 013 twice in campaign fixtures. It replaces startup network calls, UDP sockets, background intervals and production listeners. Tests exercise the Express routes on loopback. Some cases deliberately trigger SQL exceptions to prove rollback. Use the test runner totals to distinguish those from failures.
 
 The combined scenario uses a single registered account with synthetic starting XP and funds, four forced successful capture rolls, seeded challenge and event schedules, and fixture room changes. It checks three purchases, four captures, evolution, challenge payout, bot and event entry conflicts, energy, permits, a pass, quest completion and a final player-details reload. It retreats from the trainer and event encounters. The dedicated fixtures test combat, earnings and claims separately.
 
@@ -34,7 +34,7 @@ These are server process settings. The fixtures set them automatically. The opt-
 ## Remaining acceptance checks
 
 * Verify Android 2.41.0 startup and asset loading against Node, then repeat the seven gameplay areas using the isolated emulator. Check displayed prices before enabling Sensational Serum. The automated scenarios do not verify client UI or UDP movement.
-* Exercise two devices for room privacy, reconnects, battle animations and event timers. Test a process restart separately from an SSE reconnect. Live battle state resides in the Node process and cannot resume on a different worker.
+* Exercise two devices for room privacy, reconnects, battle animations and event timers. Repeat process-loss checks on Android. The [wild capture restart test](node-wild.md#worker-restart) covers HTTP and SQL on three successive Node processes. Live battle state resides in the Node process and cannot resume on a different worker.
 * Review guessed multiplayer rules and original-server gaps in the linked feature notes. Retain the tested replacement rules unless stronger evidence becomes available. The feature branches remain local pending write access.
 
 See [Android bootstrap](node-android-bootstrap.md) for isolated server and emulator shell checks and remaining device limits.

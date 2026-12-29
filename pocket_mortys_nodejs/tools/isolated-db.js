@@ -23,7 +23,8 @@ async function createDatabase(growth=true) {
             'mariadb:10.11@sha256:7db29378d4fdab73f8123bbc2b48905c90d1a4b00cf848b028f1e81e623257f2');
         const port = Number(docker('port', container, '3306/tcp').split(':').pop());
         assert.ok(port > 0);
-        pool = mysql.createPool({ host:'127.0.0.1', port, user:'fixture', password, database:'shop_test' });
+        const connection = {host:'127.0.0.1',port,user:'fixture',password,database:'shop_test'};
+        pool = mysql.createPool(connection);
         for (let i=0; ; ++i) {
             try { await pool.query('SELECT 1'); break; }
             catch (err) { if (i >= 100) throw err; await delay(300); }
@@ -33,7 +34,7 @@ async function createDatabase(growth=true) {
         for (const stmt of ddl) await pool.query(stmt);
 
         if (growth) {
-            for (const file of ['001-growth.sql','002-wild-xp.sql','003-trainer.sql','004-bot-xp.sql','005-attack-ap.sql','006-wild-encounters.sql','007-wild-effects.sql','008-challenges.sql','009-arena.sql','010-raids.sql','011-moving.sql','012-dimensions.sql']) {
+            for (const file of ['001-growth.sql','002-wild-xp.sql','003-trainer.sql','004-bot-xp.sql','005-attack-ap.sql','006-wild-encounters.sql','007-wild-effects.sql','008-challenges.sql','009-arena.sql','010-raids.sql','011-moving.sql','012-dimensions.sql','013-encounter-cleanup.sql']) {
                 const sql = readFileSync(require.resolve('../migrations/'+file),'utf8');
                 for (let pass=0;pass<2;pass++) {
                     for (const statement of sql.split(/;\s*(?=CREATE TABLE)/)) await pool.query(statement);
@@ -41,7 +42,7 @@ async function createDatabase(growth=true) {
             }
         }
 
-        return {pool,close};
+        return {pool,close,connection};
     } catch (error) {
         await close();
         throw error;

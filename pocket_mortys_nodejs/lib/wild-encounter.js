@@ -132,6 +132,12 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
                 profile.permits = admission.permits;
             }
             if (hunt) await moving.receipt(db,user,battle_id,admission.update);
+            // A lost process cannot deliver its timeout. Under the account lock,
+            // retire old receipts only if this replacement admission commits.
+            // Event-specific admission checks above retain their own deadlines.
+            await db.execute("UPDATE wild_encounters SET outcome='ABANDONED' "+
+                "WHERE player_id=? AND outcome='ACTIVE' AND updated_at<=NOW()-INTERVAL 181 SECOND AND battle_id<>?",
+                [player,battle_id]);
             check((scheduled || spawns.get(room)?.includes(spawn)) && spawn.state === 'BATTLE');
             return {battle_id,battle_type:hunt ? 'PvMM' : raidRequest ? 'PvRB' : pit ? 'PvA' : bot ? 'PvB' : 'PvWM',
                 meta:pit ? {...admission.response,elo_lose_if_run:10,attacker_win_delta:25,attacker_lose_delta:10,

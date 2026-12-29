@@ -44,7 +44,7 @@ function setupServer({growth = false,challenges = false} = {}) {
         server = require('node:http').createServer(app).listen(0, '127.0.0.1');
         await once(server, 'listening');
         origin = 'http://127.0.0.1:'+server.address().port;
-        Object.assign(env,{pool,origin});
+        Object.assign(env,{pool,origin,connection:database.connection});
     });
 
     after(async () => {
