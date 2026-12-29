@@ -199,6 +199,13 @@ async function verify(content) {
         }
         const session = await read('session:start',true);
         routes.set(session.session_id,base);
+        read.disconnect = async ()=>{
+            await reader.cancel();
+            const {activeSseConnections} = require('../lib/world');
+            for (let i=0;i<100 && activeSseConnections.has(session.player_id);i++)
+                await require('node:timers/promises').setTimeout(25);
+            assert.ok(!activeSseConnections.has(session.player_id),'Disconnected stream still registered');
+        };
         read.assertNoBattle = ()=>assert.ok(!queued.some(frame=>frame.name.startsWith('battle:')),
             'Private battle event reached the neighbor');
         read.assertNoChallenge = ()=>assert.ok(!queued.some(frame=>frame.name==='challenge:complete'),
@@ -237,7 +244,7 @@ async function verify(content) {
         await reconnect.get(peer)();
         await require('./room-encounters').checkRoom(database.pool,session,room,post,streams.get(session),
             reconnect.get(session),streams.get(peer));
-        if (events) await events.verifyEvents(session,post,streams.get(session));
+        if (events) await events.verifyEvents(session,post,streams.get(session),reconnect.get(session));
         if (preview) {
             const path = new URL(manifest.mpdata.url).pathname;
             await preview.compareOffers(content.files.get(path),database.pool,peer,post);

@@ -19,7 +19,7 @@ async function schedule(db) {
     console.log('Three isolated events active for one hour. Test accounts start with 1000 coins and 5 coupons.');
 }
 
-async function verifyEvents(session,post,read) {
+async function verifyEvents(session,post,read,reconnect) {
     const {session_id,player_id} = session;
     const call = (path,fields={})=>post(path,{session_id,...fields});
     const [pit] = (await call('/arena/events/list')).events;
@@ -42,8 +42,16 @@ async function verifyEvents(session,post,read) {
         assert.equal(turn.battle_id,battle_id);
         assert.equal(turn.outcome,'RUN');
     }
-    await battle('/session/battle-boss',{raid_boss_id:raid.boss_id,currency:'permits'},'PvRB');
-    await battle('/arena/battle/bot',{event_id:pit.event_id,use_energy:true,is_tutorial:false},'PvA');
+    const boss = {raid_boss_id:raid.boss_id,currency:'permits'};
+    const arena = {event_id:pit.event_id,use_energy:true,is_tutorial:false};
+    await read.disconnect();
+    await post('/session/battle-boss',{session_id,...boss},409);
+    await post('/arena/battle/bot',{session_id,...arena},409);
+    assert.equal((await call('/session/player-details')).permits,50);
+    assert.equal((await call('/arena/energy/fetch',{event_id:pit.event_id})).energy_amount,5);
+    read = await reconnect();
+    await battle('/session/battle-boss',boss,'PvRB');
+    await battle('/arena/battle/bot',arena,'PvA');
     assert.equal((await call('/arena/energy/fetch',{event_id:pit.event_id})).energy_amount,4);
     const purchase = {player_id,event_id:hunt.event_id,mode_id:hunt.easy_mode.mode_id};
     const paid = await call('/moving-mortys/purchase-pass',purchase);
@@ -52,7 +60,11 @@ async function verifyEvents(session,post,read) {
         assert.deepEqual(await read('moving-mortys:'+phase),paid.update_data);
     }
     await call('/session/join-room',{world_id:String(paid.update_data.dimension)});
+    await read.disconnect();
+    await post('/moving-mortys/battle',{session_id,...purchase},409);
+    read = await reconnect();
     await battle('/moving-mortys/battle',purchase,'PvMM');
+    console.log('Verified disconnected event starts roll back and all three retries reach the new stream');
     const profile = await call('/session/player-details');
     assert.deepEqual([profile.permits,profile.coins,profile.coupons],[49,0,5]);
     console.log('Verified Fight Pit, raid and Moving Mortys listings, live events, entries, retreats and persisted balances');
