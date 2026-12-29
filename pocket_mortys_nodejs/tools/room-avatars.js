@@ -79,7 +79,8 @@ async function verifyAvatars(pool,{session_id,player_id},post,reconnect,moveTo,p
         }
         for (const item_id of items) assert.deepEqual(await call('dispense-item',{item_id}),{item_id});
         const complete = ()=>call('dimensions/dispense-dimension-ftue-rewards',{dimension_id});
-        assert.deepEqual((await complete()).rewards.map(r=>r.player_avatar_id),[avatar]);
+        assert.deepEqual((await complete()).rewards,[{id:avatar,type:'AVATAR',player_avatar_id:avatar,
+            amount:1,amount_received:1}]);
         assert.equal((await profile()).player_avatar_id,selected);
         assert.equal((await select(avatar)).success,true);
         assert.deepEqual((await complete()).rewards,[]);

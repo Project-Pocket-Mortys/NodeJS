@@ -66,7 +66,7 @@ for (const [id,level,items,avatar] of [
     }
     const replies = await Promise.all([complete(id),complete(id)]);
     assert.ok(replies.every(r=>r.status===200));
-    assert.deepEqual(replies.flatMap(r=>r.body.rewards),[{id:avatar,amount:1,type:'AVATAR',player_avatar_id:avatar}]);
+    assert.deepEqual(replies.flatMap(r=>r.body.rewards),[{id:avatar,amount:1,amount_received:1,type:'AVATAR',player_avatar_id:avatar}]);
     assert.equal(await check(id),true);
     assert.equal(await check(id,'t'),false);
     const profile = (await post('player-details')).body;
@@ -234,4 +234,28 @@ test('avatar migration accepts the complete catalog without marking dimension qu
     const profile = (await post('player-details')).body;
     assert.deepEqual(profile.owned_avatars.map(row=>row.player_avatar_id).sort(),[...ids].sort());
     assert.equal(profile.player_avatar_id,'AvatarRickDefault');
+});
+
+for (const mode of ['commit','rollback','outage']) test('first visit avatar confirmation after '+mode,async t=>{
+    await world(6);
+    require('./commit-fault')(t,mode!=='rollback',mode==='outage'?env.pool:null);
+    const response = await complete(6);
+    assert.equal(response.status,mode==='commit'?200:500);
+    const avatar='AvatarDrXenonBloom';
+    const grant={rewards:[{id:avatar,amount:1,amount_received:1,type:'AVATAR',player_avatar_id:avatar}]};
+    if (mode==='commit') assert.deepEqual(response.body,grant);
+    else assert.equal(response.body.rewards,undefined);
+    assert.equal(await check(6),mode!=='rollback');
+    if (mode==='rollback') {
+        assert.deepEqual(await sql('SELECT * FROM dimension_progress'),[]);
+        assert.deepEqual((await complete(6)).body,grant);
+    }
+    const [receipt]=await sql('SELECT completion_receipt FROM dimension_progress');
+    assert.match(receipt.completion_receipt,/^[0-9a-f-]{36}$/);
+    assert.deepEqual((await complete(6)).body,{rewards:[]});
+    assert.deepEqual(await sql('SELECT completion_receipt FROM dimension_progress'),[receipt]);
+    const profile=(await post('player-details')).body;
+    assert.equal(profile.owned_avatars.filter(m=>m.player_avatar_id===avatar).length,1);
+    assert.equal(profile.player_avatar_id,'AvatarRickDefault');
+    assert.equal(await check(6,'t'),false);
 });

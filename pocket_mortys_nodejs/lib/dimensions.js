@@ -1,6 +1,8 @@
 'use strict';
 const {accountAction,inBattle} = require('./evolution');
 const avatars = require('./avatars');
+const {randomUUID} = require('node:crypto');
+const {readReceipt} = require('./commit-receipt');
 const {Rejection} = require('./account');
 
 const worlds = [1,5,15,30,5,10,15].map((min,index)=>({
@@ -77,7 +79,7 @@ async function checkpoints(db) {
     return true;
 }
 
-async function advance(db,user,id,item,battles,parkEnabled) {
+async function advance(db,user,id,item,battles,parkEnabled,onUncertainCommit) {
     const quest = quests.get(id);
     check(quest,400);
     const key = [user.id,id];
@@ -114,9 +116,17 @@ async function advance(db,user,id,item,battles,parkEnabled) {
     if (id===6 && parkEnabled) check(await parkProgress(db,user)===3);
     const rewards = await avatars.award(db,player,quest.avatar);
     if (!tracked) return {rewards};
-    const [saved] = await db.execute('UPDATE dimension_progress SET step=?,completed_at=UTC_TIMESTAMP(6),avatar_id=? '+
-        'WHERE user_id=? AND dimension_id=? AND completed_at IS NULL',[step,quest.avatar,...key]);
+    // A previously owned avatar or a concurrent retry cannot identify this transaction.
+    const receipt = Object.hasOwn(row,'completion_receipt') ? randomUUID() : null;
+    const [saved] = await db.execute('UPDATE dimension_progress SET step=?,completed_at=UTC_TIMESTAMP(6),avatar_id=?'+
+        (receipt ? ',completion_receipt=?' : '')+' WHERE user_id=? AND dimension_id=? AND completed_at IS NULL',
+        [step,quest.avatar,...(receipt ? [receipt] : []),...key]);
     check(saved.affectedRows===1);
+    if (receipt) onUncertainCommit(async pool=>{
+        const confirmed = await readReceipt(pool,'SELECT user_id,dimension_id,avatar_id FROM dimension_progress '+
+            'WHERE completion_receipt=? AND completed_at IS NOT NULL',receipt);
+        return confirmed?.user_id===user.id && confirmed.dimension_id===id && confirmed.avatar_id===quest.avatar;
+    });
     return {rewards};
 }
 
@@ -138,8 +148,8 @@ function install(app,pool,battles,parkEnabled=false) {
             'AND completed_at IS NOT NULL',[user.id,id]);
         return {hasFTUERewardsBeenDispensed:rows.length===1};
     });
-    route('dimensions/dispense-dimension-ftue-rewards',(db,user,body)=>
-        advance(db,user,dimension(body.dimension_id),null,battles,parkEnabled));
+    route('dimensions/dispense-dimension-ftue-rewards',(db,user,body,onUncertainCommit)=>
+        advance(db,user,dimension(body.dimension_id),null,battles,parkEnabled,onUncertainCommit));
     const dispense = accountAction(pool,(db,user,body)=>advance(db,user,owners.get(body.item_id),body.item_id,battles),
         {unauthorized:'NOT_AUTHENTICATED',failure:process.env.PM_NODE_DIMENSIONS==='quests-v1'?'FAILED':'SERVER_ERROR'});
     app.post('/session/dispense-item',(req,res)=>{

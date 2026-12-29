@@ -46,7 +46,7 @@ for (const [id,avatar,items] of [
         await item(name);
     }
     const replies = await Promise.all([grant(id),grant(String(id))]);
-    assert.deepEqual(replies.flatMap(r=>r.rewards),[{id:avatar,amount:1,type:'AVATAR',player_avatar_id:avatar}]);
+    assert.deepEqual(replies.flatMap(r=>r.rewards),[{id:avatar,amount:1,amount_received:1,type:'AVATAR',player_avatar_id:avatar}]);
     assert.deepEqual(await grant(id),{rewards:[]});
     const profile = await post('player-details');
     assert.deepEqual(profile.owned_avatars.map(a=>a.player_avatar_id),['AvatarRickDefault',avatar]);
@@ -103,7 +103,12 @@ test('installing 012 preserves legacy stock and ownership but records only expli
     assert.deepEqual(await done(5),{hasFTUERewardsBeenDispensed:false});
     assert.deepEqual(await grant(5),{rewards:[]});
     assert.deepEqual(await done(5),{hasFTUERewardsBeenDispensed:true});
-    assert.deepEqual(await sql('SELECT step,avatar_id FROM dimension_progress'),[{step:2,avatar_id:'AvatarFrank'}]);
+    const migration = readFileSync(require.resolve('../migrations/027-dimension-receipts.sql'),'utf8');
+    await env.pool.query(migration);
+    await env.pool.query(migration);
+    assert.deepEqual(await grant(5),{rewards:[]});
+    assert.deepEqual(await sql('SELECT step,avatar_id,completion_receipt FROM dimension_progress'),
+        [{step:2,avatar_id:'AvatarFrank',completion_receipt:null}]);
     assert.deepEqual(await sql('SELECT quantity FROM owned_items'),[{quantity:1},{quantity:1}]);
     const profile = await post('player-details');
     assert.deepEqual(profile.owned_avatars.map(a=>a.player_avatar_id),['AvatarRickDefault','AvatarFrank']);

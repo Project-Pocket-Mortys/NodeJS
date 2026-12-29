@@ -308,3 +308,46 @@ and before Express sends the response.
 This exercises the standard quests-v1 profile without the optional park
 battle fixtures. The native dialogue and local save transitions remain
 unverified against Node.
+
+### First-visit counts and lost commit replies
+
+In the PHP research checkout, run this in default WSL with REA 6.8.0
+and the prepared Android 2.41.0 ARM64 split. The Ghidra wrapper checks
+the library SHA-256 before analysis.
+
+```bash
+bash tools/research/rea.sh --version && bash tools/research/rea.sh inspect-artifact .research/android/split_config.arm64_v8a/lib/arm64-v8a/libil2cpp.so --format json > .research/rea-node-avatar-reward.json && bash tools/research/ghidra-targeted.sh "$PWD/.research/ghidra-node-avatar-reward.json" ".*(MPRewardData..(Cast|GetRewardDatasForDictArray|GetResultMessage)|DispenseFTUERewards|MPRewardUI..CreateRewardContent).*" > .research/ghidra-node-avatar-reward.log 2>&1
+```
+
+The DispenseFTUERewards callback at RVA 0x17aa8d0 passes the rewards
+array to MPRewardData.GetRewardDatasForDictArray at 0x165ef50. It
+separately checks AVATAR and player_avatar_id for ownership. Cast at
+0x165e340 reads amount and amount_received into offsets 0x18 and 0x1c.
+See [reward initialization](node-gacha.md#applying-a-pack-in-order).
+Node now reports both counts as one for a newly stored avatar. An
+existing owner or repeated completion still gets an empty array.
+This describes the stored grant. The original count values and the
+quantity display in Unity remain unverified.
+
+Optional MariaDB migration 027 follows 012. It adds a nullable, unique
+completion_receipt to dimension_progress. Existing completions remain
+null. A new completion writes its own UUID in the same transaction as
+the avatar grant, including when an imported avatar already belongs
+to the player. After a lost commit acknowledgement Node discards the
+connection and locks that receipt on a new connection. Only a matching
+user, dimension, avatar and completed status confirm the staged reply.
+An unconfirmed result returns HTTP 500. Query the completion flag and
+reload ownership before retrying. A response lost after commit still
+requires the existing login recovery path. The receipt stays private.
+
+From pocket_mortys_nodejs run
+
+```sh
+node --test test/dimensions.test.js test/baseline-dimensions.test.js test/dimension-restart.test.js
+node tools/android-server.js --check --shop-preview --park-peer-fixture --emulator "$adb" emulator-5616
+```
+
+The database tests cover a commit, rollback, failed confirmation read
+and migration replay over an existing completion. The transport check
+uses isolated peer teams for Anatomy Park and checks all three grants,
+selection, ownership, balances and empty retries.

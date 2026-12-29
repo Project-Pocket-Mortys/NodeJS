@@ -33,7 +33,7 @@ async function award(db,player,avatar) {
     const list = await inventory(db,player);
     if (list.owned.includes(avatar)) return [];
     await append(db,player,list,avatar);
-    return [{id:avatar,type:'AVATAR',amount:1,player_avatar_id:avatar}];
+    return [{id:avatar,type:'AVATAR',amount:1,amount_received:1,player_avatar_id:avatar}];
 }
 
 function validList(ids) {
