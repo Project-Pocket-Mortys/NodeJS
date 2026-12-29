@@ -196,6 +196,15 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
             await db.execute("UPDATE wild_encounters SET outcome='ABANDONED' "+
                 "WHERE player_id=? AND outcome='ACTIVE' AND updated_at<=NOW()-INTERVAL 181 SECOND AND battle_id<>?",
                 [player,battle_id]);
+            // The in-memory reservation cannot see another worker's battle.
+            // Check after mode-specific expiry and stale cleanup so a conflict
+            // rolls back the entire entry, including its wallet and receipt.
+            if (pit || raidRequest || hunt) {
+                const [other] = await db.execute("SELECT 1 FROM wild_encounters "+
+                    "WHERE player_id=? AND outcome='ACTIVE' AND battle_id<>? LIMIT 1 FOR UPDATE",[player,battle_id]);
+                if (other.length) throw new Rejection(409,pit ? 'SENT_INVITE_PENDING' :
+                    hunt ? 'PLAYER_ALREADY_IN_EVENT' : 'FAILED');
+            }
             check((scheduled || spawns.get(room)?.includes(spawn)) && spawn.state === 'BATTLE');
             return {battle_id,battle_type:park ? 'PvCB' : hunt ? 'PvMM' : raidRequest ? 'PvRB' : pit ? 'PvA' : bot ? 'PvB' : 'PvWM',
                 meta:pit ? {...admission.response,elo_lose_if_run:10,attacker_win_delta:25,attacker_lose_delta:10,
