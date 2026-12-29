@@ -78,8 +78,14 @@ async function movement(session,signal,post,openSession,read) {
         msg[18] = x;
         msg[20] = y;
         msg.writeUInt16LE(x===37 ? 0x0a0d : x,16);
+        const previous = positions.get(user.player_id);
         await new Promise((ok,fail)=>socket.send(msg,err=>err?fail(err):ok()));
-        for (let i=0;i<80 && positions.get(user.player_id)?.x!==x;i++) await delay(25);
+        for (let i=0;i<80;i++) {
+            const current = positions.get(user.player_id);
+            if (current!==previous && current?.x===x && current.y===y) break;
+            await delay(25);
+        }
+        assert.notEqual(positions.get(user.player_id),previous);
         assert.equal(positions.get(user.player_id)?.x,x);
         assert.equal(positions.get(user.player_id)?.y,y);
         return Buffer.concat([bytes(user.player_id),msg.subarray(16)]);
@@ -113,7 +119,18 @@ async function movement(session,signal,post,openSession,read) {
     await relay(sender,session,receiver,40,false);
     assert.ok(!positions.has(peer.player_id));
     console.log('Verified bidirectional UDP relay and isolation after transfer, rejoin and leave with',devices.length,'emulators');
-    return {peer,moveTo:(x,y)=>send(sender,session,x,y)};
+    async function checkRotatedMovement(current) {
+        assert.ok(!positions.has(session.player_id));
+        await send(receiver,peer,24);
+        const retired = Buffer.from(packet);
+        retired[18] = 41;
+        retired.writeUInt16LE(41,16);
+        await new Promise((ok,fail)=>sender.send(retired,err=>err?fail(err):ok()));
+        await relay(sender,current,receiver,42,true);
+        const stale = Buffer.concat([bytes(session.player_id),retired.subarray(16)]);
+        assert.ok(!receiver.messages.some(frame=>frame.equals(stale)));
+    }
+    return {peer,moveTo:(x,y)=>send(sender,session,x,y),checkRotatedMovement};
 }
 
 async function verify(content) {
@@ -166,14 +183,20 @@ async function verify(content) {
     const controller = new AbortController();
     const streams = new WeakMap();
     const reconnect = new WeakMap();
+    const loginAgain = new WeakMap();
     async function openSession(username) {
         const base = endpoints[routes.size] ?? origin;
         const registered = await post('/user/register',{username,player_avatar_ids:['AvatarRickDefault']},200,{},base);
         assert.ok(registered.secret);
-        const login = await post('/user/login',{secret:registered.secret,consent_identifier:randomUUID()},200,{},base);
-        const url = new URL(login.session_url);
-        assert.equal(url.origin,'http://localhost:8087');
-        return connect(base,url);
+        async function login() {
+            const response = await post('/user/login',{secret:registered.secret,consent_identifier:randomUUID()},200,{},base);
+            const url = new URL(response.session_url);
+            assert.equal(url.origin,'http://localhost:8087');
+            return connect(base,url);
+        }
+        const trainer = await login();
+        loginAgain.set(trainer,login);
+        return trainer;
     }
     async function connect(base,url,previous) {
         const response = await fetch(base+url.pathname+url.search,
@@ -238,7 +261,7 @@ async function verify(content) {
         assert.equal(room.room_udp_host,udpHost);
         assert.ok(room.wild_morties.length && room.bots.length);
         await post('/session/ping-dynamic',auth);
-        const {peer,moveTo} = await movement(session,controller.signal,post,openSession,streams.get(session));
+        const {peer,moveTo,checkRotatedMovement} = await movement(session,controller.signal,post,openSession,streams.get(session));
         await post('/session/join-room',{session_id:peer.session_id,world_id:'1'});
         // Drop snapshots queued while visiting the other dimension.
         await reconnect.get(peer)();
@@ -254,6 +277,32 @@ async function verify(content) {
         if (events) await require('./event-settlement').settle(database.pool,session,post,streams.get(session),reconnect.get(session),peer);
         await require('./room-evolution').verifyEvolution(database.pool,session,post,reconnect.get(session));
         await require('./room-bot-challenge').verifyBotChallenge(database.pool,session,peer,post,reconnect,moveTo);
+        const before = await post('/session/player-details',auth);
+        const returned = await post('/session/join-room',{...auth,world_id:'1'});
+        const {wild_morty_id} = returned.wild_morties[0];
+        await moveTo(40);
+        await post('/session/battle-wild-morty',{...auth,wild_morty_id});
+        const prior = await streams.get(session)('battle:start');
+        const current = await loginAgain.get(session)();
+        assert.equal(current.player_id,session.player_id);
+        assert.notEqual(current.session_id,session.session_id);
+        await post('/session/battle/ready',{...auth,battle_id:prior.battle_id},401);
+        routes.delete(session.session_id);
+        const fresh = {session_id:current.session_id};
+        const saved = await post('/session/player-details',fresh);
+        for (const key of ['owned_morties','owned_items','coins','coupons','xp'])
+            assert.deepEqual(saved[key],before[key]);
+        const joined = await post('/session/join-room',{...fresh,world_id:'1'});
+        assert.equal(joined.wild_morties.find(m=>m.wild_morty_id===wild_morty_id).state,'WORLD');
+        await checkRotatedMovement(current);
+        await post('/session/battle-wild-morty',{...fresh,wild_morty_id});
+        const read = streams.get(current);
+        const next = await read('battle:start');
+        assert.notEqual(next.battle_id,prior.battle_id);
+        await post('/session/battle/move',{...fresh,battle_id:next.battle_id,type:'RUN',
+            owned_morty_id:next.player.active_owned_morty});
+        assert.equal((await read('battle:turn-result')).battle_id,next.battle_id);
+        console.log('Verified fresh login, retained collection, released opponent and retired UDP session');
         assert.equal(routes.size,2);
         for (const endpoint of endpoints) assert.ok([...routes.values()].includes(endpoint));
         console.log('Verified session HTTP and SSE via',endpoints.length,'emulators');
