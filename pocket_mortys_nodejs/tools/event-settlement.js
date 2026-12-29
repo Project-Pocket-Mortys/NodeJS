@@ -154,8 +154,16 @@ async function settle(pool,{session_id,player_id},post,read,reconnect,peer,peerR
         [now,now,now,eventId]);
     const pendingPit = async ()=>(await call('arena/rewards/pending/list')).result;
     const pendingRaid = async ()=>(await call('event/pendingRewards')).result;
-    assert.equal((await pendingPit())[0].rank,1);
-    assert.equal((await pendingRaid())[0].did_win.did_win,true);
+    const [pendingSeason] = await pendingPit();
+    assert.equal(pendingSeason.rank,1);
+    assert.equal(pendingSeason.event_data.current_phase,'COOLDOWN');
+    const [[season]] = await pool.execute('SELECT ends_at FROM pit_events WHERE event_id=?',[pit.event_id]);
+    assert.equal(Date.parse(pendingSeason.event_data.data_time)+pendingSeason.event_data.phase_time_remaining,season.ends_at);
+    const [pendingBoss] = await pendingRaid();
+    assert.equal(pendingBoss.did_win.did_win,true);
+    assert.equal(pendingBoss.event_data.current_state,'reward');
+    const [[asteroid]] = await pool.execute('SELECT ends_at FROM asteroid_events WHERE event_id=?',[eventId]);
+    assert.equal(Date.parse(pendingBoss.event_data.event_state_next_timestamp),asteroid.ends_at);
     for (const path of ['/arena/rewards/pending/list','/event/pendingRewards']) {
         assert.deepEqual((await post(path,{session_id:peer.session_id})).result,[]);
     }
