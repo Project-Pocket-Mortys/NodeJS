@@ -76,6 +76,22 @@ async function checkRoom(pool,session,room,post,read) {
     console.log('Verified captured lead on a second deck, in-battle rejection and restored starter deck');
     assert.equal(profile.owned_items.find(m=>m.item_id==='ItemMortyChip')?.quantity??0,0);
     console.log('Verified all three room bots, eight wild encounters, one forced capture and the replacement spawn');
+
+    // Replenish the spent chip using only synthetic ingredients on this disposable account.
+    const items = ['ItemSuperchargedBattery','ItemCircuitBoard','ItemTinCan'];
+    for (const item of items) {
+        await pool.execute('INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,?,1)',[player_id,item]);
+    }
+    const recipe = {recipe_id:'RecipeMortyChip'};
+    const receipt = await call('recipe/use',recipe);
+    assert.deepEqual(receipt.owned_items,[...items.map(item_id=>({item_id,quantity:0})),{item_id:'ItemMortyChip',quantity:1}]);
+    assert.deepEqual(receipt.result,{type:3,item_id:'ItemMortyChip',quantity:1,amount:1,amount_received:1});
+    const retry = await post('/session/recipe/use',{session_id,...recipe},409);
+    assert.equal(retry.error.code,'RECIPE_ITEM_NOT_OWNED');
+    const stock = new Map((await call('player-details')).owned_items.map(row=>[row.item_id,row.quantity]));
+    assert.equal(stock.get('ItemMortyChip'),1);
+    for (const item of items) assert.equal(stock.get(item)??0,0);
+    console.log('Verified three-slot chip crafting, exhausted retry and inventory reload');
 }
 async function checkPickup(auth,room,post,read) {
     const {pickup_id,contents} = room.pickups[0];
