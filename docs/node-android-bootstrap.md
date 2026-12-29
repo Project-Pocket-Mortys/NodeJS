@@ -8,7 +8,7 @@ node tools/android-server.js --check --emulator ../../pocket-mortys-php-server/.
 node tools/android-server.js
 ```
 
-The first command verifies all 155 bundle responses, registration, login, session:start, profile, friends, dimensions, room population, ping and loopback UDP. The second adds an Android shell download of mpdata and a bidirectional UDP test. Supply the local adb path and serial on ADB server port 5038. It temporarily reverses TCP 8171 with no rebinding and removes that mapping on completion. Neither command redirects the app.
+The first command verifies all 155 bundle responses, registration, login, session:start, profile, friends, dimensions, room population, ping and loopback UDP. The second routes the first trainer's HTTP, SSE and UDP through an Android shell and downloads mpdata there. The second trainer stays on host loopback. Supply the local adb path and serial on ADB server port 5038. It temporarily reverses TCP 8171 with no rebinding and removes that mapping on completion. Neither command redirects the app.
 
 The third command keeps the fixture alive. Append the same --emulator arguments to enable the movement relay for that session. For a dedicated test installation already configured for localhost ports 8087 and 8089, both TCP ports would need to reach host 8171. Check existing mappings first. The PHP fixture uses host 8149. Leave existing installations and their saves untouched. The local connectivity probe returns 503 once then 204. ADB reverse carries TCP only. The isolated emulator had no route to the advertised UDP host 10.0.2.2. With --emulator the server advertises 127.0.0.1 instead. Unity movement, terms acceptance, cache behavior and gameplay remain unverified.
 
@@ -20,7 +20,7 @@ Only the in-memory manifest changes URLs and cache versions. Manifest/mpdata/spd
 
 ## Movement regression
 
-The check opens two synthetic accounts with live session streams and two host UDP sockets. The receiver registers its address with a 24-byte movement packet. The sender moves at four distinct coordinates. The check verifies the sender player UUID and eight movement bytes in relays at x=37 and x=39. It checks for no matching packet after a direct world transfer at x=38 and after leave-room at x=40, with the sender position recorded in both cases. It also checks that the receiver's old position disappears. Before the fix, x=38 reached the previous room member. This exercises Node on loopback. Two-device UDP routing still needs a separate test.
+The check opens two synthetic accounts with live session streams. By default both UDP sockets run on the host. The receiver registers its address with a 24-byte movement packet. The sender moves at four distinct coordinates. The check verifies the sender player UUID and eight movement bytes in relays at x=37 and x=39. It checks for no matching packet after a direct world transfer at x=38 and after leave-room at x=40, with the sender position recorded in both cases. It also checks that the receiver's old position disappears. Before the fix, x=38 reached the previous room member. This exercises Node on loopback. Use the paired check below to run both sockets on Android.
 
 ## Isolated emulator movement
 
@@ -28,7 +28,19 @@ The emulator option requires a dedicated x86_64 Android emulator with shell acce
 
 The helper accepts exactly 24-byte datagrams on device loopback. It forwards them over a binary ADB shell stream to a dedicated host UDP socket connected to the Node fixture on 127.0.0.1:13001. Replies go to the latest valid sender on device. Use one synthetic client per emulator. This is a test transport. It does not simulate internet UDP packet loss or timing.
 
-In --check mode, toybox nc sends the second synthetic session's movement from inside the emulator. The test checks its position on Node, moves the first player from the host, and compares the returned player UUID and eight movement bytes inside the shell response. The host-only transfer and leave tests then run separately. The helper exits on stream EOF. If interrupted forcibly, inspect the device for the specific temporary movement executable before restarting.
+## Paired Android transport check
+
+Start two dedicated x86_64 API 30 emulators on the same ADB server. Check the serials with adb -P 5038 devices. Both must have device loopback UDP 13001 and reverse TCP 8171 available. Use distinct serials for the two arguments.
+
+```powershell
+node tools/android-server.js --check --events --shop-preview --trading --emulator ../../pocket-mortys-php-server/.research/emulator/sdk/platform-tools/adb.exe emulator-5616 --peer-emulator emulator-5618
+```
+
+The host driver registers one disposable trainer per emulator. A temporary host loopback listener per device sends each HTTP connection through a device TCP socket and that emulator's ADB reverse. Both session streams, including replacement connections, use this path. Each Android shell also runs a separate ephemeral UDP client that sends to its own movement relay. In check mode the helper carries hex over ADB because Windows shell line-ending translation can corrupt raw bytes. The device and server sockets exchange ordinary HTTP and binary UDP. The regression includes carriage return, line feed and byte 26 in movement data.
+
+Both devices fetch mpdata. The host separately checks all 155 bundles. Verify movement in both directions, isolation after transfer, pickup and leave, then bring the observer back and replace its stream to discard prior snapshots. During capture the owner opens a new stream before closing the old one. The test requires the previous connection to end, the new one to receive the private result and both trainers to see the same public replacement. The observer must receive no private battle frames through that update.
+
+The launcher removes its own temporary reverse and helper on shutdown. Check adb reverse --list per device after an interruption. The check leaves the game app, app saves and the existing 8087 and 8089 routes alone. Real Android client rendering, controls, reconnect strategy and purchase price display remain open.
 
 ## Optional event rehearsal
 
@@ -45,4 +57,4 @@ Add --trading to exercise [friend trades](node-trading.md) with two synthetic ac
 
 Only --events sets up Fight Pit, Killer Asteroid and a MortyBacterium hunt on the launcher's disposable database. It gives new synthetic accounts 1,000 coins and five coupons by changing column defaults inside that database. These are fixture funds. Standard registration, migration defaults and existing saves stay unchanged. Events start at database time and take entries for one hour. Fight Pit and the raid then allow five minutes of grace, a minute for cleanup and one hour for claims. Moving Mortys allows an hour of grace after the first hour. Stop the launcher to discard the fixture.
 
-The automated run uses a single registered trainer and a real session stream. It compares HTTP listings with active events, enters the raid and Fight Pit, buys the easy pass twice to verify retry behavior, follows its teleport to the advertised world and enters the hunt. It verifies the private battle IDs and retreat results and checks four energy, 49 permits, zero coins and five coupons. The driver uses host HTTP and SSE even with --emulator. The emulator shell verifies asset download and UDP relay. Client rendering, navigation and combat animations remain separate acceptance checks.
+The event sequence uses the first trainer and its current session stream. It compares HTTP listings with active events, enters the raid and Fight Pit, buys the easy pass twice to verify retry behavior, follows its teleport to the advertised world and enters the hunt. It verifies the private battle IDs and retreat results and checks four energy, 49 permits, zero coins and five coupons. The host driver uses the configured session transport for event calls and SSE. Client rendering, navigation and combat animations remain separate acceptance checks.

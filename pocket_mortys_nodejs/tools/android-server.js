@@ -156,6 +156,7 @@ async function verify(content) {
     console.log('Verified all 155 local Android bundle responses');
     const controller = new AbortController();
     const streams = new WeakMap();
+    const reconnect = new WeakMap();
     async function openSession(username) {
         const base = endpoints[routes.size] ?? origin;
         const registered = await post('/user/register',{username,player_avatar_ids:['AvatarRickDefault']},200,{},base);
@@ -163,6 +164,9 @@ async function verify(content) {
         const login = await post('/user/login',{secret:registered.secret,consent_identifier:randomUUID()},200,{},base);
         const url = new URL(login.session_url);
         assert.equal(url.origin,'http://localhost:8087');
+        return connect(base,url);
+    }
+    async function connect(base,url,previous) {
         const response = await fetch(base+url.pathname+url.search,
             {signal:AbortSignal.any([controller.signal,AbortSignal.timeout(90000)])});
         assert.equal(response.status,200);
@@ -186,7 +190,19 @@ async function verify(content) {
         }
         const session = await read('session:start',true);
         routes.set(session.session_id,base);
-        streams.set(session,read);
+        read.assertNoBattle = ()=>assert.ok(!queued.some(frame=>frame.name.startsWith('battle:')),
+            'Private battle event reached the neighbor');
+        const owner = previous ?? session;
+        assert.equal(session.session_id,owner.session_id);
+        assert.equal(session.player_id,owner.player_id);
+        streams.set(owner,read);
+        reconnect.set(owner,async ()=>{
+            await connect(base,url,owner);
+            const closed = async ()=>{ while (!(await reader.read()).done) {} };
+            await Promise.race([closed(),require('node:timers/promises').setTimeout(5000,null,{ref:false})
+                .then(()=>assert.fail('Superseded stream remained open'))]);
+            return streams.get(owner);
+        });
         assert.equal(session.ping_url,'http://localhost:8087/session/ping-dynamic');
         return session;
     }
@@ -205,7 +221,11 @@ async function verify(content) {
         assert.ok(room.wild_morties.length && room.bots.length);
         await post('/session/ping-dynamic',auth);
         const peer = await movement(session,content,post,openSession,streams.get(session));
-        await require('./room-encounters').checkRoom(database.pool,session,room,post,streams.get(session));
+        await post('/session/join-room',{session_id:peer.session_id,world_id:'1'});
+        // Drop snapshots queued while visiting the other dimension.
+        await reconnect.get(peer)();
+        await require('./room-encounters').checkRoom(database.pool,session,room,post,streams.get(session),
+            reconnect.get(session),streams.get(peer));
         if (events) await events.verifyEvents(session,post,streams.get(session));
         if (preview) {
             const path = new URL(manifest.mpdata.url).pathname;

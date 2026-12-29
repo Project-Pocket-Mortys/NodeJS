@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 
 // Exercise the production room generator with an isolated account and a recorded UDP position.
-async function checkRoom(pool,session,room,post,read) {
+async function checkRoom(pool,session,room,post,read,reconnect,neighbor) {
     const {session_id,player_id} = session;
     const call = (path,fields={})=>post('/session/'+path,{session_id,...fields});
     const tiles = [...room.bots,...room.wild_morties].map(m=>m.placement.join(','));
@@ -18,6 +18,7 @@ async function checkRoom(pool,session,room,post,read) {
             const [row] = await pool.execute('UPDATE wild_encounters SET next_roll=0 WHERE battle_id=? AND player_id=?',
                 [battle_id,player_id]);
             assert.equal(row.affectedRows,1);
+            read = await reconnect();
             await call('battle/ready',{battle_id});
         }
         await call('battle/move',{battle_id,owned_morty_id,...(capture?
@@ -50,6 +51,13 @@ async function checkRoom(pool,session,room,post,read) {
     do { replacement = await read('room:wild-morty-added'); }
     while (original.has(replacement.wild_morty_id));
     assert.ok(replacement.wild_morty_id && !Object.hasOwn(replacement,'is_shiny'));
+    assert.equal((await neighbor('room:wild-morty-removed')).wild_morty_id,target.wild_morty_id);
+    let seen;
+    do { seen = await neighbor('room:wild-morty-added'); }
+    while (original.has(seen.wild_morty_id));
+    assert.deepEqual(seen,replacement);
+    neighbor.assertNoBattle();
+    console.log('Verified mid-battle SSE replacement and private capture with a same-room observer');
     const rejoined = await call('join-room',{world_id:room.world_id});
     assert.equal(rejoined.wild_morties.length,8);
     assert.ok(!rejoined.wild_morties.some(m=>m.wild_morty_id===target.wild_morty_id));
