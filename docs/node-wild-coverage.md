@@ -157,6 +157,35 @@ For manual tests append `--wild-fixture $peer` to the interactive
 changes only the wild roster selection. It does not supply the level,
 chip or capture roll used by the automated check.
 
+## Capturing each world roster
+
+From `pocket_mortys_nodejs`, run the following with a local peer checkout
+containing the pinned revision above. The normal suite uses a synthetic
+sample of eight species per world when the variable is absent.
+
+```powershell
+$env:PM_TEST_PEER_REPO = (Resolve-Path 'C:\path\to\Pocket-Mortys-RE-Online').Path
+try { node --test test/wild-roster-capture.test.js }
+finally { Remove-Item Env:PM_TEST_PEER_REPO }
+```
+
+One disposable account visits all seven worlds in order. The fixture sets
+trainer level 30, supplies 15 coupons and replenishes chips in batches of
+ten. It cycles the roster picker through each division and species and sets
+the saved capture roll to zero. The peer lists contain 132, 110, 109, 80,
+95, 40 and 13 entries. This gives 579 catches across 405 distinct species.
+Repeated species must get separate owned IDs. The trainer buys 100 more
+slots at 350, 450 and 550 owned Mortys, ending with 580 including the starter
+and zero coupons.
+
+Each encounter uses the HTTP start, ready and move handlers. A loopback
+SSE stream checks chip balances, the captured Morty, removal of the old
+spawn and the next replacement. After each world, player details must
+match every stored reward, the starter deck and caught Mortydex entries.
+The database must link each catch to a distinct saved row. These checks
+exercise the server with controlled draws. They do not establish original
+spawn probabilities, capture rates or Unity rendering.
+
 ## Encounters with no direct damage moves
 
 The peer comparison executes an opening move for each of 40,500
