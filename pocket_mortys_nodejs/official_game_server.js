@@ -8265,19 +8265,15 @@ app.post('/arena/rewards/pending/list', async (req, res) => {
 });
 
 
+// The baseline dump marks Killer Asteroid as is_raid=0 but supplies a boss ID.
+const legacyHuntFilter = "is_raid = 0 AND (boss_id IS NULL OR boss_id = '')";
+
 app.post('/moving-mortys/events/list', async (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Vary', 'Accept-Encoding');
-	
-	 const player_id = String(req.body.player_id || "");
 
     try {
-		// Send the claimed reward once in battle.
-        await sendPrivateSSE(player_id, "moving-mortys:claimed-reward", {
-            player_id: player_id,
-        });
-		
         const [rows] = await pool.execute(`
             SELECT
                 event_id,
@@ -8285,7 +8281,7 @@ app.post('/moving-mortys/events/list', async (req, res) => {
                 current_state,
                 event_state_next_timestamp
             FROM events
-            WHERE current_state IN ('build_up', 'active')
+            WHERE ${legacyHuntFilter} AND current_state IN ('build_up', 'active')
             ORDER BY event_state_next_timestamp ASC
         `);
 
@@ -8386,7 +8382,7 @@ app.post('/moving-mortys/purchase-pass', async (req, res) => {
         const [rows] = await pool.execute(
             `SELECT *
              FROM events
-             WHERE event_id = ?
+             WHERE event_id = ? AND ${legacyHuntFilter}
              LIMIT 1`,
             [eventId]
         );

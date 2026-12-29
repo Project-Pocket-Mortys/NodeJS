@@ -2,6 +2,16 @@
 
 Use migrations 001 through 011 on a disposable database with PM_NODE_GROWTH=campaign-v1 and PM_NODE_MOVING=hunt-v1. Use a new campaign trainer. PM_NODE_CHALLENGES=rotate-v1 optionally counts pass payments. No event is installed by default.
 
+## Default server compatibility
+
+With hunt-v1 disabled, POST /moving-mortys/events/list reads the legacy events table. A calendar read previously sent moving-mortys:claimed-reward to the supplied player ID even with an empty calendar. That message clears the hunt on Android. Calendar reads now send no reward frames. The [winning turn contract](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/moving-mortys.md) still applies in hunt-v1.
+
+In pocket_mortys.sql the Killer Asteroid and MortyMiami rows both have is_raid set to zero. Only the asteroid has a boss_id. The legacy calendar and pass lookup exclude marked raids and rows with a nonempty boss_id. The legacy pass response remains a preview without a debit or durable pass. Use hunt-v1 for playable encounters.
+
+Run `node --test test/moving-calendar.test.js test/moving.test.js test/moving-restart.test.js` from pocket_mortys_nodejs. The default fixture checks repeated calendar reads against an open SSE connection, active and upcoming events and pass lookup without campaign migrations. The campaign tests check the separate winning notification, stored damage and recovery after interruption.
+
+## Isolated hunt schedule
+
 This SQL starts a local event immediately, opens grace after an hour and ends after two hours. All times are UTC Unix seconds. Supply unique IDs and avoid overlapping windows.
 
 ```sql
