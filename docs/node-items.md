@@ -62,3 +62,26 @@ See [Mega Seed evidence and reward tests](node-mega-seeds.md) for the remaining 
 ## Interrupted world item use
 
 See [inventory recovery](node-crafting.md#interrupted-inventory-changes) for optional migration 023, commit verification and retry behavior. Check the target and stack on reload before repeating a request.
+
+## Healing an older active party
+
+An all-fainted party cannot be saved by the deck editor. Previously
+`POST /session/heal` treated a valid [older UUID list](node-evolution.md#loading-and-repairing-older-single-id-and-comma-separated-slots)
+as an empty deck, leaving no living member to save. Node now uses the
+same UUID syntax as the profile for these slots. It verifies the selected
+slot and its original text under lock, then requires one exact owned row
+per member before restoring HP and AP. It returns the members in saved
+order and leaves the deck text unchanged. Battle entry, deck activation
+and collection changes retain their existing checks.
+
+Missing or empty slots still return 400 DECK_EMPTY. Invalid members,
+duplicates, ambiguous ownership and parties over five return 409 FAILED
+without a partial heal. The trainer fields in the successful reply come
+from the locked account so a concurrent victory committed before that
+lock is reflected in the level, XP, bounds and streak.
+
+Run `node --test test/evolution.test.js test/legacy-capture.test.js` from
+the server directory. The tests exercise a fully fainted party, a reserve
+in storage, an unrelated trainer, malformed members and a trainer update
+between the initial lookup and the account lock. These are Node save
+compatibility decisions. No database migration is required.

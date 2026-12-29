@@ -35,7 +35,7 @@ if (android) android.install(app);
 // Helper functions (assuming defined in scope)
 const mortyReward = require('./lib/morty-reward');
 const legacyTurn = require('./lib/legacy-turn');
-const {parseIdList, activeParty, parseDeckArray, profileDeck, legacyBattleParty} = require('./lib/party');
+const {parseIdList, activeParty, parseDeckArray, legacyDeckIds, maxPartySize, profileDeck, legacyBattleParty} = require('./lib/party');
 const toBool = (val) => val === true || val === 1 || String(val).toLowerCase() === 'true';
 
 // ---------------- 1. DATABASE CONFIGURATION ----------------
@@ -5007,15 +5007,20 @@ app.post('/session/heal', async (req, res) => {
     };
 
     const decodeOwnedIds = raw => {
-        try { return parseDeckArray(raw).map(String).filter(Boolean); }
-        catch { return []; }
+        if (!raw) return [];
+        let ids;
+        try { ids = parseDeckArray(raw); }
+        catch { ids = legacyDeckIds(raw); }
+        if (ids.length>maxPartySize || ids.some(id=>typeof id!=='string' || !id.trim()) ||
+            new Set(ids).size!==ids.length) throw new Rejection(409,'FAILED');
+        return ids;
     };
 
     let connection, release;
 
     try {
         // 1) Fetch User by session_id
-        const [users] = await pool.execute('SELECT * FROM users WHERE session_id = ? LIMIT 1', [session_id]);
+        const [users] = await pool.execute('SELECT player_id,active_deck_id FROM users WHERE session_id = ? LIMIT 1', [session_id]);
         const user = users[0];
 
         if (!user) {
@@ -5056,20 +5061,21 @@ app.post('/session/heal', async (req, res) => {
             owner.state === 'BATTLE' || inBattle(Battles,player_id)) throw new Rejection(409,'FAILED');
         await wild.checkEventParty(connection,player_id);
         const [lockedDecks] = await connection.execute(
-            'SELECT owned_morty_ids FROM decks WHERE player_id=? AND deck_id=? FOR UPDATE',
+            'SELECT player_id,owned_morty_ids FROM decks WHERE player_id=? AND deck_id=? FOR UPDATE',
             [player_id,active_deck_id]);
-        if (lockedDecks.length !== 1 || lockedDecks[0].owned_morty_ids !== deck.owned_morty_ids) {
+        if (lockedDecks.length !== 1 || lockedDecks[0].player_id !== player_id ||
+            lockedDecks[0].owned_morty_ids !== deck.owned_morty_ids) {
             throw new Rejection(409,'FAILED');
         }
         const placeholders = ownedIds.map(() => '?').join(',');
 
         // 3a) Fetch current morties to read their JSON attacks_array
         const [rowsToHeal] = await connection.execute(
-            `SELECT * FROM owned_morties WHERE player_id = ? AND owned_morty_id IN (${placeholders}) FOR UPDATE`,
-            [player_id, ...ownedIds]
+            `SELECT * FROM owned_morties WHERE owned_morty_id IN (${placeholders}) ORDER BY id FOR UPDATE`,
+            ownedIds
         );
 
-        if (new Set(ownedIds).size !== ownedIds.length || rowsToHeal.length !== ownedIds.length ||
+        if (rowsToHeal.length !== ownedIds.length ||
             rowsToHeal.some(row => row.player_id !== player_id || !ownedIds.includes(row.owned_morty_id)) ||
             new Set(rowsToHeal.map(row => row.owned_morty_id)).size !== ownedIds.length) {
             throw new Rejection(409,'FAILED');
@@ -5103,6 +5109,9 @@ app.post('/session/heal', async (req, res) => {
         `;
         const [morties] = await connection.execute(sqlMorties, [player_id, ...ownedIds, ...ownedIds]);
         await trading.projectReservations(connection,player_id,morties);
+        // A trainer victory can commit between the initial lookup and the account lock.
+        const [[trainer]] = await connection.execute(
+            'SELECT username,player_avatar_id,level,xp,streak,xp_lower,xp_upper FROM users WHERE id=?',[owner.id]);
         await connection.commit();
 
         // 5) Build owned_morties array maintaining deck order
@@ -5144,15 +5153,15 @@ app.post('/session/heal', async (req, res) => {
 
         // 6) Output Player payload
         const player = {
-            player_id: String(user.player_id),
-            username: String(user.username),
-            player_avatar_id: String(user.player_avatar_id),
-            level: Number(user.level),
-            xp: Number(user.xp),
-            streak: Number(user.streak || 0),
+            player_id: player_id,
+            username: String(trainer.username),
+            player_avatar_id: String(trainer.player_avatar_id),
+            level: Number(trainer.level),
+            xp: Number(trainer.xp),
+            streak: Number(trainer.streak || 0),
             owned_morties: owned_morties,
-            xp_lower: Number(user.xp_lower || 0),
-            xp_upper: Number(user.xp_upper || 0),
+            xp_lower: Number(trainer.xp_lower || 0),
+            xp_upper: Number(trainer.xp_upper || 0),
             tags: []
         };
 

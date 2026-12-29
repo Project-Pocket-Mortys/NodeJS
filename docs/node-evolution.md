@@ -117,9 +117,11 @@ saved and then replaces the target across all three slots.
 
 Run `node tools/android-server.js --check --default-capture --emulator "$adb" emulator-5616`
 on the disposable launcher. After the starter catches a reserve, the check
-stages the two IDs as comma-separated text, reloads the ordered profile,
-checks that storage is unchanged, saves the deck explicitly and exercises
-a forced switch into the captured reserve.
+stages the two IDs as comma-separated text, reloads the ordered profile
+and faints both members. It verifies that the editor rejects a defeated
+party, heals both members without changing the saved deck text, then
+saves the deck explicitly and switches into the captured reserve after
+Struggle recoil.
 
 ## Interrupted collection changes
 

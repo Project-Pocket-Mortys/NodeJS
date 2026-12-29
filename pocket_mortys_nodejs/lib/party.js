@@ -29,16 +29,21 @@ function parseDeckArray(value) {
 
 const maxPartySize = 5;
 
-// Display older TEXT slots only when every UUID has one exact owner.
-// Never use this fallback to authorize a party or rewrite its references.
-async function profileDeck(db,player,value) {
-    try { return parseDeckArray(value); } catch {}
+// Syntax only. Callers must verify exact ownership before using these IDs.
+// Do not use this fallback to authorize battle entry or rewrite deck references.
+function legacyDeckIds(value) {
     const raw = String(value).trim();
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     const ids = raw.startsWith('"') && raw.endsWith('"')
         ? [raw.slice(1,-1)] : raw.split(',').map(id=>id.trim());
     if (ids.length>maxPartySize || ids.some(id=>!uuid.test(id)) || new Set(ids).size!==ids.length)
         throw new Rejection(409,'FAILED');
+    return ids;
+}
+
+async function profileDeck(db,player,value) {
+    try { return parseDeckArray(value); } catch {}
+    const ids = legacyDeckIds(value);
     const [members] = await db.query('SELECT player_id,owned_morty_id FROM owned_morties WHERE owned_morty_id IN (?)',[ids]);
     const found = new Set(members.map(m=>m.owned_morty_id));
     if (members.length!==ids.length || members.some(m=>m.player_id!==player) || ids.some(id=>!found.has(id)))
@@ -109,4 +114,4 @@ async function legacyBattleParty(db,playerId,deckId,{allowFallback=true}={}) {
     return {team,activeOwnedMorty:lead.owned_morty_id,captureDeck,partyRows:partyRows(team)};
 }
 
-module.exports = {tradeLocked,requireUnreserved,requireBattleParty,maxPartySize, parseIdList, activeParty, parseDeckArray, profileDeck, partyRows, legacyBattleParty};
+module.exports = {tradeLocked,requireUnreserved,requireBattleParty,maxPartySize, parseIdList, activeParty, parseDeckArray, legacyDeckIds, profileDeck, partyRows, legacyBattleParty};

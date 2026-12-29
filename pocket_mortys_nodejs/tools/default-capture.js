@@ -113,9 +113,16 @@ module.exports = async function verify(pool,session,post,read,login) {
     assert.deepEqual(older.decks.find(d=>d.deck_id===deck_id).owned_morty_ids,owned_morty_ids);
     assert.deepEqual(older.owned_morties.map(m=>m.owned_morty_id),owned_morty_ids);
     assert.equal(await slot(),legacy);
+    await pool.execute('UPDATE owned_morties SET hp=0 WHERE player_id=?',[player_id]);
+    await call('deck/edit',{deck_id,owned_morty_ids},409);
+    const healed=await call('heal');
+    const restored=older.owned_morties.map(m=>({...m,hp:m.hp_stat,
+        owned_attacks:m.owned_attacks.map(a=>({...a,pp:a.pp_stat}))}));
+    assert.deepEqual(healed.owned_morties,restored);
+    assert.equal(await slot(),legacy);
     await call('deck/edit',{deck_id,owned_morty_ids});
     assert.deepEqual(JSON.parse(await slot()),owned_morty_ids);
-    console.log('Verified older two-member profile and explicit deck repair after capture');
+    console.log('Verified older two-member profile, full-party revival and explicit deck repair after capture');
     // Exercise Struggle against a second spawn on this disposable account.
     // Recoil should force a switch before the opponent can counterattack.
     const exhausted = lead.owned_attacks.map(a=>({...a,pp:0}));
@@ -174,7 +181,7 @@ module.exports = async function verify(pool,session,post,read,login) {
     const fresh = await login();
     assert.notEqual(fresh.session_id,session_id);
     const saved = await post('/session/player-details',{session_id:fresh.session_id});
-    assert.deepEqual(saved.owned_morties.find(m=>m.owned_morty_id===caught.owned_morty_id),caught);
+    assert.deepEqual(saved.owned_morties.find(m=>m.owned_morty_id===caught.owned_morty_id),restored[1]);
     assert.deepEqual(saved.decks.find(d=>d.deck_id===saved.active_deck_id).owned_morty_ids,reordered);
     assert.deepEqual(saved.owned_morties.filter(m=>m.owned_morty_id===stored.owned_morty.owned_morty_id),[stored.owned_morty]);
     console.log('Verified replacement rejection, same-turn retry, storage capture after a deck reorder and reload');

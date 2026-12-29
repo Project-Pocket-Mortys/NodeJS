@@ -497,3 +497,66 @@ test('legacy profile fallback rejects ambiguous, unowned and malformed lists wit
         assert.deepEqual(await snapshot(),before);
     }
 });
+
+test('a fainted legacy party can heal in saved order before the first explicit edit',async ()=>{
+    const raw=spare+', '+target;
+    await query('UPDATE decks SET owned_morty_ids=? WHERE deck_id=0',[raw]);
+    await query('UPDATE owned_morties SET hp=0');
+    await rejectDeck(()=>edit([spare,target],0));
+    const response=await post('heal');
+    assert.equal(response.status,200);
+    assert.deepEqual(response.body.owned_morties.map(m=>m.owned_morty_id),[spare,target]);
+    for (const m of response.body.owned_morties) {
+        assert.equal(m.hp,50);
+        assert.ok(m.owned_attacks.length===2 && m.owned_attacks.every(a=>a.pp===a.pp_stat && a.pp>0));
+    }
+    const profile=await details();
+    assert.deepEqual(profile.owned_morties.slice(0,2),response.body.owned_morties);
+    assert.equal(profile.owned_morties[2].hp,0);
+    assert.equal((await query('SELECT hp FROM owned_morties WHERE owned_morty_id=?',[other]))[0].hp,0);
+    assert.equal((await query('SELECT owned_morty_ids FROM decks WHERE deck_id=0'))[0].owned_morty_ids,raw);
+    assert.equal((await edit([spare,target],0)).status,200);
+    assert.equal((await activate(0)).status,200);
+    for (const value of [target,JSON.stringify(target)]) {
+        await query('UPDATE decks SET owned_morty_ids=? WHERE deck_id=0',[value]);
+        await query('UPDATE owned_morties SET hp=0');
+        assert.deepEqual((await post('heal')).body.owned_morties.map(m=>m.owned_morty_id),[target]);
+    }
+});
+
+test('healing never drops malformed deck entries or accepts ambiguous members',async ()=>{
+    for (const raw of [target+',',target+','+other,target+','+target,JSON.stringify([target,'']),
+        JSON.stringify([[target]]),JSON.stringify([target,null]),JSON.stringify(target+','+spare)]) {
+        await query('UPDATE decks SET owned_morty_ids=? WHERE deck_id=0',[raw]);
+        const before=await snapshot();
+        assert.ok([400,409].includes((await post('heal')).status),raw);
+        assert.deepEqual(await snapshot(),before);
+    }
+    await query('UPDATE decks SET owned_morty_ids=? WHERE deck_id=0',[target]);
+    await query('UPDATE owned_morties SET owned_morty_id=? WHERE owned_morty_id=?',[target,other]);
+    const before=await snapshot();
+    assert.equal((await post('heal')).status,409);
+    assert.deepEqual(await snapshot(),before);
+});
+
+test('healing returns trainer advancement committed before the account lock',async t=>{
+    const acquire=env.pool.getConnection.bind(env.pool);
+    let advanced=false;
+    t.mock.method(env.pool,'getConnection',async ()=>{
+        const db=await acquire();
+        const execute=db.execute.bind(db);
+        t.mock.method(db,'execute',async (statement,...args)=>{
+            if (!advanced && /FROM users .*FOR UPDATE/i.test(statement)) {
+                await query('UPDATE users SET level=3,xp=315,xp_lower=300,xp_upper=600,streak=2');
+                advanced=true;
+            }
+            return execute(statement,...args);
+        });
+        return db;
+    });
+    const response=await post('heal');
+    assert.ok(advanced);
+    assert.equal(response.status,200);
+    const {level,xp,xp_lower,xp_upper,streak}=response.body;
+    assert.deepEqual([level,xp,xp_lower,xp_upper,streak],[3,315,300,600,2]);
+});
