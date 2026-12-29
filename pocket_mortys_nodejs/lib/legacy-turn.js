@@ -110,7 +110,8 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
             result.reward = mixed
                 ? await settleBot(db,user,row,active,inputs,battle,enemy,project,award,actions)
                 : {xp_datas:await award.morty(db),player_xp_datas:await award.trainer(db,user)};
-        } else if (inputs && hp===0) {
+        } else if (mixed && hp===0) {
+            // Completion belongs to the trainer even when the last fighter predates growth records.
             const reserve = battle.player.owned_morties.some(m=>m!==active &&
                 (m===item?.target ? result.snapshot.hp : m.hp)>0);
             if (!reserve) {

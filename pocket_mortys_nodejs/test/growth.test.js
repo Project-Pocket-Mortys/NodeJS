@@ -355,6 +355,50 @@ for (const enrolled of [true,false]) test('mixed bot loss checks trainer enrollm
     assert.deepEqual(await credits(),enrolled ? {BattleCompletePvP:1} : {});
 });
 
+test('a legacy lead knockout with a living reserve leaves trainer completion pending',async()=>{
+    const f=await botFixture([{owned_morty_id:randomUUID(),morty_id:'MortyDefault',level:5,hp:30}],async()=>{
+        const [lead]=await query('SELECT * FROM owned_morties');
+        await query('DELETE FROM morty_growth');
+        await query('UPDATE owned_morties SET hp=1');
+        const bench=randomUUID();
+        await query('INSERT INTO owned_morties (player_id,owned_morty_id,morty_id,hp,hp_stat,level,xp,attacks_array) '+
+            'VALUES (?,?,?,20,20,5,125,?)',[lead.player_id,bench,'MortyDefault',lead.attacks_array]);
+        await query('UPDATE decks SET owned_morty_ids=?',[JSON.stringify([lead.owned_morty_id,bench])]);
+    });
+    await assign('weekly','ChallengePvPComplete50','ChallengePvPWin');
+    assert.equal((await f.move()).status,200);
+    assert.equal(f.events.at(-1)[1].outcome,'FORCE_SWITCH');
+    assert.deepEqual(await credits(),{});
+    assert.equal((await f.move('RUN')).status,200);
+    assert.deepEqual(await credits(),{});
+});
+
+test('legacy fighter loss completes the enrolled trainer objective once after rollback',async()=>{
+    const f=await botFixture([{owned_morty_id:randomUUID(),morty_id:'MortyDefault',level:5,hp:30}],async()=>{
+        await query('DELETE FROM morty_growth');
+        await query('UPDATE owned_morties SET hp=1');
+    });
+    await assign('weekly','ChallengePvPComplete50','ChallengePvPWin');
+    await query("UPDATE challenge_assignments SET progress=49 WHERE tag='BattleCompletePvP'");
+    await query("CREATE TRIGGER reject_loss BEFORE UPDATE ON challenge_assignments FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try {
+        assert.equal((await f.move()).status,500);
+        assert.deepEqual(await credits(),{BattleCompletePvP:49});
+        assert.deepEqual(await query('SELECT hp FROM owned_morties'),[{hp:1}]);
+        assert.equal((await persistedAttacks())[0].pp,12);
+        assert.deepEqual(f.events,[]);
+    } finally { await query('DROP TRIGGER reject_loss'); }
+    assert.equal((await f.move()).status,200);
+    assert.equal((await f.move()).status,404);
+    assert.deepEqual(await credits(),{BattleCompletePvP:50});
+    assert.deepEqual(await query('SELECT hp,xp FROM owned_morties'),[{hp:0,xp:200}]);
+    assert.equal((await persistedAttacks())[0].pp,11);
+    assert.deepEqual(await query('SELECT * FROM bot_xp_awards'),[]);
+    assert.equal(f.events.filter(([name])=>name==='challenge:complete').length,1);
+    assert.equal(f.events.at(-1)[1].outcome,'LOSE');
+    assert.deepEqual(f.foreign,[]);
+});
+
 test('bot retreats award neither trainer nor Morty XP',async () => {
     const {move} = await botFixture();
     assert.equal((await move('RUN')).status,200);

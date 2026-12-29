@@ -192,6 +192,20 @@ profile after reload matches the private result. A repeated attack earns
 no further award. These tests use a disposable database and simulated
 stream callbacks. Android playback remains unverified.
 
+### Completion credit on a mixed party
+
+With growth and rotating challenges enabled and campaign bots off, an
+enrolled trainer earns BattleCompletePvP on a final loss even if the
+last fighter predates growth records. This applies the same trainer
+eligibility check as a win. A living reserve means the battle continues.
+A retreat grants no completion. This is the replacement challenge rule.
+
+Run `node --test test/growth.test.js`. The loss fixture starts at 49 of
+50 completions and forces the challenge write to fail. HP, AP and progress
+roll back together. A retry consumes one AP, records the knockout and
+sends one private completion alert. A stale retry grants nothing. The
+reserve fixture checks a forced switch followed by retreat.
+
 ## Campaign room bots on older accounts
 
 With both campaign switches enabled, an older trainer can fight the same
