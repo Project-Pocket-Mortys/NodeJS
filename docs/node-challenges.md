@@ -10,7 +10,7 @@ The [PHP comparison and Android evidence](https://github.com/Project-Pocket-Mort
 * Wild starts, wins and successful captures count separately. A spent chip also counts as an item use, including a failed capture. Party and battle item uses, successful crafts and completed evolutions count on commit.
 * Morty levels count by levels gained. Enrolled trainers receive bot completion credit on a win or loss with a verified actor and win credit on victory. Retreat gives no credit. The weekly trainer objective requires enrollment and level 95 or below when drawn.
 * The daily ChallengeFriend objective pays two Great Serums on a separate claim after one approved friendship. See the [PHP policy and Android claim evidence](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/challenge-claims.md). Existing boards stay fixed until rotation.
-* [Arena assignments](node-fight-pit.md) require a playable event at draw time. See [trainer battles](node-bots.md) for opt-in combat and victory awards.
+* [Arena assignments](node-fight-pit.md) require a playable event at draw time and are available to older accounts without a trainer XP record. See [trainer battles](node-bots.md) for opt-in combat and victory awards.
 
 ## Last eligible trainer week
 

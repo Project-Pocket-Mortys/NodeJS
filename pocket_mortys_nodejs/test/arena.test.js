@@ -340,7 +340,8 @@ test('a second worker cannot charge for an active match, and mismatched admissio
     assert.equal((await move()).status,200);
 });
 
-test('event loss deducts ten, saves damage and awards no trainer XP',async t=>{
+for (const legacy of [false,true]) test('event loss deducts ten, saves damage and awards no trainer XP, legacy '+legacy,async t=>{
+    if (legacy) await sql('DELETE FROM trainer_growth');
     t.mock.method(require('node:crypto'),'randomInt',n=>Math.floor(n/2));
     await energy();
     await sql('UPDATE pit_players SET score=30,achieved_at=?,last_battle_at=?,team=?',[now,now,'[]']);
@@ -835,12 +836,79 @@ test('Fight Pit recovery clears four full stacks through healing and revivals be
     assert.deepEqual(await pending(),[]);
 });
 
-test('older trainers cannot enter Fight Pit or lose energy before enrollment',async()=>{
-    await sql('DELETE FROM trainer_growth');
+test('a conflicting trainer receipt blocks Fight Pit before spending energy',async()=>{
+    await sql("UPDATE trainer_growth SET player_id='wrong-owner'");
     const before=await energy();
     assert.equal((await enter()).status,409);
     assert.equal(await energy(),before);
     assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:3}]);
     assert.deepEqual(await sql('SELECT * FROM pit_matches'),[]);
     assert.equal(last('battle:start'),undefined);
+});
+
+test('older trainer can score, reload and claim a Pit tier without changing either XP record',async()=>{
+    await sql('DELETE FROM trainer_growth');
+    await sql('DELETE FROM morty_growth');
+    await sql('UPDATE users SET level=5,xp=148,xp_lower=100,xp_upper=225');
+    await sql('DELETE FROM owned_items');
+    await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemMrMeeseek',1)",[player_id]);
+    assert.equal(await energy(),5);
+    assert.equal((await enter()).status,200);
+    assert.equal(await energy(),4);
+    assert.equal((await ready()).status,200);
+    assert.equal((await move('ITEM','ItemMrMeeseek')).status,200);
+    const result=last('battle:turn-result');
+    assert.equal(result.outcome,'WIN');
+    assert.equal(result.player_datas.player.player_xp_datas,undefined);
+    assert.deepEqual(result.player_datas.player.xp_datas,[]);
+    assert.equal((await move()).status,404);
+    assert.deepEqual(await sql('SELECT xp_earned,trainer_xp FROM bot_xp_awards'),[{xp_earned:0,trainer_xp:0}]);
+    const [score]=(await post('/arena/scores/list')).body.results;
+    assert.deepEqual([score.score,score.rank_id],[25,1]);
+    await sql('UPDATE pit_events SET closes_at=?,kickout_at=?,rewards_at=?',[now,now,now]);
+    const claims=await Promise.all([post('/arena/rewards/claim'),post('/arena/rewards/claim')]);
+    assert.deepEqual(claims.map(r=>r.status).sort(),[200,409]);
+    const profile=(await post('/session/player-details')).body;
+    assert.deepEqual([profile.level,profile.xp,profile.xp_lower,profile.xp_upper],[5,148,100,225]);
+    assert.equal(profile.owned_morties[0].xp,125);
+    assert.equal(profile.coins,12500);
+    assert.deepEqual(await sql('SELECT * FROM trainer_growth'),[]);
+    assert.deepEqual(await sql('SELECT * FROM morty_growth'),[]);
+    assert.ok(!foreign.includes('battle:turn-result'));
+});
+
+test('older trainer receives playable Pit challenges and a paid tutorial credits each once',async()=>{
+    const {draw,periods}=require('../lib/challenges');
+    const ends=periods(Math.floor(now/1000));
+    const tags=['BattleCompleteArena','BattleWinArena'];
+    const id=Array.from({length:500},(_,i)=>'legacy'+i).find(candidate=>
+        ['daily','weekly'].every((kind,i)=>draw(candidate,kind,ends[kind],false,1,true).some(r=>r.tag===tags[i])));
+    assert.ok(id);
+    await sql('DELETE FROM trainer_growth');
+    await sql('DELETE FROM morty_growth');
+    for (const table of ['users','owned_morties','decks','owned_items','owned_avatars'])
+        await sql('UPDATE '+table+' SET player_id=? WHERE player_id=?',[id,player_id]);
+    env.world.activeSseConnections.set(id,env.world.activeSseConnections.get(player_id));
+    const board=async()=>(await post('/session/challenge/list')).body;
+    const progress=async()=>(await board()).filter(r=>tags.includes(r.tag)).map(r=>r.progress);
+    assert.deepEqual(await progress(),[0,0]);
+    assert.ok(!(await board()).some(r=>['BattleCompletePvP','BattleWinPvP','PlayerLevelUp'].includes(r.tag)));
+    await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemMrMeeseek',1)",[id]);
+    await energy();
+    await sql('UPDATE pit_players SET energy=0,due=?',[now+1800000]);
+    assert.equal((await enter(false,true)).status,200);
+    assert.equal((await ready()).status,200);
+    await sql("CREATE TRIGGER fail_legacy_score BEFORE UPDATE ON pit_matches FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try {
+        assert.equal((await move('ITEM','ItemMrMeeseek')).status,500);
+        assert.deepEqual(await progress(),[0,0]);
+        assert.deepEqual(await sql('SELECT score FROM pit_players'),[{score:0}]);
+        assert.deepEqual(await sql('SELECT * FROM bot_xp_awards'),[]);
+        assert.deepEqual(await sql("SELECT quantity FROM owned_items WHERE item_id='ItemMrMeeseek'"),[{quantity:1}]);
+        assert.equal(last('battle:turn-result'),undefined);
+    } finally { await sql('DROP TRIGGER fail_legacy_score'); }
+    assert.equal((await move('ITEM','ItemMrMeeseek')).status,200);
+    assert.equal((await move('ITEM','ItemMrMeeseek')).status,404);
+    assert.deepEqual(await progress(),[1,1]);
+    assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:1}]);
 });

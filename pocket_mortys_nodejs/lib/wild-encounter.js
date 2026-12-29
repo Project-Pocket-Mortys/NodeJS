@@ -97,8 +97,6 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
             if (!bot) actions.WildMorty = 1;
             else {
                 legacyTrainer = !await trainerEnrolled(db,user);
-                // Park checkpoints, hunts and raids never grant trainer XP.
-                if (pit) check(!legacyTrainer);
             }
             const team = await party(db,user);
             const lead = team.find(m => m.hp > 0);
@@ -378,7 +376,7 @@ async function move(pool,session,battle,request,spawn,project) {
                     if (bot && earnsProgress) {
                         const enrolled = await awardTrainer(db,user,row,enemy,player);
                         check(enrolled===!battle.legacyTrainer);
-                        if (!enrolled) player.player_xp_datas = await legacyBotTrainerXp(db,user,battle.opponent.level);
+                        if (!enrolled && !pit) player.player_xp_datas = await legacyBotTrainerXp(db,user,battle.opponent.level);
                         await db.execute('INSERT INTO bot_xp_awards (battle_id,owned_row_id,xp_earned,trainer_xp) VALUES (?,?,?,?)',
                             [battle_id,row.id,player.xp_datas[0]?.xp_earned ?? 0,player.player_xp_datas?.xp_earned ?? 0]);
                         if (enrolled) actions.PlayerLevelUp = (player.player_xp_datas?.player_datas[0]?.level ?? user.level)-user.level;

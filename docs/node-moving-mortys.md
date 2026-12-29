@@ -130,7 +130,7 @@ hunt. A conflicting record returns HTTP 409 before either currency is
 spent. Existing valid passes remain usable without another debit.
 
 This is a replacement compatibility rule. Moving Mortys awards no trainer
-XP. Fight Pit keeps its separate enrollment requirement.
+XP. Fight Pit awards trainer XP only to enrolled trainers.
 Run `node --test test/moving.test.js test/arena.test.js` in the server
 directory. The older account cases pay both prices, retry admission after
 retreat and use a one-HP easy opponent to verify a single level-5 storage

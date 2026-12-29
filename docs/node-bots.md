@@ -1,6 +1,6 @@
 # Isolated trainer battles
 
-Use the disposable [campaign database](node-growth.md) with migrations 001 through 008, PM_NODE_GROWTH=campaign-v1 and PM_NODE_BOTS=campaign-v1. Add PM_NODE_CHALLENGES=rotate-v1 to test [challenge credit](node-challenges.md). Ordinary room bots support older trainers and enrolled trainers. Fight Pit still requires enrollment. No save conversion runs.
+Use the disposable [campaign database](node-growth.md) with migrations 001 through 008, PM_NODE_GROWTH=campaign-v1 and PM_NODE_BOTS=campaign-v1. Add PM_NODE_CHALLENGES=rotate-v1 to test [challenge credit](node-challenges.md). Ordinary room bots support older trainers and enrolled trainers. Fight Pit permits older accounts without granting trainer XP. No save conversion runs.
 
 ## Contract and provenance
 

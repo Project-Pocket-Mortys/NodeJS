@@ -52,10 +52,11 @@ async function boards(db,user,now) {
         const daily = Number(kind==='daily');
         if (rows.some(row=>row.is_daily===daily && row.ends_at===end)) continue;
         if (enrolled === undefined) {
-            const [receipts] = await db.execute('SELECT 1 FROM trainer_growth WHERE user_id=? AND player_id=?',
-                [user.id,user.player_id]);
-            enrolled = receipts.length === 1;
-            pit = enrolled && await require('./arena').playable(db);
+            const [[receipt]] = await db.execute('SELECT player_id FROM trainer_growth WHERE user_id=?',[user.id]);
+            enrolled = receipt?.player_id === user.player_id;
+            // Older accounts can compete without a trainer XP record. A mismatched
+            // record blocks admission, so do not assign an unreachable objective.
+            pit = (!receipt || enrolled) && await require('./arena').playable(db);
         }
         for (const template of draw(user.player_id,kind,end,enrolled,user.level,pit)) {
             const row = {...template,user_id:user.id,challenge_id:randomUUID(),is_daily:daily,ends_at:end,

@@ -1,6 +1,6 @@
 # Isolated Node Fight Pit
 
-Apply migrations 001 through 009 in order to a disposable Node schema and set PM_NODE_GROWTH=campaign-v1 and PM_NODE_ARENA=encounter-v1. Set PM_NODE_CHALLENGES=rotate-v1 to include arena objectives when a playable event exists at draw time. Enroll a new test trainer using registration. The separate bot switch is optional. The default Node handlers and existing arena tables are untouched.
+Apply migrations 001 through 009 in order to a disposable Node schema and set PM_NODE_GROWTH=campaign-v1 and PM_NODE_ARENA=encounter-v1. Set PM_NODE_CHALLENGES=rotate-v1 to include arena objectives when a playable event exists at draw time. Use a newly registered trainer or an older test save. The separate bot switch is optional. The default Node handlers and existing arena tables are untouched.
 
 Migration 009 creates no schedule. For local play on the isolated database only, the following SQL creates a one-hour window with five minutes of grace, one minute before settlement and one hour for claims. All boundaries are UTC Unix milliseconds. Keep the server and database clocks aligned.
 
@@ -26,7 +26,7 @@ Every route uses POST and session_id. All except events/list and rewards/pending
 | /arena/rewards/pending/list | result array of unclaimed cooldown events with rank, event_data and rewards. |
 | /arena/rewards/claim | result array of grants for the final rank. Each grant reports the amount and absolute balance or stack. A full stack rolls back the entire tier. |
 
-The room stays free of synthetic opponents. A private PvA battle uses a normal MortyGunk at the lead's level. Use /session/battle/ready and /session/battle/move. Allow 180 seconds to ready and 30 seconds to select, capped at kickout. Closed events allow ongoing battles to finish until kickout. Party HP, AP and item debits persist. Capture is disabled. A win awards trainer XP and 25 trophies. A loss or retreat deducts ten down to zero. Wins and losses count as trainer and arena completions. Retreat and abandonment give no challenge completion. No Morty XP or immediate prize is paid.
+The room stays free of synthetic opponents. A private PvA battle uses a normal MortyGunk at the lead's level. Use /session/battle/ready and /session/battle/move. Allow 180 seconds to ready and 30 seconds to select, capped at kickout. Closed events allow ongoing battles to finish until kickout. Party HP, AP and item debits persist. Capture is disabled. A win awards 25 trophies and grants trainer XP to enrolled accounts. A loss or retreat deducts ten down to zero. Wins and losses count as arena completions. Enrolled accounts also receive trainer completion credit. Retreat and abandonment give no challenge completion. No Morty XP or immediate prize is paid.
 
 A match receipt binds admission to its original opponent, room and growth data. Normal timeouts and disconnects abandon without refunds. A match lost to a process restart cannot resume. The next successful admission can retire an orphan after the last persisted turn's 180-second readiness window plus one second of timestamp precision, or at kickout. Live turns and SSE still require the same Node worker. Once a match ends, a new identical entry request is indistinguishable from an intentional rematch.
 
@@ -108,3 +108,26 @@ timestamps advance together without editing the saved match deadlines.
 
 This checks durable game state after a lost response. It does not replay
 the old battle or verify the Unity retry interface.
+
+## Older accounts
+
+Older trainers previously saw the season and energy meter but received
+HTTP 409 on entry. They can now enter, score, earn arena challenge
+progress and claim ranked rewards. The server checks any existing
+trainer record against the account before spending energy or coupons.
+A record naming another player rejects entry.
+
+This is a replacement compatibility decision. The
+[trainer progression policy](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/trainer-progression.md)
+omits player_xp_datas for unenrolled accounts. Fight Pit preserves
+their trainer and Morty XP, records a zero-XP victory receipt, and
+creates no enrollment. Arena objectives are eligible when a season is
+playable. Trainer level and PvP objectives still require enrollment.
+Existing challenge assignments stay fixed through their expiry.
+
+Run `node --test test/arena.test.js` from the server directory. The
+older account cases exercise an energy win, a loss, a first tutorial
+paid with coupons, a failed score write and retry, and two simultaneous
+tier claims. A level-5 trainer at 148 XP retains the original bounds of
+100 and 225 after reload. The isolated first-place award adds 12,500
+coins once. Android UI verification remains open.
