@@ -181,3 +181,32 @@ test('Storage Rick rolls back on receipt write failure and still supports migrat
         assert.deepEqual(await state(),[{morty_slots:450,coupons:5,coins:125,quantity:0}]);
     } finally { await sql('RENAME TABLE later_shop_receipts TO shop_receipts'); }
 });
+
+test('full Serum stack can make room for crafting before a Storage Rick exchange',{timeout:60000},async t=>{
+    let seed=42;
+    t.mock.method(Math,'random',()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296));
+    await sql('DELETE FROM room_ids');
+    const roomId=randomUUID();
+    await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES (?,'1','1')",[roomId]);
+    const {secret}=(await post('/user/register',{username:'Crafter',player_avatar_ids:['AvatarRickDefault']})).body;
+    const login=await post('/user/login',{secret,consent_identifier:randomUUID()});
+    const url=new URL(login.body.session_url);
+    const live=await openStream(env,t,url.pathname+url.search);
+    const [,auth]=live.messages.find(([name])=>name==='session:start');
+    const update=await sql("UPDATE owned_items SET quantity=10 WHERE player_id=? AND item_id='ItemSerum'",[auth.player_id]);
+    assert.equal(update.affectedRows,1);
+    const move=(x,y)=>env.world.livePlayerPositions.set(auth.player_id,{roomId,x,y});
+    async function read(event) {
+        const index=()=>live.messages.findIndex(([name])=>name===event);
+        await until(()=>index()>=0);
+        return live.messages.splice(index(),1)[0][1];
+    }
+    async function request(path,fields,expected) {
+        const result=await post(path,fields);
+        assert.equal(result.status,expected,path+' '+JSON.stringify(result.body.error));
+        return result.body;
+    }
+    await require('../tools/room-crafting')(env.pool,auth,request,move,read,true);
+    assert.deepEqual(await sql('SELECT slots_after,batteries_spent FROM storage_tutorials'),
+        [{slots_after:450,batteries_spent:10}]);
+});

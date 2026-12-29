@@ -9,6 +9,7 @@ const runtime = require('../lib/runtime');
 const olderBot = process.argv.includes('--older-bot');
 const defaultCapture = process.argv.includes('--default-capture');
 const checkOnly = process.argv.includes('--check');
+const storageFixture = process.argv.includes('--storage-tutorial-fixture');
 const routeApp = process.argv.includes('--route-app');
 const events = process.argv.includes('--events') ? require('./android-events') : null;
 const preview = process.argv.includes('--shop-preview') ? require('./shop-preview') : null;
@@ -180,6 +181,10 @@ async function verify(content,wildFixture,parkTeams) {
         assert.ok(base,'Missing session transport for '+path);
         const response = await fetch(base+path,{method:'POST',headers:{...headers,'Content-Type':'application/json'},
             body:JSON.stringify(fields),signal:AbortSignal.timeout(10000)});
+        if (response.status!==expected && fields.recipe_id) {
+            const failure = await response.json();
+            assert.fail(path+' '+fields.recipe_id+' returned '+response.status+' '+failure.error?.code);
+        }
         assert.equal(response.status,expected,path);
         return response.json();
     }
@@ -367,7 +372,7 @@ async function verify(content,wildFixture,parkTeams) {
         for (const endpoint of endpoints) assert.ok([...routes.values()].includes(endpoint));
         if (runtime.gachaDraw) await require('./gacha-fixture').verify(database.pool,current,post);
         if (process.argv.includes('--craft-journey')) {
-            await require('./room-crafting')(database.pool,current,post,(x,y)=>moveTo(x,y,current),read);
+            await require('./room-crafting')(database.pool,current,post,(x,y)=>moveTo(x,y,current),read,storageFixture);
         }
         if (wildFixture) {
             // Reuse the primary test account after its ordinary progression checks.
@@ -394,6 +399,8 @@ async function main() {
         serials.push(process.argv[peerIndex+1]);
     }
     for (const serial of serials) assert.match(serial,/^emulator-[0-9]+$/);
+    if (storageFixture) assert.ok(checkOnly && process.argv.includes('--craft-journey'),
+        'Use --storage-tutorial-fixture only with --check --craft-journey');
     if (routeApp) assert.ok(serials.length && !checkOnly,'Use --route-app with --emulator in interactive mode');
     if (checkOnly && events) {
         runtime.huntStartFixture = true;
@@ -436,7 +443,7 @@ async function main() {
     }
     Object.assign(process.env,{PM_NODE_TRADING:trading?'exchange-v1':'',PM_NODE_GROWTH:'campaign-v1',PM_NODE_CHALLENGES:'rotate-v1',
         PM_NODE_BOTS:olderBot?'':'campaign-v1',PM_NODE_ARENA:'encounter-v1',PM_NODE_RAID:'asteroid-v1',
-        PM_NODE_STORAGE_TUTORIAL:'',PM_NODE_SHINY_POTION:events && checkOnly?'fixtures-v1':'',
+        PM_NODE_STORAGE_TUTORIAL:storageFixture?'peer-fixture':'',PM_NODE_SHINY_POTION:events && checkOnly?'fixtures-v1':'',
         PM_NODE_MOVING:'hunt-v1',PM_NODE_DIMENSIONS:'quests-v1',JWT_SECRET:randomUUID()});
     if (defaultCapture) {
         for (const key of ['GROWTH','CHALLENGES','BOTS','ARENA','RAID','MOVING','DIMENSIONS']) process.env['PM_NODE_'+key] = '';

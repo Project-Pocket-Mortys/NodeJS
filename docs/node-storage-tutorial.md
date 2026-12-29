@@ -19,3 +19,14 @@ The [peer implementation](https://github.com/molnarnoah/Pocket-Mortys-RE-Online/
 With migration 018 installed, the same transaction writes a unique MORTY_SLOTS_FTUE shop receipt with zero coins and zero coupons spent. The storage_tutorials row records the actual battery cost and prevents repeat grants. After a lost commit reply, only a confirmed receipt for this attempt returns the new slot count. An unavailable check returns HTTP 500 FAILED. Reload player details to check the slot count and battery balance. A replay after a saved exchange returns ALREADY_COMPLETED_FTUE. Installations with migration 015 but no shop receipts still support the one-time exchange without commit confirmation.
 
 From `pocket_mortys_nodejs` run `node --test test/storage-tutorial.test.js` with Docker available. The fixtures exercise concurrent claims, separate accounts, rollback after a forced receipt failure, contention with crafting and paid upgrades, and a new account collecting batteries through HTTP pickups and SSE replacements. The last scenario sets the test trainer's position at each pickup and verifies the upgrade and inventory after a fresh login.
+
+## Emulator network check
+
+From `pocket_mortys_nodejs` with the emulator running and the [Android bridge](node-android-bootstrap.md) configured, run the following in PowerShell.
+
+```powershell
+$adb = '../../pocket-mortys-php-server/.research/emulator/sdk/platform-tools/adb.exe'
+node tools/android-server.js --check --emulator $adb emulator-5616 --craft-journey --storage-tutorial-fixture
+```
+
+The disposable check starts with the [Serum crafting journey](node-crafting.md). If crates fill the Serum stack before crafting, the fixture stages an injury and uses one Serum through the normal item route to free a slot. The full-stack regression starts with ten Serums. It keeps the same account, spends the batteries required for crafting first, then collects generated pickups until the account has ten batteries. Each collection requires movement, an HTTP response and removal and replacement events. The test checks insufficient stock, the first exchange, replay rejection, reloaded capacity, all tracked stacks and both wallet balances. It allows up to 500 additional collections. The flag requires both `--check` and `--craft-journey`. It leaves the interactive server unchanged. This checks the emulator network path, with Unity display and tutorial completion still unverified.
