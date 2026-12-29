@@ -397,3 +397,19 @@ adds zero or one level respectively. A 914 XP award from 200 reaches
 level 10 and adds five. Tests check partial progress, completion, Cry,
 Flail and Belch prompts, one payout and rollback on a failed progress
 write. The trigger intentionally raises ER_SIGNAL_EXCEPTION in that case.
+
+### Changes to trainer enrollment during combat
+
+With campaign growth active, both room bot handlers remember whether
+the trainer had a growth record at entry. A victory cannot switch the
+XP formula when that record disappears or appears before the finishing
+turn. A final loss checks the same enrollment before crediting completion.
+The flag stays on the server. These checks preserve the separate rules
+for trainer XP and the active Morty's growth history.
+
+Run `node --test --test-name-pattern="default bot preserves trainer|changed trainer receipt rolls" test/growth.test.js`.
+The fixtures change trainer enrollment between admission and the final
+move. HTTP 409 leaves the turn pending without damage, XP, challenge
+progress or a private result. Restoring the original enrollment allows
+a retry within the turn window. The default bot awards 68 legacy or
+53 campaign trainer XP in the level-five victory fixture.

@@ -770,19 +770,23 @@ for (const enrolled of [true,false]) test('campaign bot loss records completion 
     assert.equal(f.spawn.state,'WORLD');
 });
 
-test('a changed trainer receipt rolls back a legacy bot loss and permits a clean retry',async t=>{
+for (const legacy of [true,false])
+test('a changed trainer receipt rolls back a bot loss and permits a clean retry, legacy '+legacy,async t=>{
     const f = await campaignBot(t,[100],async()=>{
-        await query('DELETE FROM trainer_growth');
+        if (legacy) await query('DELETE FROM trainer_growth');
         await query('UPDATE owned_morties SET hp=1');
     });
     await assign('weekly','ChallengePvPComplete50');
     assert.equal((await f.ready()).status,200);
-    await query('INSERT INTO trainer_growth(user_id,player_id) SELECT id,player_id FROM users');
+    const toggle=present=>query(present
+        ?'INSERT INTO trainer_growth(user_id,player_id) SELECT id,player_id FROM users'
+        :'DELETE FROM trainer_growth');
+    await toggle(legacy);
     assert.equal((await f.move()).status,409);
     assert.deepEqual(await query('SELECT hp FROM owned_morties'),[{hp:1}]);
     assert.deepEqual(await credits(),{});
     assert.equal(f.turns().length,0);
-    await query('DELETE FROM trainer_growth');
+    await toggle(!legacy);
     assert.equal((await f.move()).status,200);
     assert.equal(f.turns().at(-1).outcome,'LOSE');
     assert.deepEqual(await credits(),{BattleCompletePvP:1});
@@ -1991,4 +1995,34 @@ test('legacy Morty level credit on a default bot win advances from '+prior+' by 
     assert.equal((await claim()).status,409);
     assert.deepEqual(await query('SELECT * FROM morty_growth'),[]);
     assert.deepEqual(await query('SELECT * FROM trainer_growth'),[]);
+});
+
+for (const legacy of [true,false]) for (const outcome of ['WIN','LOSE'])
+test('default bot preserves trainer enrollment across '+outcome+', legacy '+legacy,async()=>{
+    const toggle=present=>query(present
+        ?'INSERT INTO trainer_growth(user_id,player_id) SELECT id,player_id FROM users'
+        :'DELETE FROM trainer_growth');
+    const f=await botFixture([{owned_morty_id:randomUUID(),morty_id:'MortyDefault',level:5,hp:outcome==='WIN'?20:30}],async()=>{
+        if (legacy) await toggle(false);
+        if (outcome==='LOSE') await query('UPDATE owned_morties SET hp=1');
+    });
+    assert.equal(f.startEvent.legacyTrainer,undefined);
+    await assign('daily','ChallengeLevelMorty');
+    await assign('weekly','ChallengePvPComplete50','ChallengePvPWin');
+    const snapshot=()=>Promise.all(['users','owned_morties','bot_xp_awards','challenge_assignments']
+        .map(table=>query('SELECT * FROM '+table)));
+    const before=await snapshot();
+    await toggle(legacy);
+    assert.equal((await f.move()).status,409);
+    assert.deepEqual(await snapshot(),before);
+    assert.deepEqual(f.events,[]);
+    await toggle(!legacy);
+    assert.equal((await f.move()).status,200);
+    const turn=f.events.at(-1)[1];
+    assert.equal(turn.outcome,outcome);
+    assert.equal((await f.move()).status,404);
+    const won=outcome==='WIN';
+    assert.deepEqual(await credits(),won?{BattleCompletePvP:1,BattleWinPvP:1,MortyLevelUp:1}:{BattleCompletePvP:1});
+    assert.deepEqual(await query('SELECT trainer_xp FROM bot_xp_awards'),won?[{trainer_xp:legacy?68:53}]:[]);
+    assert.deepEqual(f.foreign,[]);
 });

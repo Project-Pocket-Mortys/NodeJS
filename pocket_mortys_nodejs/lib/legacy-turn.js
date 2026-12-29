@@ -4,7 +4,7 @@ const {readReceipt,UnknownCommit} = require('./commit-receipt');
 const growth = require('./growth');
 const {settleBot,confirmAward} = require('./battle-xp');
 const {randomUUID} = require('node:crypto');
-const {lockAccount,Rejection} = require('./account');
+const {lockAccount,Rejection,trainerEnrolled} = require('./account');
 const {activeParty,maxPartySize} = require('./party');
 const {battleSlots,spend} = require('./attacks');
 const {spendChip,apply,debit} = require('./items');
@@ -144,8 +144,8 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
             const reserve = battle.player.owned_morties.some(m=>m!==active &&
                 (m===item?.target ? result.snapshot.hp : m.hp)>0);
             if (!reserve) {
-                const [[trainer]] = await db.execute('SELECT player_id FROM trainer_growth WHERE user_id=? FOR UPDATE',[user.id]);
-                if (!trainer || trainer.player_id===user.player_id) actions.BattleCompletePvP = 1;
+                check(await trainerEnrolled(db,user)===!battle.legacyTrainer);
+                actions.BattleCompletePvP = 1;
             }
         }
         const validate = ()=>{

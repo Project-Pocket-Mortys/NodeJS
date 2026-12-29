@@ -5314,7 +5314,7 @@ app.post('/session/battle-bot', async (req, res) => {
         }
         const playerRow = playerRows[0];
 
-        if (growth.enabled()) await require('./lib/account').trainerEnrolled(pool,playerRow,true);
+        const legacyTrainer = !growth.enabled() || !await require('./lib/account').trainerEnrolled(pool,playerRow,true);
         const {team:ownedMortiesRows,activeOwnedMorty,partyRows} = await legacyBattleParty(pool,playerId,playerRow.active_deck_id);
         const lead = ownedMortiesRows.find(row=>row.owned_morty_id===activeOwnedMorty);
         if (growth.enabled()) await growth.read(pool,lead);
@@ -5458,6 +5458,7 @@ app.post('/session/battle-bot', async (req, res) => {
             battle_type: battleType,
             player_id: playerId,
             bot_id: botIdInput,
+            legacyTrainer,
 
             opponent_active_morty: opponentActiveMortyId,
             opponent_morty_id: opponentMortyTemplateId,

@@ -117,6 +117,7 @@ async function settleBot(db,user,row,active,inputs,battle,enemy,project,award,ac
     const result = {xp_datas:[],attacks_to_learn:[]};
     // Older trainers can own verified catches. Choose progression per recipient.
     const enrolled = await awardTrainer(db,user,row,enemy,result);
+    if (enrolled === battle.legacyTrainer) throw new Rejection(409,'FAILED');
     if (!enrolled) {
         result.player_xp_datas = await award.trainer(db,user);
         if (!inputs) result.xp_datas = await award.morty(db);

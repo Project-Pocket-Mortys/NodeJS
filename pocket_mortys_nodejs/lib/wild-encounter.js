@@ -446,10 +446,11 @@ async function move(pool,session,battle,request,spawn,project) {
             if (!bot || trainerCredit) actions[bot ? 'BattleWinPvP' : 'BattleWinPvWM'] = 1;
             actions.MortyLevelUp = (player.xp_datas[0]?.owned_morty_datas.at(-1)?.level ?? row.level)-row.level;
         }
-        if (trainerCredit && ['WIN','LOSE'].includes(outcome)) {
-            if (outcome==='LOSE' && battle.legacyTrainer) check(!await trainerEnrolled(db,user));
-            actions.BattleCompletePvP = 1;
-        }
+        // Wins recheck enrollment through awardTrainer. Losses also settle
+        // challenge eligibility and Pit scores, even when no XP is payable.
+        if (outcome==='LOSE' && (pit || battle.battle_type==='PvB'))
+            check(await trainerEnrolled(db,user)===!battle.legacyTrainer);
+        if (trainerCredit && ['WIN','LOSE'].includes(outcome)) actions.BattleCompletePvP = 1;
         if (park && outcome==='WIN') await dimensions.recordParkWin(db,user,spawn.parkStage,battle_id);
         if (hunt) await moving.save(db,user,pass,enemy,player,project,battle.kickout);
         if (pit) eventDeadline = await arena.record(db,user,battle,outcome,actions,entry,window);

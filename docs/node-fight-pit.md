@@ -192,3 +192,19 @@ seasons expires during the next lookups and another at commit. All four
 ranks persist, only two rewards appear, and the wallet stays unchanged.
 The Android launcher with `--check --events` compares the returned
 countdown with the isolated event table.
+
+### Enrollment changes before a loss
+
+A loss can change the score and challenge counters without awarding
+trainer XP. Node rechecks the trainer's enrollment against the record
+at admission before settling the loss. If that record was added, removed
+or reassigned, the server rejects the move with HTTP 409. The already
+paid entry stays in effect. This is a Node consistency rule.
+
+Run `node --test --test-name-pattern="changed trainer receipt rolls" test/arena.test.js`.
+The two fixtures change enrollment after readiness and compare the
+stored party, score, challenge assignments, encounter and entry before
+and after rejection. Restoring enrollment and retrying the lethal turn
+drops the score from 30 to 20 once. Energy stays at four. Both trainers
+receive arena completion credit. Only the enrolled trainer receives
+the separate PvP completion credit.

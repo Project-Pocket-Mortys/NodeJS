@@ -1297,3 +1297,41 @@ test('overlapping cooldowns use one pending countdown after all rank snapshots c
     assert.equal((await sql('SELECT * FROM pit_players WHERE final_rank=1 AND grants IS NULL')).length,4);
     assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:3}]);
 });
+
+for (const legacy of [true,false])
+test('a changed trainer receipt rolls back a Pit loss and preserves the paid entry, legacy '+legacy,async t=>{
+    t.mock.method(require('node:crypto'),'randomInt',n=>Math.floor(n/2));
+    const toggle=present=>sql(present
+        ?'INSERT INTO trainer_growth(user_id,player_id) SELECT id,player_id FROM users'
+        :'DELETE FROM trainer_growth');
+    if (legacy) await toggle(false);
+    const [{id:user_id}]=await sql('SELECT id FROM users');
+    const ends=require('../lib/challenges').periods(Math.floor(now/1000));
+    for (const [kind,template_id] of [['daily','ChallengeFightPit'],['weekly','ChallengePvPComplete50']]) {
+        await sql('INSERT INTO challenge_assignments SET ?',{user_id,template_id,challenge_id:randomUUID(),
+            is_daily:Number(kind==='daily'),ends_at:ends[kind],
+            ...require('../lib/challenge-boards.json')[kind].templates[template_id]});
+    }
+    await energy();
+    await sql('UPDATE pit_players SET score=30,achieved_at=?,last_battle_at=?,team=?',[now,now,'[]']);
+    await sql('UPDATE owned_morties SET hp=1');
+    assert.equal((await enter()).status,200);
+    assert.equal((await ready()).status,200);
+    const attack=()=>move('ATTACK','AttackOutburst');
+    const snapshot=()=>Promise.all(['pit_players','pit_matches','owned_morties','wild_encounters','challenge_assignments']
+        .map(table=>sql('SELECT * FROM '+table)));
+    const before=await snapshot();
+    await toggle(legacy);
+    assert.equal((await attack()).status,409);
+    assert.deepEqual(await snapshot(),before);
+    assert.equal(last('battle:turn-result'),undefined);
+    await toggle(!legacy);
+    assert.equal((await attack()).status,200);
+    assert.equal(last('battle:turn-result').outcome,'LOSE');
+    assert.equal((await attack()).status,404);
+    assert.deepEqual(await sql('SELECT energy,score FROM pit_players'),[{energy:4,score:20}]);
+    assert.deepEqual(await sql('SELECT tag,progress FROM challenge_assignments ORDER BY tag'),[
+        {tag:'BattleCompleteArena',progress:1},{tag:'BattleCompletePvP',progress:legacy?0:1}]);
+    assert.deepEqual(await sql('SELECT hp FROM owned_morties'),[{hp:0}]);
+    assert.deepEqual(foreign,[]);
+});
