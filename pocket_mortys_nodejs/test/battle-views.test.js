@@ -420,3 +420,43 @@ test('voluntary friend switch waits for paired move and resolves '+scenario,asyn
         assert.equal(battle.turnNumber,2);
     }
 });
+
+test('both friend previews and private starts follow the saved active deck after a reorder',async t=>{
+    const a = await trainer(t,'One',123), b = await trainer(t,'Two',456);
+    for (const actor of [a,b]) {
+        actor.lead = randomUUID();
+        await sql('INSERT INTO owned_morties(player_id,owned_morty_id,morty_id,level,hp,hp_stat,variant,attacks_array) '+
+            "SELECT player_id,?,'MortyScruffy',level,hp,hp_stat,variant,attacks_array FROM owned_morties WHERE owned_morty_id=?",
+            [actor.lead,actor.id]);
+        actor.ids = [actor.lead,actor.id];
+        await actor.call('deck/edit',{deck_id:1,owned_morty_ids:actor.ids});
+    }
+    const invite = await a.call('battle-invite/create',{battle_type:'PvF',opponent_player_id:b.player_id});
+    const received = await b.read('battle-invite:received');
+    const ids = side=>side.owned_morties.map(m=>m.owned_morty_id);
+    assert.deepEqual(ids(invite.to_player),b.ids);
+    assert.deepEqual(ids(received.from_player),a.ids);
+    await b.call('battle-invite/response',{token:received.token,accept:true});
+    for (const [self,peer] of [[a,b],[b,a]]) {
+        const start = await self.read('battle:start');
+        assert.deepEqual(ids(start.player),self.ids);
+        assert.deepEqual(ids(start.opponent),peer.ids);
+        assert.equal(start.player.active_owned_morty,self.lead);
+        assert.equal(start.opponent.active_owned_morty,peer.lead);
+    }
+    const {battle_id} = await a.read('battle:start');
+    for (const actor of [a,b]) await actor.call('battle/ready',{battle_id});
+    for (const actor of [a,b]) await actor.call('battle/move',{battle_id,type:'SWITCH',
+        owned_morty_id:actor.lead,move_id:actor.id});
+    for (const actor of [a,b]) {
+        const result = await actor.read('battle:turn-result');
+        assert.equal(result.outcome,'CONTINUE');
+        assert.deepEqual(result.turn_datas.map(action=>action.type),['SWITCH','SWITCH']);
+        for (const owner of [a,b]) {
+            const action = result.turn_datas.find(action=>action.attacker_player_id===owner.player_id);
+            assert.equal(action.owned_morty_id,owner.id);
+        }
+        const [saved] = await sql('SELECT owned_morty_ids FROM decks WHERE player_id=? AND deck_id=1',[actor.player_id]);
+        assert.deepEqual(JSON.parse(saved.owned_morty_ids),actor.ids);
+    }
+});

@@ -650,14 +650,18 @@ function roomMorty(m) {
     };
 }
 
-async function getActiveDeckMorties(playerId, deckId) {
+function inviteMorty({owned_morty_id,morty_id,hp,variant}) {
+    return {owned_morty_id,morty_id,hp,variant};
+}
+
+async function getActiveDeckMorties(playerId, deckId, project = roomMorty) {
     const ids = await activeParty(pool,playerId,deckId);
     if (!ids.length) return [];
     const [rows] = await pool.query(
         'SELECT player_id,owned_morty_id,morty_id,hp,variant,is_locked,is_trading_locked,fight_pit_id '+
         'FROM owned_morties WHERE player_id=? AND owned_morty_id IN (?)',[playerId,ids]);
     const owned = new Map(rows.filter(m=>m.player_id===playerId).map(m=>[m.owned_morty_id,m]));
-    return ids.map(id=>owned.get(id)).filter(Boolean).map(roomMorty);
+    return ids.map(id=>owned.get(id)).filter(Boolean).map(project);
 }
 
 // A stream belongs to at most one room. Increment even on leave during
@@ -7081,71 +7085,8 @@ app.post('/session/battle-invite/create', async (req, res) => {
         return pmError(res,400,'OPPONENT_PLAYER_ID_INVALID');
     if (String(opponent.room_id)!==roomId) return pmError(res,409,'OPPONENT_STATE_INVALID');
 
-    // Robust helper with debugging logs to trace data flow
-    const getMortiesFromActiveDeck = async (targetPlayerId, activeDeckId) => {
-        //console.log(`[DEBUG] Looking up active_deck_id: ${activeDeckId} for player_id: ${targetPlayerId}`);
-        
-        if (activeDeckId === null || activeDeckId === undefined) {
-            //console.log(`[DEBUG] active_deck_id is null/undefined for player ${targetPlayerId}`);
-            return [];
-        }
-
-        // Grab the row from the decks table
-        const [deckRows] = await pool.query(
-            "SELECT owned_morty_ids FROM decks WHERE player_id = ? AND deck_id = ? LIMIT 1",
-            [targetPlayerId, activeDeckId]
-        );
-
-        if (!deckRows.length) {
-            //console.log(`[DEBUG] No deck found in 'decks' table for player_id: ${targetPlayerId} and deck_id: ${activeDeckId}`);
-            return [];
-        }
-
-        //console.log(`[DEBUG] Raw deck row found:`, deckRows[0]);
-
-        const rawIds = deckRows[0].owned_morty_ids;
-        let mortyIdsArray = [];
-
-        try {
-            if (typeof rawIds === 'string') {
-                // Try parsing as JSON first
-                mortyIdsArray = JSON.parse(rawIds);
-            } else if (Array.isArray(rawIds)) {
-                mortyIdsArray = rawIds;
-            }
-        } catch (e) {
-            // If JSON parse fails, fallback to comma separation or plain string conversion
-            mortyIdsArray = String(rawIds).split(',').map(id => id.trim()).filter(Boolean);
-        }
-
-        if (!Array.isArray(mortyIdsArray)) {
-            mortyIdsArray = [mortyIdsArray];
-        }
-
-        //console.log(`[DEBUG] Extracted owned_morty_ids array:`, mortyIdsArray);
-
-        if (mortyIdsArray.length === 0) return [];
-
-        const placeholders = mortyIdsArray.map(() => '?').join(',');
-
-        // Query owned_morties matching the player and extracted IDs
-        // Note: owned_morty_id is a text field in owned_morties, so we match against it
-        const [morties] = await pool.query(
-            `SELECT owned_morty_id, morty_id, hp, variant
-             FROM owned_morties 
-             WHERE player_id = ? AND owned_morty_id IN (${placeholders})`,
-            [targetPlayerId, ...mortyIdsArray]
-        );
-
-        //console.log(`[DEBUG] Successfully fetched ${morties.length} morties from owned_morties`);
-        return morties;
-    };
-
-    // Fetch opponent's exact active deck morties
-    const opponentMortiesRows = await getMortiesFromActiveDeck(opponent_player_id, opponent.active_deck_id);
-
-    // Fetch sender's exact active deck morties
-    const senderMortiesRows = await getMortiesFromActiveDeck(playerId, sender.active_deck_id);
+    const opponentMortiesRows = await getActiveDeckMorties(opponent_player_id,opponent.active_deck_id,inviteMorty);
+    const senderMortiesRows = await getActiveDeckMorties(playerId,sender.active_deck_id,inviteMorty);
 
     // 4. Generate invite metadata
     const battleInviteId = uuidv4();
@@ -7295,20 +7236,7 @@ app.post('/session/battle-invite/response', async (req, res) => {
 
         const resolvedPlayerId = String(user.player_id);
 
-        const [deckRows] = await pool.execute(
-            `SELECT owned_morty_ids FROM decks WHERE player_id = ? AND deck_id = ? LIMIT 1`,
-            [resolvedPlayerId, user.active_deck_id ?? 0]
-        );
-
-        let deckIds = [];
-        try {
-            const rawIds = deckRows[0]?.owned_morty_ids;
-            deckIds = Array.isArray(rawIds) ? rawIds : JSON.parse(String(rawIds || "[]"));
-        } catch (e) {
-            deckIds = parseIdList(deckRows[0]?.owned_morty_ids);
-        }
-
-        deckIds = Array.isArray(deckIds) ? deckIds.map(String).filter(Boolean) : [];
+        const deckIds = await activeParty(pool,resolvedPlayerId,user.active_deck_id);
         if (!deckIds.length) return null;
 
         const placeholders = deckIds.map(() => '?').join(',');

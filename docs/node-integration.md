@@ -90,6 +90,10 @@ The isolated fixture tests the HTTP and SSE exchange. Android friend battle play
 
 ### Friend invitation lifecycle
 
+POST `/session/battle-invite/create` returns the recipient's active deck in `to_player.owned_morties`. The recipient's private `battle-invite:received` event shows the sender's active deck in `from_player.owned_morties`. Both previews preserve slot order and expose only owned_morty_id, morty_id, hp and variant. Acceptance reads both decks again. The first living member leads. A voluntary switch changes the battle's active member without reordering the saved deck.
+
+The two-stream regression in `test/battle-views.test.js` edits both trainers' second decks so each newly added Morty leads. Before the fix the invitation query returned the starter first. The test checks both previews, both `battle:start` views, the paired switch results and the order persisted in MariaDB. This establishes consistency within the replacement server. Unity display order remains unverified.
+
 The [Android invitation handlers](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/friend-battle-invite-contract.md) clear pending state on connection, match cancellation by invitation ID and treat acceptance separately from battle start. Node uses the existing 25-second signed invitation with a single pending record per sender in the battle worker. Restart or replacement of either session stream invalidates the invitation. The lifetime, same-room check and conflict responses are local server rules.
 
 * POST `/session/battle-invite/create` takes session_id, opponent_player_id and battle_type. A live sender and recipient in the same room are required. A second pending send returns SENT_INVITE_PENDING. A failed receive write releases the pending record.
