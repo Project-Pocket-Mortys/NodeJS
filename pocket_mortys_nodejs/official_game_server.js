@@ -5012,11 +5012,22 @@ if (battle.battle_type == "PvB") {
     let outcome = "CONTINUE";
     let turnDatas = [];
     let campaignReward;
+    const usingItem = type==='ITEM' && !growth.enabled() && moveId!=='ItemMortyChip';
+    const knockout = usingItem && moveId==='ItemMrMeeseek';
+    let itemUpdate;
+    function moveSummary(includeRun=false) {
+        if (itemUpdate) return itemUpdate;
+        return {move_log:{
+            cooldown:includeRun ? {ATTACK:0,RUN:0} : {ATTACK:0},
+            count:includeRun ? {ATTACK:turnDatas.length,RUN:1} : {ATTACK:turnDatas.length},
+            cooldown_next:{ITEM:1},last_move_type:type
+        }};
+    }
     const switching = type==='SWITCH' && !growth.enabled();
     const team = battle.player.owned_morties;
     if (!sameCampaignWindow(arrival,battle) || battle.room_id!==roomId ||
         battle.player._meta.session_id!==sessionId || battle.state!=='ACTIVE' ||
-        (!switching && !['ATTACK','RUN'].includes(type))) return res.status(409).json({success:false});
+        (!usingItem && !switching && !['ATTACK','RUN'].includes(type))) return res.status(409).json({success:false});
     releaseMove = reserveParty(playerId);
     if (!releaseMove) return res.status(409).json({success:false});
     if ((battle.deadline ?? battle.readyBy)<=Date.now()) {
@@ -5102,8 +5113,11 @@ if (battle.battle_type == "PvB") {
                 move_log:{cooldown:{},count:{SWITCH:1},cooldown_next:{ITEM:1},last_move_type:'SWITCH'}},opponent:{}}});
     }
 
-    if (type === "ATTACK") {
-        const playerDamage = 20;
+    if (type === "ATTACK" || usingItem) {
+        const target = usingItem && team.find(m=>m.owned_morty_id===ownedMortyId);
+        if (usingItem && (!battle.deadline || !target || !(playerHp>0) || !(enemyHp>0)))
+            return res.status(409).json({success:false});
+        const playerDamage = usingItem ? (knockout ? enemyHp : 0) : 20;
         const aiDamage = Math.floor(Math.random() * (3 - 1 + 1)) + 1;
 
         const enemyHpAfter  = Math.max(enemyHp - playerDamage, 0);
@@ -5120,6 +5134,7 @@ if (battle.battle_type == "PvB") {
             await legacyTurn(pool,sessionId,battle,botPayload,battle.growth_actor,{
                 hp:enemyHpAfter>0 ? playerHpAfter : playerHp,
                 moveId,
+                item:usingItem ? {id:moveId,target,damage:knockout ? 0 : aiDamage} : undefined,
                 award:won ? async (db,user)=>{
                     const [[{xp}]] = await db.execute('SELECT xp FROM users WHERE id=?',[user.id]);
                     return {
@@ -5130,33 +5145,51 @@ if (battle.battle_type == "PvB") {
             });
         campaignReward = resolved.reward;
 
-        // Step 1: Push Player Turn
-        turnDatas.push({
-            type: "ATTACK",
-            attacker_player_id: playerId,
-            defender_player_id: opponentId,
-            attack_id: moveId,
-            element_modifier: 1,
-            effect_datas: [{
-                type: "Hit",
-                is_accurate: true,
-                to_self: false,
-                continue_on_miss: false,
-                is_critical: false,
-                damage: playerDamage,
-                defender_morty_datas: [{
-                    owned_morty_id: wildOwnedMortyId,
-                    hp: enemyHpAfter
-                }]
-            }],
-            attacker_morty_datas: attackDelta(battle.growth_actor,moveId,resolved.attacks,ownedMortyId)
-        });
+        if (usingItem) {
+            const {stock,snapshot,effect_value} = resolved;
+            const items = battle.player.owned_items;
+            const previous = items.findIndex(entry=>entry.item_id===moveId);
+            if (previous<0) items.push(stock);
+            else items[previous] = stock;
+            if (snapshot) {
+                target.hp = snapshot.hp;
+                if (snapshot.owned_attacks) target.owned_attacks = snapshot.owned_attacks;
+            }
+            turnDatas.push({type,owned_morty_id:ownedMortyId,item_id:moveId,success:true,
+                effect_value:knockout ? enemyHp : effect_value,
+                attacker_player_id:playerId,defender_player_id:opponentId,
+                attacker_morty_datas:knockout ? [] : [snapshot],
+                defender_morty_datas:knockout ? [{owned_morty_id:wildOwnedMortyId,hp:0}] : []});
+            itemUpdate = {owned_items:[stock],move_log:{cooldown:{},count:{ITEM:1},
+                cooldown_next:{ITEM:1},last_move_type:type}};
+        } else {
+            turnDatas.push({
+                type: "ATTACK",
+                attacker_player_id: playerId,
+                defender_player_id: opponentId,
+                attack_id: moveId,
+                element_modifier: 1,
+                effect_datas: [{
+                    type: "Hit",
+                    is_accurate: true,
+                    to_self: false,
+                    continue_on_miss: false,
+                    is_critical: false,
+                    damage: playerDamage,
+                    defender_morty_datas: [{
+                        owned_morty_id: wildOwnedMortyId,
+                        hp: enemyHpAfter
+                    }]
+                }],
+                attacker_morty_datas: attackDelta(battle.growth_actor,moveId,resolved.attacks,ownedMortyId)
+            });
+        }
 
         enemyHp = enemyHpAfter;
 
         // Step 2: AI counter if still alive
         if (enemyHp > 0) {
-            retaliate(battle.growth_actor,aiDamage,playerHpAfter);
+            retaliate(battle.growth_actor,aiDamage,usingItem ? resolved.hp : playerHpAfter);
 
             deliverCampaignFrame(battle, "battle:turn-result", {
                 battle_id: battleId,
@@ -5165,12 +5198,7 @@ if (battle.battle_type == "PvB") {
                 player_datas: {
                     player: {
                         attacks_to_learn: [],
-                        move_log: {
-                            cooldown: { ATTACK: 0, RUN: 0 },
-                            count: { ATTACK: turnDatas.length, RUN: 1 },
-                            cooldown_next: { ITEM: 1 },
-                            last_move_type: type
-                        }
+                        ...moveSummary(true)
                     },
                     opponent: {}
                 },
@@ -5214,12 +5242,7 @@ if (battle.battle_type == "PvB") {
                     player_datas: {
                         player: {
                             active_owned_morty: battle.player_active_morty,
-                            move_log: {
-                                cooldown: { ATTACK: 0 },
-                                count: { ATTACK: turnDatas.length },
-                                cooldown_next: { ITEM: 1 },
-                                last_move_type: type
-                            }
+                            ...moveSummary()
                         },
                         opponent: {
                             active_owned_morty: battle.opponent_active_morty,
@@ -5255,12 +5278,7 @@ if (battle.battle_type == "PvB") {
             player_datas: {
                 player: {
                     attacks_to_learn: [],
-                    move_log: {
-                        cooldown: { ATTACK: 0, RUN: 0 },
-                        count: { ATTACK: turnDatas.length, RUN: 1 },
-                        cooldown_next: { ITEM: 1 },
-                        last_move_type: type
-                    }
+                    ...moveSummary(true)
                 },
                 opponent: {}
             },
@@ -5281,7 +5299,7 @@ if (battle.battle_type == "PvB") {
                 player: {
                     ...(trainer ? {player_xp_datas:trainer} : {}),
                     xp_datas: xpDatas,
-                    rewards: [{
+                    rewards: usingItem ? [] : [{
                         type: "ITEM",
                         item_id: "ItemCircuitBoard",
                         quantity: 10,
@@ -5289,12 +5307,7 @@ if (battle.battle_type == "PvB") {
                         amount: 1
                     }],
                     attacks_to_learn: campaignReward?.attacks_to_learn ?? [],
-                    move_log: {
-                        cooldown: { ATTACK: 0 },
-                        count: { ATTACK: turnDatas.length },
-                        cooldown_next: { ITEM: 1 },
-                        last_move_type: type
-                    }
+                    ...moveSummary()
                 },
                 opponent: {}
             }

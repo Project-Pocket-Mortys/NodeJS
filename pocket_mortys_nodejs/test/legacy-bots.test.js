@@ -261,3 +261,113 @@ test('a changed deck rejects the switch without consuming the ready turn',async(
     assert.equal((await swap()).status,200);
     assert.ok((await bench()).hp<20);
 });
+
+const give=(item,n=1)=>sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p',?,?)",[item,n]);
+const stock=async item=>(await sql("SELECT quantity FROM owned_items WHERE player_id='p' AND item_id=?",[item]))[0].quantity;
+const use=(move_id,owned_morty_id='lead')=>post('battle/move',{type:'ITEM',move_id,owned_morty_id});
+
+test('bot Serum heals before retaliation and duplicate requests spend one item',async()=>{
+    await sql("UPDATE owned_morties SET hp=5 WHERE player_id='p'");
+    await give('ItemSerum',2);
+    await give('ItemMortyChip');
+    await withBench();
+    assert.equal((await use('ItemSerum')).status,409);
+    await ready();
+    assert.equal((await use('ItemMortyChip')).status,409);
+    assert.equal(await stock('ItemMortyChip'),1);
+    for (const target of ['second','bench']) assert.equal((await use('ItemSerum',target)).status,409);
+    const pair=await Promise.all([use('ItemSerum'),use('ItemSerum')]);
+    assert.deepEqual(pair.map(r=>r.status).sort(),[200,409]);
+    const [item,counter]=turns()[0].turn_datas;
+    assert.deepEqual([item.type,item.effect_value,item.attacker_morty_datas[0].hp],['ITEM',15,20]);
+    assert.equal(counter.effect_datas[0].defender_morty_datas[0].hp,(await saved()).hp);
+    assert.deepEqual(turns()[0].player_datas.player.owned_items,[{item_id:'ItemSerum',quantity:1}]);
+    assert.equal(await stock('ItemSerum'),1);
+    assert.equal((await saved()).pp,2);
+    assert.equal(neighbor.length,0);
+});
+
+test('bot revival makes a replacement available on the same turn as a knockout',async()=>{
+    await sql("UPDATE owned_morties SET hp=1 WHERE player_id='p'");
+    await give('ItemHalzinger');
+    await withBench(0);
+    await ready();
+    assert.equal((await use('ItemHalzinger','bench')).status,200);
+    assert.equal(turns()[0].outcome,'FORCE_SWITCH');
+    assert.equal(await stock('ItemHalzinger'),0);
+    assert.equal((await bench()).hp,10);
+    await ready();
+    assert.equal((await swap()).status,200);
+    assert.equal((await bench()).hp,10);
+});
+
+test('bot AP refill persists to the next attack and empty stock cannot repeat it',async()=>{
+    await give('ItemPurePlutonicRock');
+    await begin();
+    await ready();
+    assert.equal((await use('ItemPurePlutonicRock')).status,200);
+    const max=require('../lib/attack-ap.json').AttackOutburst;
+    assert.equal((await saved()).pp,max);
+    await ready();
+    assert.equal((await move()).status,200);
+    assert.equal((await saved()).pp,max-1);
+    await ready();
+    assert.equal((await use('ItemPurePlutonicRock')).status,409);
+    assert.equal(turns().length,2);
+});
+
+test('Meeseeks defeats one bot member per box and rolls back a failed final award',async()=>{
+    spawn.owned_morties.push({...spawn.owned_morties[0],owned_morty_id:'next',hp:25});
+    await give('ItemMrMeeseek',2);
+    await withBench();
+    await ready();
+    assert.equal((await use('ItemMrMeeseek','bench')).status,409);
+    assert.equal((await use('ItemMrMeeseek')).status,200);
+    const first=turns()[0];
+    assert.deepEqual(first.turn_datas.map(t=>t.type),['ITEM','SWITCH','NONE']);
+    assert.equal(first.turn_datas[0].effect_value,35);
+    assert.equal(first.player_datas.opponent.active_owned_morty,'next');
+    assert.equal(first.player_datas.player.owned_items[0].quantity,1);
+    const before=await saved();
+    assert.equal(before.hp,20);
+    assert.equal(before.trainer,0);
+    await ready();
+    await sql("CREATE TRIGGER fail_box BEFORE UPDATE ON users FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try {
+        assert.equal((await use('ItemMrMeeseek')).status,500);
+        assert.equal(await stock('ItemMrMeeseek'),1);
+        assert.deepEqual(await saved(),before);
+        assert.equal(turns().length,1);
+    } finally { await sql('DROP TRIGGER fail_box'); }
+    assert.equal((await use('ItemMrMeeseek')).status,200);
+    const win=turns()[1];
+    assert.equal(win.outcome,'WIN');
+    assert.equal(win.turn_datas[0].effect_value,25);
+    assert.deepEqual(win.player_datas.player.rewards,[]);
+    assert.deepEqual(win.player_datas.player.move_log.count,{ITEM:1});
+    assert.equal(win.player_datas.player.owned_items[0].quantity,0);
+    assert.equal(await stock('ItemMrMeeseek'),0);
+    assert.ok((await saved()).trainer>0);
+    assert.equal((await saved()).pp,2);
+    assert.equal(spawn.state,'WORLD');
+});
+
+test('a rejected counterattack write restores the item and the reserve for retry',async()=>{
+    await give('ItemSerum');
+    await withBench(5);
+    await ready();
+    await sql("CREATE TRIGGER fail_counter BEFORE UPDATE ON owned_morties FOR EACH ROW "+
+        "BEGIN IF OLD.owned_morty_id='lead' THEN SIGNAL SQLSTATE '45000'; END IF; END");
+    try {
+        assert.equal((await use('ItemSerum','bench')).status,500);
+        assert.equal(await stock('ItemSerum'),1);
+        assert.equal((await bench()).hp,5);
+        assert.equal((await saved()).hp,20);
+        assert.equal(turns().length,0);
+    } finally { await sql('DROP TRIGGER fail_counter'); }
+    assert.equal((await use('ItemSerum','bench')).status,200);
+    assert.equal(await stock('ItemSerum'),0);
+    assert.equal((await bench()).hp,20);
+    assert.ok((await saved()).hp<20);
+    assert.equal(turns()[0].turn_datas[1].effect_datas[0].defender_morty_datas[0].owned_morty_id,'lead');
+});

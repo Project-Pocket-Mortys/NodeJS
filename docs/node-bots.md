@@ -82,8 +82,8 @@ before commit and sends the private result after commit. A failed SQL
 award leaves the turn open for retry within its deadline. Expiry rolls
 back the writes and releases the bot. The tests inject both failures.
 
-This uses existing Node damage and XP formulas. Default item use
-and combat tuning remain open. The separate growth-enabled fallback
+This uses existing Node damage and XP formulas. Default combat
+tuning remains open. The separate growth-enabled fallback
 for unenrolled saves still needs review. No migration or Android UI
 verification accompanies this change.
 
@@ -109,3 +109,28 @@ write in MariaDB. The victory calculation now applies the existing
 defaults per missing field, including zero starting XP, 11 attack,
 10 defence and 10 speed. The test checks the saved increment against
 the private award. No historical rows are backfilled.
+
+## Default bot items
+
+With growth disabled, a living actor can use the [battle item
+contract](node-items.md) after ready. The target must belong to the
+current party. A restorative item updates its target before the bot
+counters the active member. The private result reports the treated
+snapshot, the remaining stack and the counterattack in that order of
+play. A revived reserve counts toward forced replacement immediately.
+Capture chips, no-effect treatments and empty stacks leave the ready
+turn open without a debit. Default combat has no temporary ailments.
+
+The [Android bag handler](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/bot-state-native.md#capture-and-items)
+distinguishes capture from damage items. Following the campaign bot
+replacement policy, a Meeseeks Box uses the active actor ID, defeats
+one opposing member and allows the next member to enter without a
+counterattack. Only the last knockout awards victory XP. The item result
+reports no additional loot. The older attack victory still includes an
+unverified Circuit Board entry. Original server payouts remain unknown.
+
+Run `node --test test/legacy-bots.test.js` from the server directory.
+The tests inspect MariaDB and private events for duplicate healing,
+half revival, AP refill, invalid targets and multi-member knockouts.
+Injected failures during counterattack and trainer XP writes verify
+rollback and retry. Android playback remains unverified.
