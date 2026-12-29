@@ -764,3 +764,73 @@ test('Fight Pit retreat before READY rolls back a staged penalty when readiness 
     assert.deepEqual(await sql('SELECT score,energy FROM pit_players'),[{score:25,energy:4}]);
     assert.deepEqual(await sql('SELECT turn_number,outcome FROM wild_encounters'),[{turn_number:0,outcome:'ABANDONED'}]);
 });
+
+test('Fight Pit claim crossing event end during receipt write rolls back the whole tier',async t=>{
+    await cooldownBoard();
+    await sql('DELETE FROM owned_items');
+    const pending = async ()=>(await post('/arena/rewards/pending/list')).body.result;
+    assert.equal((await pending())[0].rank,2);
+    const acquire = env.pool.getConnection.bind(env.pool);
+    let marked = false;
+    t.mock.method(env.pool,'getConnection',async ()=>{
+        const db = await acquire();
+        const execute = db.execute.bind(db);
+        const query = db.query.bind(db);
+        t.mock.method(db,'execute',async (statement,...args)=>{
+            const result = await execute(statement,...args);
+            if (statement.startsWith('UPDATE pit_players SET grants=')) marked = true;
+            return result;
+        });
+        t.mock.method(db,'query',async (statement,...args)=>{
+            if (marked && statement.includes('UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))'))
+                return query('SELECT ends_at AS ms FROM pit_events WHERE event_id=?',[event_id]);
+            return query(statement,...args);
+        });
+        return db;
+    },{times:1});
+    const reply = await post('/arena/rewards/claim');
+    assert.ok(marked);
+    assert.equal(reply.status,409);
+    assert.deepEqual(await sql('SELECT * FROM owned_items'),[]);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users WHERE player_id=?',[player_id]),[{coins:0,coupons:3}]);
+    assert.deepEqual(await sql('SELECT final_rank,grants FROM pit_players WHERE final_rank=2'),[{final_rank:2,grants:null}]);
+});
+
+test('Fight Pit recovery clears four full stacks through healing and revivals before one payout',async ()=>{
+    await cooldownBoard();
+    await sql('UPDATE pit_players SET score=100 WHERE score=50');
+    await sql('DELETE FROM owned_items');
+    const stock = {ItemFullRecover:10,ItemPureSerum:10,ItemHalzinger:10,ItemPureHalzinger:10};
+    for (const item_id of Object.keys(stock))
+        await sql('INSERT INTO owned_items SET ?',{player_id,item_id,quantity:10});
+    const targets = [randomUUID(),randomUUID(),randomUUID(),randomUUID(),randomUUID()];
+    for (const [i,id] of targets.entries())
+        await sql('INSERT INTO owned_morties SET ?',{player_id,owned_morty_id:id,morty_id:'MortyDefault',
+            level:5,hp:i<2?0:1,hp_stat:21,variant:'Normal',attacks_array:'[]'});
+    const pending = async ()=>(await post('/arena/rewards/pending/list')).body.result;
+    const claim = ()=>post('/arena/rewards/claim');
+    const profile = async ()=>(await post('/session/player-details')).body;
+    const quantities = data=>Object.fromEntries(data.owned_items.map(i=>[i.item_id,i.quantity]));
+    const steps = [['ItemHalzinger',0,10],['ItemPureHalzinger',1,21],['ItemPureSerum',0,21],
+        ['ItemPureSerum',2,21],['ItemFullRecover',3,21],['ItemFullRecover',4,21]];
+    for (const [item_id,index,hp] of steps) {
+        assert.equal((await pending())[0].rank,1);
+        assert.deepEqual(await claim(),{status:409,body:{error:{code:'FAILED'}}});
+        const before = await profile();
+        assert.deepEqual([before.coins,before.coupons],[0,3]);
+        assert.deepEqual(quantities(before),stock);
+        const use = await post('/session/use-item',{item_id,owned_morty_id:targets[index]});
+        assert.equal(use.status,200);
+        assert.equal(use.body.owned_morties[0].hp,hp);
+        assert.deepEqual(use.body.owned_items,[{item_id,quantity:--stock[item_id]}]);
+    }
+    const replies = await Promise.all([claim(),claim()]);
+    assert.deepEqual(replies.map(r=>r.status).sort(),[200,409]);
+    assert.equal(replies.find(r=>r.status===409).body.error.code,'ALREADY_CLAIMED');
+    const saved = await profile();
+    assert.deepEqual([saved.coins,saved.coupons],[12500,3]);
+    assert.deepEqual(quantities(saved),{ItemFullRecover:10,ItemPureSerum:10,
+        ItemHalzinger:10,ItemPureHalzinger:10,ItemMegaSeedLevelUp:5});
+    for (const id of targets) assert.equal(saved.owned_morties.find(m=>m.owned_morty_id===id).hp,21);
+    assert.deepEqual(await pending(),[]);
+});

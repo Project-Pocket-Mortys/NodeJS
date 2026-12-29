@@ -244,10 +244,10 @@ async function read(db,user,route,id) {
         const result = [];
         for (const c of components) result.push(await grant(db,user,c.base_type,c.base_quantity,
             c.base_parameters?.ids[0] ?? null,'NOT_ENOUGH_SPACE'));
-        check(await clock(db)<event.ends_at);
         const [mark] = await db.execute('UPDATE pit_players SET grants=? WHERE event_id=? AND user_id=? AND grants IS NULL',
             [JSON.stringify(result),id,user.id]);
         check(mark.affectedRows===1);
+        check(await clock(db)<event.ends_at);
         return {result};
     });
 }

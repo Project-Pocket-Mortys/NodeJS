@@ -44,6 +44,10 @@ Deleted players leave gaps in frozen standings. Promotion and relegation scores 
 
 The direct-claim regression in `test/arena.test.js` fills the level-up seed stack, removes the leader after the rejected claim and retries twice concurrently. Second place receives 11,500 coins and three seeds once. Separate tests cover missing score boundaries and rollback after a late wallet overflow.
 
+The claim handler checks MariaDB time after writing the payout receipt and before commit, matching the raid handler. At or after event end, it rolls back the receipt, wallet and inventory together. The regression simulates the clock reaching event end at the receipt write, with second place already recorded. That earlier rank survives. The check cannot cancel a commit already sent to MariaDB.
+
+For a first-place recovery rehearsal, start with ten each of Halzinger, Pure Halzinger, Pure Serum and Full Recover, two fainted Mortys and three injured ones. Revive both, then heal the half-revived Morty and the other three with two Pure Serums and two Full Recovers. A claim before each use should leave the rank pending and the wallet and stacks unchanged. After the sixth use, race two claims. Reload player details and check for one 12,500-coin payment, five Level Up seeds and all four healing stacks back at ten. This HTTP scenario uses synthetic standings and patients. A full Level Up seed stack still blocks the payout pending [direct seed support](node-mega-seeds.md).
+
 ## Reproduction
 
 From pocket_mortys_nodejs with Docker and Node dependencies installed, regenerate using the sibling PHP clone and run the isolated fixtures.
