@@ -183,6 +183,29 @@ async function settle(pool,{session_id,player_id},post,read,reconnect,peer) {
     for (const [id,n] of before) assert.equal(after.get(id)??0,n,id);
     assert.equal(after.get('ItemMrMeeseek')??0,0);
     assert.equal(after.get(rock),10);
+    const current = await reconnect();
+    const ending = await current('arena:event-started');
+    assert.deepEqual([ending.event_id,ending.current_phase],[pit.event_id,'COOLDOWN']);
+    const next = {event_id:require('node:crypto').randomUUID()};
+    const at = await clock(pool);
+    await pool.execute('UPDATE pit_events SET ends_at=? WHERE event_id=?',[at,pit.event_id]);
+    await pool.query('INSERT INTO pit_events SET ?',{...next,visible_at:at,starts_at:at,closes_at:at+3600000,
+        kickout_at:at+3700000,rewards_at:at+3800000,ends_at:at+3900000});
+    const ended = await current('arena:event-phase-change');
+    const started = await current('arena:event-started');
+    assert.deepEqual([ended.event_id,ended.current_phase,started.event_id,started.current_phase],
+        [pit.event_id,'ENDED',next.event_id,'ACTIVE']);
+    for (const id of [session_id,peer.session_id]) {
+        const request = {...next,session_id:id};
+        assert.deepEqual((await call('arena/events/list',request)).events.map(e=>e.event_id),[next.event_id]);
+        assert.equal((await call('arena/energy/fetch',request)).energy_amount,5);
+        assert.equal((await call('arena/scores/list',request,404)).error.code,'ARENA_UNREGISTERED_PLAYER_ERROR');
+    }
+    await claimPit(404);
+    assert.deepEqual(await pendingPit(),[]);
+    const refreshed = await reconnect();
+    assert.equal((await refreshed('arena:event-started')).event_id,next.event_id);
+    console.log('Verified Fight Pit rollover, fresh energy and standings, expired claim and reconnect');
     console.log('Verified raid retry after clearing a full item stack and expanding 350 occupied slots to 450');
     console.log('Verified Pit and raid victories, claims, repeats, XP, wallet, inventory and both storage grants');
 }
