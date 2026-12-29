@@ -422,9 +422,10 @@ async function initializeWorldRooms() {
             }
             
             const rId = String(room.room_id);
-            populateRoomPickups(rId);
-            populateRoomMorties(rId);
-            populateRoomBots(rId, 1);
+            // A join or SSE connection may have populated this room during the SELECT.
+            getOrPopulateRoomItems(rId);
+            getOrPopulateRoomMorties(rId);
+            getOrPopulateRoomBots(rId, 1);
         }
         console.log(`>>> Successfully pre-spawned entities for rooms.`);
     } catch (err) {

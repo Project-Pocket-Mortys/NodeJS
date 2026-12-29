@@ -57,3 +57,18 @@ Previously a seeded room join reported division 4 for MortySpooky, whose table
 value is 1. Newly generated spawns use the table value for join, room-details
 and replacement SSE. The tests exercise these paths with a real capture in
 the isolated server. Visual confirmation of the Android icon is outstanding.
+
+## Joining during startup
+
+The HTTP listener can serve a join while the startup room query is pending.
+Startup now fills only missing pickup, wild and bot collections. Replacing
+a populated collection invalidated IDs already sent to players and could
+remove a reserved opponent from an active battle.
+
+Run `node --test test/room-startup.test.js` to delay the MariaDB room result
+until after an HTTP join and an SSE battle start. The test releases the
+query, checks an untouched room initializes, then forces a successful chip
+roll. It checks a single captured Morty, a CAUGHT record, one replacement
+announcement, seven unchanged wild IDs and unchanged bots and pickups on
+refresh. The guarantee applies within a running worker. A process restart
+still builds fresh in-memory rooms.
