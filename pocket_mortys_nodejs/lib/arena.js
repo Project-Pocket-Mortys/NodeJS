@@ -240,7 +240,7 @@ async function read(db,user,route,id) {
     check(!row.grants,'ALREADY_CLAIMED');
     const components = tier(catalog,row.final_rank);
     check(components.length,'NO_REWARDS_PENDING');
-    return grant.rankedPayout(db,async ()=>{
+    return grant.rankedPayout(db,user,'arena',id,async ()=>{
         const result = [];
         for (const c of components) result.push(await grant(db,user,c.base_type,c.base_quantity,
             c.base_parameters?.ids[0] ?? null,'NOT_ENOUGH_SPACE'));
@@ -267,6 +267,11 @@ function install(app,pool,start,busy) {
                 const user = await lockAccount(db,session_id);
                 if (route==='rewards/claim') check(!busy(user.player_id));
                 const payload = await read(db,user,route,event_id);
+                if (route==='rewards/claim' && !(payload instanceof Rejection)) {
+                    const payoutDb = db;
+                    db = null;
+                    return res.json(await grant.commitPayout(pool,payoutDb,payload));
+                }
                 await db.commit();
                 // Keep the existing Fight Pit capacity error on the wire.
                 if (payload instanceof Rejection) return res.status(payload.status).json({error:{code:'FAILED'}});

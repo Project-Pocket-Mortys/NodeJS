@@ -27,7 +27,7 @@ The standard suite checks [world selection above level 50](node-dimensions.md#wo
 
 For a separate multi-minute journey from a new account through all three dimension quests, run `node --test test/trainer-journey.js`. See [From registration to Froopyland](node-dimensions.md#from-registration-to-froopyland) for the setup and checks.
 
-The fixture creates temporary MariaDB 10.11 containers with loopback ports and in-memory data directories. It imports schema definitions from the Node dump and applies migrations 001 through 020 twice in campaign fixtures. It replaces startup network calls, UDP sockets, background intervals and production listeners. Tests exercise the Express routes on loopback. Some cases deliberately trigger SQL exceptions to prove rollback. Use the test runner totals to distinguish those from failures.
+The fixture creates temporary MariaDB 10.11 containers with loopback ports and in-memory data directories. It imports schema definitions from the Node dump and applies migrations 001 through 021 twice in campaign fixtures. It replaces startup network calls, UDP sockets, background intervals and production listeners. Tests exercise the Express routes on loopback. Some cases deliberately trigger SQL exceptions to prove rollback. Use the test runner totals to distinguish those from failures.
 
 The combined scenario uses a single registered account with synthetic starting XP and funds, four forced successful capture rolls, seeded challenge and event schedules, and fixture room changes. It checks three purchases, four captures, evolution, challenge payout, bot and event entry conflicts, energy, permits, a pass, quest completion and a final player-details reload. It retreats from the trainer and event encounters. The dedicated fixtures test combat, earnings and claims separately.
 
@@ -197,3 +197,37 @@ Duplicate active deck rows, repeated IDs, unresolved members, foreign ownership 
 Default wild entry checks that the session still has a recipient and the spawn remains reserved. The server locks the account and checks the session, room and active deck ID before recording the sighting. Losing the stream before the final check rolls back a new MortyDex entry. A disconnect after commit can still leave a sighting without delivery. No capture or chip debit happens at admission.
 
 Run `node --test test/legacy-capture.test.js test/legacy-bots.test.js` with Docker. Fixtures cover reversed collection order, a fainted first slot, a missing deck, ambiguous teams, a replacement login during inventory loading and a disconnect after the sighting insert. These are HTTP, SSE and database checks. Unity party rendering remains open.
+
+## Ranked payout recovery
+
+Migration `021-ranked-payout-receipts.sql` creates an optional InnoDB table
+on the disposable schema. It records a fresh attempt UUID, account ID,
+event kind and event ID inside each successful Fight Pit or Killer Asteroid
+claim. Deleting the account removes its receipts. Existing grants stay
+unchanged. No historical payouts are inferred or imported.
+
+Both /arena/rewards/claim and /event/claimRewards still rely on the locked
+player's grants for single payment. The server stages the receipt after the
+ranking savepoint and before distributing the tier. Full bags undo both the
+receipt and all grants while keeping the frozen ranks. The claim remains
+pending only during the event's existing reward window. No deadline changes.
+
+If the database loses the COMMIT acknowledgement, the worker discards that
+connection and locks the receipt on a new connection. It sends the original
+success response only for an exact match on the attempt and owner, event
+kind and event ID. It never repeats a payout during this check. A concurrent
+retry can legitimately win after rollback. Its receipt cannot prove success
+for the first request.
+
+An absent receipt, missing migration or unavailable verification connection
+leaves an uncertain commit as HTTP 500 FAILED. A worker crash or lost HTTP
+response still requires reloading player details and the pending list. A
+repeat claim on an already paid tier returns ALREADY_CLAIMED during the
+reward window. The UUID stays internal to Node.
+
+Run `node --test --test-name-pattern=ranked.payout.commit test/arena.test.js test/raid.test.js`
+from pocket_mortys_nodejs. The MariaDB fixtures drop acknowledgements before
+or after commit, fail the second connection, race a separate claimant request
+on the same account and exercise an older schema. The successful responses
+are compared with saved grant JSON, including the raid reward Morty's ID.
+Run both files without the filter for full inventory and expiry checks.

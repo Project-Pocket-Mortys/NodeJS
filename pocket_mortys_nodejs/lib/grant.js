@@ -1,4 +1,6 @@
 'use strict';
+const {randomUUID} = require('node:crypto');
+const {readReceipt} = require('./commit-receipt');
 const {Rejection} = require('./account');
 function check(ok) {
     if (!ok) throw new Rejection(409,'FAILED');
@@ -10,15 +12,42 @@ module.exports = function grant(db,user,type,amount,item_id,fullCode='FAILED') {
 
 // A first direct claim can settle standings. On a capacity error, commit
 // those places but undo every grant and return the rejection to the route.
-module.exports.rankedPayout = async function rankedPayout(db,pay) {
+module.exports.rankedPayout = async function rankedPayout(db,user,kind,eventId,pay) {
     await db.query('SAVEPOINT ranked_payout');
     try {
-        return await pay();
+        const [[table]] = await db.query("SELECT ENGINE FROM information_schema.TABLES "+
+            "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='ranked_payout_receipts'");
+        let receipt;
+        if (table) {
+            if (table.ENGINE!=='InnoDB') throw new Error('Ranked payout receipts require InnoDB');
+            receipt = {receipt_id:randomUUID(),user_id:user.id,kind,event_id:eventId};
+            // Stage before pay so the final window check still follows every write.
+            await db.query('INSERT INTO ranked_payout_receipts SET ?',receipt);
+        }
+        return {receipt,payload:await pay()};
     } catch (err) {
         if (!(err instanceof Rejection) || err.message!=='NOT_ENOUGH_SPACE') throw err;
         await db.query('ROLLBACK TO SAVEPOINT ranked_payout');
         return err;
     }
+};
+
+// Takes ownership of the connection only for a complete payout. A competing
+// retry can fill the same player's grants column, so verify this attempt's UUID.
+module.exports.commitPayout = async function commitPayout(pool,db,{receipt,payload}) {
+    try {
+        await db.commit();
+    } catch (error) {
+        db.destroy();
+        if (!receipt) throw error;
+        const saved = await readReceipt(pool,
+            'SELECT user_id,kind,event_id FROM ranked_payout_receipts WHERE receipt_id=?',receipt.receipt_id);
+        if (saved?.user_id!==receipt.user_id || saved.kind!==receipt.kind || saved.event_id!==receipt.event_id)
+            throw error;
+        return payload;
+    }
+    db.release();
+    return payload;
 };
 
 // World pickups allow a capped receipt. Event and challenge grants stay all-or-nothing.

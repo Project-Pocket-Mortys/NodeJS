@@ -193,7 +193,7 @@ async function handle(db,user,route,body,projectOwned,busy) {
     const won = wire.current_health===0;
     if (!claiming) return {result:[{event_id:eventId,scores:board,rewards:brackets,event_data:wire,did_win:{did_win:won}}]};
     check(!busy(user.player_id));
-    return grant.rankedPayout(db,async ()=>{
+    return grant.rankedPayout(db,user,'raid',eventId,async ()=>{
         const result = await claim(db,user,tier,won,rank,projectOwned);
         check(await clock(db)<row.ends_at);
         return result;
@@ -246,6 +246,11 @@ function install(app,pool,start,projectOwned,busy) {
                 await db.beginTransaction();
                 const user = await lockAccount(db,session_id);
                 const payload = await handle(db,user,route,req.body,projectOwned,busy);
+                if (route==='event/claimRewards' && !(payload instanceof Rejection)) {
+                    const payoutDb = db;
+                    db = null;
+                    return res.json(await grant.commitPayout(pool,payoutDb,payload));
+                }
                 await db.commit();
                 if (payload instanceof Rejection) return res.status(payload.status).json({error:{code:payload.message}});
                 return res.json(payload);

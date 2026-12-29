@@ -140,3 +140,6 @@ point of boss HP remaining. It checks 49 event permits after admission,
 one credited damage point, a single MortyNoDinos grant and duplicate
 claim rejection. The legacy permit balance and trainer XP stay unchanged.
 These checks use synthetic data and private event callbacks.
+
+See [ranked payout recovery](node-integration.md#ranked-payout-recovery)
+for optional migration 021 and the checks after a lost database commit acknowledgement.

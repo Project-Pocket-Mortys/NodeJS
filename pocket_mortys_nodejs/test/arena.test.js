@@ -223,6 +223,7 @@ test('direct full-bag Fight Pit claim freezes standings without paying a partial
     await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemMegaSeedLevelUp',10)",[player_id]);
     const claim = ()=>post('/arena/rewards/claim');
     assert.deepEqual(await claim(),{status:409,body:{error:{code:'FAILED'}}});
+    assert.deepEqual(await sql('SELECT * FROM ranked_payout_receipts'),[]);
     assert.deepEqual(await sql('SELECT item_id,quantity FROM owned_items'),[{item_id:'ItemMegaSeedLevelUp',quantity:10}]);
     assert.deepEqual(await sql('SELECT coins,coupons FROM users WHERE player_id=?',[player_id]),[{coins:0,coupons:3}]);
     await sql("DELETE FROM users WHERE player_id='leader'");
@@ -930,4 +931,57 @@ for (const persisted of [false,true]) test('uncertain Fight Pit admission commit
     assert.equal(events.filter(([name])=>name==='battle:start').length,1);
     assert.equal((await move()).status,200);
     assert.deepEqual(await sql('SELECT battle_id,outcome FROM wild_encounters'),[{battle_id,outcome:'RUN'}]);
+});
+
+for (const mode of ['persisted','rollback','outage']) test('ranked payout commit recovery arena '+mode,async t=>{
+    await cooldownBoard();
+    const claim = ()=>post('/arena/rewards/claim');
+    const pending = ()=>post('/arena/rewards/pending/list');
+    const balance = async ()=>(await sql('SELECT coins FROM users WHERE player_id=?',[player_id]))[0].coins;
+    const expected = 11500;
+    require('./commit-fault').payout(t,mode,env.pool);
+    let response = await claim();
+    assert.equal(response.status,mode==='persisted' ? 200 : 500);
+    if (mode==='rollback') {
+        assert.equal(await balance(),0);
+        assert.equal((await pending()).body.result.length,1);
+        response = await claim();
+        assert.equal(response.status,200);
+    }
+    const [receipt] = await sql('SELECT * FROM ranked_payout_receipts');
+    assert.equal(receipt.event_id,event_id);
+    assert.equal(receipt.kind,'arena');
+    if (mode!=='outage') {
+        const [row] = await sql('SELECT grants FROM pit_players WHERE grants IS NOT NULL');
+        assert.deepEqual(response.body,{result:typeof row.grants==='string' ? JSON.parse(row.grants) : row.grants});
+    }
+    assert.equal((await claim()).body.error.code,'ALREADY_CLAIMED');
+    assert.deepEqual((await pending()).body.result,[]);
+    assert.equal(await balance(),expected);
+    assert.equal((await sql('SELECT * FROM ranked_payout_receipts')).length,1);
+});
+
+test('ranked payout commit recovery never attributes another winning claim to the failed attempt',async t=>{
+    await cooldownBoard();
+    const claim = ()=>post('/arena/rewards/claim');
+    const grant = require('../lib/grant');
+    const ranked = grant.rankedPayout;
+    let competing;
+    t.mock.method(grant,'rankedPayout',async (db,...args)=>{
+        const staged = await ranked(db,...args);
+        const get = env.pool.getConnection.bind(env.pool);
+        t.mock.method(db,'commit',async ()=>{
+            // The retry wins immediately after the failed connection is discarded.
+            t.mock.method(env.pool,'getConnection',async ()=>{
+                competing = await claim();
+                return get();
+            },{times:1});
+            throw new Error('Synthetic rollback');
+        },{times:1});
+        return staged;
+    },{times:1});
+    assert.equal((await claim()).status,500);
+    assert.equal(competing.status,200);
+    assert.equal((await sql('SELECT * FROM ranked_payout_receipts')).length,1);
+    assert.deepEqual(await sql('SELECT coins FROM users WHERE player_id=?',[player_id]),[{coins:11500}]);
 });

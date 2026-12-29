@@ -395,6 +395,7 @@ test('raid pending rank and full-bag retry keep the original tier after a leader
     assert.equal((await pending()).find(r=>r.is_player).rank_id,2);
     await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemHalzinger',10)",[second.player_id]);
     assert.equal((await second.claim()).body.error.code,'NOT_ENOUGH_SPACE');
+    assert.deepEqual(await sql('SELECT * FROM ranked_payout_receipts'),[]);
     assert.deepEqual(await sql('SELECT coins,coupons FROM users WHERE id=?',[second.id]),[{coins:0,coupons:3}]);
     await sql('DELETE FROM users WHERE id=?',[first.id]);
     for (const rows of [await pending(),await board()]) {
@@ -790,4 +791,46 @@ test('a conflicting trainer receipt blocks raid admission before the permit debi
     assert.equal((await a.call('session/player-details')).body.permits,50);
     assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:3}]);
     assert.deepEqual(await sql('SELECT * FROM wild_encounters'),[]);
+});
+
+for (const mode of ['persisted','rollback','outage']) test('ranked payout commit recovery raid '+mode,async t=>{
+    const owner = await trainer('Recovery');
+    await seedScore(owner,30860800);
+    await rewardPhase();
+    const claim = owner.claim;
+    const pending = ()=>owner.call('event/pendingRewards');
+    const balance = async ()=>(await sql('SELECT coins FROM users WHERE id=?',[owner.id]))[0].coins;
+    const expected = 2000;
+    require('./commit-fault').payout(t,mode,env.pool);
+    let response = await claim();
+    assert.equal(response.status,mode==='persisted' ? 200 : 500);
+    if (mode==='rollback') {
+        assert.equal(await balance(),0);
+        assert.equal((await pending()).body.result.length,1);
+        response = await claim();
+        assert.equal(response.status,200);
+    }
+    const [receipt] = await sql('SELECT * FROM ranked_payout_receipts');
+    assert.equal(receipt.event_id,event_id);
+    assert.equal(receipt.kind,'raid');
+    if (mode!=='outage') {
+        const [row] = await sql('SELECT grants FROM asteroid_players WHERE grants IS NOT NULL');
+        assert.deepEqual(response.body,{result:typeof row.grants==='string' ? JSON.parse(row.grants) : row.grants});
+    }
+    assert.equal((await claim()).body.error.code,'ALREADY_CLAIMED');
+    assert.deepEqual((await pending()).body.result,[]);
+    assert.equal(await balance(),expected);
+    assert.equal((await sql('SELECT * FROM ranked_payout_receipts')).length,1);
+    assert.equal((await sql("SELECT id FROM owned_morties WHERE morty_id='MortyNoDinos'")).length,1);
+});
+
+test('ranked payout commit recovery remains optional on a pre-021 raid schema',async ()=>{
+    const owner = await trainer('Baseline');
+    await seedScore(owner,100);
+    await rewardPhase();
+    await sql('RENAME TABLE ranked_payout_receipts TO hidden_receipts');
+    try {
+        assert.equal((await owner.claim()).status,200);
+        assert.equal((await owner.claim()).body.error.code,'ALREADY_CLAIMED');
+    } finally { await sql('RENAME TABLE hidden_receipts TO ranked_payout_receipts'); }
 });

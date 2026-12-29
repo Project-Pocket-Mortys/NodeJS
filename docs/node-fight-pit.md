@@ -143,3 +143,6 @@ cover Fight Pit entry. A confirmed admission starts the original match
 with a single energy debit. The regression fixture also interrupts the
 transaction before COMMIT and verifies a full meter and no match before
 retrying.
+
+See [ranked payout recovery](node-integration.md#ranked-payout-recovery)
+for optional migration 021 and the checks after a lost database commit acknowledgement.
