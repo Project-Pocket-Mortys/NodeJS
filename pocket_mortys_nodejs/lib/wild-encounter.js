@@ -97,8 +97,8 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
             if (!bot) actions.WildMorty = 1;
             else {
                 legacyTrainer = !await trainerEnrolled(db,user);
-                // Hunts and raids use their own receipts and never grant trainer XP.
-                if (pit || park) check(!legacyTrainer);
+                // Park checkpoints, hunts and raids never grant trainer XP.
+                if (pit) check(!legacyTrainer);
             }
             const team = await party(db,user);
             const lead = team.find(m => m.hp > 0);

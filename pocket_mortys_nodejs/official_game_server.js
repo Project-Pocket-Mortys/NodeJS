@@ -7189,6 +7189,9 @@ async function startEventBattle(options) {
         if (!deliverCampaignFrame(payload,'battle:start',payload)) {
             // COMMIT already succeeded. Apply normal disconnect settlement.
             await expireCampaignBattle(battle,'undelivered',true);
+            // Custom battles have no paid admission to acknowledge. The client
+            // needs the private start frame to advance the local quest.
+            if (options.park) throw new Rejection(409,'FAILED');
         } else {
             broadcastRoomSSE(room_id,'room:user-state-changed',{player_id,state:'BATTLE'});
         }

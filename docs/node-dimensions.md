@@ -166,7 +166,16 @@ The same Android build restores three local flags. MPAnatomyParkFTUEInfo's const
 
 The server has no verified way to read those local flags. In the disposable check, migration 016 creates an empty park_wins table with unique first victories per account and stage. The account lock serializes admission, victory and the separate first-visit reward request. Each victory commits with the last turn, its item debit and encounter outcome. Retreat, loss and disconnect do not advance the stage. A local reset can replay an earlier stage before the avatar claim. Replays retain the first victory and still spend any items used. The claim requires three consecutive wins. Existing completed visits return the usual empty reward on retry even without win rows. No other dimension or normal launcher uses this gate.
 
-Run `node --test test/park.test.js` in the server folder. The test forces a failed victory insert, verifies rollback, reconnects, replays stage one, checks isolation between two trainers and races two final claims. The isolated database loader applies the additive migration twice. The Android transport rehearsal disconnects before the first READY and reconnects after every win, comparing each stored battle ID against a committed WIN before the final award.
+The isolated park stages now accept older saves without trainer or
+fighter growth records. Admission still requires level 10, world 6,
+WORLD state, a living party and a valid stage. An inconsistent trainer
+record still rejects entry. The checkpoint and avatar award depend on
+stage completion and do not change trainer or fighter XP. If the private
+battle:start write fails, Node abandons the encounter, returns HTTP 409
+and allows another attempt at the same stage. This is a replacement
+recovery rule for the unpaid park invitation.
+
+Run `node --test test/park.test.js` in the server folder. Both enrollment cases force a failed victory insert, verify rollback, reconnect, replay stage one, check isolation between two trainers and race two final claims. The isolated database loader applies the additive migration twice. The Android transport rehearsal disconnects before the first READY and reconnects after every win, comparing each stored battle ID against a committed WIN before the final award.
 
 ### Lost item and completion responses
 

@@ -1,11 +1,19 @@
 'use strict';
-const {test} = require('node:test');
+const {test,beforeEach} = require('node:test');
 const assert = require('node:assert/strict');
 const {randomUUID} = require('node:crypto');
 const {stream,until} = require('./stream');
 const env = require('./fixture').setupServer({growth:true,parkTeams:require('../tools/park-fixture').teams});
 process.env.PM_NODE_DIMENSIONS='quests-v1';
 const sql = async (...args)=>(await env.pool.query(...args))[0];
+
+beforeEach(async()=>{
+    for (const battle of env.battles.values()) clearTimeout(battle.timeoutId);
+    for (const map of Object.values(env.world)) map.clear();
+    for (const table of ['park_wins','wild_encounters','room_ids','owned_items','owned_morties',
+        'decks','mortydex','owned_avatars','users']) await sql('DELETE FROM '+table);
+    await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('park','6','1')");
+});
 
 async function trainer(name) {
     const session_id = randomUUID();
@@ -22,15 +30,28 @@ async function trainer(name) {
     return {player_id,session_id,call,start,claim};
 }
 
-test('park checkpoints survive stream changes, rollback and earlier stage replay without sharing credit',async t=>{
-    await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('park','6','1')");
-    const a = await trainer('ParkOne'), b = await trainer('ParkTwo');
+for (const legacy of [false,true]) test('park checkpoints survive reconnect, rollback and replay, legacy trainer '+legacy,async t=>{
+    const a = await trainer(legacy?'OldOne':'ParkOne'), b = await trainer(legacy?'OldTwo':'ParkTwo');
+    if (legacy) {
+        await sql('DELETE FROM trainer_growth WHERE player_id=?',[a.player_id]);
+        await sql('DELETE FROM morty_growth WHERE player_id=?',[a.player_id]);
+    }
+    const saved=async()=>sql('SELECT u.level,u.xp,u.coins,u.coupons,m.xp AS fighter,m.level AS fighter_level '+
+        'FROM users u JOIN owned_morties m ON m.player_id=u.player_id WHERE u.player_id=?',[a.player_id]);
+    const before=await saved();
     const observer = await stream(env,t,b.session_id);
     let live = await stream(env,t,a.session_id);
     const stock = async ()=>(await sql("SELECT quantity FROM owned_items WHERE player_id=? AND item_id='ItemMrMeeseek'",[a.player_id]))[0].quantity;
     await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemMrMeeseek',8)",[a.player_id]);
     await a.claim(409);
     await a.start(2,409);
+    await sql('UPDATE users SET level=9 WHERE player_id=?',[a.player_id]);
+    await a.start(1,409);
+    await sql('UPDATE users SET level=10 WHERE player_id=?',[a.player_id]);
+    await sql("UPDATE room_ids SET world_id='1' WHERE room_id='park'");
+    await a.start(1,409);
+    await sql("UPDATE room_ids SET world_id='6' WHERE room_id='park'");
+    assert.equal(live.messages.some(([name])=>name==='battle:start'),false);
     const wins = ()=>sql('SELECT stage,battle_id FROM park_wins ORDER BY stage');
     const run = async (n,mode)=>{
         await a.start(n);
@@ -77,7 +98,25 @@ test('park checkpoints survive stream changes, rollback and earlier stage replay
     const claims = await Promise.all([a.claim(),a.claim()]);
     assert.deepEqual(claims.flatMap(r=>r.rewards.map(m=>m.player_avatar_id)),['AvatarDrXenonBloom']);
     await a.start(1,409);
+    assert.deepEqual(await saved(),before);
+    assert.equal((await sql('SELECT * FROM trainer_growth WHERE player_id=?',[a.player_id])).length,legacy?0:1);
+    assert.equal((await sql('SELECT * FROM morty_growth WHERE player_id=?',[a.player_id])).length,legacy?0:1);
     await sql('DELETE FROM park_wins');
     assert.deepEqual(await a.claim(),{rewards:[]});
     await a.start(1,409);
+});
+
+test('failed park start delivery leaves stage one retryable without reporting success',async()=>{
+    const a=await trainer('ClosedPark');
+    env.world.activeSseConnections.set(a.player_id,()=>{throw Error('stream closed');});
+    await a.start(1,409);
+    assert.equal(env.battles.size,0);
+    assert.deepEqual(await sql('SELECT stage FROM park_wins'),[]);
+    assert.deepEqual(await sql('SELECT outcome FROM wild_encounters WHERE player_id=?',[a.player_id]),[{outcome:'ABANDONED'}]);
+    const frames=[];
+    env.world.activeSseConnections.set(a.player_id,(name,json)=>frames.push([name,JSON.parse(json)]));
+    await a.start(1);
+    const [,start]=frames.find(([name])=>name==='battle:start');
+    assert.equal(start.battle_type,'PvCB');
+    await a.call('session/battle/move',{battle_id:start.battle_id,type:'RUN'});
 });
