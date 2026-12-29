@@ -249,6 +249,32 @@ function sameStop(a,b) {
         a.timestamp===b.timestamp && stopKey(a)===stopKey(b);
 }
 
+// Calendar phases use ISO dates, while private waypoint timestamps are seconds.
+async function elapsed(db,payload) {
+    const event = payload.event_data?.[0];
+    const phaseEnd = event && (event.phase==='ACTIVE' ? event.grace_start : event.event_end);
+    const until = Math.min(payload.update_data?.timestamp ?? Infinity,
+        phaseEnd ? Date.parse(phaseEnd)/1000 : Infinity,
+        payload.next_event_active ? Date.parse(payload.next_event_active)/1000 : Infinity);
+    return Number.isFinite(until) && await timestamp(db)>=until;
+}
+
+async function refreshResponse(db,userId,payload,list) {
+    try {
+        if (!await elapsed(db,payload)) return payload;
+        const {list:current} = await state(db,userId);
+        if (list) return current;
+        // Payment already committed. Never attach a different season's pass.
+        const update = current.update_data;
+        if (update?.event_id===payload.update_data.event_id && update.shard_id===payload.shard_id)
+            return {...payload,update_data:update};
+    } catch (error) {
+        if (list) throw error;
+        console.error('Moving pass refresh',error.code ?? error.name);
+    }
+    return payload;
+}
+
 function subscribe(pool,user,send,drain,claimRevision) {
     if (!enabled()) return ()=>{};
     let closed = false,timer,old,previous;
@@ -264,17 +290,21 @@ function subscribe(pool,user,send,drain,claimRevision) {
             if (closed || !await drain(event,update) || closed) return;
             // Android has already cleared this hunt. Retry the calendar rather than
             // publishing a pre-victory location after the private reward frame.
-            if (revision!==claimRevision()) return;
+            // Cleanup may have waited for a turn or a party writer across a jump.
+            // Retry the poll with a fresh calendar before advancing either cursor.
+            const changed = event && JSON.stringify(event)!==JSON.stringify(old);
+            const teleport = update && !update.has_claimed_reward && !event.maintenance && !sameStop(update,previous);
+            if ((changed || teleport) && await elapsed(pool,list)) return;
+            if (closed || revision!==claimRevision()) return;
             if (old && old.event_id!==event?.event_id) {
                 emit('end',{...old,phase:'END'});
                 old = null;
             }
-            if (event && JSON.stringify(event)!==JSON.stringify(old)) {
+            if (changed) {
                 emit(event.phase.toLowerCase(),event);
                 if (event.maintenance || old?.maintenance) emit('maintenance',event);
             }
-            if (update && !update.has_claimed_reward && !event.maintenance &&
-                !sameStop(update,previous)) {
+            if (teleport) {
                 for (const part of ['pre-teleport','teleport','post-teleport']) emit(part,update);
             }
             old = event;
@@ -321,7 +351,7 @@ function install(app,pool,start,busy) {
                         saved.variant===newPass.variant && saved.reward_morty_id===newPass.reward_morty_id;
                 };
                 await challenges.commit(db,user,actions,beforeCommit,newPass ? verify : undefined);
-                return res.json(payload);
+                return res.json(await refreshResponse(db ?? pool,user.id,payload,list));
             } catch (err) {
                 if (db) {
                     try { await db.rollback(); } catch { db.destroy(); db=null; }

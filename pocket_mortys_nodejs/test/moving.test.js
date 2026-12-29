@@ -1193,3 +1193,106 @@ test('disconnect at a forced hunt switch restores the surviving reserve without 
     await fresh.close();
     await require('./stream').until(()=>!env.world.activeSseConnections.has(player_id));
 });
+
+for (const route of ['purchase','repeat','list'])
+test('hunt response crossing teleport during commit refreshes the paid location on '+route,async t=>{
+    const prior=route==='purchase'?null:(await buy()).body;
+    const db=await env.pool.getConnection();
+    const commit=db.commit.bind(db);
+    t.mock.method(env.pool,'getConnection',async ()=>db,{times:1});
+    t.mock.method(db,'release',()=>{});
+    try {
+        await db.query('SET timestamp=?',[now+569]);
+        t.mock.method(db,'commit',async ()=>{
+            await commit();
+            await db.query('SET timestamp=?',[now+570]);
+        });
+        const response=await (route==='list'?list({session_id}):buy());
+        assert.equal(response.status,200);
+        const {update_data}=response.body;
+        assert.equal(update_data.previous_timestamp,now+570);
+        assert.equal(update_data.timestamp,now+1170);
+        if (prior) {
+            assert.equal(update_data.shard_id,prior.shard_id);
+            assert.notEqual(update_data.dimension,prior.update_data.dimension);
+        }
+        assert.deepEqual(update_data,(await moving.state(db,(await sql('SELECT id FROM users'))[0].id)).list.update_data);
+    } finally { db.destroy(); }
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
+    assert.equal((await sql('SELECT * FROM moving_passes')).length,1);
+});
+
+test('hunt stream crossing teleport during cleanup skips all expired location frames',{timeout:15000},async t=>{
+    const paid=(await buy()).body;
+    const [user]=await sql('SELECT id,session_id FROM users');
+    const db=await env.pool.getConnection();
+    const frames=[];
+    const posted=Promise.withResolvers();
+    await db.query('SET timestamp=?',[now+569]);
+    const close=moving.subscribe(db,user,(name,json)=>{
+        if (!name.includes('teleport')) return;
+        frames.push([name,JSON.parse(json)]);
+        if (name==='moving-mortys:post-teleport') posted.resolve();
+    },async ()=>{
+        await db.query('SET timestamp=?',[now+570]);
+        return true;
+    },()=>0);
+    t.after(()=>{ close(); db.destroy(); });
+    await posted.promise;
+    const next=(await moving.state(db,user.id)).list.update_data;
+    assert.equal(next.previous_timestamp,now+570);
+    assert.equal(next.shard_id,paid.shard_id);
+    assert.notEqual(next.dimension,paid.update_data.dimension);
+    assert.deepEqual(frames,['pre-teleport','teleport','post-teleport'].map(name=>['moving-mortys:'+name,next]));
+});
+
+test('failed post-commit hunt clock read preserves the purchase and replay uses the original shard',async t=>{
+    const acquire=env.pool.getConnection.bind(env.pool);
+    let failed=false;
+    t.mock.method(env.pool,'getConnection',async ()=>{
+        const db=await acquire();
+        const commit=db.commit.bind(db);
+        t.mock.method(db,'commit',async ()=>{
+            await commit();
+            t.mock.method(db,'query',async ()=>{
+                failed=true;
+                throw new Error('Clock unavailable');
+            },{times:1});
+        },{times:1});
+        return db;
+    },{times:1});
+    const paid=await buy(moving.hard.mode_id);
+    assert.equal(failed,true);
+    assert.equal(paid.status,200);
+    assert.equal(paid.body.coupons,0);
+    assert.deepEqual(await buy(moving.hard.mode_id),paid);
+    assert.deepEqual(await sql('SELECT shard_id,cost FROM moving_passes'),[{shard_id:paid.body.shard_id,cost:5}]);
+});
+
+for (const level of [24,99])
+test('easy hunt fixes the highest party level on first encounter across deck changes and jumps '+level,async t=>{
+    fixed(t);
+    const paid=(await buy()).body;
+    const inputs=require('../lib/growth').initial('MortyDefault',()=>8);
+    const member=require('../lib/wild-combat').generate('MortyDefault','Normal',level,inputs);
+    const {row}=await require('../lib/store-morty')(env.pool,{player_id},member,inputs);
+    const edit=owned_morty_ids=>post('session/deck/edit',{session_id,deck_id:0,owned_morty_ids});
+    assert.equal((await edit([owned_morty_id,row.owned_morty_id])).status,200);
+    await world(paid.update_data.dimension);
+    assert.equal((await start()).status,200);
+    const first=last('battle:start');
+    const [enemy]=first.opponent.owned_morties;
+    assert.equal(first.player.active_owned_morty,owned_morty_id);
+    assert.equal(enemy.level,Math.min(100,level+3));
+    assert.equal((await move('RUN')).status,200);
+    assert.equal((await edit([owned_morty_id])).status,200);
+    await sql('UPDATE moving_events SET active_start=active_start-600');
+    const retry=(await buy()).body;
+    assert.equal(retry.shard_id,paid.shard_id);
+    assert.notEqual(retry.update_data.dimension,paid.update_data.dimension);
+    await world(retry.update_data.dimension);
+    assert.equal((await start()).status,200);
+    assert.deepEqual(last('battle:start').opponent.owned_morties,[enemy]);
+    assert.equal((await move('RUN')).status,200);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
+});

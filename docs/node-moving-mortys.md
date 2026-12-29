@@ -330,3 +330,37 @@ The calendar correction case in `test/raid.test.js` tries raid entry before
 and after the correction, including with a legacy receipt. It verifies one
 permit debit, abandonment of the old encounter and an unchanged hunt pass.
 This is Node recovery behavior, independent of the original server's rules.
+
+## Private locations across a ten-minute jump
+
+A pass purchase and an authenticated calendar read can finish after
+their sampled waypoint expires. After commit, Node compares MariaDB
+time with the response deadline. A calendar read refreshes the schedule
+when a jump, phase change or scheduled event start has elapsed. A paid
+response refreshes the waypoint only for the same event and shard.
+The private SSE poll also checks the deadline after battle cleanup.
+If the snapshot has expired, it leaves its cursors unchanged and retries
+from the current calendar before sending any teleport frames.
+
+The purchase debit and pass are already durable at this point. If the
+new clock read fails or the hunt has ended, the purchase still returns
+its committed balances and last known location. Reload the calendar to
+check current availability. This check cannot prevent a jump during
+network delivery or make a later stop accessible to a low-level trainer.
+
+Run `node --test test/moving.test.js` from the server directory. Disposable
+MariaDB sessions cross a jump during the initial purchase, a repeat
+purchase, a calendar read and stream cleanup. The stream should deliver
+one ordered set of pre-teleport, teleport and post-teleport frames at
+the new waypoint. A failed clock read after a hardcore purchase still
+leaves exactly one five-coupon pass.
+
+## Party changes before and after the first encounter
+
+Easy mode samples the highest level in the active party at the first
+battle. The HTTP tests buy a pass with the level-5 starter, add a level-24
+or level-99 reserve and keep the starter in front. The first opponents
+are level 27 and 100 respectively. After retreat the trainer removes
+the reserve, crosses a jump and retrieves the original pass. The next
+battle retains the same opponent ID, level, variant, moves and stats.
+No second debit occurs. Damage carryover is tested separately.
