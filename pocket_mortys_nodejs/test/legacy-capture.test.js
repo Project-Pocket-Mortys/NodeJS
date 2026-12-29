@@ -605,3 +605,84 @@ for (const reason of ['login','idle']) test('default legacy-capture releases a r
     assert.equal(await stock(),2);
     assert.deepEqual(await sql('SELECT hp FROM owned_morties'),[{hp:20}]);
 });
+
+const wildStart = ()=>post('battle-wild-morty',{wild_morty_id:'wild'});
+
+test('default wild admission rejects fainted or incomplete decks before marking seen',async()=>{
+    await move({type:'RUN'});
+    frames.length=0;
+    await sql('DELETE FROM mortydex');
+    await sql('UPDATE owned_morties SET hp=0');
+    assert.equal((await wildStart()).status,409);
+    await sql('UPDATE owned_morties SET hp=20');
+    for (const ids of [['lead','unknown'],['lead','lead']]) {
+        await sql('UPDATE decks SET owned_morty_ids=?',[JSON.stringify(ids)]);
+        assert.equal((await wildStart()).status,409);
+    }
+    assert.equal(spawn.state,'WORLD');
+    assert.equal(env.battles.size,0);
+    assert.deepEqual(frames,[]);
+    assert.deepEqual(await sql('SELECT * FROM mortydex'),[]);
+});
+
+test('default wild start follows saved deck order including a fainted first slot',async()=>{
+    await withReserve(0);
+    await move({type:'RUN'});
+    frames.length=0;
+    await sql("UPDATE owned_morties SET created_at='2020-01-01' WHERE owned_morty_id='lead'");
+    await sql('UPDATE decks SET owned_morty_ids=?',[JSON.stringify(['bench','lead'])]);
+    assert.equal((await wildStart()).status,200);
+    const {player}=frames.find(([name])=>name==='battle:start')[1];
+    assert.deepEqual(player.owned_morties.map(m=>m.owned_morty_id),['bench','lead']);
+    assert.equal(player.active_owned_morty,'lead');
+});
+
+test('login during default wild setup releases the spawn without a stale dex entry',async t=>{
+    await move({type:'RUN'});
+    await sql('DELETE FROM mortydex');
+    const owner=await require('./stream').stream(env,t,'s');
+    const execute=env.pool.execute.bind(env.pool);
+    let rotated=false;
+    t.mock.method(env.pool,'execute',async (query,args)=>{
+        const result=await execute(query,args);
+        if (query.includes('SELECT item_id, quantity FROM owned_items') && !rotated) {
+            rotated=true;
+            const res=await fetch(env.origin+'/user/login',{method:'POST',headers:{'Content-Type':'application/json'},
+                body:JSON.stringify({secret:'one',consent_identifier:require('node:crypto').randomUUID()})});
+            assert.equal(res.status,200);
+            await res.json();
+        }
+        return result;
+    });
+    assert.equal((await wildStart()).status,409);
+    assert.equal(rotated,true);
+    await owner.done;
+    assert.ok(!owner.messages.some(([name])=>name==='battle:start'));
+    assert.equal(spawn.state,'WORLD');
+    assert.equal(env.battles.size,0);
+    assert.deepEqual(await sql('SELECT * FROM mortydex'),[]);
+});
+
+test('disconnect after the default dex insert rolls back the sighting before publication',async t=>{
+    await move({type:'RUN'});
+    await sql('DELETE FROM mortydex');
+    frames.length=0;
+    const get=env.pool.getConnection.bind(env.pool);
+    let dropped=false;
+    t.mock.method(env.pool,'getConnection',async()=>{
+        const db=await get();
+        const execute=db.execute.bind(db);
+        db.execute=async(query,args)=>{
+            const result=await execute(query,args);
+            if (query.startsWith('INSERT INTO mortydex')) dropped=env.world.activeSseConnections.delete('p');
+            return result;
+        };
+        return db;
+    });
+    assert.equal((await wildStart()).status,409);
+    assert.equal(dropped,true);
+    assert.deepEqual(frames,[]);
+    assert.deepEqual(await sql('SELECT * FROM mortydex'),[]);
+    assert.equal(spawn.state,'WORLD');
+    assert.equal(env.battles.size,0);
+});

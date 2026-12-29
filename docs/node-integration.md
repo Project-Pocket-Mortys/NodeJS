@@ -187,3 +187,13 @@ Run `node --test test/wild.test.js` from pocket_mortys_nodejs. The fixture invok
 Default wild and bot battles have no SQL encounter row. For these fights the worker matches the owner and session, commits the room change and only then stops the in-memory timer and releases the opponent. Idle eviction sends one private ABANDONED result before closing the stream. A new login closes the retired stream without replaying a result.
 
 Run `node --test --test-name-pattern=retired.session test/legacy-capture.test.js test/legacy-bots.test.js` on the disposable baseline. Both cases establish a real SSE connection before READY. They check the old stream, opponent state, retired move and second account after login and idle eviction. A deliberate SQL error keeps the original battle playable until the next successful sweep. The bot fixture admits the second trainer immediately after cleanup. The wild fixture checks unchanged HP and chip stock.
+
+## Party order at default battle entry
+
+The room roster and campaign battles use deck order. The default wild and trainer routes formerly selected the first living member in deck order but serialized the party in collection order. They now load the selected members and their attacks together, project them in saved order and select the first living member. Fainted members keep their places. The legacy first-owned fallback still applies when no deck is configured.
+
+Duplicate active deck rows, repeated IDs, unresolved members, foreign ownership and a fully fainted party return HTTP 409 without a battle start. This is a Node consistency rule. No saved deck is rewritten.
+
+Default wild entry checks that the session still has a recipient and the spawn remains reserved. The server locks the account and checks the session, room and active deck ID before recording the sighting. Losing the stream before the final check rolls back a new MortyDex entry. A disconnect after commit can still leave a sighting without delivery. No capture or chip debit happens at admission.
+
+Run `node --test test/legacy-capture.test.js test/legacy-bots.test.js` with Docker. Fixtures cover reversed collection order, a fainted first slot, a missing deck, ambiguous teams, a replacement login during inventory loading and a disconnect after the sighting insert. These are HTTP, SSE and database checks. Unity party rendering remains open.

@@ -394,3 +394,31 @@ for (const reason of ['login','idle']) test('default legacy-bots releases a reti
     assert.notEqual((await move()).status,200);
     assert.equal((await start('t')).status,200);
 });
+
+test('default bot admission requires an unambiguous party and follows saved deck order',async()=>{
+    await withBench();
+    await move('RUN');
+    frames.length=0;
+    await sql("UPDATE owned_morties SET created_at='2020-01-01' WHERE owned_morty_id='lead'");
+    const deck=ids=>sql("UPDATE decks SET owned_morty_ids=? WHERE player_id='p'",[JSON.stringify(ids)]);
+    for (const ids of [['lead','second'],['lead','lead']]) {
+        await deck(ids);
+        assert.equal((await start()).status,409);
+        assert.equal(spawn.state,'WORLD');
+        assert.equal(env.battles.size,0);
+    }
+    await deck(['bench','lead']);
+    await begin();
+    const {player}=frames[0][1];
+    assert.deepEqual(player.owned_morties.map(m=>m.owned_morty_id),['bench','lead']);
+    assert.equal(player.active_owned_morty,'bench');
+});
+
+test('default bot entry preserves the no-deck fallback and rejects duplicate deck rows',async()=>{
+    await sql("INSERT INTO decks(player_id,deck_id,owned_morty_ids) VALUES ('p',0,?)",[JSON.stringify(['lead'])]);
+    assert.equal((await start()).status,409);
+    assert.equal(spawn.state,'WORLD');
+    await sql("DELETE FROM decks WHERE player_id='p'");
+    await begin();
+    assert.equal(frames[0][1].player.active_owned_morty,'lead');
+});

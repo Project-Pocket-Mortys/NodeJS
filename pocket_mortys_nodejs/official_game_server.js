@@ -30,7 +30,7 @@ if (android) android.install(app);
 
 // Helper functions (assuming defined in scope)
 const legacyTurn = require('./lib/legacy-turn');
-const {parseIdList, activeParty, parseDeckArray} = require('./lib/party');
+const {parseIdList, activeParty, parseDeckArray, legacyBattleParty} = require('./lib/party');
 const toBool = (val) => val === true || val === 1 || String(val).toLowerCase() === 'true';
 
 // ---------------- 1. DATABASE CONFIGURATION ----------------
@@ -3242,37 +3242,9 @@ app.post('/session/battle-wild-morty', async (req, res) => {
         }
         const playerRow = playerRows[0];
 
-        let deckMortyIds = await activeParty(pool, playerId, playerRow.active_deck_id);
-
-        // 6. Gather collection map arrays of owned sub-assets
-        const [ownedMortiesRows] = await pool.execute(`
-            SELECT owned_morty_id, morty_id, level, xp, hp, variant, hp_stat, xp_lower, xp_upper, is_locked, is_trading_locked 
-            FROM owned_morties WHERE player_id = ? ORDER BY created_at ASC
-        `, [playerId]);
-
-        if (!ownedMortiesRows.length) {
-            return res.status(400).json({ success: false, error: "Player has no owned Morties" });
-        }
-
-        if (deckMortyIds.length === 0) {
-            deckMortyIds = [ownedMortiesRows[0].owned_morty_id];
-        }
-
-        // Compile attack profiles map grouped by owned instances
-        const attacksByOwnedMorty = {};
-
-        const ownedMortyIds = ownedMortiesRows.map(m => m.owned_morty_id);
-        const placeholders = ownedMortyIds.map(() => '?').join(',');
-
-        const [attackRows] = await pool.execute(`
-            SELECT owned_morty_id, attacks_array
-            FROM owned_morties
-            WHERE player_id=? AND owned_morty_id IN (${placeholders})
-            ORDER BY owned_morty_id ASC
-        `, [playerId,...ownedMortyIds]);
-
-
-        for (const a of attackRows) {
+        const {team:ownedMortiesRows,activeOwnedMorty} = await legacyBattleParty(pool,playerId,playerRow.active_deck_id);
+        const attacksByOwnedMorty = Object.create(null);
+        for (const a of ownedMortiesRows) {
             const oid = a.owned_morty_id;
 
             attacksByOwnedMorty[oid] = [];
@@ -3299,25 +3271,9 @@ app.post('/session/battle-wild-morty', async (req, res) => {
             }
         }
 
-        // 7. Establish the lead living fighter index
-        let activeOwnedMorty = "";
-        for (const oid of deckMortyIds) {
-            const matchedMorty = ownedMortiesRows.find(m => m.owned_morty_id === oid);
-            if (matchedMorty && parseInt(matchedMorty.hp, 10) > 0) {
-                activeOwnedMorty = oid;
-                break;
-            }
-        }
-        if (!activeOwnedMorty && deckMortyIds.length > 0) {
-            activeOwnedMorty = deckMortyIds[0];
-        }
-
-        // 8. Assemble active battle configuration team array payload
+        // Project the selected party in deck order.
         const ownedMortiesPayloadArray = [];
-        const deckMortyMap = new Set(deckMortyIds);
-
         for (const m of ownedMortiesRows) {
-            if (!deckMortyMap.has(m.owned_morty_id)) continue;
             const oid = m.owned_morty_id;
             ownedMortiesPayloadArray.push({
                 owned_morty_id: oid,
@@ -3374,15 +3330,8 @@ app.post('/session/battle-wild-morty', async (req, res) => {
 		
 		// Determine wild Morty level from the lowest-level Morty
 		// in the player's active deck.
-		const activeDeckLevels = deckMortyIds
-    		.map(ownedMortyId => {
-        		const morty = ownedMortiesRows.find(
-            		m => String(m.owned_morty_id) === String(ownedMortyId)
-        		);
-
-        		return morty ? Number(morty.level) : NaN;
-    		})
-    		.filter(level => Number.isFinite(level) && level > 0);
+		const activeDeckLevels = ownedMortiesRows.map(m=>Number(m.level))
+            .filter(level => Number.isFinite(level) && level > 0);
 
 		const wildMortyLevel = activeDeckLevels.length > 0
     		? Math.min(...activeDeckLevels)
@@ -3452,16 +3401,29 @@ app.post('/session/battle-wild-morty', async (req, res) => {
             }
         };
         
-        const [existingDex] = await pool.execute(
-            'SELECT 1 FROM mortydex WHERE player_id = ? AND morty_id = ? LIMIT 1',
-            [playerId, extractedMortyTemplateId]
-        );
-        if (existingDex.length === 0) {
-            await pool.execute(
-                'INSERT INTO mortydex (player_id, morty_id, caught) VALUES (?, ?, ?)',
-                [playerId, extractedMortyTemplateId, 'false']
-            );
-        }
+        // The original session can be replaced while the party and inventory load.
+        const canStart = () => wild.canReceiveBattle(playerId,sessionId) &&
+            SpawnedMorties.get(roomId)?.includes(wildPayload) && wildPayload.state==='BATTLE' &&
+            !inBattle(Battles,playerId);
+        if (!canStart()) return res.status(409).json({success:false});
+        const db = await pool.getConnection();
+        try {
+            await db.beginTransaction();
+            const owner = await lockAccount(db,sessionId);
+            if (owner.player_id!==playerId || owner.room_id!==roomId || owner.active_deck_id!==playerRow.active_deck_id)
+                throw new Rejection(409,'FAILED');
+            const [existingDex] = await db.execute(
+                'SELECT 1 FROM mortydex WHERE player_id=? AND morty_id=? LIMIT 1',
+                [playerId,extractedMortyTemplateId]);
+            if (!existingDex.length) await db.execute(
+                'INSERT INTO mortydex (player_id,morty_id,caught) VALUES (?,?,?)',
+                [playerId,extractedMortyTemplateId,'false']);
+            if (!canStart()) throw new Rejection(409,'FAILED');
+            await db.commit();
+        } catch (err) {
+            try { await db.rollback(); } catch { db.destroy(); }
+            throw err;
+        } finally { db.release(); }
 
         const battle = {...finalBroadcastPayload,player_id:playerId,room_id:roomId,state:'ACTIVE',
             turn:0,created_at:new Date().toISOString()};
@@ -6056,36 +6018,9 @@ app.post('/session/battle-bot', async (req, res) => {
         }
         const playerRow = playerRows[0];
 
-        let deckMortyIds = await activeParty(pool, playerId, playerRow.active_deck_id);
-
-        // 6. Gather collection map arrays of owned sub-assets
-        const [ownedMortiesRows] = await pool.execute(`
-            SELECT owned_morty_id, morty_id, level, xp, hp, variant, hp_stat, xp_lower, xp_upper, is_locked, is_trading_locked 
-            FROM owned_morties WHERE player_id = ? ORDER BY created_at ASC
-        `, [playerId]);
-
-        if (!ownedMortiesRows.length) {
-            return res.status(400).json({ success: false, error: "Player has no owned Morties" });
-        }
-
-        // Fallback: If no custom deck is set or found, use the first owned Morty as team baseline
-        if (deckMortyIds.length === 0) {
-            deckMortyIds = [ownedMortiesRows[0].owned_morty_id];
-        }
-
-        // Compile attack profiles map grouped by owned instances
-        const attacksByOwnedMorty = {};
-        const ownedMortyIds = ownedMortiesRows.map(m => m.owned_morty_id);
-        const placeholders = ownedMortyIds.map(() => '?').join(',');
-        
-        const [attackRows] = await pool.execute(`
-            SELECT owned_morty_id, attacks_array
-            FROM owned_morties
-            WHERE player_id=? AND owned_morty_id IN (${placeholders})
-            ORDER BY owned_morty_id ASC
-        `, [playerId,...ownedMortyIds]);
-
-        for (const a of attackRows) {
+        const {team:ownedMortiesRows,activeOwnedMorty} = await legacyBattleParty(pool,playerId,playerRow.active_deck_id);
+        const attacksByOwnedMorty = Object.create(null);
+        for (const a of ownedMortiesRows) {
             const oid = a.owned_morty_id;
 
             attacksByOwnedMorty[oid] = [];
@@ -6125,23 +6060,9 @@ app.post('/session/battle-bot', async (req, res) => {
             }
         }
 
-        // 7. Establish the lead living fighter index
-        let activeOwnedMorty = "";
-        for (const oid of deckMortyIds) {
-            const matchedMorty = ownedMortiesRows.find(m => m.owned_morty_id === oid);
-            if (matchedMorty && parseInt(matchedMorty.hp, 10) > 0) {
-                activeOwnedMorty = oid;
-                break;
-            }
-        }
-        if (!activeOwnedMorty) return res.status(409).json({success:false});
-
-        // 8. Assemble active battle configuration team array payload
+        // Project the selected party in deck order.
         const ownedMortiesPayloadArray = [];
-        const deckMortyMap = new Set(deckMortyIds);
-
         for (const m of ownedMortiesRows) {
-            if (!deckMortyMap.has(m.owned_morty_id)) continue;
             const oid = m.owned_morty_id;
             ownedMortiesPayloadArray.push({
                 owned_morty_id: oid,
