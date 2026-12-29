@@ -47,6 +47,7 @@ process.once('message',async ({connection,room,player,spawn,crash,raid,hunt,pit,
     }
     const boundaries = {
         entry:['INSERT INTO pit_matches ',77],
+        seed:['UPDATE owned_items SET quantity=? WHERE id=?',82],
         victory:['UPDATE pit_matches SET score_after=',78],
         payout:pit ? ['UPDATE pit_players SET grants=',79] : ['UPDATE asteroid_players SET grants=',73],
         checkpoint:['UPDATE dimension_progress SET step=? WHERE',80],
@@ -76,6 +77,7 @@ process.once('message',async ({connection,room,player,spawn,crash,raid,hunt,pit,
         });
     }
     const runtime = require('../lib/runtime');
+    if (pit && crash==='seed') runtime.levelSeedFixture = true;
     runtime.android = {pool,port:0,udpHost:'127.0.0.1',install(){}};
     mock.method(require('node:dgram'),'createSocket',()=>Object.assign(new EventEmitter(),{bind(){}}));
     require('../official_game_server');

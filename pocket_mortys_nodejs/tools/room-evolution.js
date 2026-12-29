@@ -110,6 +110,21 @@ async function verifyEvolution(db,{session_id,player_id},post,reconnect) {
     assert.deepEqual((await call('heal')).owned_morties,[healed]);
     await reconnect();
     await checkSave(healed);
+    if (require('../lib/runtime').levelSeedFixture) {
+        const item_id = 'ItemMegaSeedLevelUp';
+        const remaining = async ()=>(await details()).owned_items.find(m=>m.item_id===item_id).quantity;
+        assert.equal(await remaining(),5);
+        const seed = await call('use-item',{item_id,owned_morty_id:id});
+        assert.deepEqual(seed.owned_items,[{item_id,quantity:4}]);
+        const level = healed.level+1;
+        const stats = growth.stats(healed.morty_id,level,await growth.read(db,saved));
+        const expected = {...healed,...stats,hp:stats.hp_stat,level,xp:level**3,xp_lower:level**3,xp_upper:(level+1)**3};
+        assert.deepEqual(seed.owned_morties,[{...expected,is_poisoned:false,is_paralysed:false}]);
+        await reconnect();
+        await checkSave(expected);
+        assert.equal(await remaining(),4);
+        console.log('Verified earned Fight Pit Level Up seed on an evolved fighter and reload');
+    }
     console.log('Verified equipped AP maximum repair and full HP after evolution and reconnect');
     console.log('Verified partial absorption, evolved lead, wild level-up, unlock, damage and XP after reconnect');
 }

@@ -103,4 +103,20 @@ test('Fight Pit survives lost entry, victory and payout responses',async t=>{
     assert.deepEqual(after.owned_morties,profile.owned_morties);
     assert.ok(!live.messages.some(([name])=>name==='battle:turn-result'));
     await live.close();
+
+    // Only this disposable worker enables the campaign seed rule. Lose its HTTP response.
+    const seedWorker = await launch('seed',450);
+    await lost(seedWorker,post('session/use-item',{owned_morty_id,item_id:'ItemMegaSeedLevelUp'}),82);
+    await launch('reload',450);
+    const next = new URL((await post('user/login',{secret,consent_identifier:randomUUID()})).session_url);
+    const reopened = await openStream({origin},t,next.pathname+next.search);
+    session_id = reopened.messages.find(([name])=>name==='session:start')[1].session_id;
+    const saved = await post('session/player-details');
+    assert.equal(saved.owned_items.find(m=>m.item_id==='ItemMegaSeedLevelUp').quantity,4);
+    const starter = saved.owned_morties.find(m=>m.owned_morty_id===owned_morty_id);
+    assert.deepEqual([starter.level,starter.xp,starter.xp_upper],[6,216,343]);
+    assert.deepEqual(starter.owned_attacks,profile.owned_morties[0].owned_attacks);
+    await checkBalance(1,203,12500);
+    assert.equal((await claim(409)).error.code,'ALREADY_CLAIMED');
+    await reopened.close();
 });
