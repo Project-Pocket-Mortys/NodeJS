@@ -310,7 +310,11 @@ async function verify(content,wildFixture,parkTeams) {
             const path = new URL(manifest.mpdata.url).pathname;
             await preview.compareOffers(content.files.get(path),database.pool,peer,post);
         }
-        if (trading) await require('./room-trade').verifyTrade(database.pool,post,session,peer,streams);
+        if (trading) {
+            // Retire any queued purchase alerts before checking friendship completion.
+            if (preview) await reconnect.get(peer)();
+            await require('./room-trade').verifyTrade(database.pool,post,session,peer,streams);
+        }
         if (preview) await require('./room-avatars').verifyAvatars(database.pool,session,post,reconnect.get(session),moveTo,parkTeams);
         if (events) await require('./event-settlement').settle(database.pool,session,post,streams.get(session),reconnect.get(session),peer,streams.get(peer));
         await require('./room-evolution').verifyEvolution(database.pool,session,post,reconnect.get(session));

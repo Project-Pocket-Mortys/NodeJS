@@ -7,6 +7,15 @@ async function verifyTrade(db,post,first,second,streams) {
     const details = s=>call(s,'session/player-details');
     const read = streams.get(second);
     const peer = await details(second);
+    // Pin one assignment on the disposable recipient, leaving payout and credit to the server.
+    const template = require('../lib/challenge-boards.json').daily.templates.ChallengeFriend;
+    const daily = (await call(second,'session/challenge/list')).filter(c=>c.is_daily);
+    const {challenge_id} = daily.find(c=>c.tag===template.tag) ?? daily[0];
+    await db.query('UPDATE challenge_assignments SET ? WHERE challenge_id=?',[
+        {...template,template_id:'ChallengeFriend',progress:0,claimed_at:null},challenge_id]);
+    const objective = async ()=>(await call(second,'session/challenge/list')).find(c=>c.challenge_id===challenge_id);
+    const serums = profile=>profile.owned_items.find(i=>i.item_id===template.reward_id)?.quantity ?? 0;
+    const claim = (actor,status)=>post('/session/challenge/claim-reward',{session_id:actor.session_id,challenge_id},status);
     assert.equal(await call(first,'session/friend/search',{query:'NoSuchTrainer'}),null);
     const found = await call(first,'session/friend/search',{query:peer.username});
     assert.deepEqual(found,{player_id:second.player_id,username:peer.username,
@@ -14,7 +23,19 @@ async function verifyTrade(db,post,first,second,streams) {
     await call(first,'session/friend/request',{player_id:found.player_id});
     const duplicate = await post('/session/friend/request',{session_id:first.session_id,player_id:found.player_id},400);
     assert.equal(duplicate.error.code,'FRIEND_DUPLICATE');
+    assert.equal((await objective()).progress,0);
     await call(second,'session/friend/response',{player_id:first.player_id,approve:true});
+    assert.deepEqual(await read('challenge:complete'),[]);
+    assert.equal((await objective()).progress,1);
+    assert.equal((await details(second)).challenge_reward,true);
+    await claim(first,404);
+    const payout = await claim(second,200);
+    assert.deepEqual([payout.reward.item_id,payout.reward.quantity],[template.reward_id,serums(peer)+2]);
+    await claim(second,409);
+    assert.equal(serums(await details(second)),serums(peer)+2);
+    const complete = await objective();
+    assert.equal(complete.cooldown_expires,Date.parse(complete.end_time)/1000);
+    console.log('Verified friendship credit on approval, owner-only claim and two Great Serums after reload');
     // Moving Mortys can leave the first trainer in a different dimension.
     const home = await call(first,'session/join-room',{world_id:'1'});
     const room = await call(second,'session/join-room',{world_id:'1'});
