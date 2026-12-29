@@ -1,0 +1,95 @@
+'use strict';
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const {randomUUID} = require('node:crypto');
+const {setupServer} = require('./fixture');
+const {until,openStream} = require('./stream');
+const compile = require('../lib/wild-rosters');
+const divisions = require('../lib/divisions.json');
+const legacy = new Set(require('../lib/wild-pool').morties.map(m=>m.morty_id));
+const ids = [1,2,3,4,5,6,7];
+const sample = Object.fromEntries(ids.map(i=>[i,{pools:[1,2,3,4].map(d=>
+    Object.keys(divisions).filter(id=>divisions[id]===d && !legacy.has(id)).slice(2*i,2*i+2))}]));
+const repo = process.env.PM_TEST_PEER_REPO;
+const dimensions = repo ? require('../tools/peer-dimensions')(repo) : sample;
+const weights = [60,28,9,3];
+const room = i=>'district-'+(90-i);
+const session_id = randomUUID();
+const env = setupServer({growth:true,async beforeLoad(pool){
+    require('../lib/runtime').pickWild = compile(dimensions,weights);
+    for (const i of ids) await pool.execute("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES (?,?,'1')",[room(i),String(i)]);
+}});
+
+test('division cutoffs, first and last species and malformed rosters',()=>{
+    for (const i of ids) {
+        for (const [division,threshold] of [0,60,88,97].entries()) {
+            for (const fraction of [0,0.999999]) {
+                const draws = [threshold/100,fraction];
+                const pick = compile(dimensions,weights,()=>draws.shift());
+                assert.equal(pick(String(i)),dimensions[i].pools[division].at(fraction?-1:0));
+            }
+        }
+    }
+    const invalid = structuredClone(sample);
+    invalid[1].pools[1].push(invalid[1].pools[0][0]);
+    assert.throws(()=>compile(invalid,weights),/division/);
+    assert.throws(()=>compile(sample,[60,28,9,4]),/weights/);
+    assert.throws(()=>compile(sample,weights)('8'),/Unknown/);
+    assert.throws(()=>compile({},weights),/Missing/);
+});
+
+async function post(path,body={}) {
+    const res = await fetch(env.origin+'/'+path,{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({session_id,...body})});
+    const json = await res.json();
+    assert.equal(res.status,200,path+' '+JSON.stringify(json.error));
+    return json;
+}
+function verify(i,morties) {
+    assert.equal(morties.length,8);
+    for (const m of morties) {
+        assert.ok(dimensions[i].pools[m.division-1].includes(m.morty_id),i+' '+m.morty_id);
+        assert.ok(!('world_id' in m || 'worldId' in m || 'is_shiny' in m));
+    }
+}
+
+test('world-specific startup, join, refresh, fresh stream and capture replacement',async t=>{
+    await until(()=>env.world.SpawnedMorties.has(room(7)));
+    const account = await post('user/register',{username:'Travel',player_avatar_ids:['AvatarRickDefault']});
+    const {owned_morty_id} = account.owned_morties[0];
+    await env.pool.execute('UPDATE users SET session_id=?,level=30',[session_id]);
+    for (const i of ids) {
+        const original = env.world.SpawnedMorties.get(room(i));
+        if (i===2) env.world.SpawnedMorties.delete(room(i));
+        const joined = await post('session/join-room',{world_id:String(i)});
+        verify(i,joined.wild_morties);
+        assert.equal(joined.room_id,room(i));
+        if (i!==2) assert.deepEqual(joined.wild_morties.map(m=>m.wild_morty_id),original.map(m=>m.wild_morty_id));
+        for (const bot of joined.bots) assert.ok(bot.owned_morties.every(m=>legacy.has(m.morty_id)));
+        if (i===3) env.world.SpawnedMorties.delete(room(i));
+        verify(i,(await post('session/room-details')).wild_morties);
+    }
+    env.world.SpawnedMorties.delete(room(7));
+    const token = require('jsonwebtoken').sign({session_id},'local-fixture');
+    const live = await openStream(env,t,'/sse?token='+encodeURIComponent(token));
+    const additions = ()=>live.messages.filter(([name])=>name==='room:wild-morty-added').map(([,data])=>data);
+    await until(()=>additions().length===8);
+    verify(7,additions());
+    const {wild_morty_id} = additions()[0];
+    await post('session/battle-wild-morty',{wild_morty_id});
+    await until(()=>live.messages.some(([name])=>name==='battle:start'));
+    const {battle_id} = live.messages.find(([name])=>name==='battle:start')[1];
+    await env.pool.execute('UPDATE wild_encounters SET next_roll=0 WHERE battle_id=?',[battle_id]);
+    await post('session/battle/ready',{battle_id});
+    await post('session/battle/move',{battle_id,owned_morty_id,type:'ITEM',move_id:'ItemMortyChip'});
+    await until(()=>additions().length===9);
+    const saved = (await post('session/room-details')).wild_morties;
+    verify(7,saved);
+    assert.deepEqual(saved.map(m=>m.wild_morty_id),additions().slice(1).map(m=>m.wild_morty_id));
+    await live.close();
+    const reconnect = await openStream(env,t,'/sse?token='+encodeURIComponent(token));
+    const replay = ()=>reconnect.messages.filter(([name])=>name==='room:wild-morty-added').map(([,m])=>m);
+    await until(()=>replay().length===8);
+    assert.deepEqual(replay().map(m=>m.wild_morty_id),saved.map(m=>m.wild_morty_id));
+    await reconnect.close();
+});

@@ -88,3 +88,31 @@ turn result, persisted CAUGHT outcome and ordered removal and replacement
 IDs. The transfer test delays the authentication read across a world change
 and checks that only the destination has the new stream. This covers live
 delivery in one worker. It does not replay events sent while offline.
+
+## Dimension rosters in isolated tests
+
+The ordinary server and Android launcher retain the 23-species pool.
+Only the test injects a dimension picker. It reads the world from the
+room table for startup, joins, refreshes and a fresh stream with an empty
+cache. Each replacement inherits the original spawn's world. Bot teams
+still use the shared pool. Placement, encounter count and Shiny behavior
+are unchanged.
+
+Run from the server directory. The first run uses disjoint synthetic lists.
+The optional second run loads the pinned peer snapshot from a local checkout.
+No game data from the peer checkout is committed or executed.
+
+```powershell
+node --test test/wild-rosters.test.js
+$env:PM_TEST_PEER_REPO = 'C:/path/to/Pocket-Mortys-RE-Online'
+try { node --test test/wild-rosters.test.js }
+finally { Remove-Item Env:PM_TEST_PEER_REPO }
+```
+
+The comparison exercises a proposed 60/28/9/3 division draw followed by
+a uniform species draw. All seven worlds must have four nonempty pools,
+unique IDs within a world and matching Android divisions. Tests use
+unrelated room and world IDs, all seven joins, cache misses, a successful
+Froopyland chip, one replacement and a fresh SSE reconnect. These checks
+establish server compatibility. Production rates and Unity playback
+remain unverified. Enabling this roster is a separate policy decision.

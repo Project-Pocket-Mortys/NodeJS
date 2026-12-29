@@ -1,4 +1,4 @@
-const {android,serverInterval} = require('./lib/runtime');
+const {android,serverInterval,pickWild} = require('./lib/runtime');
 if (!android) require('dotenv').config();
 const protocol = android ? 'http' : process.env.PROTOCOL
 const domain = android ? 'localhost:8087' : process.env.SERVER_DOMAIN
@@ -183,7 +183,11 @@ function wildRoomEvent(morty) {
     };
 }
 
-function spawnWildMorty(roomId, placement = null) {
+// Only a local fixture can supply a dimension picker. Keep routing metadata
+// off the public Morty and preserve its origin for replacement after combat.
+const spawnWorlds = new WeakMap();
+
+function spawnWildMorty(roomId, placement = null, worldId) {
     const key = String(roomId);
     const roomMorties = SpawnedMorties.get(key) || [];
 
@@ -201,7 +205,7 @@ function spawnWildMorty(roomId, placement = null) {
     }
 
     const safeDate = new Date().toISOString();
-    const selected = getWeightedRandom(WILD_MORTIES_CONFIG.morties, 0);
+    const species = pickWild ? pickWild(worldId) : getWeightedRandom(WILD_MORTIES_CONFIG.morties, 0).morty_id;
 
     // 1 in 5,000 shiny chance.
     const isShiny = Math.random() < 0.0002;
@@ -210,10 +214,10 @@ function spawnWildMorty(roomId, placement = null) {
         `wild_morty_${Date.now()}_${getRandomInt(100, 999)}_${Math.floor(Math.random() * 1000000)}`;
 
     const newWildMorty = {
-        morty_id: String(selected.morty_id),
+        morty_id: String(species),
         placement: [Number(placement[0]), Number(placement[1])],
         state: "WORLD",
-        division: wildDivisions[selected.morty_id],
+        division: wildDivisions[species],
         variant: "Normal",
         _created: safeDate,
         _updated: safeDate,
@@ -222,6 +226,7 @@ function spawnWildMorty(roomId, placement = null) {
     };
 
     // Register the new Morty in the room.
+    if (pickWild) spawnWorlds.set(newWildMorty,worldId);
     roomMorties.push(newWildMorty);
     SpawnedMorties.set(key, roomMorties);
 
@@ -259,8 +264,7 @@ function replaceWildMorty(roomId, wildMortyId) {
     SpawnedMorties.set(key, remainingMorties);
 
     // Spawn a replacement at a random available placement from WILD_MORTY_PLACEMENTS.
-    // Leaving out the second argument passes `null` to spawnWildMorty, triggering random selection.
-    const replacement = spawnWildMorty(key);
+    const replacement = spawnWildMorty(key,null,spawnWorlds.get(oldMorty));
 
     if (!replacement) {
         console.error(
@@ -282,7 +286,7 @@ function replaceWildMorty(roomId, wildMortyId) {
 // GENERATE INITIAL ROOM MORTYS
 // ============================================
 
-function populateRoomMorties(roomId) {
+function populateRoomMorties(roomId,worldId) {
     const key = String(roomId);
 
     // Start with an empty room.
@@ -303,7 +307,7 @@ function populateRoomMorties(roomId) {
             break;
         }
 
-        const morty = spawnWildMorty(key, placement);
+        const morty = spawnWildMorty(key, placement,worldId);
 
         if (morty) {
             formattedMorties.push(morty);
@@ -317,14 +321,14 @@ function populateRoomMorties(roomId) {
     return formattedMorties;
 }
 
-function getOrPopulateRoomMorties(roomId) {
+function getOrPopulateRoomMorties(roomId,worldId) {
     if (!roomId || String(roomId).toLowerCase() === "null" || String(roomId).trim() === "") {
         console.error(`[DIAGNOSTIC TRACE] Caught invalid roomId passed to getOrPopulateRoomMorties:`, roomId);
         console.trace(); // Prints the full stack trace to your console
         return [];
     }
     const key = String(roomId);
-    return SpawnedMorties.has(key) ? SpawnedMorties.get(key) : populateRoomMorties(key);
+    return SpawnedMorties.has(key) ? SpawnedMorties.get(key) : populateRoomMorties(key,worldId);
 }
 
 function getOrPopulateRoomItems(roomId) {
@@ -415,7 +419,7 @@ function populateRoomBots(roomId, playerLevel = 1) {
 async function initializeWorldRooms() {
     try {
         console.log(">>> Initializing world rooms and pre-spawning entities...");
-        const [rooms] = await pool.execute("SELECT room_id FROM room_ids");
+        const [rooms] = await pool.execute("SELECT room_id,world_id FROM room_ids");
         
         console.log(">>> Raw rooms fetched from database:", JSON.stringify(rooms));
 
@@ -428,7 +432,7 @@ async function initializeWorldRooms() {
             const rId = String(room.room_id);
             // A join or SSE connection may have populated this room during the SELECT.
             getOrPopulateRoomItems(rId);
-            getOrPopulateRoomMorties(rId);
+            getOrPopulateRoomMorties(rId,room.world_id);
             getOrPopulateRoomBots(rId, 1);
         }
         console.log(`>>> Successfully pre-spawned entities for rooms.`);
@@ -1353,7 +1357,20 @@ app.get('/sse', async (req, res) => {
     const isFreshConnect = (clientLastEventId === null);
     let last_id = 0;
 
-    if (isFreshConnect) {
+    let initialWorld;
+    while (isFreshConnect && pickWild && room_id && !SpawnedMorties.has(room_id)) {
+        const revision = connection.roomRevision;
+        const [rows] = await pool.execute('SELECT world_id FROM room_ids WHERE room_id=? LIMIT 2',[room_id]);
+        if (!connectionActive || activeSseConnections.get(player_id)!==connection) return;
+        if (connection.roomRevision!==revision) {
+            room_id = connection.roomId;
+            continue;
+        }
+        if (rows.length!==1) return res.end();
+        initialWorld = rows[0].world_id;
+        break;
+    }
+    if (isFreshConnect && room_id) {
         // -----------------------------------------------------------
         // 1. FETCH CACHED/POPULATED ROOM PICKUPS FROM MAP
         // -----------------------------------------------------------
@@ -1370,7 +1387,7 @@ app.get('/sse', async (req, res) => {
         // -----------------------------------------------------------
         // 2. FETCH CACHED/POPULATED ROOM WILD MORTIES FROM MAP
         // -----------------------------------------------------------
-        const roomMorties = getOrPopulateRoomMorties(room_id);
+        const roomMorties = getOrPopulateRoomMorties(room_id,initialWorld);
         
         roomMorties.forEach((morty) => {
             sseSend("room:wild-morty-added", JSON.stringify(wildRoomEvent(morty)));
@@ -2379,7 +2396,7 @@ app.post('/session/join-room', async (req, res) => {
         });
 
         const pickups = SpawnedItems.get(room_id) || populateRoomPickups(room_id);
-        const wild_morties = (SpawnedMorties.get(room_id) || populateRoomMorties(room_id)).map(({is_shiny,level,xp,hp,hp_stat,attack_stat,defence_stat,speed_stat,owned_attacks,...morty}) => morty);
+        const wild_morties = getOrPopulateRoomMorties(room_id,room.world_id).map(({is_shiny,level,xp,hp,hp_stat,attack_stat,defence_stat,speed_stat,owned_attacks,...morty}) => morty);
         const bots = SpawnedBots.get(room_id) || populateRoomBots(room_id, parseInt(me.level || 1, 10));
 
         const responseData = {
@@ -5616,7 +5633,7 @@ app.post('/session/room-details', async (req, res) => {
         });
 
         const pickups = SpawnedItems.get(roomId) || populateRoomPickups(roomId);
-        const wild_morties = (SpawnedMorties.get(roomId) || populateRoomMorties(roomId)).map(({is_shiny,level,xp,hp,hp_stat,attack_stat,defence_stat,speed_stat,owned_attacks,...morty}) => morty);
+        const wild_morties = getOrPopulateRoomMorties(roomId,room.world_id).map(({is_shiny,level,xp,hp,hp_stat,attack_stat,defence_stat,speed_stat,owned_attacks,...morty}) => morty);
         const bots = SpawnedBots.get(roomId) || populateRoomBots(roomId, parseInt(selfRows[0].level || 1, 10));
 
         // --------------------------------------------------------------------
