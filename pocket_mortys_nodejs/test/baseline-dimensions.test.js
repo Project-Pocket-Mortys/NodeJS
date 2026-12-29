@@ -128,3 +128,13 @@ test('disabled custom battles reject stale dimension requests and Android stage 
         assert.equal(env.battles.size,0);
     } finally { env.world.activeSseConnections.delete('p'); }
 });
+
+for (const committed of [true,false]) test('default quest item recovery after lost reply '+committed,async t=>{
+    const item_id='ItemDragonsTear';
+    require('./commit-fault')(t,committed);
+    const result=await item(item_id,committed?200:500);
+    if (committed) assert.deepEqual(result,{item_id});
+    else assert.deepEqual(await sql('SELECT * FROM owned_items'),[]);
+    assert.deepEqual(await item(item_id),{item_id});
+    assert.deepEqual(await sql('SELECT player_id,item_id,quantity FROM owned_items'),[{player_id:'p',item_id,quantity:1}]);
+});

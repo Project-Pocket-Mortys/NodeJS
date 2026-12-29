@@ -259,3 +259,50 @@ for (const mode of ['commit','rollback','outage']) test('first visit avatar conf
     assert.equal(profile.player_avatar_id,'AvatarRickDefault');
     assert.equal(await check(6,'t'),false);
 });
+
+for (const id of [5,7]) for (const mode of ['commit','rollback','outage'])
+test('quest item recovery for world '+id+' after '+mode,async t=>{
+    await world(id);
+    const [first,second]=id===5 ? ['ItemDragonsTear','ItemDragonsSweat'] :
+        ['ItemSentientSwitchblade','ItemWristMountedMatterScanner'];
+    assert.equal((await item(first)).status,200);
+    require('./commit-fault')(t,mode!=='rollback',mode==='outage'?env.pool:null);
+    const result=await item(second);
+    const ok={status:200,body:{item_id:second}};
+    if (mode==='commit') assert.deepEqual(result,ok);
+    else assert.equal(result.status,500);
+    assert.deepEqual(await sql('SELECT step FROM dimension_progress'),[{step:mode==='rollback'?1:2}]);
+    if (mode==='rollback') assert.deepEqual(await sql('SELECT item_id FROM owned_items'),[{item_id:first}]);
+    assert.deepEqual(await item(second),ok);
+    assert.deepEqual(await sql('SELECT item_id,quantity FROM owned_items ORDER BY id'),
+        [{item_id:first,quantity:1},{item_id:second,quantity:1}]);
+    assert.equal(await check(id),false);
+    assert.equal((await complete(id)).body.rewards.length,1);
+    assert.deepEqual((await complete(id)).body,{rewards:[]});
+});
+
+test('quest item recovery requires the checkpoint even with prior stock',async t=>{
+    await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p','ItemDragonsTear',3)");
+    require('./commit-fault')(t,false);
+    assert.equal((await item('ItemDragonsTear')).status,500);
+    assert.deepEqual(await sql('SELECT * FROM dimension_progress'),[]);
+    assert.equal((await item('ItemDragonsTear')).status,200);
+    assert.deepEqual(await sql('SELECT quantity FROM owned_items'),[{quantity:3}]);
+});
+
+test('quest item recovery cannot confirm a replacement stack with the same name',async t=>{
+    const challenges=require('../lib/challenges');
+    const commit=challenges.commit;
+    t.mock.method(challenges,'commit',async (db,...args)=>{
+        const save=db.commit.bind(db);
+        t.mock.method(db,'commit',async()=>{
+            await save();
+            await sql("UPDATE owned_items SET id=id+100 WHERE player_id='p' AND item_id='ItemDragonsTear'");
+            throw new Error('Lost acknowledgement');
+        },{times:1});
+        return commit(db,...args);
+    },{times:1});
+    assert.equal((await item('ItemDragonsTear')).status,500);
+    assert.deepEqual(await item('ItemDragonsTear'),{status:200,body:{item_id:'ItemDragonsTear'}});
+    assert.deepEqual(await sql('SELECT quantity FROM owned_items'),[{quantity:1}]);
+});

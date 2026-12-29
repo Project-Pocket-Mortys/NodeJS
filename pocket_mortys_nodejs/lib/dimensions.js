@@ -3,7 +3,7 @@ const {accountAction,inBattle} = require('./evolution');
 const avatars = require('./avatars');
 const {randomUUID} = require('node:crypto');
 const {readReceipt} = require('./commit-receipt');
-const {Rejection} = require('./account');
+const {Rejection,lockAccount} = require('./account');
 
 const worlds = [1,5,15,30,5,10,15].map((min,index)=>({
     world_id:String(index+1),player_level:{min,max:50}
@@ -58,14 +58,42 @@ async function questStock(db,player,name) {
     return entry;
 }
 
-// Without dimension_progress a positive stack is the only receipt for a lost response.
-async function legacyItem(db,user,{item_id}) {
-    if (!owners.has(item_id)) throw new Rejection(400,'FAILED');
-    const entry = await questStock(db,user.player_id,item_id);
+// The item response acknowledges ownership, including a replay. Verify the
+// locked stack and any required checkpoint without executing the grant again.
+async function confirmItem(pool,user,item,rowId,step) {
+    const db = await pool.getConnection();
+    try {
+        await db.beginTransaction();
+        const owner = await lockAccount(db,user.session_id);
+        let valid = owner.id===user.id && owner.player_id===user.player_id;
+        if (step!==undefined) {
+            const [[saved]] = await db.execute('SELECT step FROM dimension_progress '+
+                'WHERE user_id=? AND dimension_id=? FOR UPDATE',[owner.id,owners.get(item)]);
+            valid = valid && saved?.step>=step;
+        }
+        const entry = await questStock(db,owner.player_id,item);
+        await db.rollback();
+        db.release();
+        return valid && entry?.id===rowId && entry.quantity>0;
+    } catch (err) {
+        db.destroy();
+        if (err instanceof Rejection) return false;
+        throw err;
+    }
+}
+
+async function acknowledgeItem(db,user,name,entry,onUncertainCommit,step) {
+    let rowId = entry?.id;
     if (!entry) {
-        await db.execute('INSERT INTO owned_items (player_id,item_id,quantity) VALUES (?,?,1)',[user.player_id,item_id]);
-    } else if (!entry.quantity) throw new Rejection(409,'ITEM_ALREADY_OWNED');
-    return {item_id};
+        const [created] = await db.execute('INSERT INTO owned_items (player_id,item_id,quantity) VALUES (?,?,1)',
+            [user.player_id,name]);
+        rowId = created.insertId;
+    } else if (!entry.quantity) {
+        if (step===undefined) throw new Rejection(409,'ITEM_ALREADY_OWNED');
+        await db.execute('UPDATE owned_items SET quantity=1 WHERE id=?',[entry.id]);
+    }
+    onUncertainCommit(pool=>confirmItem(pool,user,name,rowId,step));
+    return {item_id:name};
 }
 
 // A standalone installation can add migration 012 without enabling growth.
@@ -85,7 +113,7 @@ async function advance(db,user,id,item,battles,parkEnabled,onUncertainCommit) {
     const key = [user.id,id];
     const player = user.player_id;
     const tracked = await checkpoints(db);
-    if (!tracked && item) return legacyItem(db,user,{item_id:item});
+    if (!tracked && item) return acknowledgeItem(db,user,item,await questStock(db,player,item),onUncertainCommit);
     let row = {step:0};
     if (tracked) {
         await db.execute('INSERT INTO dimension_progress (user_id,dimension_id) VALUES (?,?) ON DUPLICATE KEY UPDATE step=step',key);
@@ -102,14 +130,13 @@ async function advance(db,user,id,item,battles,parkEnabled,onUncertainCommit) {
         const entry = await questStock(db,player,name);
         if (name===item && !entry?.quantity) {
             check(index===step && !row.completed_at);
-            if (entry) await db.execute('UPDATE owned_items SET quantity=1 WHERE id=?',[entry.id]);
-            else await db.execute('INSERT INTO owned_items (player_id,item_id,quantity) VALUES (?,?,1)',[player,name]);
             ++step;
         } else if (index===step && entry?.quantity) ++step;
         if (name===item) {
             check(step>index);
+            const response = await acknowledgeItem(db,user,name,entry,onUncertainCommit,step);
             await db.execute('UPDATE dimension_progress SET step=? WHERE user_id=? AND dimension_id=?',[step,...key]);
-            return {item_id:name};
+            return response;
         }
     }
     check(!item && step===quest.items.length);
@@ -150,7 +177,8 @@ function install(app,pool,battles,parkEnabled=false) {
     });
     route('dimensions/dispense-dimension-ftue-rewards',(db,user,body,onUncertainCommit)=>
         advance(db,user,dimension(body.dimension_id),null,battles,parkEnabled,onUncertainCommit));
-    const dispense = accountAction(pool,(db,user,body)=>advance(db,user,owners.get(body.item_id),body.item_id,battles),
+    const dispense = accountAction(pool,(db,user,body,onUncertainCommit)=>
+        advance(db,user,owners.get(body.item_id),body.item_id,battles,false,onUncertainCommit),
         {unauthorized:'NOT_AUTHENTICATED',failure:process.env.PM_NODE_DIMENSIONS==='quests-v1'?'FAILED':'SERVER_ERROR'});
     app.post('/session/dispense-item',(req,res)=>{
         if (process.env.PM_NODE_DIMENSIONS!=='quests-v1' && (!req.body?.session_id || !req.body.item_id))

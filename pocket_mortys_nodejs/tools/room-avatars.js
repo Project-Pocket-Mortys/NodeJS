@@ -77,7 +77,14 @@ async function verifyAvatars(pool,{session_id,player_id},post,reconnect,moveTo,p
             assert.equal(await check(),false);
             console.log('Verified trainer level 15 from a bot win and Froopyland eligibility after reconnect');
         }
-        for (const item_id of items) assert.deepEqual(await call('dispense-item',{item_id}),{item_id});
+        for (const item_id of items) {
+            assert.deepEqual(await call('dispense-item',{item_id}),{item_id});
+            await reconnect();
+            assert.deepEqual(await call('dispense-item',{item_id}),{item_id});
+            const stocks = (await profile()).owned_items.filter(row=>row.item_id===item_id);
+            assert.deepEqual(stocks.map(row=>row.quantity),[1]);
+            assert.equal(await check(),false);
+        }
         const complete = ()=>call('dimensions/dispense-dimension-ftue-rewards',{dimension_id});
         assert.deepEqual((await complete()).rewards,[{id:avatar,type:'AVATAR',player_avatar_id:avatar,
             amount:1,amount_received:1}]);
@@ -94,6 +101,6 @@ async function verifyAvatars(pool,{session_id,player_id},post,reconnect,moveTo,p
     }
     await select(before.player_avatar_id);
     assert.equal((await profile()).player_avatar_id,before.player_avatar_id);
-    console.log('Verified free selection, worlds 5 through 7, first-visit avatars, replay and persisted balances');
+    console.log('Verified free selection, quest item retries across reconnect, first-visit avatars and persisted balances');
 }
 module.exports = {verifyAvatars};

@@ -309,6 +309,33 @@ This exercises the standard quests-v1 profile without the optional park
 battle fixtures. The native dialogue and local save transitions remain
 unverified against Node.
 
+### Quest item confirmation after an interrupted commit
+
+Android advances the [item callback](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/dimension-progress-native.md)
+on a successful response. The Node reply acknowledges possession with
+the requested item_id, including when the player repeats an earlier step.
+
+If MariaDB loses the commit acknowledgement, Node discards the original
+connection and locks the account again on a fresh connection. It checks
+the session, owner and numeric inventory row, requires one unambiguous
+positive stack and, on a tracked server, verifies that the checkpoint
+reached the requested step or later. This confirms the state required
+by the callback. It cannot identify which request originally granted an
+existing item. Recovery performs no second grant and needs no new table.
+
+A rollback without the required state, an unavailable confirmation read
+or a replacement stack returns HTTP 500. The caller can repeat the same
+item request after checking player details. On a baseline server without
+012, only the inventory and account checks apply. Avatar completion uses
+the separate receipt below.
+
+The dimension tests below inject lost commit replies in both schemas.
+They include existing stock with a rolled-back checkpoint and a replacement
+row with the same item ID. The emulator shell check reconnects and repeats
+each of the four grants before completion. It checks one copy per item,
+a pending completion flag and unchanged balances. Unity dialogue remains
+unverified.
+
 ### First-visit counts and lost commit replies
 
 In the PHP research checkout, run this in default WSL with REA 6.8.0
