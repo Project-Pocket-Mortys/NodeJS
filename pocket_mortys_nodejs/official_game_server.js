@@ -6811,7 +6811,7 @@ app.post('/session/battle-bot', async (req, res) => {
 
         // 4. Gather full target player information parameters
         const [playerRows] = await pool.execute(`
-            SELECT player_id, username, player_avatar_id, level, xp, streak, coins, coupons, permits, xp_lower, xp_upper, active_deck_id 
+            SELECT id, player_id, username, player_avatar_id, level, xp, streak, coins, coupons, permits, xp_lower, xp_upper, active_deck_id
             FROM users WHERE player_id = ? LIMIT 1
         `, [playerId]);
 
@@ -6953,7 +6953,7 @@ app.post('/session/battle-bot', async (req, res) => {
             streak: parseInt(playerRow.streak, 10),
             coins: parseInt(playerRow.coins, 10),
             coupons: parseInt(playerRow.coupons, 10),
-            permits: parseInt(playerRow.permits, 10),
+            permits: raid.enabled() ? await raid.permits(pool,playerRow) : parseInt(playerRow.permits, 10),
             owned_morties: ownedMortiesPayloadArray,
             owned_items: ownedItems,
             tags: [],
@@ -7373,7 +7373,7 @@ app.post('/session/battle-invite/response', async (req, res) => {
     // ── Load a full player payload (deck, morties, attacks) ────────────────
     const loadPlayer = async playerId => {
         const [rows] = await pool.execute(
-            `SELECT player_id, username, player_avatar_id, level, xp, streak,
+            `SELECT id, player_id, username, player_avatar_id, level, xp, streak,
                     coins, coupons, permits, xp_lower, xp_upper, active_deck_id, room_id, tags
              FROM users
              WHERE player_id = ?
@@ -7464,7 +7464,7 @@ app.post('/session/battle-invite/response', async (req, res) => {
             streak:            Number(user.streak || 0),
             coins:             Number(user.coins || 0),
             coupons:           Number(user.coupons || 0),
-            permits:           Number(user.permits || 0),
+            permits:           raid.enabled() ? await raid.permits(pool,user) : Number(user.permits || 0),
             owned_morties:     ownedMorties,
             tags:              normalizeTags(user.tags),
             xp_lower:          Number(user.xp_lower || 0),

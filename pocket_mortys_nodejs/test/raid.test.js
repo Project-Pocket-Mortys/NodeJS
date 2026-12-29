@@ -87,6 +87,63 @@ test('entry reserves one permit, rejects stale prices and keeps the legacy walle
     assert.equal(await permits(),8);
 });
 
+test('legacy bot start uses the event wallet when raid mode alone is enabled',async ()=>{
+    const a = await trainer('Red');
+    assert.equal((await a.start()).status,200);
+    assert.equal((await a.move('RUN')).status,200);
+    const bot_id = randomUUID();
+    env.world.livePlayerPositions.set(a.player_id,{x:2,y:2});
+    env.world.SpawnedBots.set('Red',[{bot_id,level:5,state:'WORLD',username:'Bot',
+        player_avatar_id:'AvatarRickDefault',placement:[2,2],owned_morties:[
+            {owned_morty_id:randomUUID(),morty_id:'MortyDefault',level:5,hp:20}
+        ]}]);
+    assert.equal((await a.call('session/battle-bot',{bot_id})).status,200);
+    assert.equal(a.battle().battle_type,'PvB');
+    assert.equal(a.battle().player.permits,49);
+    assert.deepEqual(await sql('SELECT permits FROM users'),[{permits:8}]);
+});
+
+test('all 50 raid permits and one coupon entry carry into private friend views until expiry',async t=>{
+    const a = await trainer('Red'), b = await trainer('Blue');
+    await sql("UPDATE users SET room_id='Red'");
+    for (let remaining=49;remaining>=0;remaining--) {
+        assert.equal((await a.start()).status,200);
+        assert.equal(a.battle().player.permits,remaining);
+        assert.equal(a.battle().player.coupons,3);
+        assert.equal((await a.move('RUN')).status,200);
+    }
+    assert.equal((await a.start()).status,409);
+    const attempts = await Promise.all([a.start('coupons'),a.start('coupons')]);
+    assert.deepEqual(attempts.map(r=>r.status).sort(),[200,409]);
+    assert.equal(a.battle().player.coupons,1);
+    assert.equal((await a.move('RUN')).status,200);
+    assert.equal((await a.start('coupons')).status,409);
+    assert.deepEqual(await sql('SELECT currency,COUNT(*) AS n FROM asteroid_matches GROUP BY currency ORDER BY CAST(currency AS CHAR)'),
+        [{currency:'coupons',n:1},{currency:'permits',n:50}]);
+    const red = await stream(t,a.session_id), blue = await stream(t,b.session_id);
+    async function checkWallets(n,expected) {
+        const {body:{token}} = await a.call('session/battle-invite/create',{battle_type:'PvF',opponent_player_id:b.player_id});
+        assert.ok(token);
+        assert.equal((await b.call('session/battle-invite/response',{token,accept:true})).status,200);
+        const starts = await Promise.all([red.wait('battle:start',n),blue.wait('battle:start',n)]);
+        for (const [i,owner] of [a,b].entries()) {
+            const {player,opponent} = starts[i];
+            const {body:profile} = await owner.call('session/player-details');
+            assert.equal(player.player_id,owner.player_id);
+            assert.equal(profile.permits,expected[i]);
+            assert.equal(player.permits,profile.permits);
+            assert.equal(player.coupons,i===0?1:3);
+            for (const key of ['permits','coupons','coins','id']) assert.ok(!Object.hasOwn(opponent,key));
+        }
+        assert.equal((await a.call('session/battle/move',{battle_id:starts[0].battle_id,
+            type:'RUN',owned_morty_id:starts[0].player.active_owned_morty})).status,200);
+    }
+    await checkWallets(1,[0,50]);
+    await rewardPhase();
+    await sql('UPDATE asteroid_events SET ends_at=?',[now+1]);
+    await checkWallets(2,[8,8]);
+});
+
 test('two rooms race for one HP, one player claims all grants once after bag recovery',async t=>{
     deterministic(t);
     const players = [await trainer('Red'),await trainer('Blue')];

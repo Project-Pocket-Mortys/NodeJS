@@ -45,9 +45,13 @@ async function verifyTrade(db,post,first,second,streams) {
     assert.equal((await owner('battle-invite:accepted')).battle_invite_id,invite.battle_invite_id);
     const local = await owner('battle:start'), remote = await read('battle:start');
     assert.equal(local.battle_id,remote.battle_id);
-    for (const start of [local,remote]) {
+    for (const [start,side] of [[local,first],[remote,second]]) {
+        const profile = await details(side);
+        for (const key of ['permits','coins','coupons']) {
+            assert.equal(start.player[key],profile[key],key);
+            assert.equal(Object.hasOwn(start.opponent,key),false);
+        }
         assert.equal(start.battle_type,'PvF');
-        assert.equal(Object.hasOwn(start.opponent,'coins'),false);
     }
     for (const side of [first,second]) await call(side,'session/battle/ready',{battle_id:local.battle_id});
     for (const [side,start,bench] of [[first,local,a],[second,remote,b]]) {
