@@ -12,7 +12,7 @@ Use the disposable [campaign database](node-growth.md) with migrations 001 throu
 
 ## Replacement decisions
 
-Use Node's one to three preview species and trainer level capped at 100, ignoring placeholder HP. Generate stats and attacks using the existing campaign rules. Use the same move scoring, statuses, AP and damage logic as wild combat. Allow restorative items and the Meeseeks Box following the isolated PHP bot handler. A win against the last opponent grants one trainer award and one eligible active Morty award using that opponent's yield. Commit the bot_xp_awards receipt, progress, inventory, HP and AP together. No Circuit Board, currency or other unverified loot is reported. Approved trainer challenge credit counts a win or loss as completion and only a victory as a win.
+Use Node's one to three preview species and trainer level capped at 100. Generate stats and attacks using the existing campaign rules. Use the same move scoring, statuses, AP and damage logic as wild combat. Allow restorative items and the Meeseeks Box following the isolated PHP bot handler. A win against the last opponent grants one trainer award and one eligible active Morty award using that opponent's yield. Commit the bot_xp_awards receipt, progress, inventory, HP and AP together. No Circuit Board, currency or other unverified loot is reported. Approved trainer challenge credit counts a win or loss as completion and only a victory as a win.
 
 ## Verification
 
@@ -38,3 +38,21 @@ The UDP handler in `official_game_server.js` stores the room ID alongside each p
 * POST `/session/battle-bot` and POST `/session/collect-pickup` return their existing HTTP 403 unknown-position responses until current-room movement arrives. The 60-unit and 8-unit limits stay unchanged. The server leaves the pickup, inventory and wallet intact and emits no pickup or battle start notification for the rejected attempt.
 
 Run `node --test test/shop.test.js test/integration.test.js` for stale coordinates, recovery, roster generation and valid retries. The tests inject UDP position records into the running server and exercise HTTP against disposable MariaDB. They do not measure the timing of a live Unity transfer.
+
+## Bot previews and rematches
+
+With both campaign switches enabled, a generated room bot uses the combat
+level cap of 100. Its preview HP comes from the same species, level, IVs
+and zero EVs as its starting battle HP. Previously a room could advertise
+22 HP and start combat with 12 HP. Growth inputs stay private in memory
+for the lifetime of each preview member. Each encounter creates new
+owned IDs, full HP and AP, and fresh temporary effects. Rematches reuse
+the preview's stats until the room roster is regenerated. This consistency
+rule is a local implementation decision. Original multiplayer rematch
+behavior is unknown. Legacy rooms keep the prior placeholder formula.
+
+Run `node --test --test-name-pattern=campaign.room test/growth.test.js`.
+One test joins a generated room, starts and retreats twice per bot, checks
+new identities with identical starting combat stats, and refreshes the
+roster. Another forces a level-102 roll and compares the level-100 room
+response with fresh SSE bot events. Neither test verifies Unity rendering.

@@ -52,13 +52,21 @@ async function party(db,user) {
     return ids.map(id => members.get(id));
 }
 
+// Room previews retain the generated inputs privately for the lifetime of each member.
+const roomInputs = new WeakMap();
+function previewBotMember(member,level) {
+    const inputs = growth.initial(member.morty_id);
+    roomInputs.set(member,inputs);
+    member.hp = growth.stats(member.morty_id,level,inputs).hp_stat;
+}
+
 // Keep the room roster unchanged. Each battle gets its own HP, AP and temporary effects.
 function botRoster(spawn) {
     check(Array.isArray(spawn.placement) && spawn.placement.length === 2 && spawn.placement.every(Number.isInteger));
     check(Number.isInteger(spawn.level) && spawn.level >= 1);
     const members = decode(spawn.owned_morties);
     check(Array.isArray(members) && members.length >= 1 && members.length <= 3);
-    const inputs = members.map(m => growth.initial(m.morty_id));
+    const inputs = members.map(m => roomInputs.get(m) ?? growth.initial(m.morty_id));
     const enemies = members.map((m,i) => {
         const level = Math.min(100,m.level ?? spawn.level);
         const enemy = combat.generate(m.morty_id,m.variant ?? 'Normal',level,inputs[i]);
@@ -394,4 +402,4 @@ async function move(pool,session,battle,request,spawn,project) {
         check(await arena.clock(db)<deadline && Date.now()<deadline);
     });
 }
-module.exports = {start,move,canReceiveBattle};
+module.exports = {start,move,canReceiveBattle,previewBotMember};

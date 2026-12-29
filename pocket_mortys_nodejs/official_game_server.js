@@ -365,6 +365,7 @@ const BOT_AVATARS = [
 function populateRoomBots(roomId, playerLevel = 1) {
     const key = String(roomId);
     const bots = [];
+    const campaignBots = growth.enabled() && process.env.PM_NODE_BOTS === 'campaign-v1';
     const botCount = 3; // Adjust how many bots you want per room
     const shuffledPlacements = vacantPlacements(BOT_PLACEMENTS, SpawnedMorties.get(key) || []);
 
@@ -373,7 +374,8 @@ function populateRoomBots(roomId, playerLevel = 1) {
         const botId = `bot_${Date.now()}_${i}_${getRandomInt(1000, 9999)}`;
         
         // Fluctuate the bot's level slightly around the player's level (e.g., -1 to +2)
-        const botLevel = Math.max(1, playerLevel + getRandomInt(-1, 2));
+        const rolledLevel = Math.max(1, playerLevel + getRandomInt(-1, 2));
+        const botLevel = campaignBots ? Math.min(100,rolledLevel) : rolledLevel;
         
         // Give the bot 1 to 3 random Morties
         const numMorties = getRandomInt(1, 3);
@@ -382,12 +384,14 @@ function populateRoomBots(roomId, playerLevel = 1) {
         for (let j = 0; j < numMorties; j++) {
             // Re-using your WILD_MORTIES_CONFIG pool
             const selectedMorty = getWeightedRandom(WILD_MORTIES_CONFIG.morties, 1);
-            owned_morties.push({
+            const member = {
                 owned_morty_id: `bot_morty_${Date.now()}_${j}_${getRandomInt(100, 999)}`,
                 morty_id: String(selectedMorty.morty_id),
-                hp: 20 + (botLevel * 2), // Arbitrary HP scaling if the client relies on it
                 variant: "Normal"
-            });
+            };
+            if (campaignBots) wild.previewBotMember(member,botLevel);
+            else member.hp = 20 + (botLevel * 2);
+            owned_morties.push(member);
         }
 
         bots.push({

@@ -796,3 +796,68 @@ test('one bot victory crosses four trainer and five Morty levels with two claima
     await live.close();
     await until(()=>!env.world.activeSseConnections.has(player_id));
 });
+
+test('campaign room bot HP matches battle starts and rematches without exposing growth inputs',async t=>{
+    process.env.PM_NODE_BOTS = 'campaign-v1';
+    t.after(()=>{delete process.env.PM_NODE_BOTS;});
+    const session_id = randomUUID();
+    await register();
+    const [{player_id}] = await query('SELECT player_id FROM users');
+    await query("UPDATE users SET session_id=?",[session_id]);
+    await query("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('preview','1','1')");
+    const events = [];
+    env.world.activeSseConnections.set(player_id,(name,data)=>events.push([name,JSON.parse(data)]));
+    const joined = await post('/session/join-room',{session_id,world_id:'1'});
+    assert.equal(joined.status,200);
+    for (const bot of joined.body.bots) {
+        const {bot_id,placement:[x,y]} = bot;
+        env.world.livePlayerPositions.set(player_id,{roomId:'preview',x,y});
+        let previous;
+        for (let i=0;i<2;i++) {
+            assert.equal((await post('/session/battle-bot',{session_id,bot_id})).status,200);
+            const {battle_id,opponent} = events.findLast(([name])=>name==='battle:start')[1];
+            assert.equal(opponent.level,bot.level);
+            assert.equal(opponent.owned_morties.length,bot.owned_morties.length);
+            for (const [index,member] of opponent.owned_morties.entries()) {
+                const preview = bot.owned_morties[index];
+                assert.deepEqual(Object.keys(preview).sort(),['hp','morty_id','owned_morty_id','variant']);
+                assert.equal(member.morty_id,preview.morty_id);
+                assert.equal(member.hp_stat,preview.hp);
+                assert.equal(member.hp,preview.hp);
+                assert.ok(member.owned_attacks.every(a=>a.pp===a.pp_stat));
+                assert.notEqual(member.owned_morty_id,previous?.[index].owned_morty_id);
+                if (previous) assert.deepEqual(member,{...previous[index],owned_morty_id:member.owned_morty_id});
+            }
+            previous = opponent.owned_morties;
+            assert.equal((await post('/session/battle/move',{session_id,battle_id,type:'RUN'})).status,200);
+        }
+    }
+    const refreshed = await post('/session/room-details',{session_id});
+    assert.deepEqual(refreshed.body.bots,joined.body.bots);
+});
+
+test('campaign room refresh and fresh SSE use the combat level cap for bot previews',async t=>{
+    process.env.PM_NODE_BOTS = 'campaign-v1';
+    t.after(()=>{delete process.env.PM_NODE_BOTS;});
+    await register();
+    const session_id = randomUUID();
+    await query("UPDATE users SET session_id=?,room_id='summit',state='WORLD',level=100",[session_id]);
+    await query("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('summit','1','1')");
+    // Force rolls into the +2 level range.
+    const random = Math.random;
+    t.mock.method(Math,'random',()=>0.8+random()*0.19);
+    const {body,status} = await post('/session/room-details',{session_id});
+    assert.equal(status,200);
+    assert.equal(body.bots.length,3);
+    const token = require('jsonwebtoken').sign({session_id},'local-fixture');
+    const live = await openStream(env,t,'/sse?token='+encodeURIComponent(token));
+    const events = ()=>live.messages.filter(([name])=>name==='room:bot-added').map(([,bot])=>bot);
+    await until(()=>events().length===3);
+    for (const bot of body.bots) {
+        assert.equal(bot.level,100);
+        const visible = events().find(b=>b.bot_id===bot.bot_id);
+        assert.equal(visible.level,100);
+        assert.deepEqual(visible.owned_morties,bot.owned_morties);
+        assert.doesNotMatch(JSON.stringify(visible),/ivs|evs|owned_attacks/);
+    }
+});
