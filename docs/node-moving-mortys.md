@@ -171,3 +171,24 @@ second connection, wallet and challenge progress, private alerts and
 public location privacy.
 
 See [event entry with damaged saves](node-integration.md#event-entry-with-damaged-saves) for lead validation before payment and the isolated recovery checks.
+
+## Paid hunts through evolution
+
+Run `node --test test/hunt-journey.js` from `pocket_mortys_nodejs` with
+the [isolated database prerequisites](node-integration.md). This longer test
+runs separately from npm test. The fixture gives a registered trainer 24,000
+coins and five coupons, controls room location and advances 24 distinct
+two-hour windows in a disposable database. Fixed rolls produce Normal rewards.
+The ordinary launcher still schedules a single Bacterium hunt.
+
+The starter heals and fights through HTTP from full enemy HP in each event.
+The test repeats each pass purchase and terminal move, checks private reward
+ordering through the event callbacks and rejects re-entry after each win.
+It earns all donors through play. Six groups of four Bacterium become six
+Land Fish, then one Primate. A fresh login over SSE and profile reload check
+active deck order, two remaining Mortys, zero coins, five coupons and the
+last claim. MariaDB retains two growth records and 24 paid reward records.
+
+This checks the server path independently of Android UI playback. The
+[family comparison](node-wild-coverage.md#missing-evolution-families)
+models other possible rewards without changing the event calendar.

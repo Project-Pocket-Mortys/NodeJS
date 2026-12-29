@@ -178,3 +178,21 @@ continues through recoil to a terminal result. The test checks persisted
 HP, the outcome, conditional XP, stale move rejection and healing. The
 [Android Struggle request](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/wild-self-wire.md)
 uses AttackStruggle without an equipped slot. Device menu playback remains open.
+
+## Missing evolution families
+
+The pinned peer roster leaves 21 transformations across 11 families without a
+wild source. Run the comparison above to list each missing root, final stage,
+copy count and the species outside the model. Assuming matching Normal copies,
+one final evolution per family needs six Art Critic and 24 each of Baby,
+Bacterium, Candelabra, Dapper, Hiker, Ruby, Sands of Time, Static, Stone Age
+and Tourist. This consumes 246 root copies including the targets.
+
+Repeated grants of those roots alongside the peer roster would cover 518 of
+564 species and all 191 transformations. The other 46 include No Dinos, which
+has a separate isolated raid reward. These figures measure possible species
+over time. They do not imply simultaneous ownership, original event rotations
+or availability on a default installation.
+
+See the [paid hunt progression test](node-moving-mortys.md#paid-hunts-through-evolution)
+for one family collected through battles.

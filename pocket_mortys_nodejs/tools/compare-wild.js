@@ -41,3 +41,19 @@ console.log({loadouts,nonDamaging});
 console.log({direct:direct.size,withEvolution:available.size,
     reachableSteps:Object.keys(rules).filter(id=>available.has(id)).length,
     lostFromCurrent:[...reachable].filter(id=>!available.has(id))});
+
+// Count missing evolution chains separately from species without transformations.
+// Model repeated Normal rewards only. This does not install an event schedule.
+const successors = new Set(Object.values(rules).map(([,next])=>next));
+const hypothetical = new Set(available);
+const roots = Object.keys(rules).filter(id=>!successors.has(id) && !available.has(id));
+for (const root of roots.sort()) {
+    const stages = family(root);
+    const missing = stages.filter(stage=>!available.has(stage.id));
+    for (const {id} of missing) hypothetical.add(id);
+    console.log('Missing family',root,'through',missing.at(-1).id,'Normal copies',missing.at(-1).copies);
+}
+const catalog = Object.keys(require('../lib/growth.json'));
+console.log({missingRoots:roots.length,withRepeatedRootRewards:hypothetical.size,
+    remainingSources:Object.keys(rules).filter(id=>!hypothetical.has(id)),
+    outsideModel:catalog.filter(id=>!hypothetical.has(id))});
