@@ -477,3 +477,34 @@ test('default friend battle blocks room changes for both trainers until retreat'
     for (const trainer of [a,b]) await trainer.call('leave-room',{});
     assert.equal((await sql("SELECT id FROM users WHERE room_id IS NULL")).length,2);
 });
+
+test('friend approval refuses an incomplete or oversized party and permits repair',async t=>{
+    const a=await trainer(t,'One',123), b=await trainer(t,'Two',456);
+    const {token}=await a.call('battle-invite/create',{battle_type:'PvF',opponent_player_id:b.player_id});
+    const accept=status=>b.call('battle-invite/response',{token,accept:true},status);
+    for (const list of [[a.id,b.id],[a.id,a.id],[a.id,randomUUID()]]) {
+        await sql('UPDATE decks SET owned_morty_ids=? WHERE player_id=?',[JSON.stringify(list),a.player_id]);
+        await accept(409);
+    }
+    const repair=await require('./oversized-party')(sql,a.player_id);
+    await accept(409);
+    assert.equal(env.battles.size,0);
+    await repair();
+    await accept(200);
+    assert.equal((await a.read('battle:start')).player.owned_morties.length,5);
+    assert.equal((await b.read('battle:start')).opponent.owned_morties.length,5);
+});
+
+test('friend previews reject ambiguous decks without notifying the other trainer',async t=>{
+    const a=await trainer(t,'One',123), b=await trainer(t,'Two',456);
+    const send=status=>a.call('battle-invite/create',{battle_type:'PvF',opponent_player_id:b.player_id},status);
+    for (const actor of [a,b]) {
+        const copy=await sql('INSERT INTO decks(player_id,deck_id,owned_morty_ids) VALUES (?,0,?)',
+            [actor.player_id,JSON.stringify([actor.id])]);
+        await send(409);
+        await sql('DELETE FROM decks WHERE id=?',[copy.insertId]);
+    }
+    const accepted=await send(200);
+    assert.equal((await b.read('battle-invite:received')).token,accepted.token);
+    assert.equal(b.messages.filter(([name])=>name==='battle-invite:received').length,1);
+});

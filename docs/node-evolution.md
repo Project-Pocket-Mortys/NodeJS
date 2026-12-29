@@ -33,6 +33,14 @@ Both /session/deck/edit and /session/deck/set-active serialize changes with the 
 
 Run `node --test test/evolution.test.js` for withdrawal, stale identifiers, conflicting offers, concurrent absorption, blocked in-battle changes and late SQL rollback. The launcher check uses a captured instance as the lead in deck 1 against a replacement wild spawn, attempts a mid-battle switch and restores deck 0 after retreat. These checks use disposable accounts and host HTTP/SSE. Client UI ordering still needs verification.
 
+### Imported parties at battle entry
+
+The Node editor, default capture placement and battle loaders share a limit of five members. This is the existing Node party rule. Imported saves can bypass the editor. Previously a six-member party could spend coupons on a Pit fight, use a raid permit or buy a Moving Mortys pass. The loaders now reject oversized parties before any of those writes. Repairing the deck to five allows entry. A previously paid hunt pass remains usable after the repair. No saved party is truncated or rewritten.
+
+Friend invites validate both active decks at preview and again at acceptance. Duplicate deck rows, repeated IDs, missing or foreign members and teams without a living member prevent admission. An invalid preview sends no invitation. A failed approval leaves the invitation available until its original expiry. The default wild and bot first-owned fallback for accounts without a configured party remains separate.
+
+Run `node --test test/arena.test.js test/raid.test.js test/moving.test.js test/legacy-bots.test.js test/battle-views.test.js`. The disposable `--check --events --shop-preview --trading` network check stages another trainer's ID in a saved deck, expects HTTP 409 on invitation, restores the original deck and continues through a friend battle and trade. The rejected preview uses the existing OPPONENT_STATE_INVALID code as local policy. Android UI handling is unverified.
+
 ### Room deck synchronization
 
 POST `/session/join-room`, its peer notification `room:user-added` and POST `/session/room-details` preserve active deck order. They omit stale references owned by another trainer and interpret the saved trading lock strings `1` and `true` as locked. This read-only projection leaves saved deck slots untouched. The level and placement fields of each envelope retain their existing shapes.

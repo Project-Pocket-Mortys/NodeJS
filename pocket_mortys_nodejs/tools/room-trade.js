@@ -33,6 +33,19 @@ async function verifyTrade(db,post,first,second,streams) {
             owned_morty_ids:[...deck.owned_morty_ids,bench.owned_morty_id]});
     }
     const send = ()=>call(first,'session/battle-invite/create',{battle_type:'PvF',opponent_player_id:second.player_id});
+    // A damaged imported deck must never be shortened into a valid invitation.
+    const slot = originals.get(second).deck_id;
+    const [[savedDeck]] = await db.execute('SELECT id,owned_morty_ids FROM decks WHERE player_id=? AND deck_id=?',
+        [second.player_id,slot]);
+    const invalid = [...originals.get(second).owned_morty_ids,a.owned_morty_id];
+    await db.execute('UPDATE decks SET owned_morty_ids=? WHERE id=?',[JSON.stringify(invalid),savedDeck.id]);
+    try {
+        const denied = await post('/session/battle-invite/create',{session_id:first.session_id,
+            battle_type:'PvF',opponent_player_id:second.player_id},409);
+        assert.equal(denied.error.code,'OPPONENT_STATE_INVALID');
+    } finally {
+        await db.execute('UPDATE decks SET owned_morty_ids=? WHERE id=?',[savedDeck.owned_morty_ids,savedDeck.id]);
+    }
     const canceled = await send();
     assert.equal((await read('battle-invite:received')).token,canceled.token);
     await call(first,'session/battle-invite/revoke',{token:canceled.token});

@@ -618,6 +618,17 @@ function inviteMorty({owned_morty_id,morty_id,hp,variant}) {
     return {owned_morty_id,morty_id,hp,variant};
 }
 
+// Invite previews and acceptance must use the complete selected deck.
+// A first-owned fallback is only supported by default wild and bot encounters.
+async function friendParty(playerId,deckId) {
+    try {
+        return (await legacyBattleParty(pool,playerId,deckId,{allowFallback:false})).team;
+    } catch (error) {
+        if (error instanceof Rejection) return null;
+        throw error;
+    }
+}
+
 async function getActiveDeckMorties(playerId, deckId, project = roomMorty, db = pool) {
     const ids = await activeParty(db,playerId,deckId);
     if (!ids.length) return [];
@@ -5632,8 +5643,11 @@ app.post('/session/battle-invite/create', async (req, res) => {
         return pmError(res,400,'OPPONENT_PLAYER_ID_INVALID');
     if (String(opponent.room_id)!==roomId) return pmError(res,409,'OPPONENT_STATE_INVALID');
 
-    const opponentMortiesRows = await getActiveDeckMorties(opponent_player_id,opponent.active_deck_id,inviteMorty);
-    const senderMortiesRows = await getActiveDeckMorties(playerId,sender.active_deck_id,inviteMorty);
+    const opponentTeam = await friendParty(opponent_player_id,opponent.active_deck_id);
+    const senderTeam = await friendParty(playerId,sender.active_deck_id);
+    if (!opponentTeam || !senderTeam) return pmError(res,409,'OPPONENT_STATE_INVALID');
+    const opponentMortiesRows = opponentTeam.map(inviteMorty);
+    const senderMortiesRows = senderTeam.map(inviteMorty);
 
     // 4. Generate invite metadata
     const battleInviteId = uuidv4();
@@ -5783,21 +5797,10 @@ app.post('/session/battle-invite/response', async (req, res) => {
 
         const resolvedPlayerId = String(user.player_id);
 
-        const deckIds = await activeParty(pool,resolvedPlayerId,user.active_deck_id);
-        if (!deckIds.length) return null;
+        const mortyRows = await friendParty(resolvedPlayerId,user.active_deck_id);
+        if (!mortyRows) return null;
 
-        const placeholders = deckIds.map(() => '?').join(',');
-        const [mortyRows] = await pool.execute(
-            `SELECT owned_morty_id, morty_id, level, xp, hp, hp_stat,
-                    attack_stat, defence_stat, speed_stat, variant,
-                    is_locked, is_trading_locked, fight_pit_id,
-                    evolution_points, xp_lower, xp_upper, attacks_array
-             FROM owned_morties
-             WHERE player_id = ? AND owned_morty_id IN (${placeholders})`,
-            [resolvedPlayerId, ...deckIds]
-        );
-
-        const mortiesById = new Map();
+        const ownedMorties = [];
         for (const row of mortyRows) {
             let attacks = [];
             try {
@@ -5809,7 +5812,7 @@ app.post('/session/battle-invite/response', async (req, res) => {
             }
             if (!Array.isArray(attacks)) attacks = attacks ? [attacks] : [];
 
-            mortiesById.set(String(row.owned_morty_id), {
+            ownedMorties.push({
                 owned_morty_id:    String(row.owned_morty_id),
                 morty_id:          String(row.morty_id),
                 level:             Number(row.level || 1),
@@ -5836,7 +5839,6 @@ app.post('/session/battle-invite/response', async (req, res) => {
             });
         }
 
-        const ownedMorties = deckIds.map(id => mortiesById.get(id)).filter(Boolean);
         const activeMorty  = ownedMorties.find(m => m.hp > 0) || ownedMorties[0];
 
         return {
