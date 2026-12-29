@@ -5,7 +5,7 @@ const {activeParty} = require('./party');
 const {slots,spend} = require('./attacks');
 const {spendChip,apply,debit} = require('./items');
 const {markCaught,decodeDeck} = require('./evolution');
-const {Battles,SpawnedMorties} = require('./world');
+const {Battles,SpawnedMorties,SpawnedBots} = require('./world');
 
 function check(ok) {
     if (!ok) throw new Rejection(409,'FAILED');
@@ -51,7 +51,7 @@ async function checkParty(db,user,team) {
     return rows;
 }
 
-module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chip,caught,readParty,moveId,switching,item}) {
+module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chip,caught,readParty,moveId,switching,item,award}) {
     const db = await pool.getConnection();
     try {
         await db.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
@@ -96,8 +96,10 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
             const [updated] = await db.execute('UPDATE owned_morties SET hp=? WHERE id=?',[hp,row.id]);
             check(updated.affectedRows===1);
         }
+        if (award) result.reward = await award(db,user,row);
+        const spawns = battle.battle_type==='PvB' ? SpawnedBots : SpawnedMorties;
         check(Battles.get(battle.battle_id)===battle && spawn.state==='BATTLE' &&
-            SpawnedMorties.get(battle.room_id)?.includes(spawn));
+            spawns.get(battle.room_id)?.includes(spawn));
         // Inventory and deck locks can outlast the countdown. The route expires
         // the encounter after rollback while still holding the party reservation.
         check(battle.deadline>Date.now());

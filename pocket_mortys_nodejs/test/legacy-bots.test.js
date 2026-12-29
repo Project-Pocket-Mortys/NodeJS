@@ -116,3 +116,73 @@ test('a knockout releases the bot for a different trainer',async()=>{
     assert.equal(spawn.state,'WORLD');
     assert.equal((await start('t')).status,200);
 });
+
+async function saved() {
+    const [row]=await sql("SELECT m.hp,m.xp,u.xp AS trainer,m.attacks_array FROM owned_morties m JOIN users u "+
+        "ON u.player_id=m.player_id WHERE m.owned_morty_id='lead'");
+    const attacks=typeof row.attacks_array==='string'?JSON.parse(row.attacks_array):row.attacks_array;
+    return {hp:row.hp,xp:row.xp,trainer:row.trainer,pp:attacks[0].pp};
+}
+
+test('bot counters and AP persist, a failed trainer award rolls back the entire finishing turn',async()=>{
+    await sql("UPDATE owned_morties SET xp=125 WHERE player_id='p'");
+    await begin();
+    await ready();
+    assert.equal((await move()).status,200);
+    const first=await saved();
+    assert.equal(first.pp,1);
+    assert.ok(first.hp<20);
+    const [attack,counter]=turns()[0].turn_datas;
+    assert.equal(attack.attacker_morty_datas[0].owned_attacks[0].pp,first.pp);
+    assert.equal(counter.effect_datas[0].defender_morty_datas[0].hp,first.hp);
+    await ready();
+    await sql("CREATE TRIGGER fail_trainer BEFORE UPDATE ON users FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try {
+        assert.equal((await move()).status,500);
+        assert.deepEqual(await saved(),first);
+        assert.equal(turns().length,1);
+        assert.equal(env.battles.get(battle_id).opponent_hp,15);
+    } finally { await sql('DROP TRIGGER fail_trainer'); }
+    assert.equal((await move()).status,200);
+    const last=await saved();
+    assert.equal(last.pp,0);
+    assert.equal(last.hp,first.hp);
+    assert.ok(last.xp>first.xp && last.trainer>first.trainer);
+    const win=turns()[1].player_datas.player;
+    assert.equal(win.xp_datas[0].owned_morty_datas.at(-1).xp,last.xp);
+    assert.equal(win.player_xp_datas.player_datas.at(-1).xp,last.trainer);
+});
+
+test('a bot cannot be attacked with premature Struggle or stale HP',async()=>{
+    await begin();
+    await ready();
+    assert.equal((await post('battle/move',{type:'ATTACK',move_id:'AttackStruggle',owned_morty_id:'lead'})).status,409);
+    await sql("UPDATE owned_morties SET hp=10 WHERE player_id='p'");
+    assert.equal((await move()).status,409);
+    assert.equal((await saved()).pp,2);
+    assert.equal(turns().length,0);
+});
+
+test('expiry after staging both XP awards rolls back AP and releases the bot',async t=>{
+    spawn.owned_morties[0].hp=15;
+    await begin();
+    await ready();
+    const before=await saved();
+    const battle=env.battles.get(battle_id);
+    const get=env.pool.getConnection.bind(env.pool);
+    t.mock.method(env.pool,'getConnection',async()=>{
+        const db=await get();
+        const execute=db.execute.bind(db);
+        db.execute=async(query,args)=>{
+            const result=await execute(query,args);
+            if (query.startsWith('UPDATE users SET level')) battle.deadline=Date.now()-1;
+            return result;
+        };
+        return db;
+    });
+    assert.equal((await move()).status,409);
+    assert.deepEqual(await saved(),before);
+    assert.deepEqual(turns().map(t=>t.outcome),['ABANDONED']);
+    assert.equal(spawn.state,'WORLD');
+    assert.equal(env.battles.size,0);
+});

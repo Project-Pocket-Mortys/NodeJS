@@ -28,7 +28,7 @@ app.use(express.json());
 if (android) android.install(app);
 
 // Helper functions (assuming defined in scope)
-const legacyWild = require('./lib/legacy-wild');
+const legacyTurn = require('./lib/legacy-turn');
 const {parseIdList, activeParty, parseDeckArray} = require('./lib/party');
 const toBool = (val) => val === true || val === 1 || String(val).toLowerCase() === 'true';
 
@@ -3330,9 +3330,9 @@ app.post('/session/battle-wild-morty', async (req, res) => {
         const [attackRows] = await pool.execute(`
             SELECT owned_morty_id, attacks_array
             FROM owned_morties
-            WHERE owned_morty_id IN (${placeholders})
+            WHERE player_id=? AND owned_morty_id IN (${placeholders})
             ORDER BY owned_morty_id ASC
-        `, ownedMortyIds);
+        `, [playerId,...ownedMortyIds]);
 
 
         for (const a of attackRows) {
@@ -4111,8 +4111,8 @@ function recordReplacement(battle,side,other,incoming) {
     }
 }
 
-async function legacyBotMortyXp(ownedMortyId,playerId,botTeam,wildOwnedMortyId,playerHp) {
-    const [mortyRows] = await pool.execute(
+async function legacyBotMortyXp(ownedMortyId,playerId,botTeam,wildOwnedMortyId,playerHp,db=pool) {
+    const [mortyRows] = await db.execute(
         `SELECT level, xp, hp_stat, attack_stat, defence_stat, speed_stat
          FROM owned_morties WHERE owned_morty_id = ? AND player_id = ? LIMIT 1`,
         [ownedMortyId, playerId]
@@ -4142,7 +4142,7 @@ async function legacyBotMortyXp(ownedMortyId,playerId,botTeam,wildOwnedMortyId,p
     const newDefenceStat = currentDefenceStat + (levelDiff * 2);
     const newSpeedStat   = currentSpeedStat   +  levelDiff;
 
-    await pool.execute(
+    await db.execute(
        `UPDATE owned_morties
        SET level = ?, xp = ?, xp_lower = ?, xp_upper = ?, hp_stat = ?, attack_stat = ?, defence_stat = ?, speed_stat = ?
        WHERE owned_morty_id = ? AND player_id = ?`,
@@ -4195,7 +4195,7 @@ async function legacyBotMortyXp(ownedMortyId,playerId,botTeam,wildOwnedMortyId,p
     }];
 }
 
-async function legacyBotTrainerXp(user,botPayload,playerId) {
+async function legacyBotTrainerXp(user,botPayload,playerId,db=pool) {
     // Calculate dynamic Trainer XP earned matching original game mechanics
     const playerLevel = parseInt(user.level, 10);
     const botLevel = botPayload.level;
@@ -4215,7 +4215,7 @@ async function legacyBotTrainerXp(user,botPayload,playerId) {
     );
 
     // Persist new level/xp to DB
-    await pool.execute(
+    await db.execute(
         `UPDATE users SET level = ?, xp = ?, xp_lower = ?, xp_upper = ? WHERE player_id = ?`,
         [newLevel, newXp, newXpLower, newXpUpper, playerId]
     );
@@ -4614,7 +4614,7 @@ app.post('/session/battle/move', async (req, res) => {
                 const forced = current.hp===0;
                 const damage = forced ? 0 : Math.floor(Math.random()*3)+1;
                 const hp = Math.max(active.hp-damage,0);
-                await legacyWild(pool,sessionId,battle,wildPayload,active,{hp,switching:true});
+                await legacyTurn(pool,sessionId,battle,wildPayload,active,{hp,switching:true});
                 battle.deadline = null;
                 battle.turn = (battle.turn ?? 0)+1;
                 battle.player.active_owned_morty = moveId;
@@ -4683,7 +4683,7 @@ app.post('/session/battle/move', async (req, res) => {
                 if (!battle.deadline || !target || !(active.hp>0) || !(enemyHp>0) ||
                     wildPayload.morty_id!==wildMortyId) return res.status(409).json({success:false});
                 const damage = knockout ? 0 : Math.floor(Math.random()*3)+1;
-                const {hp,stock,snapshot,effect_value} = await legacyWild(pool,sessionId,battle,wildPayload,active,{
+                const {hp,stock,snapshot,effect_value} = await legacyTurn(pool,sessionId,battle,wildPayload,active,{
                     item:{id:moveId,target,damage}
                 });
                 battle.deadline = null;
@@ -4740,7 +4740,7 @@ app.post('/session/battle/move', async (req, res) => {
                     !(enemyHp>0) || wildPayload.morty_id!==wildMortyId) return res.status(409).json({success:false});
                 const aiDamage = success ? 0 : Math.floor(Math.random()*3)+1;
                 const playerHpAfter = Math.max(playerHp-aiDamage,0);
-                const {ownedItems,newMorty,party} = await legacyWild(pool,sessionId,battle,wildPayload,active,{
+                const {ownedItems,newMorty,party} = await legacyTurn(pool,sessionId,battle,wildPayload,active,{
                     hp:playerHpAfter,chip:true,caught:success ? wildMorty : null,
                     readParty:(db,user)=>getActiveDeckMorties(playerId,user.active_deck_id,roomMorty,db)
                 });
@@ -4846,7 +4846,7 @@ app.post('/session/battle/move', async (req, res) => {
 
                 const resolved = growth.enabled() ? await resolveAttack(pool,battle,sessionId,
                     active,wildMorty,projectOwnedMorty,moveId,enemyHpAfter === 0) :
-                    await legacyWild(pool,sessionId,battle,wildPayload,active,{hp:playerHpAfter,moveId});
+                    await legacyTurn(pool,sessionId,battle,wildPayload,active,{hp:playerHpAfter,moveId});
                 battle.deadline = null;
                 battle.turn = (battle.turn ?? 0)+1;
                 reward = resolved.reward;
@@ -5055,9 +5055,21 @@ if (battle.battle_type == "PvB") {
         const nextBotMorty = botTeam.find(m =>
             String(m.owned_morty_id) !== String(wildOwnedMortyId) && Number(m.hp || 0) > 0);
         const enemy = botTeam.find(m => m.owned_morty_id === wildOwnedMortyId);
+        const won = enemyHpAfter===0 && !nextBotMorty;
         const resolved = growth.enabled() ? await resolveAttack(pool,battle,sessionId,
             {...battle.growth_actor,hp:playerHp},enemy,projectOwnedMorty,moveId,
-            enemyHpAfter === 0 && !nextBotMorty,enemyHpAfter > 0 && playerHpAfter === 0) : {};
+            won,enemyHpAfter > 0 && playerHpAfter === 0) :
+            await legacyTurn(pool,sessionId,battle,botPayload,battle.growth_actor,{
+                hp:enemyHpAfter>0 ? playerHpAfter : playerHp,
+                moveId,
+                award:won ? async (db,user)=>{
+                    const [[{xp}]] = await db.execute('SELECT xp FROM users WHERE id=?',[user.id]);
+                    return {
+                        xp_datas:await legacyBotMortyXp(ownedMortyId,playerId,botTeam,wildOwnedMortyId,playerHp,db),
+                        player_xp_datas:await legacyBotTrainerXp({...user,xp},botPayload,playerId,db)
+                    };
+                } : undefined
+            });
         campaignReward = resolved.reward;
 
         // Step 1: Push Player Turn
@@ -5200,6 +5212,7 @@ if (battle.battle_type == "PvB") {
     // ========================
     // COMMIT STATE TO STORAGE
     // ========================
+    battle.growth_actor.hp = playerHp;
     battle.player_hp   = playerHp;
     battle.opponent_hp = enemyHp;
 
@@ -5279,7 +5292,7 @@ if (battle.battle_type == "PvB") {
         });
 
     } catch (err) {
-        if (releaseMove && arrival?.battle.battle_type==='PvWM' && !arrival.battle.campaign &&
+        if (releaseMove && ['PvWM','PvB'].includes(arrival?.battle.battle_type) && !arrival.battle.campaign &&
             arrival.battle.deadline && arrival.battle.deadline<=Date.now()) {
             await expireCampaignBattle(arrival.battle,'timer',true);
         }
@@ -6540,9 +6553,9 @@ app.post('/session/battle-bot', async (req, res) => {
         const [attackRows] = await pool.execute(`
             SELECT owned_morty_id, attacks_array
             FROM owned_morties
-            WHERE owned_morty_id IN (${placeholders})
+            WHERE player_id=? AND owned_morty_id IN (${placeholders})
             ORDER BY owned_morty_id ASC
-        `, ownedMortyIds);
+        `, [playerId,...ownedMortyIds]);
 
         for (const a of attackRows) {
             const oid = a.owned_morty_id;

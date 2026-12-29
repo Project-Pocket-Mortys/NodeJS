@@ -74,6 +74,15 @@ cannot be distinguished from a new action.
 
 Run `node --test test/legacy-bots.test.js` from the server directory.
 These HTTP, MariaDB and simulated stream tests cover reservation races,
-failed delivery, readiness, expiry and terminal outcomes. Default damage,
-AP persistence, atomic XP settlement, switching and item use still need
-work. No migration or Android UI verification accompanies this change.
+failed delivery, readiness, expiry and terminal outcomes. With growth disabled, each attack locks the account and active Morty,
+checks HP and attack slots, and saves AP and counterattack damage.
+A final knockout draws no counterattack. Both XP awards use the same
+transaction as the attack. The server checks the room bot and deadline
+before commit and sends the private result after commit. A failed SQL
+award leaves the turn open for retry within its deadline. Expiry rolls
+back the writes and releases the bot. The tests inject both failures.
+
+This uses existing Node damage and XP formulas. Default switching, item
+use and combat tuning remain open. The separate growth-enabled fallback
+for unenrolled saves still needs review. No migration or Android UI
+verification accompanies this change.
