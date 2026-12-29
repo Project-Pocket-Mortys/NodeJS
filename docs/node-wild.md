@@ -4,7 +4,39 @@ Use a disposable Node database with migrations 001 through 007 in order and PM_N
 
 ## Default Node chip handling
 
-The default PvWM resolver now charges one ItemMortyChip on each resolved attempt, including a miss. It shares the [campaign stock and capacity rules](node-items.md) without requiring growth tables. The default HP-based catch roll, fixed opponent stats and simplified retaliation damage remain legacy behavior. None of these defaults establishes original server probabilities.
+The default PvWM resolver now charges one ItemMortyChip on each resolved attempt, including a miss. It shares the [campaign stock and capacity rules](node-items.md) without requiring growth tables. The default HP-based catch roll and simplified damage remain legacy behavior. None of these defaults establishes original server probabilities.
+
+The default server uses the [campaign stat calculation](node-growth.md)
+for new wild opponents at the lowest active party level. This replaces
+the fixed 20 HP and 5 attack, defence and speed. It draws the three IVs
+once for the encounter, derives HP IV from their average rounded down
+and starts EVs at zero. The private turn and profile retain actual damage
+and the same four stats on capture. The default database has no growth
+table. It persists the stats alone. Use campaign mode from encounter
+start to retain IVs and EVs for evolution and XP. Higher HP can lengthen
+default battles because the default player attack still deals seven damage.
+
+The level-50 regressions in `test/legacy-capture.test.js` use attack,
+defence and speed IVs of 0, 8 and 16. Both opponents have 113 HP,
+fall to 106 HP after one hit, survive a capture rollback and heal to 113.
+Scruffy has 40 attack, 53 defence and 61 speed. Rabbit has 48, 56 and 62.
+These fixtures apply the existing Node campaign policy to default wild
+spawns. They do not establish original multiplayer base values.
+
+From pocket_mortys_nodejs run the default check separately from the
+campaign checks in [Android bootstrap](node-android-bootstrap.md).
+
+```sh
+node tools/android-server.js --check --default-capture
+node tools/android-server.js --check --default-capture --emulator "$adb" emulator-5616
+```
+
+The launcher imports only the original schema, registers a fresh test
+account, gives it one chip and fixes the catch roll at zero. The room
+spawn and stat rolls are normal. It checks the stat range, attacks once,
+captures, signs in again and compares the full owned record, including
+remaining HP and AP. The emulator command uses shell HTTP and SSE
+transport. Neither command drives the Unity battle screen.
 
 Both paths use the [multiplayer learnsets](node-growth.md) and AP maxima.
 The replacement selection rule equips the last four eligible attacks in

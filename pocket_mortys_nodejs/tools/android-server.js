@@ -6,6 +6,7 @@ const {resolve} = require('node:path');
 const {assets} = require('./android-assets');
 const {createDatabase} = require('./isolated-db');
 const runtime = require('../lib/runtime');
+const defaultCapture = process.argv.includes('--default-capture');
 const checkOnly = process.argv.includes('--check');
 const routeApp = process.argv.includes('--route-app');
 const events = process.argv.includes('--events') ? require('./android-events') : null;
@@ -270,6 +271,10 @@ async function verify(content,wildFixture,parkTeams) {
         const auth = {session_id:session.session_id};
         const profile = await post('/session/player-details',auth);
         assert.equal(profile.player_id,session.player_id);
+        if (defaultCapture) {
+            await require('./default-capture')(database.pool,session,post,streams.get(session),loginAgain.get(session));
+            return;
+        }
         assert.equal(profile.owned_morties[0].hp,21);
         if (preview) await preview.verify(profile,auth,post);
         await post('/session/friend/list',auth);
@@ -373,6 +378,9 @@ async function verify(content,wildFixture,parkTeams) {
 }
 
 async function main() {
+    if (defaultCapture) assert.ok(checkOnly && process.argv.slice(2).every(arg=>
+        !arg.startsWith('--') || ['--check','--default-capture','--emulator'].includes(arg)),
+        'Use --default-capture only with --check and optionally --emulator');
     const serials = index===-1 ? [] : [process.argv[index+2]];
     if (peerIndex!==-1) {
         assert.ok(index!==-1 && process.argv[peerIndex+1]!==serials[0],'A peer requires a distinct primary emulator');
@@ -403,7 +411,7 @@ async function main() {
     });
     if (parkTeams) console.log('Anatomy Park fixture enabled:',process.argv.includes('--park-peer-fixture')?'peer':'synthetic');
     const content = assets(resolve(__dirname,'../../../pocket-mortys-php-server'),!!preview);
-    database = await createDatabase();
+    database = await createDatabase(!defaultCapture);
     let launching;
     for (const signal of ['SIGINT','SIGTERM']) process.once(signal,async ()=>{
         try { await launching; } catch {}
@@ -419,7 +427,11 @@ async function main() {
         PM_NODE_BOTS:'campaign-v1',PM_NODE_ARENA:'encounter-v1',PM_NODE_RAID:'asteroid-v1',
         PM_NODE_STORAGE_TUTORIAL:'',PM_NODE_SHINY_POTION:events && checkOnly?'fixtures-v1':'',
         PM_NODE_MOVING:'hunt-v1',PM_NODE_DIMENSIONS:'quests-v1',JWT_SECRET:randomUUID()});
+    if (defaultCapture) {
+        for (const key of ['GROWTH','CHALLENGES','BOTS','ARENA','RAID','MOVING','DIMENSIONS']) process.env['PM_NODE_'+key] = '';
+    }
     runtime.android = {pool:database.pool,port,udpHost,udpPort,
+        wildCaptureRoll:defaultCapture ? ()=>0 : undefined,
         parkTeams,install(app) {
         if (routeApp) app.use((req,res,next)=>{
             const asset = content.files.has(req.path) && req.path.split('/').pop();

@@ -2954,7 +2954,8 @@ app.post('/session/battle-wild-morty', async (req, res) => {
     		: Math.max(1, Number(playerRow.level) || 1);
 
         const wildOwnedPlayerId = crypto.randomUUID();
-        const opponentHP = 20;
+        // Roll once at admission. The original schema stores the stat line only.
+        const stats = growth.stats(extractedMortyTemplateId,wildMortyLevel,growth.initial(extractedMortyTemplateId));
 
         const opponentPayload = {
             player_id: wildOwnedPlayerId,
@@ -2965,12 +2966,9 @@ app.post('/session/battle-wild-morty', async (req, res) => {
                 morty_id: extractedMortyTemplateId,
                 level: wildMortyLevel,
                 ...growth.startingXp(wildMortyLevel),
-                hp: opponentHP,
+                hp: stats.hp_stat,
                 variant: wildPayload.is_shiny,
-                hp_stat: opponentHP,
-				attack_stat: 5,
-				defence_stat: 5,
-				speed_stat: 5,
+                ...stats,
                 owned_attacks: learnedAttacks(extractedMortyTemplateId,wildMortyLevel)
             }],
             streak: 0,
@@ -4173,7 +4171,8 @@ app.post('/session/battle/move', async (req, res) => {
                 }
 
                 // Roll the random chance (1 to 100)
-                const success = (Math.floor(Math.random() * 100) + 1) <= finalCatchRate;
+                const roll = android?.wildCaptureRoll?.() ?? Math.random();
+                const success = (Math.floor(roll * 100) + 1) <= finalCatchRate;
 
                 if (!battle.deadline || active.hp<=0 || active.owned_morty_id!==ownedMortyId ||
                     !(enemyHp>0) || wildPayload.morty_id!==wildMortyId) return res.status(409).json({success:false});

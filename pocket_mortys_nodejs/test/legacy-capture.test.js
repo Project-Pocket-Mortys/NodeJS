@@ -226,7 +226,8 @@ test('retaliation failure restores chip and attack costs and leaves the same def
     assert.deepEqual(turns(),[]);
     assert.equal((await attack()).status,200);
     assert.deepEqual(await savedLead(),[17,1]);
-    assert.equal(turns()[0].turn_datas[0].effect_datas[0].defender_morty_datas[0].hp,13);
+    const enemy = frames.find(([key])=>key==='battle:start')[1].opponent.owned_morties[0];
+    assert.equal(turns()[0].turn_datas[0].effect_datas[0].defender_morty_datas[0].hp,enemy.hp_stat-7);
 });
 
 test('default wild attacks accept a missing saved maximum but reject stale AP and HP',async t=>{
@@ -443,7 +444,8 @@ test('default wild Meeseeks spends one box on the opponent with no counter or ca
     const [win] = turns();
     assert.equal(win.outcome,'WIN');
     assert.equal(win.turn_datas.length,1);
-    assert.equal(win.turn_datas[0].effect_value,20);
+    const enemy = frames.find(([key])=>key==='battle:start')[1].opponent.owned_morties[0];
+    assert.equal(win.turn_datas[0].effect_value,enemy.hp_stat);
     assert.deepEqual(win.turn_datas[0].defender_morty_datas,[{owned_morty_id:'wild',hp:0}]);
     assert.deepEqual(win.player_datas.player.owned_items,[{item_id:'ItemMrMeeseek',quantity:1}]);
     assert.equal(await count('ItemMrMeeseek'),1);
@@ -828,3 +830,43 @@ test('a rejected wild counter spends no AP and exhaustion never equips Struggle 
     assert.deepEqual(caught.owned_attacks,[{attack_id:'AttackSlam',position:0,pp:0,pp_stat:12}]);
     assert.deepEqual((await post('player-details')).body.owned_morties[1],caught);
 });
+
+for (const [species,expected] of [['MortyScruffy',[113,40,53,61]],['MortyRabbit',[113,48,56,62]]]) {
+    test('default wild '+species+' keeps rolled level 50 stats and damage through a failed capture write',async t=>{
+        assert.equal((await move({type:'RUN'})).status,200);
+        await sql("UPDATE owned_morties SET level=50 WHERE owned_morty_id='lead'");
+        spawn.morty_id = species;
+        const growth = require('../lib/growth');
+        const initial = growth.initial;
+        const draws = [0,8,16];
+        t.mock.method(growth,'initial',name=>initial(name,()=>draws.shift()));
+        t.mock.method(Math,'random',()=>0);
+        assert.equal((await post('battle-wild-morty',{wild_morty_id:'wild'})).status,200);
+        const start = frames.filter(([key])=>key==='battle:start').at(-1)[1];
+        battle_id = start.battle_id;
+        const enemy = start.opponent.owned_morties[0];
+        function verify(m,hp) {
+            assert.equal(m.morty_id,species);
+            assert.deepEqual([m.hp_stat,m.attack_stat,m.defence_stat,m.speed_stat],expected);
+            assert.equal(m.hp,hp);
+            for (const key of ['ivs','evs']) assert.equal(Object.hasOwn(m,key),false);
+        }
+        verify(enemy,113);
+        await ready();
+        assert.equal((await attack()).status,200);
+        await ready();
+        await sql("CREATE TRIGGER stop_catch BEFORE INSERT ON owned_morties FOR EACH ROW SIGNAL SQLSTATE '45000'");
+        try { assert.equal((await move()).status,500); }
+        finally { await sql('DROP TRIGGER stop_catch'); }
+        assert.equal(await stock(),2);
+        assert.equal((await move()).status,200);
+        const caught = turns().at(-1).player_datas.player.rewards[0].owned_morty;
+        verify(caught,106);
+        const reload = async ()=>(await post('player-details')).body.owned_morties.find(m=>m.owned_morty_id===caught.owned_morty_id);
+        assert.deepEqual(await reload(),caught);
+        assert.equal((await post('heal')).status,200);
+        verify(await reload(),113);
+        assert.deepEqual(draws,[]);
+        assert.equal(await stock(),1);
+    });
+}
