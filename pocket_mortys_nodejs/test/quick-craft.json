@@ -1,0 +1,31 @@
+{
+  "recipe_id": "RecipeSerum",
+  "before": {
+    "ItemBattery": 1,
+    "ItemFleeb": 1,
+    "ItemSerum": 1
+  },
+  "response": {
+    "owned_items": [
+      {
+        "item_id": "ItemBattery",
+        "quantity": 0
+      },
+      {
+        "item_id": "ItemFleeb",
+        "quantity": 0
+      },
+      {
+        "item_id": "ItemSerum",
+        "quantity": 2
+      }
+    ],
+    "result": {
+      "type": 3,
+      "item_id": "ItemSerum",
+      "quantity": 2,
+      "amount": 1,
+      "amount_received": 1
+    }
+  }
+}

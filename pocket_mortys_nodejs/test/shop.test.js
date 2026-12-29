@@ -225,3 +225,12 @@ test('shop and pickup serialize on the last available stack slot',async ()=>{
     assert.deepEqual(await state(),{coins:charged?875:1125,coupons:5,morty_slots:350,
         stock:[{item_id:'ItemSerum',quantity:10}]});
 });
+
+test('default Node crafting keeps its legacy response using the shared Android catalog',async ()=>{
+    await pool.query("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p','ItemBattery',1),('p','ItemFleeb',2)");
+    const reply = await fetch(origin+'/session/recipe/use',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({session_id:'s',recipe_id:'RecipeSerum'})});
+    assert.equal(reply.status,200);
+    assert.deepEqual(await reply.json(),{owned_items:[{item_id:'ItemBattery',quantity:0},{item_id:'ItemFleeb',quantity:1}],
+        result:{type:'ITEM',item_id:'ItemSerum',quantity:1,amount:1,amount_received:1}});
+});

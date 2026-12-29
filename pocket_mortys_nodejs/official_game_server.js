@@ -8653,162 +8653,8 @@ app.post('/session/incentive/reject', async (req, res) => {
 installAttacks(app,pool,Battles,projectOwnedMorty);
 require('./lib/items').installItems(app,pool,Battles,projectOwnedMorty);
 
-const recipes = [
-    {
-        recipe_id: "RecipeMortyChip",
-        item_id_1: "ItemSuperchargedBattery",
-        item_id_2: "ItemCircuitBoard",
-        item_id_3: "ItemTinCan",
-        resultid: "ItemMortyChip"
-    },
-    {
-        recipe_id: "RecipeSerum",
-        item_id_1: "ItemBattery",
-        item_id_2: "ItemFleeb",
-        item_id_3: "",
-        resultid: "ItemSerum"
-    },
-    {
-        recipe_id: "RecipeGreatSerum",
-        item_id_1: "ItemBattery",
-        item_id_2: "ItemPureFleeb",
-        item_id_3: "",
-        resultid: "ItemGreatSerum"
-    },
-    {
-        recipe_id: "RecipeSensationalSerum",
-        item_id_1: "ItemSuperchargedBattery",
-        item_id_2: "ItemSerum",
-        item_id_3: "",
-        resultid: "ItemSensationalSerum"
-    },
-    {
-        recipe_id: "RecipePureSerum",
-        item_id_1: "ItemSuperchargedBattery",
-        item_id_2: "ItemGreatSerum",
-        item_id_3: "",
-        resultid: "ItemPureSerum"
-    },
-    {
-        recipe_id: "RecipeHalzinger",
-        item_id_1: "ItemBattery",
-        item_id_2: "ItemFleeb",
-        item_id_3: "ItemBacteriaCell",
-        resultid: "ItemHalzinger"
-    },
-    {
-        recipe_id: "RecipePureHalzinger",
-        item_id_1: "ItemBattery",
-        item_id_2: "ItemPureFleeb",
-        item_id_3: "ItemMutantBacteriaCell",
-        resultid: "ItemPureHalzinger"
-    },
-    {
-        recipe_id: "RecipePoisonCure",
-        item_id_1: "ItemTinCan",
-        item_id_2: "ItemBacteriaCell",
-        item_id_3: "ItemDarkEnergyBall",
-        resultid: "ItemPoisonCure"
-    },
-    {
-        recipe_id: "RecipeParalysisCure",
-        item_id_1: "ItemTinCan",
-        item_id_2: "ItemTurbulentJuiceTube",
-        item_id_3: "ItemDarkEnergyBall",
-        resultid: "ItemParalysisCure"
-    },
-    {
-        recipe_id: "RecipeFullRecover",
-        item_id_1: "ItemPureFleeb",
-        item_id_2: "ItemMutantBacteriaCell",
-        item_id_3: "ItemSuperchargedBattery",
-        resultid: "ItemFullRecover"
-    },
-    {
-        recipe_id: "RecipePlutonicRock",
-        item_id_1: "ItemBattery",
-        item_id_2: "ItemBacteriaCell",
-        item_id_3: "",
-        resultid: "ItemPlutonicRock"
-    },
-    {
-        recipe_id: "RecipePurePlutonicRock",
-        item_id_1: "ItemBattery",
-        item_id_2: "ItemMutantBacteriaCell",
-        item_id_3: "",
-        resultid: "ItemPurePlutonicRock"
-    },
-    {
-        recipe_id: "RecipeMegaSeedLevelUp",
-        item_id_1: "ItemMegaSeedAttack",
-        item_id_2: "ItemMegaSeedDefence",
-        item_id_3: "ItemMegaSeedSpeed",
-        resultid: "ItemMegaSeedLevelUp"
-    },
-    {
-        recipe_id: "RecipeBattery",
-        item_id_1: "ItemTinCan",
-        item_id_2: "ItemCable",
-        item_id_3: "ItemFleeb",
-        resultid: "ItemBattery"
-    },
-    {
-        recipe_id: "RecipeSuperchargedBattery",
-        item_id_1: "ItemBattery",
-        item_id_2: "ItemTurbulentJuiceTube",
-        item_id_3: "",
-        resultid: "ItemSuperchargedBattery"
-    },
-    {
-        recipe_id: "RecipePureSqueezedFleeb",
-        item_id_1: "ItemFleeb",
-        item_id_2: "ItemTurbulentJuiceTube",
-        item_id_3: "",
-        resultid: "ItemPureFleeb"
-    },
-    {
-        recipe_id: "RecipeMutantBacteriaCell",
-        item_id_1: "ItemBacteriaCell",
-        item_id_2: "ItemTurbulentJuiceTube",
-        item_id_3: "",
-        resultid: "ItemMutantBacteriaCell"
-    },
-    {
-        recipe_id: "RecipeDarkEnergyBall",
-        item_id_1: "ItemFleeb",
-        item_id_2: "ItemBacteriaCell",
-        item_id_3: "",
-        resultid: "ItemDarkEnergyBall"
-    },
-    {
-        recipe_id: "RecipeBreakfastMedley",
-        item_id_1: "ItemChickenBiscuit",
-        item_id_2: "ItemIcedCoffee",
-        item_id_3: "ItemBreakfastBurger",
-        resultid: "ItemBreakfastMedley"
-    },
-    {
-        recipe_id: "RecipeSpicyBBQPizza",
-        item_id_1: "ItemPizzaSlice",
-        item_id_2: "ItemBBQSauce",
-        item_id_3: "ItemJalapeno",
-        resultid: "ItemSpicyBBQPizza"
-    },
-    {
-        recipe_id: "RecipeToxicBundle",
-        item_id_1: "ItemBenzene",
-        item_id_2: "ItemAcetaldehyde",
-        item_id_3: "ItemFormaldehyde",
-        resultid: "ItemToxicBundle"
-    },
-    {
-        recipe_id: "RecipeVapeIncineratingRocket",
-        item_id_1: "ItemBigTube",
-        item_id_2: "ItemTrafficCone",
-        item_id_3: "ItemRocketFuel",
-        resultid: "ItemVapeIncineratingRocket"
-    }
-];
+require('./lib/crafting').install(app,pool,Battles);
+const recipes = require('./lib/recipes.json');
 app.post('/session/recipe/use', async (req, res) => {
     res.setHeader('X-Powered-By', 'Express');
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -8836,9 +8682,7 @@ app.post('/session/recipe/use', async (req, res) => {
         // Find the recipe
         // ---------------------------------------------------------
 
-        const recipe = recipes.find(
-            r => String(r.recipe_id) === recipe_id
-        );
+        const recipe = Object.hasOwn(recipes,recipe_id) ? recipes[recipe_id] : null;
 
         if (!recipe) {
             return res.status(400).json({
@@ -8876,14 +8720,7 @@ app.post('/session/recipe/use', async (req, res) => {
         // Build required ingredient list
         // ---------------------------------------------------------
 
-        const requiredItems = [
-            recipe.item_id_1,
-            recipe.item_id_2,
-            recipe.item_id_3
-        ].filter(itemId => {
-            return itemId &&
-                   String(itemId).trim() !== '';
-        });
+        const requiredItems = Object.keys(recipe.ingredients);
 
         if (!requiredItems.length) {
             return res.status(400).json({
@@ -8900,7 +8737,7 @@ app.post('/session/recipe/use', async (req, res) => {
         // Validate result ID
         // ---------------------------------------------------------
 
-        const resultId = String(recipe.resultid || '').trim();
+        const resultId = recipe.result.item_id;
 
         if (!resultId) {
             return res.status(400).json({
