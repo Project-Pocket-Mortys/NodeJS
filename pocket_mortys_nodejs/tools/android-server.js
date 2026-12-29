@@ -356,6 +356,7 @@ async function verify(content,wildFixture,parkTeams) {
         console.log('Verified fresh login, retained collection, released opponent and retired UDP session');
         assert.equal(routes.size,2);
         for (const endpoint of endpoints) assert.ok([...routes.values()].includes(endpoint));
+        if (runtime.gachaDraw) await require('./gacha-fixture').verify(database.pool,current,post);
         if (process.argv.includes('--craft-journey')) {
             await require('./room-crafting')(database.pool,current,post,(x,y)=>moveTo(x,y,current),read);
         }
@@ -386,6 +387,10 @@ async function main() {
     if (process.argv.includes('--level-seed-fixture')) {
         assert.ok(checkOnly && events,'Use --level-seed-fixture only with --check --events');
         runtime.levelSeedFixture = true;
+    }
+    if (process.argv.includes('--gacha-fixture')) {
+        assert.ok(checkOnly,'Use --gacha-fixture only with --check');
+        runtime.gachaDraw = require('./gacha-fixture').draw;
     }
     const wildFixture = require('./wild-fixture').load(process.argv.slice(2));
     if (wildFixture) {

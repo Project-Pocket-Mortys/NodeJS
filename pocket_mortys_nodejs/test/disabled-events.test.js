@@ -9,6 +9,10 @@ test('inactive events', async t => {
     await env.pool.query("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('field','1','1')");
     await env.pool.query("INSERT INTO users(secret,player_id,session_id,room_id,state,coins,coupons,permits) VALUES ('fixture','p','s','field','WORLD',1000,5,8)");
     env.world.activeSseConnections.set('p',(name,json)=>frames.push([name,json]));
+    await t.test('a listed gacha product without a draw policy cannot charge the account',async ()=>{
+        await expectPost('session/gacha',409,{error:{code:'FAILED'}},{gacha_id:'GachaMPProduct1'});
+        await unchanged();
+    });
     await t.test('disabled raid refuses entry without starting a battle or spending permits',async () => {
         await expectPost('session/battle-boss',409,{error:{code:'FAILED'}});
         await expectPost('session/battle-boss',409,{error:{code:'FAILED'}},{session_id:null});
