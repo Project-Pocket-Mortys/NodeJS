@@ -7,6 +7,7 @@ const env = require('./fixture').setupServer({growth:true,challenges:true,raidSe
     require('../lib/runtime').gachaDraw = require('../tools/gacha-fixture').draw;
 }});
 process.env.PM_NODE_DIMENSIONS='quests-v1';
+process.env.PM_NODE_ARENA='encounter-v1';
 process.env.PM_NODE_RAID='asteroid-v1';
 process.env.PM_NODE_SHINY_POTION='fixtures-v1';
 process.env.PM_NODE_STORAGE_TUTORIAL='peer-fixture';
@@ -21,7 +22,7 @@ async function post(route,fields={}) {
 beforeEach(async ()=>{
     for (const battle of env.battles.values()) clearTimeout(battle.timeoutId);
     for (const map of Object.values(env.world)) map.clear();
-    for (const table of ['asteroid_players','asteroid_events','wild_encounters','room_ids','owned_items',
+    for (const table of ['pit_matches','pit_players','pit_events','asteroid_players','asteroid_events','wild_encounters','room_ids','owned_items',
         'owned_morties','decks','mortydex','owned_avatars','users']) await sql('DELETE FROM '+table);
     session_id=randomUUID();
     const account=await post('user/register',{username:'Test',player_avatar_ids:['AvatarRickDefault']});
@@ -75,7 +76,7 @@ for (const [route,fields] of [
 });
 
 function loseWorker() {
-    const {battle_id}=events.find(([name])=>name==='battle:start')[1];
+    const {battle_id}=events.findLast(([name])=>name==='battle:start')[1];
     clearTimeout(env.battles.get(battle_id).timeoutId);
     env.battles.delete(battle_id);
 }
@@ -109,4 +110,42 @@ for (const complete of [false,true]) test('saved raid blocks dimension '+(comple
     assert.deepEqual(profile.owned_items.filter(i=>items.includes(i.item_id)).map(i=>i.quantity),complete?[1,1]:[1]);
     assert.deepEqual(await sql('SELECT step,completed_at IS NOT NULL AS done FROM dimension_progress'),
         [{step:complete?2:1,done:Number(complete)}]);
+});
+
+for (const pit of [true,false]) test('saved battle blocks payout from '+(pit?'Fight Pit':'raid'),async()=>{
+    const event_id=randomUUID(), now=await require('../lib/arena').clock(env.pool);
+    await sql('INSERT INTO pit_events SET ?',{event_id,visible_at:now-20000,starts_at:now-10000,
+        closes_at:now+60000,kickout_at:now+90000,rewards_at:now+120000,ends_at:now+180000});
+    if (pit) {
+        await sql("INSERT INTO pit_players(event_id,user_id,score,achieved_at,last_battle_at,team) "+
+            "SELECT ?,id,25,?,?,'[]' FROM users",[event_id,now-1000,now-1000]);
+        await sql('UPDATE pit_events SET closes_at=?,kickout_at=?,rewards_at=?',[now,now,now]);
+    } else {
+        loseWorker();
+        await sql('INSERT INTO asteroid_hits(battle_id,turn_number,credited,recorded_at) '+
+            'SELECT battle_id,1,1,UTC_TIMESTAMP(6) FROM asteroid_matches');
+        await sql('UPDATE asteroid_events SET total_damage=1,closes_at=?,cleanup_at=?,rewards_at=?',[now,now,now]);
+        const entry=await post('arena/battle/bot',{event_id,use_energy:true,is_tutorial:false});
+        assert.equal(entry.status,200,JSON.stringify(entry.body));
+    }
+    const claim=()=>pit ? post('arena/rewards/claim',{event_id}) : post('event/claimRewards',{event_id:raid.eventId});
+    const snapshot=()=>Promise.all(['pit_players','pit_events','asteroid_players','asteroid_events',
+        'wild_encounters','users','owned_items','owned_morties'].map(table=>sql('SELECT * FROM '+table)));
+    const before=await snapshot(), count=events.length;
+    const live=await claim();
+    assert.deepEqual(live,{status:409,body:{error:{code:'FAILED'}}});
+    loseWorker();
+    assert.deepEqual(await claim(),live);
+    assert.deepEqual(await snapshot(),before);
+    assert.equal(events.length,count);
+    if (pit) await sql('UPDATE asteroid_events SET total_damage=?',[raid.health]);
+    else await sql('UPDATE pit_events SET closes_at=?,kickout_at=?',[now,now]);
+    const paid=await claim();
+    assert.equal(paid.status,200,JSON.stringify(paid.body.error));
+    assert.ok(paid.body.result.length>0);
+    const [{grants}]=await sql('SELECT grants FROM '+(pit?'pit_players':'asteroid_players'));
+    assert.deepEqual(typeof grants==='string'?JSON.parse(grants):grants,paid.body.result);
+    const after=await snapshot();
+    assert.deepEqual(await claim(),{status:409,body:{error:{code:'ALREADY_CLAIMED'}}});
+    assert.deepEqual(await snapshot(),after);
 });

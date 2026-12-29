@@ -1,4 +1,5 @@
 'use strict';
+const {checkEventParty} = require('./encounter-windows');
 const {createHash} = require('node:crypto');
 const {lockAccount,Rejection} = require('./account');
 const grant = require('./grant');
@@ -280,7 +281,10 @@ function install(app,pool,start,busy) {
                 await db.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
                 await db.beginTransaction();
                 const user = await lockAccount(db,session_id);
-                if (route==='rewards/claim') check(!busy(user.player_id));
+                if (route==='rewards/claim') {
+                    check(!busy(user.player_id));
+                    await checkEventParty(db,user.player_id);
+                }
                 const payload = await read(db,user,route,event_id);
                 if (route==='rewards/claim' && !(payload instanceof Rejection)) {
                     const payoutDb = db;

@@ -119,6 +119,19 @@ boss defeat, retry successfully and reload the profile to check stock,
 grants and balances. The retry leaves the encounter record for the next
 battle admission. These checks do not enable any optional features.
 
+### Claims while another event reserves the party
+
+The same test file covers both directions. During a saved raid,
+`/arena/rewards/claim` returns 409 FAILED. During a saved Fight Pit
+battle, an otherwise payable `/event/claimRewards` also returns 409
+FAILED. Losing the worker used to allow both grants. The tests compare
+the event, rank, battle and inventory rows and count SSE frames before
+and after rejection. After shared boss defeat or Fight Pit kickout, the
+claim succeeds within its original reward window. The stored grants match
+the response and replay returns ALREADY_CLAIMED without another payout.
+This preserves Node's live battle policy. It neither extends a claim
+deadline nor changes the pending reward lists.
+
 ## Event entry and private stream loss
 
 The Fight Pit, Killer Asteroid and Moving Mortys battle entry responses omit the battle ID. The client needs the private `battle:start` frame to submit readiness and moves. Before this fix a missing stream could leave an inaccessible ACTIVE encounter and consume a payment. A prior login's stream could also receive a new battle.

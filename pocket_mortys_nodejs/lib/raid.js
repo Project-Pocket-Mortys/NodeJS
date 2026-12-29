@@ -1,4 +1,5 @@
 'use strict';
+const {checkEventParty} = require('./encounter-windows');
 const mortyReward = require('./morty-reward');
 const {clock,snapshotHash} = require('./arena');
 const {Rejection,lockAccount} = require('./account');
@@ -212,6 +213,7 @@ async function handle(db,user,route,body,projectOwned,busy) {
     const won = wire.current_health===0;
     if (!claiming) return {result:[{event_id:eventId,scores:board,rewards:brackets,event_data:wire,did_win:{did_win:won}}]};
     check(!busy(user.player_id));
+    await checkEventParty(db,user.player_id);
     return grant.rankedPayout(db,user,'raid',eventId,async ()=>{
         const result = await claim(db,user,tier,won,rank,projectOwned,eventId);
         check(await clock(db)<row.ends_at);
