@@ -568,3 +568,81 @@ test('attack edit snapshots retain the depleted raid wallet and restore legacy p
     await sql('UPDATE asteroid_events SET ends_at=?',[now+1]);
     await edit(8);
 });
+
+for (const blocked of ['item stack','Morty storage','Mega Seed'])
+test('raid payout survives login, frees '+blocked+' space through HTTP and reloads exactly once',async t=>{
+    deterministic(t);
+    const {openStream,until} = require('./stream');
+    const a = await trainer('Red');
+    const [{secret}] = await sql('SELECT secret FROM users WHERE id=?',[a.id]);
+    const item_id = 'ItemPlutonicRock';
+    const storage = blocked==='Morty storage', seeds = blocked==='Mega Seed';
+    const seedIds = ['ItemMegaSeedAttack','ItemMegaSeedDefence','ItemMegaSeedSpeed'];
+    const initial = storage ? [] : seeds ? [...seedIds.map(item_id=>({item_id,quantity:10})),
+        {item_id:'ItemMegaSeedLevelUp',quantity:9}] : [{item_id,quantity:9}];
+    for (const item of initial) await sql('INSERT INTO owned_items SET ?',{player_id:a.player_id,...item});
+    if (storage) await sql('UPDATE users SET morty_slots=1,coupons=5 WHERE id=?',[a.id]);
+    await sql('UPDATE asteroid_events SET total_damage=?',[raid.health-1]);
+    assert.equal((await a.start()).status,200);
+    assert.equal((await a.ready()).status,200);
+    assert.equal((await a.move()).status,200);
+    assert.equal(a.last('battle:turn-result').outcome,'WIN');
+    await rewardPhase();
+    assert.equal((await a.claim()).body.error.code,'NOT_ENOUGH_SPACE');
+
+    let live,session_id;
+    async function call(path,body={}) {
+        const result = await post(path,{session_id,...body});
+        assert.equal(result.status,200,path+' '+result.body.error?.code);
+        return result.body;
+    }
+    async function login() {
+        if (live) {
+            await live.close();
+            await until(()=>!env.world.activeSseConnections.has(a.player_id));
+        }
+        const url = new URL((await call('user/login',{secret,consent_identifier:randomUUID()})).session_url);
+        live = await openStream(env,t,url.pathname+url.search);
+        session_id = live.messages.find(([key])=>key==='session:start')[1].session_id;
+        return call('session/player-details');
+    }
+    const before = await login();
+    assert.equal((await a.claim()).status,401);
+    assert.deepEqual([before.coins,before.coupons,before.owned_morties.length],[0,storage?5:3,1]);
+    const stock = items=>Object.fromEntries(items.map(i=>[i.item_id,i.quantity]));
+    assert.deepEqual(stock(before.owned_items),stock(initial));
+    assert.equal((await call('event/pendingRewards')).result[0].event_id,event_id);
+    await call('session/join-room',{world_id:'1'});
+    const owned_morty_id = before.owned_morties[0].owned_morty_id;
+    if (seeds) {
+        const recipe_id = 'RecipeMegaSeedLevelUp';
+        const crafted = await call('session/recipe/use',{recipe_id});
+        assert.equal(crafted.result.quantity,10);
+        const duplicate = await post('session/recipe/use',{session_id,recipe_id});
+        assert.equal(duplicate.body.error.code,'RECIPE_ITEM_RESULT_LIMIT');
+    } else if (!storage) {
+        const used = await call('session/use-item',{item_id,owned_morty_id});
+        assert.deepEqual(used.owned_items,[{item_id,quantity:8}]);
+    } else {
+        assert.deepEqual(await call('session/morty/slots/buy'),{morty_slots:101,coupons:0});
+    }
+    const paid = await call('event/claimRewards',{event_id});
+    const reward = paid.result.find(r=>r.type==='MORTY').owned_morty;
+    assert.equal(reward.morty_id,'MortyNoDinos');
+    const saved = await login();
+    assert.equal((await post('event/claimRewards',{session_id,event_id})).body.error.code,'ALREADY_CLAIMED');
+    assert.deepEqual((await call('event/pendingRewards')).result,[]);
+    assert.deepEqual([saved.coins,saved.coupons,saved.owned_morties.length],[2000,storage?36:39,2]);
+    assert.equal(saved.owned_items.find(i=>i.item_id===item_id).quantity,blocked==='item stack'?10:2);
+    if (seeds) {
+        const quantities = stock(saved.owned_items);
+        for (const id of [...seedIds,'ItemMegaSeedLevelUp']) assert.equal(quantities[id],10);
+    }
+    for (const grant of paid.result.filter(r=>r.type==='ITEM')) {
+        assert.equal(saved.owned_items.find(item=>item.item_id===grant.item_id)?.quantity,grant.quantity);
+    }
+    assert.deepEqual(saved.owned_morties.find(m=>m.morty_id==='MortyNoDinos'),reward);
+    assert.deepEqual(saved.decks.find(d=>d.deck_id===saved.active_deck_id).owned_morty_ids,[owned_morty_id]);
+    await live.close();
+    await until(()=>!env.world.activeSseConnections.has(a.player_id));
+});

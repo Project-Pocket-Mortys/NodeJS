@@ -73,3 +73,17 @@ The shared victory test uses two accounts in different rooms. The first player d
 While the isolated event is visible, each private friend battle start and the older bot handler use the same event permit balance as player details. The older handler can still run when raids are enabled independently of campaign bots. Trainers without an event wallet see the initial 50. A spent balance of zero stays zero. After expiry, both views return to the account's saved permits. Reading the balance leaves the saved account and the event wallet unchanged. Opponent views exclude all wallet fields.
 
 Run `node --test test/raid.test.js` from pocket_mortys_nodejs. The regression spends 50 permits through ordinary entries and retreats, races two coupon requests, then compares both trainers' HTTP profiles and private SSE battle starts before and after event expiry. A separate bot regression checks the first permit debit. The [Android transport check](node-android-bootstrap.md) with `--events --trading` compares each friend's three wallet fields after a raid entry and verifies opponent privacy. Unity wallet rendering remains unverified.
+
+### Claim recovery across login
+
+The three `raid payout survives login` cases in `test/raid.test.js` start with a disposable trainer, one remaining boss HP and a capacity constraint on Plutonic Rocks, Morty storage or stat seeds. The trainer delivers the final hit. The fixture advances the schedule to the reward window and the first claim returns `NOT_ENOUGH_SPACE`.
+
+All three cases rotate the session through login and open the returned SSE URL. The old session cannot claim. The new profile shows no partial payment and the event remains pending. From that point all recovery actions use HTTP.
+
+* The trainer starts with nine rocks and uses one to replenish AP spent on the last hit. The stack drops from nine to eight, so the two reward rocks fit.
+* In the storage case, the trainer spends five test coupons to expand storage from one to 101. The original one-slot limit is synthetic.
+* With ten of each stat seed and nine Level Up seeds, the trainer crafts `RecipeMegaSeedLevelUp` through `/session/recipe/use`. This consumes one Attack, Defence and Speed seed. A second request hits the output cap and spends nothing. The three raid bonus seeds bring each input stack back to ten.
+
+After claiming and signing in again, the tests compare every item quantity, the currency balances, the complete MortyNoDinos projection and the unchanged active deck. Another claim returns `ALREADY_CLAIMED` and pending rewards are empty. These tests cover server persistence. They do not verify the Unity dialogs.
+
+Mega Seeds can still fill an item stack. The [Android item evidence](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/remaining-item-evidence.md) identifies their intended stats but leaves multiplayer growth rules unresolved. The Node party item handler currently rejects seeds. Crafting requires all three inputs and space in the output stack. It cannot resolve every full inventory.
