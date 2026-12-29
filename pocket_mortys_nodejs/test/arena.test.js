@@ -705,3 +705,40 @@ test('a rescheduled settled Pit cannot supply new challenges while another playa
     assert.deepEqual(objectives(await next()),pitTags);
     assert.deepEqual(await fresh(),withoutPit);
 });
+
+test('Fight Pit retreat waiting on a locked turn cannot score after timeout',async t=>{
+    assert.equal((await enter()).status,200);
+    const {battle_id} = last('battle:start');
+    assert.equal((await ready()).status,200);
+    const battle = env.battles.get(battle_id);
+    const acquire = env.pool.getConnection.bind(env.pool);
+    const blocker = await acquire();
+    await blocker.beginTransaction();
+    const reached = Promise.withResolvers();
+    try {
+        await blocker.execute('SELECT battle_id FROM wild_encounters WHERE battle_id=? FOR UPDATE',[battle_id]);
+        t.mock.method(env.pool,'getConnection',async ()=>{
+            const connection = await acquire();
+            const execute = connection.execute.bind(connection);
+            t.mock.method(connection,'execute',(sql,...args)=>{
+                const result = execute(sql,...args);
+                if (sql.startsWith('SELECT * FROM wild_encounters WHERE battle_id=? FOR UPDATE')) reached.resolve();
+                return result;
+            });
+            return connection;
+        });
+        const retreat = move('RUN');
+        await Promise.race([reached.promise,retreat.then(()=>assert.fail('Expected blocked turn'))]);
+        const expired = battle.deadline+1;
+        t.mock.method(Date,'now',()=>expired);
+        await blocker.commit();
+        assert.equal((await retreat).status,409);
+    } finally {
+        await blocker.rollback();
+        blocker.release();
+    }
+    assert.equal(last('battle:turn-result').outcome,'ABANDONED');
+    assert.deepEqual(await sql('SELECT score_after FROM pit_matches'),[{score_after:null}]);
+    assert.deepEqual(await sql('SELECT score,energy FROM pit_players'),[{score:0,energy:4}]);
+    assert.deepEqual(await sql('SELECT turn_number,outcome FROM wild_encounters'),[{turn_number:0,outcome:'ABANDONED'}]);
+});

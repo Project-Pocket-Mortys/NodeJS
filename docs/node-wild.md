@@ -100,3 +100,26 @@ move deadline. A five-coupon upgrade allows two racing capture attempts
 within that window. One capture, one chip debit and 101 slots survive
 profile reload. This sequence tests HTTP behavior. Android's ability
 to open the storage shop during a turn remains unverified.
+
+## Requests delayed during a turn
+
+Campaign READY and MOVE requests retain the battle instance, turn number
+and selection deadline seen before authentication begins. After the
+asynchronous lookups, a changed turn or readiness state rejects the
+request with HTTP 409. Authentication and participant checks still run.
+A missing battle returns the existing 404. This guards requests already
+in flight. A new request first received after the next READY still has
+no client turn number to distinguish it from an intentional repeat.
+
+The shared resolver also rechecks the move or readiness deadline after
+locking the encounter and reading event state. The timer cannot settle
+while a move holds the party reservation. If this wait crossed the
+deadline, commit ABANDONED at the original turn. In particular, a queued
+Fight Pit RUN cannot apply the retreat penalty after that cutoff. Entry
+energy stays spent.
+
+Run `node --test test/wild.test.js test/arena.test.js`. The HTTP tests
+delay a duplicate chip across a failed capture and the next READY, a
+duplicate READY across the turn, and an early chip across READY. The
+Fight Pit test holds the encounter row with a separate MariaDB connection
+and advances the clock while the retreat is queued.

@@ -252,7 +252,10 @@ async function move(pool,session,battle,request,spawn,project) {
         const pass = hunt ? await moving.validate(db,user,entry,enemy) : null;
         const shard = raiding ? await raid.refresh(db,user,entry,battle) : null;
         const window = pit ? await arena.combatWindow(db,battle.meta.event_id,true) : null;
-        if ((special && !shard && !pass) || (pit && !window)) {
+        // The party reservation defers the timer while the turn waits for SQL locks.
+        // Check the same cutoff for RUN, which can also arrive before READY.
+        const expired = (battle.deadline ?? battle.readyBy ?? Infinity)<=Date.now();
+        if (expired || (special && !shard && !pass) || (pit && !window)) {
             await db.execute("UPDATE wild_encounters SET outcome='ABANDONED' WHERE battle_id=?",[battle_id]);
             return {abandoned:true};
         }
