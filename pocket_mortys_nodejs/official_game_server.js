@@ -516,7 +516,7 @@ setInterval(async () => {
                 for (const [bid, b] of Battles.entries()) {
                     if (!b || typeof b !== "object") continue;
                     if (b.campaign && b.player_id === player_id) {
-                        await expireWildBattle(b,'stale');
+                        await expireCampaignBattle(b,'stale');
                         continue;
                     }
 					/*
@@ -1224,12 +1224,12 @@ app.get('/sse', async (req, res) => {
                 if (!b || typeof b !== "object") continue;
 
                 // ── PvWM (Wild Morty Battle) ─────────────────────────
-                if (b.battle_type === "PvWM") {
+                if (b.campaign || b.battle_type === "PvWM") {
                     const bPlayerId = String(b.player_id || b.player?.player_id || "");
                     if (bPlayerId !== player_id) continue;
 
                     if (b.campaign) {
-                        void expireWildBattle(b,'disconnect');
+                        void expireCampaignBattle(b,'disconnect');
                         continue;
                     }
                     if (b.timeoutId) clearTimeout(b.timeoutId);
@@ -3773,11 +3773,23 @@ app.post('/session/battle-wild-morty', async (req, res) => {
 // ============================================================================
 // ⏱️ BATTLE READY & INITIALIZATION
 // ============================================================================
-function finishWildBattle(battle,spawn,replace) {
+function campaignSpawn(battle) {
+    return battle.battle_type === 'PvB'
+        ? SpawnedBots.get(battle.room_id)?.find(b=>b.bot_id === battle.bot_id)
+        : SpawnedMorties.get(battle.room_id)?.find(m=>m.wild_morty_id === battle.meta.wild_morty_id);
+}
+
+function finishCampaignBattle(battle,spawn,replace) {
     const {room_id,player_id,battle_id} = battle;
     clearTimeout(battle.timeoutId);
     battle.state = 'ENDED';
     Battles.delete(battle_id);
+    if (battle.battle_type === 'PvB') {
+        spawn.state = 'WORLD';
+        broadcastRoomSSE(room_id,'room:bot-state-changed',{bot_id:battle.bot_id,state:'WORLD'});
+        broadcastRoomSSE(room_id,'room:user-state-changed',{player_id,state:'WORLD'});
+        return;
+    }
     const wild_morty_id = spawn.wild_morty_id;
     if (replace) {
         const replacement = replaceWildMorty(room_id,wild_morty_id);
@@ -3790,12 +3802,12 @@ function finishWildBattle(battle,spawn,replace) {
     broadcastRoomSSE(room_id,'room:user-state-changed',{player_id,state:'WORLD'});
 }
 
-async function expireWildBattle(battle,reason='timer') {
+async function expireCampaignBattle(battle,reason='timer') {
     const {battle_id,player_id,room_id,deadline} = battle;
     if (Battles.get(battle_id) !== battle) return;
     if (reason === 'disconnect' && activeSseConnections.has(player_id)) return;
     const retry = delay => {
-        const timer = setTimeout(expireWildBattle,delay,battle,reason).unref();
+        const timer = setTimeout(expireCampaignBattle,delay,battle,reason).unref();
         if (reason === 'timer') battle.timeoutId = timer;
     };
     if (reason === 'timer') {
@@ -3809,8 +3821,8 @@ async function expireWildBattle(battle,reason='timer') {
             "UPDATE wild_encounters SET outcome='ABANDONED' WHERE battle_id=? AND turn_number=? AND outcome='ACTIVE'",
             [battle_id,battle.turn]);
         if (!result.affectedRows) return;
-        const spawn = SpawnedMorties.get(room_id)?.find(m => m.wild_morty_id === battle.meta.wild_morty_id);
-        finishWildBattle(battle,spawn ?? {wild_morty_id:battle.meta.wild_morty_id},false);
+        const spawn = campaignSpawn(battle);
+        finishCampaignBattle(battle,spawn ?? {wild_morty_id:battle.meta.wild_morty_id},false);
         sendPrivateSSE(player_id,'battle:turn-result',{battle_id,outcome:'ABANDONED',battle_abandoned:false,
             turn_datas:[],player_datas:{player:{},opponent:{}}});
     } catch (err) {
@@ -3866,7 +3878,7 @@ app.post('/session/battle/ready', async (req, res) => {
             try {
                 if (battle.deadline || battle.state !== 'ACTIVE') return res.status(409).json({success:false});
                 battle.deadline = Date.now()+30000;
-                battle.timeoutId = setTimeout(expireWildBattle,30000,battle).unref();
+                battle.timeoutId = setTimeout(expireCampaignBattle,30000,battle).unref();
             } finally { release(); }
         }
 
@@ -4653,25 +4665,26 @@ app.post('/session/battle/move', async (req, res) => {
         }
 
         if (battle.campaign) {
-            const spawn = SpawnedMorties.get(roomId)?.find(m => m.wild_morty_id === battle.meta.wild_morty_id);
+            const spawn = campaignSpawn(battle);
             if (!spawn || roomId !== battle.room_id) return res.status(409).json({success:false});
             if (battle.deadline && battle.deadline <= Date.now()) {
-                await expireWildBattle(battle);
+                await expireCampaignBattle(battle);
                 return res.status(409).json({success:false});
             }
             releaseMove = reserveParty(playerId);
             if (!releaseMove) return res.status(409).json({success:false});
-            const {active,enemy,event,bench} = await wild.move(pool,sessionId,battle,req.body,spawn,projectOwnedMorty);
+            const {active,enemies,event,bench} = await wild.move(pool,sessionId,battle,req.body,spawn,projectOwnedMorty);
             clearTimeout(battle.timeoutId);
             battle.deadline = null;
             ++battle.turn;
             Object.assign(battle.player.owned_morties.find(m => m.owned_morty_id === active.owned_morty_id),active);
             if (bench) Object.assign(battle.player.owned_morties.find(m => m.owned_morty_id === bench.owned_morty_id),bench);
             battle.player.active_owned_morty = active.owned_morty_id;
-            battle.opponent.owned_morties[0] = enemy;
+            battle.opponent.owned_morties = enemies;
+            Object.assign(battle.opponent,event.player_datas.opponent);
             sendPrivateSSE(playerId,'battle:turn-result',event);
             if (!['CONTINUE','FORCE_SWITCH'].includes(event.outcome)) {
-                finishWildBattle(battle,spawn,['WIN','CAUGHT'].includes(event.outcome));
+                finishCampaignBattle(battle,spawn,['WIN','CAUGHT'].includes(event.outcome));
             }
             return res.json({success:true});
         }
@@ -6889,6 +6902,14 @@ app.post('/session/battle-bot', async (req, res) => {
             return res.status(403).json({ success: false, error: "Too far from bot to initiate battle" });
         }
 		
+        if (growth.enabled() && process.env.PM_NODE_BOTS === 'campaign-v1') {
+            if (!Number.isFinite(botDistance)) return res.status(403).json({success:false});
+            const payload = await wild.start(pool,sessionId,playerId,roomId,botPayload,projectOwnedMorty,true);
+            sendPrivateSSE(playerId,'battle:start',payload);
+            broadcastRoomSSE(roomId,'room:bot-state-changed',{bot_id:botIdInput,state:'BATTLE'});
+            return res.json({success:true});
+        }
+
         // Safely parse owned_morties (handles string, array, undefined, null)
         let morties = [];
         try {
@@ -7145,6 +7166,7 @@ app.post('/session/battle-bot', async (req, res) => {
         return res.json({ success: true });
 		
     } catch (err) {
+        if (err instanceof Rejection) return res.status(err.status).json({success:false});
         console.error(">>> [BATTLE BOT INITIATION CRITICAL ERROR]:", err);
         return res.status(500).json({ success: false, error: "Server error", detail: err.message });
     } finally {

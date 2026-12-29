@@ -5,8 +5,8 @@ const {isDeepStrictEqual:equal} = require('node:util');
 const {lockAccount} = require('./shop');
 const {markCaught,inBattle} = require('./evolution');
 const {slots} = require('./attacks');
-const {awardMorty} = require('./battle-xp');
-const {Battles,SpawnedMorties} = require('./world');
+const {awardMorty,awardTrainer} = require('./battle-xp');
+const {Battles,SpawnedMorties,SpawnedBots} = require('./world');
 const growth = require('./growth');
 const combat = require('./wild-combat');
 const effects = require('./wild-effects');
@@ -46,44 +46,76 @@ async function party(db,user) {
     return ids.map(id => members.get(id));
 }
 
-async function start(pool,session,player,room,spawn,project) {
+// Keep the room roster unchanged. Each battle gets its own HP, AP and temporary effects.
+function botRoster(spawn) {
+    check(Array.isArray(spawn.placement) && spawn.placement.length === 2 && spawn.placement.every(Number.isInteger));
+    check(Number.isInteger(spawn.level) && spawn.level >= 1);
+    const members = decode(spawn.owned_morties);
+    check(Array.isArray(members) && members.length >= 1 && members.length <= 3);
+    const inputs = members.map(m => growth.initial(m.morty_id));
+    const enemies = members.map((m,i) => {
+        const level = Math.min(100,m.level ?? spawn.level);
+        const enemy = combat.generate(m.morty_id,m.variant ?? 'Normal',level,inputs[i]);
+        return {...enemy,owned_morty_id:crypto.randomUUID()};
+    });
+    return {enemies,inputs};
+}
+
+async function start(pool,session,player,room,spawn,project,bot=false) {
+    const spawns = bot ? SpawnedBots : SpawnedMorties;
     check(!inBattle(Battles,player) && spawn.state === 'WORLD');
     // Reserve before awaiting SQL. Release on any failed start.
     spawn.state = 'BATTLE';
     try {
         const payload = await transaction(pool,session,player,room,async (db,user,actions) => {
-            actions.WildMorty = 1;
+            if (!bot) actions.WildMorty = 1;
+            else {
+                const [[receipt]] = await db.execute('SELECT 1 FROM trainer_growth WHERE user_id=? AND player_id=?',
+                    [user.id,player]);
+                check(receipt);
+            }
             const team = await party(db,user);
             const lead = team.find(m => m.hp > 0);
             check(lead);
-            const inputs = growth.initial(spawn.morty_id);
-            const enemy = combat.generate(spawn.morty_id,spawn.is_shiny ?? spawn.variant ?? 'Normal',lead.level,inputs);
+            let enemies,inputs;
+            if (bot) {
+                ({enemies,inputs} = botRoster(spawn));
+            } else {
+                inputs = growth.initial(spawn.morty_id);
+                enemies = [combat.generate(spawn.morty_id,spawn.is_shiny ?? spawn.variant ?? 'Normal',lead.level,inputs)];
+            }
+            const [enemy] = enemies;
             const battle_id = crypto.randomUUID();
-            const snapshot = JSON.stringify(enemy);
+            const snapshot = JSON.stringify(bot ? enemies : enemy);
             await db.execute('INSERT INTO wild_encounters '+
                 '(battle_id,player_id,room_id,spawn_id,opponent_json,growth_json,current_json,next_roll) VALUES (?,?,?,?,?,?,?,?)',
-                [battle_id,player,room,spawn.wild_morty_id,snapshot,JSON.stringify(inputs),snapshot,crypto.randomInt(255)]);
+                [battle_id,player,room,bot ? spawn.bot_id : spawn.wild_morty_id,snapshot,JSON.stringify(inputs),snapshot,crypto.randomInt(255)]);
             await db.execute('INSERT INTO wild_effects (battle_id,effects_json) VALUES (?,?)',
                 [battle_id,JSON.stringify(effects.fresh(team))]);
-            const [dex] = await db.execute('SELECT id FROM mortydex WHERE player_id=? AND morty_id=? FOR UPDATE',
-                [player,enemy.morty_id]);
-            check(dex.length <= 1);
-            if (!dex.length) await db.execute("INSERT INTO mortydex (player_id,morty_id,caught) VALUES (?,?,'false')",
-                [player,enemy.morty_id]);
+            for (const species of new Set(enemies.map(m=>m.morty_id))) {
+                const [dex] = await db.execute('SELECT id FROM mortydex WHERE player_id=? AND morty_id=? FOR UPDATE',
+                    [player,species]);
+                check(dex.length <= 1);
+                if (!dex.length) await db.execute("INSERT INTO mortydex (player_id,morty_id,caught) VALUES (?,?,'false')",
+                    [player,species]);
+            }
             const [[profile]] = await db.execute('SELECT player_id,username,player_avatar_id,level,xp,streak,coins,coupons,'+
                 'permits,xp_lower,xp_upper FROM users WHERE id=?',[user.id]);
             const [owned_items] = await db.execute('SELECT item_id,quantity FROM owned_items WHERE player_id=? ORDER BY item_id',[player]);
-            check(SpawnedMorties.get(room)?.includes(spawn) && spawn.state === 'BATTLE');
-            return {battle_id,battle_type:'PvWM',meta:{player_id:player,room_id:room,wild_morty_id:spawn.wild_morty_id},
+            check(spawns.get(room)?.includes(spawn) && spawn.state === 'BATTLE');
+            return {battle_id,battle_type:bot ? 'PvB' : 'PvWM',meta:bot ? {} : {player_id:player,room_id:room,wild_morty_id:spawn.wild_morty_id},
                 player:{...profile,owned_morties:team.map(project),owned_items,tags:[],active_owned_morty:lead.owned_morty_id,
                     move_log:{cooldown:{},count:{},cooldown_next:{ITEM:1},last_move_type:{}},
                     _meta:{session_id:session,isPlayerInDB:true,isControlledByAI:false,isRaidBoss:false}},
-                opponent:{player_id:crypto.randomUUID(),username:'AWILDMORTY',player_avatar_id:'NOAVATAR',
-                    owned_morties:[enemy],active_owned_morty:combat.model,streak:0,shiny_if_potion:!!spawn.shiny_if_potion,
+                opponent:{...(bot ? {bot_id:spawn.bot_id,level:Math.min(spawn.level,100),state:'BATTLE',
+                    placement:{coord:[...spawn.placement]},owned_items:[]} : {}),
+                    player_id:bot ? spawn.bot_id : crypto.randomUUID(),
+                    username:bot ? spawn.username : 'AWILDMORTY',player_avatar_id:bot ? spawn.player_avatar_id : 'NOAVATAR',
+                    owned_morties:enemies,active_owned_morty:enemy.owned_morty_id,streak:0,shiny_if_potion:!!spawn.shiny_if_potion,
                     _meta:{isPlayerInDB:false,isControlledByAI:true,isRaidBoss:false}}};
         });
         Battles.set(payload.battle_id,{...payload,player_id:player,room_id:room,state:'ACTIVE',
-            campaign:true,turn:0,deadline:null});
+            campaign:true,bot_id:bot ? spawn.bot_id : undefined,turn:0,deadline:null});
         return payload;
     } catch (error) {
         spawn.state = 'WORLD';
@@ -111,14 +143,29 @@ async function move(pool,session,battle,request,spawn,project) {
     const other = battle.opponent.player_id;
     return transaction(pool,session,player_id,room_id,async (db,user,actions) => {
         const [[entry]] = await db.execute('SELECT * FROM wild_encounters WHERE battle_id=? FOR UPDATE',[battle_id]);
+        const bot = battle.battle_type === 'PvB';
+        const spawns = bot ? SpawnedBots : SpawnedMorties;
         check(entry && entry.outcome === 'ACTIVE' && entry.turn_number === turn && !entry.captured_row_id &&
-            entry.player_id === player_id && entry.room_id === room_id && entry.spawn_id === spawn.wild_morty_id &&
-            spawn.state === 'BATTLE' && SpawnedMorties.get(room_id)?.includes(spawn));
-        const enemy = decode(entry.current_json);
+            entry.player_id === player_id && entry.room_id === room_id &&
+            entry.spawn_id === (bot ? spawn.bot_id : spawn.wild_morty_id) &&
+            spawn.state === 'BATTLE' && spawns.get(room_id)?.includes(spawn));
+        const currentRoster = decode(entry.current_json);
+        const enemies = bot ? currentRoster : [currentRoster];
         const original = decode(entry.opponent_json);
         const inputs = decode(entry.growth_json);
-        check(equal(original,combat.generate(spawn.morty_id,original.variant,original.level,inputs)) &&
-            equal(enemy,battle.opponent.owned_morties[0]) && enemy.hp > 0);
+        if (bot) {
+            check(Array.isArray(enemies) && enemies.length === original.length && inputs.length === enemies.length);
+            for (const [i,m] of original.entries()) {
+                const initial = combat.generate(m.morty_id,m.variant,m.level,inputs[i]);
+                check(equal({...initial,owned_morty_id:m.owned_morty_id},m) &&
+                    enemies[i].owned_morty_id === m.owned_morty_id);
+            }
+            check(type !== 'ITEM' || move_id !== chip);
+        } else check(equal(original,combat.generate(spawn.morty_id,original.variant,original.level,inputs)));
+        const enemy = enemies.find(m=>m.hp>0);
+        check(enemy && enemy.owned_morty_id === battle.opponent.active_owned_morty &&
+            equal(enemies,battle.opponent.owned_morties));
+        const opponent = {};
         const team = await party(db,user);
         const currentId = battle.player.active_owned_morty;
         const current = team.find(m => m.owned_morty_id === currentId);
@@ -203,15 +250,29 @@ async function move(pool,session,battle,request,spawn,project) {
                     if (enemy.hp) effects.poison(active,other,player_id,turn_datas);
                 }
                 state.pending = deferred;
+                const next = !enemy.hp && enemies.find(m=>m.hp>0);
+                if (next) {
+                    state.wild = {};
+                    state.pending = false;
+                    opponent.active_owned_morty = next.owned_morty_id;
+                    opponent.owned_morties = enemies;
+                    turn_datas.push({type:'SWITCH',attacker_player_id:other,defender_player_id:player_id,
+                        owned_morty_id:next.owned_morty_id},{type:'NONE',attacker_player_id:player_id,defender_player_id:other});
+                }
                 await effects.save(db,battle_id,state,active);
                 await db.execute('UPDATE owned_morties SET hp=? WHERE id=?',[active.hp,row.id]);
                 const reserve = team.some(m => m.id !== row.id && m.hp > 0);
-                if (!enemy.hp && (active.hp || reserve)) {
+                if (!enemy.hp && !next && (active.hp || reserve)) {
                     outcome = 'WIN';
                     player.rewards = [];
                     player.xp_datas = [];
-                    if (verified) {
-                        Object.assign(player,await awardMorty(db,row,active,verified,enemy,true,project));
+                    if (verified) Object.assign(player,await awardMorty(db,row,active,verified,enemy,!bot,project));
+                    if (bot) {
+                        check(await awardTrainer(db,user,row,enemy,player));
+                        await db.execute('INSERT INTO bot_xp_awards (battle_id,owned_row_id,xp_earned,trainer_xp) VALUES (?,?,?,?)',
+                            [battle_id,row.id,player.xp_datas[0]?.xp_earned ?? 0,player.player_xp_datas?.xp_earned ?? 0]);
+                        actions.PlayerLevelUp = (player.player_xp_datas?.player_datas[0]?.level ?? user.level)-user.level;
+                    } else if (verified) {
                         await db.execute('INSERT INTO wild_xp_awards (battle_id,owned_row_id,xp_earned) VALUES (?,?,?)',
                             [battle_id,row.id,player.xp_datas[0].xp_earned]);
                     }
@@ -221,14 +282,15 @@ async function move(pool,session,battle,request,spawn,project) {
         if (type === 'ITEM') actions.UseItemNumber = 1;
         if (outcome === 'CAUGHT') actions.BattleCatchPvWM = 1;
         if (outcome === 'WIN') {
-            actions.BattleWinPvWM = 1;
+            actions[bot ? 'BattleWinPvP' : 'BattleWinPvWM'] = 1;
             actions.MortyLevelUp = (player.xp_datas[0]?.owned_morty_datas.at(-1)?.level ?? row.level)-row.level;
         }
+        if (bot && ['WIN','LOSE'].includes(outcome)) actions.BattleCompletePvP = 1;
         const [saved] = await db.execute('UPDATE wild_encounters SET current_json=?,outcome=?,captured_row_id=?,'+
             'turn_number=turn_number+1,next_roll=? WHERE battle_id=? AND turn_number=? AND outcome=\'ACTIVE\'',
-            [JSON.stringify(enemy),['CONTINUE','FORCE_SWITCH'].includes(outcome) ? 'ACTIVE' : outcome,captured,crypto.randomInt(255),battle_id,turn]);
+            [JSON.stringify(currentRoster),['CONTINUE','FORCE_SWITCH'].includes(outcome) ? 'ACTIVE' : outcome,captured,crypto.randomInt(255),battle_id,turn]);
         check(saved.affectedRows === 1);
-        return {active,enemy,bench,event:{battle_id,outcome,turn_datas,player_datas:{player,opponent:{}},
+        return {active,enemies,bench,event:{battle_id,outcome,turn_datas,player_datas:{player,opponent},
             ...(outcome === 'RUN' ? {battle_abandoned:true} : {})}};
     });
 }

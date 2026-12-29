@@ -12,6 +12,7 @@ const { EventEmitter } = require('node:events');
 
 const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8' }).trim();
 function setupServer({growth = false,challenges = false} = {}) {
+    delete process.env.PM_NODE_BOTS;
     if (challenges) process.env.PM_NODE_CHALLENGES = 'rotate-v1';
     else delete process.env.PM_NODE_CHALLENGES;
     if (growth) process.env.PM_NODE_GROWTH = 'campaign-v1';

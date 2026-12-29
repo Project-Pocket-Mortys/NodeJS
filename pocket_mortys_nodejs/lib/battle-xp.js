@@ -18,6 +18,22 @@ function trainerStep(user,amount) {
     return {level,xp,xp_lower:threshold(level),xp_upper:threshold(level+1)};
 }
 
+async function awardTrainer(db,user,row,enemy,result) {
+    const [[trainer]] = await db.execute(
+        'SELECT u.level,u.xp,u.xp_lower,u.xp_upper,u.streak FROM trainer_growth t JOIN users u '+
+        'ON t.user_id=u.id AND t.player_id=u.player_id WHERE u.id=? FOR UPDATE',[user.id]);
+    if (trainer) {
+        const step = trainerStep(trainer,growth.earned(row.level,enemy,false));
+        if (step) {
+            await db.query('UPDATE users SET ? WHERE id=?',[step,user.id]);
+            result.player_xp_datas = {streak:trainer.streak,streak_old:trainer.streak,
+                xp_earned:step.xp-trainer.xp,player_datas:[step]};
+        }
+        return true;
+    }
+    return false;
+}
+
 async function resolveAttack(pool,battle,session,active,enemy,project,moveId,won,lost=false) {
     const db = await pool.getConnection();
     try {
@@ -46,23 +62,10 @@ async function resolveAttack(pool,battle,session,active,enemy,project,moveId,won
             return {attacks};
         }
         const result = {xp_datas:[],attacks_to_learn:[]};
-        if (!wild) {
-            const [[trainer]] = await db.execute(
-                'SELECT u.level,u.xp,u.xp_lower,u.xp_upper,u.streak FROM trainer_growth t JOIN users u '+
-                'ON t.user_id=u.id AND t.player_id=u.player_id WHERE u.id=? FOR UPDATE',[user.id]);
-            if (trainer) {
-                const step = trainerStep(trainer,growth.earned(row.level,enemy,false));
-                if (step) {
-                    await db.query('UPDATE users SET ? WHERE id=?',[step,user.id]);
-                    result.player_xp_datas = {streak:trainer.streak,streak_old:trainer.streak,
-                        xp_earned:step.xp-trainer.xp,player_datas:[step]};
-                }
-            } else if (inputs) {
-                throw new Rejection(409,'FAILED');
-            } else {
-                await db.rollback();
-                return {};
-            }
+        if (!wild && !await awardTrainer(db,user,row,enemy,result)) {
+            if (inputs) throw new Rejection(409,'FAILED');
+            await db.rollback();
+            return {};
         }
         if (inputs) Object.assign(result,await awardMorty(db,row,active,inputs,enemy,wild,project));
         if (wild && !inputs) {
@@ -107,4 +110,4 @@ async function awardMorty(db,row,active,inputs,enemy,wild,project) {
     return {xp_datas:[{owned_morty_id,xp_earned,owned_morty_datas}],attacks_to_learn};
 }
 
-module.exports = {resolveAttack,trainerStep,awardMorty};
+module.exports = {resolveAttack,trainerStep,awardMorty,awardTrainer};
