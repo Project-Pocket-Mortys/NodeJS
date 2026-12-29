@@ -36,3 +36,24 @@ removed IDs and final donor cleanup. This verifies all 191 transformations with
 growth enabled. Android capture, world access and the time to collect donors
 remain separate checks. Before enabling dimension pools, verify world selection
 on initial spawn, replacement, reconnect and restart, plus bot independence.
+
+## Wild division on Android 1011
+
+The Android multiplayer MortyInfo table supplies an integer division per species.
+With UnityPy 1.25.2, regenerate the lookup from the PHP checkout's Android bundle.
+
+```sh
+python3 tools/export-divisions.py /path/to/PHP/AssetBundles/AssetBundle-android_1011-ios_1011__7b175320/Android/mpdata.assetbundle
+git diff --exit-code -- lib/divisions.json
+```
+
+The exporter checks the [MortyInfo hash](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/capture-rules-research.md)
+and matches all 564 species against the growth catalog. Using this field for
+wild room division is inferred from species metadata. The peer comparison
+independently checks each dimension list's grouping against it. All seven agree.
+The lists do not establish relative encounter odds.
+
+Previously a seeded room join reported division 4 for MortySpooky, whose table
+value is 1. Newly generated spawns use the table value for join, room-details
+and replacement SSE. The tests exercise these paths with a real capture in
+the isolated server. Visual confirmation of the Android icon is outstanding.

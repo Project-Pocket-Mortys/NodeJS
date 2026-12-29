@@ -5,6 +5,7 @@ const {execFileSync} = require('node:child_process');
 const {family,reachable} = require('./wild-coverage');
 const rules = require('../lib/evolutions.json');
 const {generate} = require('../lib/wild-combat');
+const divisions = require('../lib/divisions.json');
 const {initial} = require('../lib/growth');
 const revision = 'f7b2a96aaaa134555790ff053660d2599c624de4';
 const repo = process.argv[2];
@@ -16,7 +17,12 @@ const dimensions = JSON.parse(literal[1]);
 const direct = new Set();
 for (const {name,pools} of Object.values(dimensions)) {
     console.log(name,pools.map(pool => pool.length));
-    for (const id of pools.flat()) direct.add(id);
+    for (const [index,pool] of pools.entries()) {
+        for (const id of pool) {
+            if (divisions[id] !== index+1) throw new Error('Division mismatch in '+name+' for '+id);
+            direct.add(id);
+        }
+    }
 }
 const available = new Set();
 for (const id of direct) {

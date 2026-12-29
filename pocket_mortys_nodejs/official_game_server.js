@@ -83,6 +83,7 @@ const PICKUP_PLACEMENTS = [
 ];
 
 const WILD_MORTIES_CONFIG = require('./lib/wild-pool');
+const wildDivisions = require('./lib/divisions.json');
 
 const WILD_MORTY_PLACEMENTS = [
     [21, 84], [12, 84], [5, 82], [32, 72], [38, 82],
@@ -212,7 +213,7 @@ function spawnWildMorty(roomId, placement = null) {
         morty_id: String(selected.morty_id),
         placement: [Number(placement[0]), Number(placement[1])],
         state: "WORLD",
-        division: getRandomInt(1, 4),
+        division: wildDivisions[selected.morty_id],
         variant: "Normal",
         _created: safeDate,
         _updated: safeDate,
