@@ -3,14 +3,19 @@ const {accountAction,inBattle} = require('./evolution');
 const avatars = require('./avatars');
 const {Rejection} = require('./account');
 
+const worlds = [1,5,15,30,5,10,15].map((min,index)=>({
+    world_id:String(index+1),player_level:{min,max:50}
+}));
+const minimumLevel = id=>worlds.find(w=>w.world_id===id)?.player_level.min;
+
 const quests = new Map([
-    [5,{level:5,items:['ItemDragonsTear','ItemDragonsSweat'],avatar:'AvatarFrank'}],
-    [6,{level:10,items:[],avatar:'AvatarDrXenonBloom'}],
-    [7,{level:15,items:['ItemSentientSwitchblade','ItemWristMountedMatterScanner'],avatar:'AvatarBethTheDestroyer'}]
+    [5,{items:['ItemDragonsTear','ItemDragonsSweat'],avatar:'AvatarFrank'}],
+    [6,{items:[],avatar:'AvatarDrXenonBloom'}],
+    [7,{items:['ItemSentientSwitchblade','ItemWristMountedMatterScanner'],avatar:'AvatarBethTheDestroyer'}]
 ]);
 const owners = new Map();
 for (const [id,quest] of quests) for (const item of quest.items) owners.set(item,id);
-const flags = Object.fromEntries(Array.from({length:7},(_,i)=>['dimension_'+(i+1)+'_owned',true]));
+const flags = Object.fromEntries(worlds.map(w=>['dimension_'+w.world_id+'_owned',true]));
 function check(ok,status=409) {
     if (!ok) throw new Rejection(status,'FAILED');
 }
@@ -27,7 +32,7 @@ async function advance(db,user,id,item,battles) {
     await db.execute('INSERT INTO dimension_progress (user_id,dimension_id) VALUES (?,?) ON DUPLICATE KEY UPDATE step=step',key);
     const [[row]] = await db.execute('SELECT * FROM dimension_progress WHERE user_id=? AND dimension_id=? FOR UPDATE',key);
     if (row.completed_at && !item) return {rewards:[]};
-    check(user.state==='WORLD' && user.level>=quest.level && !inBattle(battles,player));
+    check(user.state==='WORLD' && user.level>=minimumLevel(String(id)) && !inBattle(battles,player));
     const [rooms] = await db.execute('SELECT room_id,world_id FROM room_ids WHERE room_id=? LIMIT 2 FOR UPDATE',[user.room_id]);
     check(rooms.length===1 && rooms[0].room_id===user.room_id && String(rooms[0].world_id)===String(id));
 
@@ -79,4 +84,4 @@ function install(app,pool,battles) {
         advance(db,user,dimension(body.dimension_id),null,battles));
     route('dispense-item',(db,user,body)=>advance(db,user,owners.get(body.item_id),body.item_id,battles));
 }
-module.exports = {install};
+module.exports = {install,worlds,minimumLevel};

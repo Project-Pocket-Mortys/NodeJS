@@ -67,11 +67,17 @@ Room rosters, combat rolls and battle counts vary. The run stops after 20 consec
 
 A run following the advertised world limits finished in 277 seconds. Anime unlocked at 1,003 XP after 154 victories, Anatomy Park at 4,505 XP after 387 and Froopyland at 10,526 XP after 610. The trainer had eight unsuccessful encounters. The earlier route entered worlds 2, 3 and 4 below the minimum levels in the login payload. Its battle counts do not describe this route.
 
-The long journey conservatively stays inside both bounds. Direct join requests can still enter rooms below their advertised minimum. The journey does not test server enforcement.
+The long journey conservatively stays inside both bounds.
+
+## Room eligibility
+
+With `PM_NODE_DIMENSIONS=quests-v1`, `POST /session/join-room` checks the saved trainer level in the room update. Worlds 1 through 7 require levels 1, 5, 15, 30, 5, 10 and 15 respectively. The same table supplies the login payload and quest checks. All seven dimensions are owned in this mode. The server uses the destination room's world and ignores any request level. A failed minimum check returns HTTP 409 with `{"success":false}` before changing the room, UDP registration or SSE audience. An unlisted world returns HTTP 400 with `NO_ROOM_FOUND`. The default mode retains its prior behavior.
+
+This is a replacement server rule based on the existing Node thresholds and the Android selector below. Original rejection codes are unknown. The standard tests in `test/dimensions.test.js` exercise each minimum and the preceding level. The two-player stream case in `test/wild.test.js` checks the old room still delivers emotes without a false departure.
 
 ## World selection above level 50
 
-Node advertises a maximum of 50 for every world. Campaign trainer progression permits level 100. Android 2.41.0 parses both bounds, but the world selector checks the minimum and ownership. Keep the existing payload and join behavior pending a UI check. A rejection based on the advertised maximum would strand high-level accounts.
+Node advertises a maximum of 50 for every world. Campaign trainer progression permits level 100. Android 2.41.0 parses both bounds, but the world selector checks the minimum and ownership. The server preserves the advertised maximum and does not enforce it on entry. A rejection based on the advertised maximum would strand high-level accounts.
 
 ### Android evidence
 

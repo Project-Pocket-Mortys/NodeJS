@@ -247,8 +247,9 @@ async function verifyHardcorePass(pool,call,read,reconnect,previous,saved,player
     const paid = await purchase();
     assert.deepEqual([paid.coins,paid.coupons],[saved.coins,saved.coupons-5]);
     assert.notEqual(paid.shard_id,previous.shard_id);
-    const location = await read('moving-mortys:post-teleport');
-    assert.deepEqual(location,paid.update_data);
+    const firstLocation = await read('moving-mortys:post-teleport');
+    assert.deepEqual(firstLocation,paid.update_data);
+    const location = await require('./android-events').reachableLocation(pool,read,firstLocation,saved.level);
     await call('session/join-room',{world_id:String(location.dimension)});
     await call('moving-mortys/battle',next);
     const first = await read('battle:start');
@@ -259,7 +260,7 @@ async function verifyHardcorePass(pool,call,read,reconnect,previous,saved,player
     assert.deepEqual(await fresh('moving-mortys:post-teleport'),location);
     await call('session/battle/ready',{battle_id:first.battle_id},404);
     await call('session/join-room',{world_id:'1'});
-    assert.deepEqual(await purchase(),paid);
+    assert.deepEqual(await purchase(),{...paid,update_data:location});
     await call('session/join-room',{world_id:String(location.dimension)});
     await call('moving-mortys/battle',next);
     const retry = await fresh('battle:start');

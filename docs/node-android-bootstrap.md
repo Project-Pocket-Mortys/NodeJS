@@ -2,6 +2,8 @@
 
 Run from pocket_mortys_nodejs with Node 24, installed npm dependencies, Git and Docker running Linux containers. Reserve loopback TCP 8171 and UDP 13001. The launcher skips dotenv, uses a temporary MariaDB 10.11 container, imports only table definitions, applies all thirteen migrations twice, seeds rooms and enables the seven test policies. Stop with Ctrl+C to discard the database. Use synthetic profiles only.
 
+The UDP transfer fixture raises only a new level-1 RoomPeer to level 5 before login so it can visit world 2. In shop preview the level-10 peer stays unchanged. The Froopyland check expects rejection at 14 and joins after reaching 15. When a Moving Mortys destination is above the trainer's level, the launcher advances the disposable event start by one ten-minute interval per jump and waits for the next location over SSE. The pass and trainer level stay intact.
+
 ```powershell
 node tools/android-server.js --check
 node tools/android-server.js --check --emulator ../../pocket-mortys-php-server/.research/emulator/sdk/platform-tools/adb.exe emulator-5616

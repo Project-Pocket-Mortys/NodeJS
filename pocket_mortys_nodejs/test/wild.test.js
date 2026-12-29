@@ -511,6 +511,14 @@ test('failed room changes preserve subscriptions and send no false departure',as
     const current = await stream(t,session);
     const neighbor = await stream(t,other);
     await until(()=>env.world.activeRoomSseConnections.get(room)?.size===2);
+    process.env.PM_NODE_DIMENSIONS='quests-v1';
+    try {
+        const result = await post('/session/join-room',{world_id:'2'});
+        assert.equal(result.status,409);
+        assert.deepEqual(await query('SELECT room_id,state FROM users WHERE session_id=?',[session]),
+            [{room_id:room,state:'WORLD'}]);
+    } finally { delete process.env.PM_NODE_DIMENSIONS; }
+    // With quests disabled the same request reaches the legacy room update.
     await query("CREATE TRIGGER reject_room BEFORE UPDATE ON users FOR EACH ROW "+
         "BEGIN IF NOT (NEW.room_id <=> OLD.room_id) THEN SIGNAL SQLSTATE '45000'; END IF; END");
     try {

@@ -165,3 +165,21 @@ test('a late selection failure restores ownership and malformed inventories rema
         assert.deepEqual(await snapshot(),prior);
     }
 });
+
+test('quest rooms enforce each advertised minimum on the saved trainer level',async ()=>{
+    const {randomUUID} = require('node:crypto');
+    const player = randomUUID(),session = randomUUID();
+    await sql("UPDATE users SET player_id=?,session_id=? WHERE player_id='p'",[player,session]);
+    for (const [index,min] of [1,5,15,30,5,10,15].entries()) {
+        const world_id = String(index+1);
+        await world(world_id);
+        await sql("UPDATE users SET level=?,room_id=NULL,state=NULL WHERE player_id=?",[min-1,player]);
+        const denied = await post('join-room',{world_id,level:100},session);
+        assert.equal(denied.status,409,world_id);
+        assert.deepEqual(await sql("SELECT room_id,state FROM users WHERE player_id=?",[player]),[{room_id:null,state:null}]);
+        await sql("UPDATE users SET level=? WHERE player_id=?",[min,player]);
+        const entered = await post('join-room',{world_id},session);
+        assert.equal(entered.status,200,world_id);
+        assert.equal(entered.body.world_id,world_id);
+    }
+});

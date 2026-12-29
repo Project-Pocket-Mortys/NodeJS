@@ -188,6 +188,10 @@ async function verify(content) {
         const base = endpoints[routes.size] ?? origin;
         const registered = await post('/user/register',{username,player_avatar_ids:['AvatarRickDefault']},200,{},base);
         assert.ok(registered.secret);
+        // The UDP isolation peer must be eligible for the second dimension.
+        if (username==='RoomPeer') await database.pool.execute(
+            'UPDATE users SET level=5,xp=1000,xp_lower=1000,xp_upper=1500 WHERE secret=? AND level=1',
+            [registered.secret]);
         async function login() {
             const response = await post('/user/login',{secret:registered.secret,consent_identifier:randomUUID()},200,{},base);
             const url = new URL(response.session_url);
@@ -267,7 +271,7 @@ async function verify(content) {
         await reconnect.get(peer)();
         await require('./room-encounters').checkRoom(database.pool,session,room,post,streams.get(session),
             reconnect.get(session),streams.get(peer));
-        if (events) await events.verifyEvents(session,post,streams.get(session),reconnect.get(session));
+        if (events) await events.verifyEvents(database.pool,session,post,streams.get(session),reconnect.get(session));
         if (preview) {
             const path = new URL(manifest.mpdata.url).pathname;
             await preview.compareOffers(content.files.get(path),database.pool,peer,post);

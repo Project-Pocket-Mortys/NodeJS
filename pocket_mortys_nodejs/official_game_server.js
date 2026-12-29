@@ -495,6 +495,8 @@ async function getPublicIP(timeoutMs = 3000) {
 })();
 
 // ---------------- HELPERS ----------------
+const dimensions = require('./lib/dimensions');
+
 async function requireUserBySession(sessionId) {
     const [rows] = await pool.execute("SELECT * FROM users WHERE session_id = ? LIMIT 1", [sessionId]);
     if (!rows.length) {
@@ -1220,15 +1222,7 @@ app.get('/sse', async (req, res) => {
         ping_url,
         keep_alive: 30,
         server_instance: "/ip-10-100-0-46/0/1142",
-        worlds: [
-            { world_id: "1", player_level: { min: 1, max: 50 } },
-            { world_id: "2", player_level: { min: 5, max: 50 } },
-            { world_id: "3", player_level: { min: 15, max: 50 } },
-            { world_id: "4", player_level: { min: 30, max: 50 } },
-            { world_id: "5", player_level: { min: 5, max: 50 } },
-            { world_id: "6", player_level: { min: 10, max: 50 } },
-            { world_id: "7", player_level: { min: 15, max: 50 } }
-        ],
+        worlds: dimensions.worlds,
         owned_morty_limit: 750
     };
 
@@ -2265,7 +2259,7 @@ app.post('/session/gacha-info', (req, res) => {
 
 
 // -------------------- 11. DIMENSIONS OWNERSHIP --------------------
-require('./lib/dimensions').install(app,pool,Battles);
+dimensions.install(app,pool,Battles);
 app.post('/session/dimensions/query', (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('X-Powered-By', 'Express');
@@ -2315,10 +2309,16 @@ app.post('/session/join-room', async (req, res) => {
         const room = rooms[0];
         const room_id = room.room_id;
         const previousRoomId = String(me.room_id || "");
+        const gated = process.env.PM_NODE_DIMENSIONS==='quests-v1';
+        const minimum = dimensions.minimumLevel(String(room.world_id));
+        if (gated && minimum===undefined) return res.status(400).json({error:'NO_ROOM_FOUND'});
+        // Check the persisted level in the same write that authorizes the transfer.
+        const args = [room_id, player_id, session_id, me.room_id];
+        if (gated) args.push(minimum);
         const [joined] = await pool.execute(
             "UPDATE users SET room_id = ?, state = 'WORLD', last_seen = NOW() "+
-            "WHERE player_id = ? AND session_id = ? AND room_id <=> ?",
-            [room_id, player_id, session_id, me.room_id]
+            "WHERE player_id = ? AND session_id = ? AND room_id <=> ?" + (gated ? " AND level >= ?" : ""),
+            args
         );
         if (!joined.affectedRows) return res.status(409).json({success:false});
         setStreamRoom(activeSseConnections.get(String(player_id)), String(room_id));

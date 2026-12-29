@@ -18,8 +18,8 @@ async function verifyAvatars(pool,{session_id,player_id},post,reconnect,moveTo) 
         [6,'AvatarDrXenonBloom',[]],
         [7,'AvatarBethTheDestroyer',['ItemSentientSwitchblade','ItemWristMountedMatterScanner']]
     ]) {
-        const room = await call('join-room',{world_id:String(dimension_id)});
-        assert.equal(String(room.world_id),String(dimension_id));
+        const world_id = String(dimension_id);
+        if (dimension_id!==7) assert.equal((await call('join-room',{world_id})).world_id,world_id);
         const check = async ()=>(await call('dimensions/check-if-dimension-ftue-rewards-dispensed',
             {dimension_id})).hasFTUERewardsBeenDispensed;
         assert.equal(await check(),false);
@@ -30,6 +30,7 @@ async function verifyAvatars(pool,{session_id,player_id},post,reconnect,moveTo) 
             const [changed] = await pool.execute('UPDATE users SET level=14,xp=10499,xp_lower=9100,xp_upper=10500 '+
                 'WHERE player_id=? AND session_id=? AND level=10',[player_id,session_id]);
             assert.equal(changed.affectedRows,1);
+            await call('join-room',{world_id},409);
             assert.equal((await call('dispense-item',{item_id:items[0]},409)).error.code,'FAILED');
             const home = await call('join-room',{world_id:'1'});
             const bot = home.bots.reduce((a,b)=>a.owned_morties.length<b.owned_morties.length?a:b);
