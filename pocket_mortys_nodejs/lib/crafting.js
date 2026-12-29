@@ -55,7 +55,7 @@ function install(app,pool,battles) {
             }
             throw error;
         }
-    },{unauthorized:'INVALID_SESSION',failure:'RECIPE_USE_FAILED'});
+    },{unauthorized:'INVALID_SESSION',failure:'RECIPE_USE_FAILED',collectionOperation:'craft'});
     app.post('/session/recipe/use',(req,res)=>{
         if (require('./growth').enabled()) return handle(req,res);
         res.set('Access-Control-Allow-Origin','*');

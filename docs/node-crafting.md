@@ -17,6 +17,8 @@ The default route retains its ingredient-only owned_items array and separate ITE
 
 Run `node --test --test-name-pattern="default.*crafting" test/shop.test.js` for the baseline checks. With nine Serums, a Battery and a Fleeb, simultaneous purchase and crafting must yield ten Serums. Either the wallet drops by 250 coins or both ingredients drop by one. A separate trigger failure checks rollback after spending both ingredients. The expected SQL error is ER_SIGNAL_EXCEPTION.
 
+When migrations 022 and 023 are present, both profiles write a unique craft receipt in the inventory transaction. A lost commit reply returns the original success only if the server confirms that specific receipt on a new connection. An older receipt for the same player cannot confirm a new attempt. If verification fails, reload inventory before crafting again. Repeating the request can spend another set of ingredients. The default profile retains HTTP 500 RECIPE_USE_FAILED for an unconfirmed result and works without the optional tables.
+
 ## Reproduce
 
 From pocket_mortys_nodejs with Docker available, use the sibling PHP checkout for the catalog and capture check. The runtime has no PHP dependency. See [data provenance](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/crafting-data.md) for the UnityPy extraction.

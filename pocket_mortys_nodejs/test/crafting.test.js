@@ -147,3 +147,31 @@ test('craft every reachable recipe from room drops alone and identify missing in
         assert.deepEqual(await sql('SELECT item_id,quantity FROM owned_items WHERE quantity>0'),[recipes[id].result],id);
     }
 });
+
+for (const mode of ['committed','rollback','outage'])
+test('default crafting on migrated saves recovers a lost commit reply: '+mode,async t=>{
+    const prior=process.env.PM_NODE_GROWTH;
+    delete process.env.PM_NODE_GROWTH;
+    t.after(()=>{process.env.PM_NODE_GROWTH=prior;});
+    for (const item of ['ItemBattery','ItemFleeb']) await stock(item,3);
+    await sql("INSERT INTO collection_receipts(receipt_id,user_id,operation) SELECT UUID(),id,'craft' FROM users WHERE player_id='p'");
+    const saved=mode!=='rollback';
+    require('./commit-fault')(t,saved,mode==='outage'?env.pool:undefined);
+    const result=await craft();
+    const counts=n=>['ItemBattery','ItemFleeb'].map(item_id=>({item_id,quantity:3-n}));
+    const response=n=>({status:200,body:{owned_items:counts(n),
+        result:{type:'ITEM',item_id:'ItemSerum',quantity:n,amount:1,amount_received:1}}});
+    assert.deepEqual(result,mode==='committed'?response(1):rejected(500,'RECIPE_USE_FAILED'));
+    const check=async n=>{
+        const inventory=counts(n);
+        if (n) inventory.push({item_id:'ItemSerum',quantity:n});
+        assert.deepEqual(await sql('SELECT item_id,quantity FROM owned_items ORDER BY id'),inventory);
+        assert.equal((await sql("SELECT * FROM collection_receipts WHERE operation='craft'")).length,n+1);
+        assert.deepEqual(events,[]);
+    };
+    await check(Number(saved));
+    // Even an identical request is a new craft once the player has checked inventory.
+    const next=Number(saved)+1;
+    assert.deepEqual(await craft(),response(next));
+    await check(next);
+});
