@@ -1697,84 +1697,13 @@ function pmError(res, status, code) {
 }
 
 // POST endpoint for sending friend requests
+const friendship = require('./lib/friendship');
 app.post('/session/friend/request', async (req, res) => {
     try {
-        const { session_id, player_id: target_player_id } = req.body;
-
-        // Validation checks
-        if (!session_id) {
-            return pmError(res, 401, "NOT_AUTHENTICATED");
-        }
-        if (!target_player_id) {
-            return pmError(res, 400, "MISSING_PLAYER_ID");
-        }
-
-        // 1) Find the sender by session_id
-        const [senderRows] = await pool.query(
-            "SELECT player_id, wins FROM users WHERE session_id = ? LIMIT 1", 
-            [session_id]
-        );
-        const sender = senderRows[0];
-
-        if (!sender) {
-            return pmError(res, 401, "NOT_AUTHENTICATED");
-        }
-
-        const sender_player_id = sender.player_id;
-        const wins_sender = parseInt(sender.wins, 10);
-
-        // 2) Block self friend request
-        if (sender_player_id === target_player_id) {
-            return pmError(res, 400, "FRIEND_SELF");
-        }
-
-        // 3) Make sure target exists
-        const [targetRows] = await pool.query(
-            "SELECT player_id, wins FROM users WHERE player_id = ? LIMIT 1", 
-            [target_player_id]
-        );
-        const target = targetRows[0];
-
-        if (!target) {
-            return pmError(res, 404, "PLAYER_NOT_FOUND");
-        }
-
-        const wins_target = parseInt(target.wins, 10);
-
-        // UTC timestamp formatted to ISO string (e.g. 2026-07-23T04:43:24.000Z)
-        const date = new Date().toISOString();
-
-        // 4) Prevent duplicates in BOTH directions
-        const [existsRows] = await pool.query(
-            `SELECT 1 FROM friend_list 
-             WHERE (player_id_a = ? AND player_id_b = ?) 
-                OR (player_id_a = ? AND player_id_b = ?) 
-             LIMIT 1`,
-            [sender_player_id, target_player_id, target_player_id, sender_player_id]
-        );
-
-        if (existsRows.length > 0) {
-            return pmError(res, 400, "FRIEND_DUPLICATE");
-        }
-
-        // 5) Insert a pending request (Sender = A, Target = B)
-        await pool.query(
-            `INSERT INTO friend_list (player_id_a, player_id_b, pending, direction, created, modified) 
-             VALUES (?, ?, ?, ?, ?, ?)`,
-            [sender_player_id, target_player_id, 'true', 'false', date, date]
-        );
-
-        // Construct JSON response payload
-        const responseData = {
-            player_id_a: sender_player_id,
-            player_id_b: target_player_id,
-            wins_a: wins_sender,
-            wins_b: wins_target,
-            pending: true,
-            direction: false,
-            _created: date,
-            _modified: date
-        };
+        const {session_id,player_id} = req.body ?? {};
+        if (typeof session_id!=='string' || !session_id) return pmError(res,401,'NOT_AUTHENTICATED');
+        if (typeof player_id!=='string' || !player_id) return pmError(res,400,'MISSING_PLAYER_ID');
+        const responseData = await friendship.change(pool,session_id,player_id);
 
         // Calculate MD5 ETag matching your PHP md5(json_encode) logic
         const jsonString = JSON.stringify(responseData);
@@ -1785,7 +1714,8 @@ app.post('/session/friend/request', async (req, res) => {
         return res.type('json').send(jsonString);
 
     } catch (err) {
-        console.error('Server error on friend request:', err);
+        if (err instanceof Rejection) return pmError(res,err.status,err.message);
+        console.error('Server error on friend request:', err.code ?? err.name);
         return res.status(500).json({ error: { code: "SERVER_ERROR" } });
     }
 });
@@ -1867,39 +1797,16 @@ app.post('/session/friend/response', async (req, res) => {
             });
         }
 
-        // 1) Resolve the current user's player_id from session_id
-        const [userRows] = await pool.query(
-            "SELECT player_id, session_id FROM users WHERE session_id = ? LIMIT 2",
-            [sessionId]
-        );
-        const row = userRows[0];
-
-        if (userRows.length !== 1 || row.session_id !== sessionId || !row.player_id) {
-            return res.status(401).json({ error: "Not authenticated" });
-        }
-
-        const myPlayerId = row.player_id;
-
-        // Prevent self-request edge case
-        if (myPlayerId === senderPlayerId) {
-            return res.status(400).json({ 
-                error: "player_id cannot be the same as the authenticated user" 
-            });
-        }
-
-        // Requests are stored sender first. Only the recipient can consume a pending row.
-        const pending = " WHERE pending = 'true' AND player_id_a = ? AND player_id_b = ? LIMIT 1";
-        const [result] = approve
-            ? await pool.query("UPDATE friend_list SET pending = 'false', modified = ?" + pending,
-                [new Date().toISOString(), senderPlayerId, myPlayerId])
-            : await pool.query("DELETE FROM friend_list" + pending, [senderPlayerId, myPlayerId]);
-        if (result.affectedRows !== 1) {
-            return res.status(400).json({ error: "No pending friend request found" });
-        }
+        await friendship.change(pool,sessionId,senderPlayerId,approve);
         res.setHeader('Cache-Control', 'no-store');
         return res.status(200).send('1');
     } catch (err) {
-        console.error("Error processing friend response:", err);
+        if (err instanceof Rejection) {
+            if (err.status===401) return res.status(401).json({error:"Not authenticated"});
+            return res.status(400).json({error:err.message==='FRIEND_SELF'
+                ? "player_id cannot be the same as the authenticated user" : "No pending friend request found"});
+        }
+        console.error("Error processing friend response:", err.code ?? err.name);
         return res.status(500).json({ error: "Internal Server Error" });
     }
 });

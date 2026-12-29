@@ -5,7 +5,7 @@ const {Rejection,lockAccount} = require('./account');
 const enabled = () => process.env.PM_NODE_GROWTH === 'campaign-v1' &&
     process.env.PM_NODE_CHALLENGES === 'rotate-v1';
 const supported = new Set(['WildMorty','BattleWinPvWM','BattleCatchPvWM','PurchaseItemNumber',
-    'UseItemNumber','SpendGrind','SpendPremium','EvolveMorty','MortyLevelUp','Craft',
+    'UseItemNumber','SpendGrind','SpendPremium','EvolveMorty','MortyLevelUp','Craft','FriendAdd',
     'BattleCompletePvP','BattleWinPvP']);
 let send;
 function check(ok,status=409) {
@@ -43,8 +43,8 @@ async function timestamp(db) {
 }
 
 // The caller holds the authenticated user lock. One transaction inserts a complete cadence.
-async function boards(db,user) {
-    const now = await timestamp(db);
+async function boards(db,user,now) {
+    now ??= await timestamp(db);
     const [rows] = await db.execute('SELECT * FROM challenge_assignments WHERE user_id=? AND ends_at>? FOR UPDATE',
         [user.id,now]);
     let enrolled,pit;
@@ -80,9 +80,9 @@ async function available(db,id) {
     return rows.length > 0;
 }
 
-async function advance(db,user,actions) {
+async function advance(db,user,actions,now) {
     if (!enabled() || !Object.values(actions).some(n => n>0)) return false;
-    const rows = await boards(db,user);
+    const rows = await boards(db,user,now);
     let completed = false;
     for (const row of rows) {
         if (row.claimed_at !== null || row.progress >= row.target || !Object.hasOwn(actions,row.tag)) continue;
@@ -102,7 +102,22 @@ async function advance(db,user,actions) {
 async function commit(db,user,actions={}) {
     const notify = await advance(db,user,actions);
     await db.commit();
-    if (notify && user.room_id && user.room_id !== '0') send(user.player_id,'challenge:complete',[]);
+    if (notify) alertOwner(user);
+}
+
+// Evaluate both boards against one UTC instant even if the second write crosses midnight.
+async function commitFriendship(db,members) {
+    const now = await timestamp(db);
+    const completed = [];
+    for (const member of members) {
+        if (await advance(db,member,{FriendAdd:1},now)) completed.push(member);
+    }
+    await db.commit();
+    for (const member of completed) alertOwner(member);
+}
+
+function alertOwner(user) {
+    if (user.room_id && user.room_id !== '0') send(user.player_id,'challenge:complete',[]);
 }
 
 async function grant(db,user,row) {
@@ -153,4 +168,4 @@ function install(app,pool,privateSend) {
         });
     }
 }
-module.exports = {install,enabled,available,advance,commit,periods,draw};
+module.exports = {install,enabled,available,advance,commit,commitFriendship,periods,draw};
