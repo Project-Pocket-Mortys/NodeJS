@@ -1198,3 +1198,58 @@ test('oversized party preserves Fight Pit coupons until repaired',async ()=>{
     assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:1}]);
     assert.equal(last('battle:start').player.owned_morties.length,5);
 });
+
+test('a pending Pit victory survives four full seed stacks, crafting and six level gains',async t=>{
+    const runtime=require('../lib/runtime');
+    runtime.levelSeedFixture=true;
+    t.after(()=>{delete runtime.levelSeedFixture;});
+    await sql('DELETE FROM owned_items');
+    const add=(item_id,quantity)=>sql('INSERT INTO owned_items SET ?',{player_id,item_id,quantity});
+    const item_id='ItemMegaSeedLevelUp';
+    const ingredients=['ItemMegaSeedAttack','ItemMegaSeedDefence','ItemMegaSeedSpeed'];
+    for (const id of [...ingredients,item_id]) await add(id,10);
+    await add('ItemMrMeeseek',1);
+    assert.equal((await enter()).status,200);
+    assert.equal((await ready()).status,200);
+    assert.equal((await move('ITEM','ItemMrMeeseek')).status,200);
+    assert.equal(last('battle:turn-result').outcome,'WIN');
+    await sql('UPDATE pit_events SET closes_at=?,kickout_at=?,rewards_at=?',[now,now,now]);
+    const claim=()=>post('/arena/rewards/claim');
+    const pending=async()=>(await post('/arena/rewards/pending/list')).body.result;
+    const craft=()=>post('/session/recipe/use',{recipe_id:'RecipeMegaSeedLevelUp'});
+    const use=()=>post('/session/use-item',{item_id,owned_morty_id});
+    const profile=async()=>(await post('/session/player-details')).body;
+    const seedCount=(p,id)=>p.owned_items.find(m=>m.item_id===id).quantity;
+    const before=await profile();
+    assert.equal((await craft()).status,409);
+    assert.equal((await claim()).status,409);
+    assert.deepEqual(await profile(),before);
+    const unlocks=[];
+    for (let n=1;n<=6;n++) {
+        const result=await use();
+        assert.equal(result.status,200);
+        const [member]=result.body.owned_morties;
+        assert.deepEqual([member.level,member.xp,member.xp_upper],[5+n,(5+n)**3,(6+n)**3]);
+        assert.deepEqual(result.body.owned_items,[{item_id,quantity:n===1?9:11-n}]);
+        unlocks.push(...result.body.attacks_to_learn.flatMap(m=>m.attacks_available.map(a=>a.attack_id)));
+        if (n===1) {
+            const made=await craft();
+            assert.equal(made.status,200);
+            assert.equal(made.body.result.quantity,10);
+        }
+        if (n<6) {
+            assert.equal((await claim()).status,409);
+            assert.equal((await pending())[0].rank,1);
+            assert.deepEqual(await sql('SELECT coins FROM users'),[{coins:0}]);
+        }
+    }
+    assert.deepEqual(unlocks,['AttackCry','AttackFlail','AttackBelch']);
+    const claims=await Promise.all([claim(),claim()]);
+    assert.deepEqual(claims.map(c=>c.status).sort(),[200,409]);
+    const saved=await profile();
+    assert.deepEqual([saved.coins,saved.coupons,seedCount(saved,item_id)],[12500,3,10]);
+    assert.deepEqual(ingredients.map(id=>seedCount(saved,id)),[9,9,9]);
+    assert.equal(saved.owned_morties[0].level,11);
+    assert.deepEqual(await pending(),[]);
+    assert.equal((await sql('SELECT * FROM ranked_payout_receipts')).length,1);
+});

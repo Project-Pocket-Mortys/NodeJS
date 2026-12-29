@@ -150,3 +150,23 @@ FAILED without changing stock, stats or challenge progress. A null column
 is valid and means no prior bonus. The Level Up rehearsal can still use
 the older table. Run `node --test --test-name-pattern=020 test/growth.test.js`
 to exercise the old schema, apply the migration and retry the same seed.
+
+## Fight Pit payout with four full stacks
+
+Run `node --test --test-name-pattern=crafting test/arena.test.js` to win a
+Fight Pit battle with ten of each Mega Seed. The first craft and the rank
+one claim both fail because the Level Up stack is full. Use one Level Up
+seed, craft its replacement and use five more. The starter reaches level
+11 with Cry, Flail and Belch offered at their unlock levels. Two competing
+claims yield one payout receipt, 12,500 coins and five seeds. The Level Up
+stack returns to ten and each ingredient stack holds nine.
+
+The disposable Android check with `--check --events --level-seed-fixture`
+also tests this limit. It adds ten of each seed and one verified level-5
+MortyDefault in storage. The trainer alternates leveling and crafting ten
+times, then uses the ten remaining Level Up seeds. A claim while six seeds
+remain must still fail. Reconnect and check the unchanged deck, wallet,
+level-25 storage member, empty stacks and pending first place. The normal
+claim sequence then verifies the full tier. The subsequent evolution
+check uses a seed earned from that payout. This scenario uses test stock
+only and does not change the ordinary server's item policy.

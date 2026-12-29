@@ -161,6 +161,9 @@ async function settle(pool,{session_id,player_id},post,read,reconnect,peer,peerR
     }
     assert.equal((await neighbor('event/claimRewards',raid,409)).error.code,'NO_REWARDS_PENDING');
     console.log('Verified interrupted raid entry, one permit spent and no payout without a hit');
+    if (require('../lib/runtime').levelSeedFixture) {
+        await clearSeedStacks(pool,player_id,call,profile,claimPit,pendingPit,reconnect);
+    }
     const tier = (await claimPit()).result;
     assert.equal(tier.length,6);
     // Spend the Pit payout in the ordinary shop. The first raid tier grants two rocks.
@@ -271,6 +274,46 @@ async function settle(pool,{session_id,player_id},post,read,reconnect,peer,peerR
     console.log('Verified frozen Fight Pit schedule, rollover, fresh energy and standings, expired claim and reconnect');
     console.log('Verified raid retry after clearing a full item stack and expanding 350 occupied slots to 450');
     console.log('Verified Pit and raid victories, claims, repeats, XP, wallet, inventory and both storage grants');
+}
+
+// Test a full bag without deleting paid items to unblock the ladder. Consume
+// every seeded item so later checks can distinguish the actual event grants.
+async function clearSeedStacks(pool,player_id,call,profile,claim,pending,reconnect) {
+    const item_id='ItemMegaSeedLevelUp';
+    const ingredients=['ItemMegaSeedAttack','ItemMegaSeedDefence','ItemMegaSeedSpeed'];
+    const ids=[item_id,...ingredients];
+    const prior=await profile();
+    assert.ok(!prior.owned_items.some(item=>ids.includes(item.item_id)));
+    const inputs=require('../lib/growth').initial('MortyDefault');
+    const member=require('../lib/wild-combat').generate('MortyDefault','Normal',5,inputs);
+    const {row}=await require('../lib/store-morty')(pool,{player_id},member,inputs);
+    const {owned_morty_id}=row;
+    await pool.query('INSERT INTO owned_items (player_id,item_id,quantity) VALUES ?',
+        [ids.map(id=>[player_id,id,10])]);
+    const craft=status=>call('session/recipe/use',{recipe_id:'RecipeMegaSeedLevelUp'},status);
+    const full=await profile();
+    await craft(409);
+    for (let n=0;n<20;n++) {
+        if (n===0 || n===14) {
+            const snapshot=n===0?full:await profile();
+            assert.equal((await claim(409)).error.code,'FAILED');
+            assert.deepEqual(await profile(),snapshot);
+            assert.equal((await pending())[0].rank,1);
+        }
+        const result=await call('session/use-item',{owned_morty_id,item_id});
+        const [updated]=result.owned_morties;
+        assert.deepEqual([updated.level,updated.xp],[6+n,(6+n)**3]);
+        assert.deepEqual(result.owned_items,[{item_id,quantity:n<10?9:19-n}]);
+        if (n<10) assert.equal((await craft(200)).result.quantity,10);
+    }
+    await reconnect();
+    const saved=await profile();
+    assert.deepEqual(saved.decks,prior.decks);
+    assert.deepEqual([saved.coins,saved.coupons],[prior.coins,prior.coupons]);
+    for (const id of ids) assert.equal(saved.owned_items.find(item=>item.item_id===id)?.quantity??0,0);
+    assert.equal(saved.owned_morties.find(m=>m.owned_morty_id===owned_morty_id).level,25);
+    assert.equal((await pending())[0].rank,1);
+    console.log('Verified pending Fight Pit rank across four full seed stacks, ten crafts, twenty levels and reconnect');
 }
 
 async function verifyRaidRollover(pool,call,reconnect,peer) {
