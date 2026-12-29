@@ -200,7 +200,10 @@ function subscribe(pool,user,send,drain) {
             old = event;
             previous = event?.maintenance ? null : update;
         } catch (err) { if (!closed) console.error('Moving stream',err.code ?? err.name); }
-        if (!closed) timer = setTimeout(poll,1000).unref();
+        finally {
+            // Battle cleanup can be deferred by a party write. Retry with fresh state.
+            if (!closed) timer = setTimeout(poll,1000).unref();
+        }
     }
     void poll();
     return ()=>{closed=true;clearTimeout(timer);};

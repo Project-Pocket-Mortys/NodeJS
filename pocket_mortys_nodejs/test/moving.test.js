@@ -267,3 +267,35 @@ test('new pass and final hit serialize across duplicates and full storage rolls 
     assert.equal((await sql('SELECT * FROM owned_morties')).length,2);
     assert.equal(events.filter(([name])=>name==='moving-mortys:claimed-reward').length,1);
 });
+
+test('busy party delays teleport until abandonment without stopping subsequent stream updates',async t=>{
+    const paid = await buy();
+    await world(paid.body.update_data.dimension);
+    const moving = require('../lib/moving');
+    const subscribe = moving.subscribe;
+    let release,blocked = 0;
+    t.after(()=>release?.());
+    t.mock.method(moving,'subscribe',(pool,user,send,drain)=>subscribe(pool,user,send,async (...args)=>{
+        const ready = await drain(...args);
+        if (!ready) {
+            blocked++;
+            release();
+            release = null;
+        }
+        return ready;
+    }));
+    const current = await stream(t,session_id);
+    await current.wait('moving-mortys:post-teleport');
+    assert.equal((await start()).status,200);
+    await current.wait('battle:start');
+    release = require('../lib/evolution').reserveParty(player_id);
+    assert.ok(release);
+    await sql('UPDATE moving_events SET active_start=active_start-660,grace_start=?',[now]);
+    assert.equal((await current.wait('battle:turn-result')).outcome,'ABANDONED');
+    assert.equal(blocked,1);
+    await current.wait('moving-mortys:post-teleport',2);
+    assert.deepEqual(current.messages.slice(-5).map(e=>e[0]),['battle:turn-result','moving-mortys:grace',
+        'moving-mortys:pre-teleport','moving-mortys:teleport','moving-mortys:post-teleport']);
+    await sql('UPDATE moving_events SET event_end=?',[now]);
+    assert.equal((await current.wait('moving-mortys:end')).phase,'END');
+});
