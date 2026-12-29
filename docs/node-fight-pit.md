@@ -79,3 +79,28 @@ An earlier kickout can arrive while a player is choosing an action or waiting fo
 The event stream also checks for interrupted matches so an idle player can recover before the original timer fires. When a poll suggests a match should end, cleanup rechecks the schedule under the party reservation. If a newer match is still valid or cleanup must wait, the stream discards the stale projection and retries with a fresh calendar. This prevents an erroneous `ENDED` between `ACTIVE` and `GRACE_NO_NEW_BATTLES`.
 
 Run `node --test test/arena.test.js` from the server folder. The shortened-schedule cases check readiness, a move and an idle SSE connection, including a heal after party release. A separate test injects an empty poll while the schedule stays active and checks that the next legitimate phase change arrives without a false expiry. These are isolated server tests. Unity presentation remains unverified.
+
+## Lost responses across Fight Pit workers
+
+Run `node --test test/arena-restart.test.js` from `pocket_mortys_nodejs`
+with Docker running. The fixture starts with five coupons, no energy,
+a level-5 starter, one Mr. Meeseeks Box and three staged challenges. Four
+Node workers share a disposable MariaDB. Worker clocks and database session
+timestamps advance together without editing the saved match deadlines.
+
+1. Exit after committing a tutorial entry paid with coupons. Retrying from
+   a process without the battle returns SENT_INVITE_PENDING. Three coupons
+   remain. The tutorial flag never makes a coupon entry free.
+2. Advance 185 seconds. Starting a new battle retires the interrupted
+   encounter and costs two more coupons. Exit after committing victory
+   against the level-5 Gunk opponent. A stale move receives HTTP 404.
+3. Enter cooldown and check first place. Exit after committing the payout
+   before returning its response.
+4. Log in again. SSE shows cooldown. Claiming again returns ALREADY_CLAIMED.
+   The pending list is empty. The account retains 25 trophies, one win,
+   203 trainer XP, 125 starter XP, one coupon, 12,500 coins and all five
+   item components. Challenge progress records four coupons spent, one
+   completion and one victory.
+
+This checks durable game state after a lost response. It does not replay
+the old battle or verify the Unity retry interface.
