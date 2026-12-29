@@ -4576,8 +4576,9 @@ app.post('/session/battle/move', async (req, res) => {
             battle.player.active_owned_morty = active.owned_morty_id;
             battle.opponent.owned_morties = enemies;
             Object.assign(battle.opponent,event.player_datas.opponent);
-            deliverCampaignFrame(battle,'battle:turn-result',event);
-            if (battle.huntEvent && event.outcome==='WIN' && Date.now()<battle.kickout) {
+            const notifyClaim = battle.huntEvent && event.outcome==='WIN' && await moving.currentClaim(pool,battle);
+            const delivered = deliverCampaignFrame(battle,'battle:turn-result',event);
+            if (delivered && notifyClaim) {
                 deliverCampaignFrame(battle,'moving-mortys:claimed-reward',{});
             }
             if (!['CONTINUE','FORCE_SWITCH'].includes(event.outcome)) {

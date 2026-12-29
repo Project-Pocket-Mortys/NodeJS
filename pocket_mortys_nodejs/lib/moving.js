@@ -130,6 +130,24 @@ async function stillHere(db,battle) {
         !update.has_claimed_reward && update.timestamp*1000===battle.kickout && update.dimension===battle.huntDimension;
 }
 
+// Android clears its current hunt on an unkeyed claim frame. A teleport can
+// occur during commit, so check the live event and winning pass in one read.
+async function currentClaim(pool,battle) {
+    try {
+        const [rows] = await pool.execute('SELECT e.event_id,e.event_end,e.maintenance,p.shard_id,'+
+            'p.reward_json IS NOT NULL AS claimed FROM moving_events e LEFT JOIN moving_passes p '+
+            'ON p.event_id=e.event_id AND p.user_id=? AND p.reward_morty_id=e.reward_morty_id '+
+            'WHERE e.active_start<=UNIX_TIMESTAMP() AND e.event_end>UNIX_TIMESTAMP() LIMIT 2',[battle.huntUser]);
+        const [row] = rows;
+        return rows.length===1 && row.event_id===battle.huntEvent && row.shard_id===battle.bot_id &&
+            !row.maintenance && row.claimed===1 && Date.now()<row.event_end*1000;
+    } catch (err) {
+        // The reward is already durable. Preserve the turn result and HTTP success.
+        console.error('Moving claim notification',err.code ?? err.name);
+        return false;
+    }
+}
+
 async function receipt(db,user,battle,update) {
     const [[entry]] = await db.execute('SELECT * FROM wild_encounters WHERE battle_id=?',[battle]);
     await db.execute('INSERT INTO moving_matches SET battle_id=?,user_id=?,event_id=?,teleport_at=?,start_hash=?',
@@ -249,4 +267,4 @@ function install(app,pool,start,busy) {
         });
     }
 }
-module.exports = {stillHere,subscribe,install,enabled,state,admit,receipt,validate,save,variant,easy,hard};
+module.exports = {currentClaim,stillHere,subscribe,install,enabled,state,admit,receipt,validate,save,variant,easy,hard};

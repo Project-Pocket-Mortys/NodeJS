@@ -44,12 +44,20 @@ See [event entry and private stream loss](node-integration.md#event-entry-and-pr
 
 ## Recovery at the end of a turn
 
-The server checks the database clock before saving pass progress. After encounter and challenge writes, it also checks the Node clock immediately before requesting commit, using the same teleport deadline as the private claim notification. Keep both clocks synchronized. A turn reaching this deadline returns HTTP 409 and rolls back its AP, damage and reward. Cleanup can still mark a stale encounter abandoned. A commit or stream delivery that finishes late can still lose the notification. Reload the authenticated event list and player details to check the saved claim and collection.
+The server checks the database clock before saving pass progress. After encounter and challenge writes, it also checks the Node clock against the teleport deadline immediately before requesting commit. Keep both clocks synchronized. A turn reaching this deadline returns HTTP 409 and rolls back its AP, damage and reward. Cleanup can still mark a stale encounter abandoned. A teleport during commit can still leave the same hunt active.
 
 Run `node --test --test-name-pattern="delayed until teleport|new pass and final" test/moving.test.js` from pocket_mortys_nodejs. The first scenario below uses the storage shop. Both use a disposable database with one opponent HP left.
 
 * Fill 350 slots and attempt a winning hit. Check the reward is pending and no claim event fires. Buy 100 slots for five coupons via `/session/morty/slots/buy`, then race two finishing moves. Expect one win, one claim notification and 351 Mortys after reload.
 * Advance the Node clock to the teleport boundary after writing the encounter. Check that the turn rolls back without a private victory. Advance the fixture schedule one stop, close the previous encounter and win with the original pass. The five coupons remain intact.
+
+## Claim notification after commit
+
+The [Android 2.41.0 claim handler](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/moving-list-native.md) at ARM64 RVA `0x179fcb0` removes the current event node without checking an event ID. After a victory commits, Node reads the active calendar and the winner's saved pass together. A teleport within the same event still permits the empty private claim message. A replacement event, overlap, maintenance, missing claim or failed calendar lookup suppresses that message. The committed turn result still contains the reward. If the private stream rejects the turn result, Node skips the claim message as well.
+
+Run `node --test --test-name-pattern="committed Moving Mortys victory" test/moving.test.js` from pocket_mortys_nodejs. The fixture changes the schedule or simulates a failure after MariaDB commits and before the server publishes the turn. Check that only the same active hunt receives the claim, the winning Morty remains in storage and the finishing request cannot pay again.
+
+Stream acceptance does not confirm Android received the message. Reload the authenticated event list and player details after a disconnect. Node does not replay unkeyed notifications.
 
 ## Hardcore pass and storage reward
 

@@ -540,3 +540,62 @@ test('a finishing turn delayed until teleport rolls back the reward and retries 
     assert.equal(events.filter(([name])=>name==='moving-mortys:claimed-reward').length,1);
     assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
 });
+
+for (const change of ['teleport','replacement','overlap','maintenance','calendar failure','turn write failure']) {
+    test('committed Moving Mortys victory during '+change+' only notifies the current hunt',async t=>{
+        fixed(t);
+        const {update_data} = (await buy()).body;
+        await world(update_data.dimension);
+        assert.equal((await start()).status,200);
+        assert.equal((await move('RUN')).status,200);
+        await sql('UPDATE moving_passes SET remaining_hp=1');
+        assert.equal((await start()).status,200);
+        assert.equal((await ready()).status,200);
+        const save = moving.save;
+        const actual = Date.now;
+        let committed = false;
+        t.mock.method(Date,'now',()=>committed && change==='teleport' ? update_data.timestamp*1000 : actual());
+        t.mock.method(moving,'save',async (db,...args)=>{
+            await save(db,...args);
+            const commit = db.commit.bind(db);
+            t.mock.method(db,'commit',async ()=>{
+                await commit();
+                committed = true;
+                if (change==='teleport') {
+                    await sql('UPDATE moving_events SET active_start=active_start-600');
+                } else if (change==='maintenance') {
+                    await sql('UPDATE moving_events SET maintenance=1');
+                } else if (change==='turn write failure') {
+                    env.world.activeSseConnections.set(player_id,(name,json)=>{
+                        events.push([name,JSON.parse(json)]);
+                        return false;
+                    });
+                } else if (change==='replacement' || change==='overlap') {
+                    if (change==='replacement') await sql('UPDATE moving_events SET grace_start=?,event_end=?',[now-1,now]);
+                    await sql('INSERT INTO moving_events SET ?',{event_id:randomUUID(),reward_morty_id:'MortyBacterium',
+                        active_start:now,grace_start:now+3600,event_end:now+7200});
+                } else {
+                    const execute = env.pool.execute.bind(env.pool);
+                    t.mock.method(env.pool,'execute',async (statement,args)=>{
+                        if (statement.includes('FROM moving_events')) throw new Error('fixture calendar unavailable');
+                        return execute(statement,args);
+                    });
+                }
+            },{times:1});
+        });
+        const offset = events.length;
+        assert.equal((await move()).status,200);
+        assert.ok(committed);
+        const names = events.slice(offset).map(([name])=>name);
+        assert.deepEqual(names,change==='teleport'
+            ? ['battle:turn-result','moving-mortys:claimed-reward'] : ['battle:turn-result']);
+        const result = last('battle:turn-result');
+        assert.equal(result.outcome,'WIN');
+        const reward = result.player_datas.player.rewards[0].owned_morty;
+        assert.deepEqual(await sql('SELECT owned_morty_id FROM owned_morties WHERE owned_morty_id<>?',[owned_morty_id]),
+            [{owned_morty_id:reward.owned_morty_id}]);
+        assert.equal((await move()).status,404);
+        assert.equal(env.battles.size,0);
+        assert.deepEqual(foreign,[]);
+    });
+}
