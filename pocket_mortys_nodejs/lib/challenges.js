@@ -8,7 +8,7 @@ const enabled = () => process.env.PM_NODE_GROWTH === 'campaign-v1' &&
 const supported = new Set(['WildMorty','BattleWinPvWM','BattleCatchPvWM','PurchaseItemNumber',
     'UseItemNumber','SpendGrind','SpendPremium','EvolveMorty','MortyLevelUp','Craft','FriendAdd',
     'BattleCompletePvP','BattleWinPvP']);
-let send;
+let send,recoveryPool;
 function check(ok,status=409) {
     if (!ok) throw new Rejection(status,'FAILED');
 }
@@ -101,23 +101,31 @@ async function advanceAndGetExpiry(db,user,actions,now) {
     return latestExpiry;
 }
 
-// Progress belongs to the board sampled at action time. Only announce a
-// newly completed reward still available after the progress writes.
-async function advance(db,user,actions,now) {
-    const until = await advanceAndGetExpiry(db,user,actions,now);
-    return until>0 && await timestamp(db)<until;
+// Read the database clock only after settlement. A clock outage must
+// neither report a committed debit as failed nor advertise a stale claim.
+async function notifyCompleted(db,completed) {
+    if (!completed.length) return;
+    let at;
+    try { at = await timestamp(db); }
+    catch (error) {
+        console.error('Challenge notification clock unavailable',error.code ?? error.name);
+        return;
+    }
+    for (const {member,until} of completed) if (at<until) alertOwner(member);
 }
 
 // A failed write or failed commit must never notify the client.
 async function commit(db,user,actions={},beforeCommit,verifyCommit) {
-    const notify = await advance(db,user,actions);
+    const until = await advanceAndGetExpiry(db,user,actions);
     if (beforeCommit) await beforeCommit();
     try {
         await db.commit();
     } catch (error) {
         if (!verifyCommit || !await verifyCommit()) throw error;
+        // Receipt verification discards the uncertain transaction connection.
+        db = recoveryPool;
     }
-    if (notify) alertOwner(user);
+    if (until) await notifyCompleted(db,[{member:user,until}]);
 }
 
 // Evaluate both boards against one UTC instant even if the second write crosses midnight.
@@ -128,9 +136,8 @@ async function commitFriendship(db,members) {
         const until = await advanceAndGetExpiry(db,member,{FriendAdd:1},now);
         if (until) completed.push({member,until});
     }
-    const at = completed.length ? await timestamp(db) : now;
     await db.commit();
-    for (const {member,until} of completed) if (at<until) alertOwner(member);
+    await notifyCompleted(db,completed);
 }
 
 function alertOwner(user) {
@@ -163,6 +170,7 @@ async function claim(db,user,id) {
 
 function install(app,pool,privateSend) {
     send = privateSend;
+    recoveryPool = pool;
     for (const action of ['list','claim-reward']) {
         app.post('/session/challenge/'+action,async (req,res) => {
             const rotating = enabled();
@@ -204,4 +212,4 @@ function install(app,pool,privateSend) {
         });
     }
 }
-module.exports = {install,enabled,available,advance,commit,commitFriendship,periods,draw};
+module.exports = {install,enabled,available,commit,commitFriendship,periods,draw};

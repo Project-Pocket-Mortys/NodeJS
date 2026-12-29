@@ -818,10 +818,40 @@ test('friend sender can use the final reserved slot when the recipient accepts',
     assert.equal(friends.length,100);
 });
 
-// Advance only the HTTP connection's clock after the first completed action.
+test('post-commit challenge clock outage preserves shop success and claim on reload',async t=>{
+    const id=await seed('ChallengeItemPurchaseNumber',2);
+    const connect=env.pool.getConnection.bind(env.pool);
+    let failed=false;
+    t.mock.method(env.pool,'getConnection',async ()=>{
+        const db=await connect();
+        const commit=db.commit.bind(db);
+        t.mock.method(db,'commit',async ()=>{
+            await commit();
+            t.mock.method(db,'query',async ()=>{
+                failed=true;
+                throw new Error('Clock unavailable');
+            },{times:1});
+        },{times:1});
+        return db;
+    },{times:1});
+    const response=await buy();
+    assert.equal(failed,true);
+    assert.equal(response.status,200);
+    assert.equal(response.body.coins,750);
+    assert.deepEqual(events,[]);
+    assert.deepEqual(await sql('SELECT quantity FROM owned_items'),[{quantity:1}]);
+    const profile=(await post('player-details')).body;
+    assert.equal(profile.coins,750);
+    assert.equal(profile.challenge_reward,true);
+    assert.equal((await claim(id)).status,200);
+    assert.equal((await claim(id)).status,409);
+});
+
+// Advance only the HTTP connection's clock at the selected boundary.
 // Both owners of a friendship still receive credit for the same board day.
+for (const boundary of ['progress','commit'])
 for (const scenario of ['daily only','weekly still live','unrelated weekly','Monday','friend approval'])
-test('completion alert crossing reset: '+scenario,async t=>{
+test('completion alert crossing reset during '+boundary+': '+scenario,async t=>{
     const reset=Date.parse(scenario==='Monday'?'2026-12-28T00:00:00Z':'2026-12-29T00:00:00Z')/1000;
     const friend=scenario==='friend approval';
     const daily=await seed(friend?'ChallengeFriend':'ChallengeItemPurchaseNumber',friend?0:2);
@@ -842,14 +872,23 @@ test('completion alert crossing reset: '+scenario,async t=>{
     let crossed=false;
     try {
         await db.query('SET timestamp=?',[reset-1]);
-        t.mock.method(db,'execute',async (statement,params)=>{
-            const result=await execute(statement,params);
-            if (!crossed && statement.startsWith('UPDATE challenge_assignments SET progress=')) {
-                crossed=true;
-                await db.query('SET timestamp=?',[reset]);
-            }
-            return result;
-        });
+        async function crossReset() {
+            crossed=true;
+            await db.query('SET timestamp=?',[reset]);
+        }
+        if (boundary==='commit') {
+            const commit=db.commit.bind(db);
+            t.mock.method(db,'commit',async ()=>{
+                await commit();
+                await crossReset();
+            },{times:1});
+        } else {
+            t.mock.method(db,'execute',async (statement,params)=>{
+                const result=await execute(statement,params);
+                if (!crossed && statement.startsWith('UPDATE challenge_assignments SET progress=')) await crossReset();
+                return result;
+            });
+        }
         assert.equal((await (friend?respond(true):buy())).status,200);
         assert.equal(crossed,true);
         const live=scenario==='weekly still live';

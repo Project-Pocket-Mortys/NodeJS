@@ -49,7 +49,7 @@ POST /session/challenge/claim-reward also takes challenge_id. It returns challen
 ### Completion alerts across UTC reset
 
 The board timestamp determines which assignments receive progress. After
-writing progress, Node compares database time with the latest expiry among
+commit, Node compares database time with the latest expiry among
 the objectives completed by this action. If all have expired it suppresses
 the private `challenge:complete` alert. An older unclaimed reward alone
 does not justify another notification. The purchase or friend approval
@@ -59,13 +59,16 @@ A purchase completing both daily and weekly objectives still sends one
 alert on a weekday reset while the weekly reward remains available. At
 Monday midnight UTC both expire. Friendship approval uses one timestamp
 to assign credit to both players and a second shared timestamp to check
-their new completions after both writes. Delivery follows successful
-commit. The check cannot guarantee a message arrives before expiry if
-commit or network delivery takes longer.
+their new completions after commit. When a receipt confirms a lost commit
+acknowledgement, the clock read uses the pool because the original connection
+was discarded. If that read fails, the server suppresses the alert and
+returns the committed action's normal response. Reload the profile to check
+for a pending reward. Network delivery can still cross a deadline.
 
-Run `node --test --test-name-pattern=alert.crossing test/challenges.test.js`
+Run `node --test test/challenges.test.js`
 from the server directory. The tests move a disposable MariaDB session to
-midnight on the first progress write. They verify private notifications,
+midnight on the first progress write or at commit acknowledgement. They
+also simulate a failed clock read after a purchase. They verify private notifications,
 the pending flag, claim eligibility, next-day assignments and the original
 transaction's persistent effects. This is a Node consistency rule.
 
