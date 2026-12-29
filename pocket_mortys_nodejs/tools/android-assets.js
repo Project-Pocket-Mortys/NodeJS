@@ -1,0 +1,65 @@
+'use strict';
+const assert = require('node:assert/strict');
+const {createHash} = require('node:crypto');
+const {readFileSync,existsSync} = require('node:fs');
+const {execFileSync} = require('node:child_process');
+const {join,resolve} = require('node:path');
+const root = resolve(__dirname,'../..');
+const baseline = '3c3709ccc1097bc4bf8d1301d201a07e59c11bb9';
+const directory = 'AssetBundles/AssetBundle-android_1011-ios_1011__7b175320/Android';
+const manifestPath = 'Aliases/rat/Android/manifest.json';
+const git = (...args)=>execFileSync('git',args,{cwd:root,windowsHide:true,maxBuffer:64000000});
+const hash = data=>createHash('sha1').update('blob '+data.length+'\0').update(data).digest('hex');
+
+function assets(cache) {
+    const base = 'sub-domain/assets/';
+    const tree = new Map(git('ls-tree','-r',baseline,base).toString().trim().split('\n').map(line=>{
+        const [details,name] = line.split('\t');
+        return [name.slice(base.length),details.split(' ')[2]];
+    }));
+    // A sibling checkout is only a byte cache. Accept a file only when its Git blob matches Node.
+    function load(path) {
+        const expected = tree.get(path);
+        assert.ok(expected,'Missing pinned asset '+path);
+        for (const source of [join(root,base),cache]) {
+            if (!source || !existsSync(join(source,path))) continue;
+            const bytes = readFileSync(join(source,path));
+            if (hash(bytes)===expected) return bytes;
+        }
+        const bytes = git('show',baseline+':'+base+path);
+        assert.equal(hash(bytes),expected);
+        return bytes;
+    }
+    const manifest = JSON.parse(load(manifestPath));
+    const files = new Map();
+    for (const [id,entry] of Object.entries(manifest)) {
+        if (!entry.url) continue;
+        const path = directory+'/'+id+'.assetbundle';
+        assert.equal(id,entry.id);
+        assert.ok(entry.url.endsWith('/'+path));
+        files.set('/'+path,load(path));
+        entry.url = 'http://localhost:8087/'+path;
+    }
+    assert.equal(files.size,155);
+    // Emulator cache namespace after the PHP 1014/1052 diagnostic release.
+    manifest.version = '1015';
+    manifest.mpdata.version = '1053';
+    manifest.spdata.version = '1047';
+    files.set('/'+manifestPath,Buffer.from(JSON.stringify(manifest)));
+    files.set('/Status/rat.json',load('Status/rat.json'));
+    for (const id of ['Cust1605801386392','Cust1605801458922']) {
+        const path = 'Media/Promos/GachaBackgrounds/'+id+'.png';
+        files.set('/'+path,load(path));
+    }
+    let probe = 0;
+    function install(app) {
+        app.get('/_research/online',(req,res)=>res.set('Cache-Control','no-store').status(probe++===0?503:204).end());
+        app.use((req,res,next)=>{
+            if (!['GET','HEAD'].includes(req.method) || !files.has(req.path)) return next();
+            res.type(req.path.endsWith('.json')?'json':req.path.endsWith('.png')?'png':'application/octet-stream');
+            return res.send(files.get(req.path));
+        });
+    }
+    return {install,files,manifestPath};
+}
+module.exports = {assets};

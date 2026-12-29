@@ -36,3 +36,5 @@ These are server process settings. The fixtures set them automatically. The opt-
 * Verify Android 2.41.0 startup and asset loading against Node, then repeat the seven gameplay areas using the isolated emulator. Check displayed prices before enabling Sensational Serum. The automated scenarios do not verify client UI or UDP movement.
 * Exercise two devices for room privacy, reconnects, battle animations and event timers. Test a process restart separately from an SSE reconnect. Live battle state resides in the Node process and cannot resume on a different worker.
 * Review guessed multiplayer rules and original-server gaps in the linked feature notes. Retain the tested replacement rules unless stronger evidence becomes available. The feature branches remain local pending write access.
+
+See [Android bootstrap](node-android-bootstrap.md) for isolated server and emulator shell checks and remaining device limits.

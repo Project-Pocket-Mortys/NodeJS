@@ -1,6 +1,7 @@
-require('dotenv').config(); // <-- Load .env variables at the very top
-const protocol = process.env.PROTOCOL
-const domain = process.env.SERVER_DOMAIN
+const {android} = require('./lib/runtime');
+if (!android) require('dotenv').config();
+const protocol = android ? 'http' : process.env.PROTOCOL
+const domain = android ? 'localhost:8087' : process.env.SERVER_DOMAIN
 const express = require('express');
 const {installShop, lockAccount, Rejection} = require('./lib/shop');
 const crypto = require('crypto');
@@ -24,13 +25,14 @@ const pickupsInProgress = new Set();
 const app = express();
 // Middleware to parse JSON body
 app.use(express.json());
+if (android) android.install(app);
 
 // Helper functions (assuming defined in scope)
 const {parseIdList, activeParty} = require('./lib/party');
 const toBool = (val) => val === true || val === 1 || String(val).toLowerCase() === 'true';
 
 // ---------------- 1. DATABASE CONFIGURATION ----------------
-const pool = mysql.createPool({
+const pool = android?.pool ?? mysql.createPool({
     host: process.env.DB_HOST,
     user: process.env.DB_USER,
     password: process.env.DB_PASSWORD,
@@ -472,7 +474,7 @@ async function getPublicIP(timeoutMs = 3000) {
 }
 
 (async () => {
-  publicIp = await getPublicIP();
+  publicIp = android ? '10.0.2.2' : await getPublicIP();
   console.log('Public IP:', publicIp);
 })();
 
@@ -1993,7 +1995,7 @@ app.post('/session/gacha-info', (req, res) => {
         gacha_promo: {
             gacha_promo_id: "GachaMPPromo20230207_2025",
             period: [nowSeconds, expiresAtSeconds],
-            image_url: "https://assets.bps-pmnet.com/Media/Promos/GachaBackgrounds/Cust1605801458922.png",
+            image_url: (android ? "http://localhost:8087" : "https://assets.bps-pmnet.com") + "/Media/Promos/GachaBackgrounds/Cust1605801458922.png",
             drop_chance: "0.06",
             gacha_promo_content: [
                 {
@@ -9787,7 +9789,7 @@ app.get('/sp/gacha-info', (req, res) => {
         "gacha_promo": {
             "gacha_promo_id": "GachaSPPromo20230411_2026",
             "period": [nowSeconds, expiresAtSeconds],
-            "image_url": "https://assets.bps-pmnet.com/Media/Promos/GachaBackgrounds/Cust1605801386392.png",
+            "image_url": (android ? "http://localhost:8087" : "https://assets.bps-pmnet.com") + "/Media/Promos/GachaBackgrounds/Cust1605801386392.png",
             "drop_chance": "0.06",
             "gacha_promo_content": [
                 { "morty_id": "MortyEvilRabbit" },
@@ -10175,14 +10177,15 @@ setInterval(() => {
     }
 }, NAT_KEEPALIVE_INTERVAL_MS);
 
-udpServer.bind(13001, '0.0.0.0', () => {
+const HOST = android ? '127.0.0.1' : '0.0.0.0';
+udpServer.bind(13001, HOST, () => {
     console.log("UDP Movement Engine listening on 13001");
 });
 
 
-const PORT = 3000;
-const HOST = '0.0.0.0';
+const PORT = android?.port ?? 3000;
 
-app.listen(PORT, HOST, () => {
+const listener = app.listen(PORT, HOST, () => {
     console.log(`Server is running locally at http://localhost:${PORT}`);
 });
+if (android) Object.assign(android,{listener,udpServer});
