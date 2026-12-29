@@ -963,6 +963,9 @@ function getTotalXpForLevel(level) {
     return total;
 }
 
+const trading = require('./lib/trading');
+trading.install(app,pool,sendPrivateSSE);
+
 app.post('/trading/config', (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('X-Powered-By', 'Express');
@@ -1099,6 +1102,7 @@ app.post('/user/login', async (req, res) => {
         const etagHash = crypto.createHash('md5').update(responseString).digest('hex');
         res.setHeader('ETag', `W/"${etagHash}"`);
 
+        if (trading.enabled()) res.cookie('session_id',session_id,{httpOnly:true,path:'/trading/',secure:protocol==='https'});
         return res.send(responseString);
 
     } catch (error) {
@@ -1532,6 +1536,14 @@ app.post('/session/player-details', async (req, res) => {
             pool.execute(`SELECT morty_id, caught FROM mortydex WHERE player_id = ?`, [player_id])
         ]);
 
+        if (trading.enabled()) {
+            const [reserved] = await pool.execute(
+                'SELECT m.id FROM owned_morties m WHERE m.player_id=? AND ('+
+                'EXISTS (SELECT 1 FROM trades t WHERE t.morty_trade_id=m.owned_morty_id) OR '+
+                'EXISTS (SELECT 1 FROM trade_offers o WHERE o.morty_offer_id=m.owned_morty_id))',[player_id]);
+            const ids = new Set(reserved.map(row=>row.id));
+            for (const row of mortyRows) if (ids.has(row.id)) row.is_trading_locked = 'true';
+        }
         const mortyMap = new Map();
 
         for (const row of mortyRows) {
@@ -1845,7 +1857,7 @@ app.post('/session/friend/response', async (req, res) => {
         const approve = data.approve;
 
         // Input validation: ensure required fields exist and approve is boolean
-        if (!sessionId || !senderPlayerId || typeof approve !== 'boolean') {
+        if (typeof sessionId !== "string" || !sessionId || typeof senderPlayerId !== "string" || !senderPlayerId || typeof approve !== 'boolean') {
             return res.status(400).json({
                 error: "Missing/invalid fields",
                 required: { session_id: "string", player_id: "string", approve: "boolean" }
@@ -1854,12 +1866,12 @@ app.post('/session/friend/response', async (req, res) => {
 
         // 1) Resolve the current user's player_id from session_id
         const [userRows] = await pool.query(
-            "SELECT player_id FROM users WHERE session_id = ? LIMIT 1",
+            "SELECT player_id, session_id FROM users WHERE session_id = ? LIMIT 2",
             [sessionId]
         );
         const row = userRows[0];
 
-        if (!row || !row.player_id) {
+        if (userRows.length !== 1 || row.session_id !== sessionId || !row.player_id) {
             return res.status(401).json({ error: "Not authenticated" });
         }
 
@@ -1872,65 +1884,17 @@ app.post('/session/friend/response', async (req, res) => {
             });
         }
 
-        // 2) Find the pending friend request row (either orientation)
-        const [reqRows] = await pool.query(
-            `SELECT player_id_a, player_id_b, pending, direction
-             FROM friend_list
-             WHERE pending = 'true'
-               AND (
-                    (player_id_a = ? AND player_id_b = ?)
-                 OR (player_id_a = ? AND player_id_b = ?)
-               )
-             ORDER BY created DESC
-             LIMIT 1`,
-            [senderPlayerId, myPlayerId, myPlayerId, senderPlayerId]
-        );
-        const reqRow = reqRows[0];
-
-        if (!reqRow) {
+        // Requests are stored sender first. Only the recipient can consume a pending row.
+        const pending = " WHERE pending = 'true' AND player_id_a = ? AND player_id_b = ? LIMIT 1";
+        const [result] = approve
+            ? await pool.query("UPDATE friend_list SET pending = 'false', modified = ?" + pending,
+                [new Date().toISOString(), senderPlayerId, myPlayerId])
+            : await pool.query("DELETE FROM friend_list" + pending, [senderPlayerId, myPlayerId]);
+        if (result.affectedRows !== 1) {
             return res.status(400).json({ error: "No pending friend request found" });
         }
-
-        // Set response header to prevent caching matching PHP's Cache-Control: no-store
         res.setHeader('Cache-Control', 'no-store');
-
-        // 3) Approve or reject
-        if (approve === true) {
-            // ISO UTC format string for modified column
-            const now = new Date().toISOString();
-
-            await pool.query(
-                `UPDATE friend_list
-                 SET pending = 'false',
-                     modified = ?
-                 WHERE pending = 'true'
-                   AND (
-                        (player_id_a = ? AND player_id_b = ?)
-                     OR (player_id_a = ? AND player_id_b = ?)
-                   )
-                 LIMIT 1`,
-                [now, senderPlayerId, myPlayerId, myPlayerId, senderPlayerId]
-            );
-
-            // Echo literal '1' string
-            return res.status(200).send('1');
-        }
-        /*
-        // Reject = delete the pending request row
-        await pool.query(
-            `DELETE FROM friend_list
-             WHERE pending = 'true'
-               AND (
-                    (player_id_a = ? AND player_id_b = ?)
-                 OR (player_id_a = ? AND player_id_b = ?)
-               )
-             LIMIT 1`,
-            [senderPlayerId, myPlayerId, myPlayerId, senderPlayerId]
-        );
-        */
-        // Echo literal '1' string
         return res.status(200).send('1');
-
     } catch (err) {
         console.error("Error processing friend response:", err);
         return res.status(500).json({ error: "Internal Server Error" });

@@ -1,0 +1,219 @@
+'use strict';
+const {test,beforeEach} = require('node:test');
+const assert = require('node:assert/strict');
+const {randomUUID} = require('node:crypto');
+const {setupServer} = require('./fixture');
+const growth = require('../lib/growth');
+const env = setupServer({growth:true});
+const sql = async (q,args=[])=> (await env.pool.query(q,args))[0];
+let a,b,parent,events;
+async function post(path,body,headers={}) {
+    const res = await fetch(env.origin+'/'+path,{method:'POST',headers:{'Content-Type':'application/json',...headers},
+        body:JSON.stringify(body)});
+    return {status:res.status,body:await res.json(),cookie:res.headers.get('set-cookie')};
+}
+async function account(username,species) {
+    const registration = await post('user/register',{username,player_avatar_ids:['AvatarRickDefault']});
+    assert.equal(registration.status,200);
+    const login = await post('user/login',{secret:registration.body.secret,consent_identifier:randomUUID()});
+    assert.match(login.cookie,/Path=\/trading\/; HttpOnly/);
+    const [user] = await sql('SELECT * FROM users WHERE username=?',[username]);
+    const {player_id,session_id} = user;
+    assert.ok(login.cookie.startsWith('session_id='+session_id+';'));
+    env.world.activeSseConnections.set(player_id,(event,json)=>events.push([username,event,JSON.parse(json)]));
+    const inputs = growth.initial(species);
+    const enemy = require('../lib/wild-combat').generate(species,'Shiny',8,inputs);
+    enemy.hp--;
+    enemy.owned_attacks[0].pp--;
+    const {row,id} = await require('../lib/store-morty')(env.pool,user,enemy,inputs);
+    await sql('INSERT INTO decks(player_id,deck_id,owned_morty_ids) VALUES (?,1,?)',[player_id,JSON.stringify([row.owned_morty_id])]);
+    return {player_id,session_id,cookie:login.cookie.split(';')[0],id,key:row.owned_morty_id,inputs,
+        details:async ()=>(await post('session/player-details',{session_id})).body};
+}
+beforeEach(async ()=>{
+    process.env.PM_NODE_TRADING='exchange-v1';
+    process.env.JWT_SECRET=randomUUID();
+    env.battles.clear();
+    env.world.activeSseConnections.clear();
+    events=[];
+    for (const table of ['wild_xp_awards','wild_encounters','room_ids','friend_list','trade_offers','trades','completed_trades','owned_morties','decks','owned_items','owned_avatars','mortydex','users'])
+        await sql('DELETE FROM '+table);
+    a = await account('First','MortyScruffy');
+    b = await account('Second','MortyRabbit');
+    await sql("INSERT INTO friend_list(player_id_a,player_id_b,pending,created,modified) VALUES (?,?,'false',NOW(),NOW())",
+        [a.player_id,b.player_id]);
+    parent = randomUUID();
+    await sql('INSERT INTO trades SET ?',{trade_id:parent,player_id:a.player_id,morty_trade_id:a.key,
+        requested_morty_id:'MortyRabbit',request_variant:'Shiny'});
+});
+const offer = (extra={})=>post('trading/offer-morty',{session_id:b.session_id,player_id:b.player_id,
+    offered_morty_id:b.key,trade_request_id:parent,...extra});
+const decide = (key,accepted=true,headers={cookie:a.cookie},trade=parent)=>post('trading/offer-response',
+    {trade_request_id:trade,trade_offer_id:key,request_accepted:accepted},headers);
+async function snapshot() {
+    return Promise.all(['trades','trade_offers','completed_trades','owned_morties','decks','mortydex','users']
+        .map(t=>sql('SELECT * FROM '+t+' ORDER BY id')).concat(sql('SELECT * FROM morty_growth ORDER BY owned_row_id')));
+}
+
+test('accepted trade moves each physical row and growth receipt once, with private post-commit refresh',async ()=>{
+    const prior = await sql('SELECT * FROM owned_morties ORDER BY id');
+    const submitted = await offer();
+    assert.equal(submitted.status,200);
+    const id = submitted.body.offer.trade_offer_id;
+    assert.equal((await offer()).status,409);
+    assert.ok((await b.details()).owned_morties.find(m=>m.owned_morty_id===b.key).is_trading_locked);
+    const results = await Promise.all([decide(id),decide(id)]);
+    assert.equal(results.filter(r=>r.status===200).length,1);
+    assert.deepEqual(results.find(r=>r.status===200).body,[null,null]);
+    assert.deepEqual(events,[['First','trade:offer-submit',{}],['Second','trade:offer-accepted',{}]]);
+    for (const [old,next] of [[a,b],[b,a]]) {
+        const [saved] = await sql('SELECT * FROM owned_morties WHERE id=?',[old.id]);
+        assert.deepEqual(saved,{...prior.find(r=>r.id===old.id),player_id:next.player_id});
+        assert.deepEqual(await growth.read(env.pool,saved),old.inputs);
+        const profile = await next.details();
+        assert.equal(profile.owned_morties.length,2);
+        assert.equal(profile.owned_morties.find(m=>m.owned_morty_id===old.key).is_trading_locked,false);
+        assert.ok(profile.decks.every(d=>!d.owned_morty_ids.includes(next.key)));
+        assert.equal((await post('session/deck/edit',{session_id:next.session_id,deck_id:1,owned_morty_ids:[old.key]})).status,200);
+    }
+    assert.equal((await sql('SELECT * FROM completed_trades')).length,1);
+    assert.equal((await sql('SELECT * FROM trades')).length,0);
+    assert.equal((await sql('SELECT * FROM trade_offers')).length,0);
+
+    // Exercise the transferred receipt through the real battle settlement path.
+    const session_id = b.session_id;
+    const wild_morty_id = randomUUID();
+    await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('trade-test','1','1')");
+    await sql("UPDATE users SET room_id='trade-test',state='WORLD' WHERE player_id=?",[b.player_id]);
+    await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemMrMeeseek',1)",[b.player_id]);
+    env.world.SpawnedMorties.set('trade-test',[{wild_morty_id,state:'WORLD',morty_id:'MortyScruffy',
+        is_shiny:'Normal',placement:[1,2]}]);
+    assert.equal((await post('session/battle-wild-morty',{session_id,wild_morty_id})).status,200);
+    const {battle_id} = events.find(([u,n])=>u==='Second' && n==='battle:start')[2];
+    assert.equal((await post('session/battle/ready',{session_id,battle_id})).status,200);
+    assert.equal((await post('session/battle/move',{session_id,battle_id,owned_morty_id:a.key,
+        type:'ITEM',move_id:'ItemMrMeeseek'})).status,200);
+    const [trained] = await sql('SELECT * FROM owned_morties WHERE id=? AND player_id=?',[a.id,b.player_id]);
+    assert.ok(trained.xp>prior.find(r=>r.id===a.id).xp);
+    const updated = await growth.read(env.pool,trained);
+    assert.deepEqual(updated.ivs,a.inputs.ivs);
+    assert.ok(updated.evs.hp>a.inputs.evs.hp);
+});
+test('decisions require matching current credentials, bound IDs and a boolean',async ()=>{
+    const key = (await offer()).body.offer.trade_offer_id;
+    const before = await snapshot();
+    assert.equal((await decide(key,true,{})).status,401);
+    assert.equal((await decide(key,true,{cookie:b.cookie})).status,403);
+    assert.equal((await decide(key,true,{cookie:a.cookie,authorization:'Bearer '+b.session_id})).status,401);
+    assert.equal((await decide(key,'false')).status,400);
+    assert.equal((await decide(key,true,{cookie:a.cookie},randomUUID())).status,404);
+    assert.deepEqual(await snapshot(),before);
+    assert.equal((await decide(key,false,{authorization:'Bearer '+a.session_id})).status,200);
+    assert.equal((await sql('SELECT * FROM trades')).length,1);
+    assert.equal((await sql('SELECT * FROM completed_trades')).length,0);
+    assert.deepEqual(events.at(-1),['Second','trade:offer-rejected',{}]);
+});
+test('late completion failure rolls back both inventories, decks, growth and notifications',async ()=>{
+    const key = (await offer()).body.offer.trade_offer_id;
+    const before = await snapshot();
+    await sql("CREATE TRIGGER fail_trade BEFORE INSERT ON completed_trades FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try { assert.equal((await decide(key)).status,500); }
+    finally { await sql('DROP TRIGGER fail_trade'); }
+    assert.deepEqual(await snapshot(),before);
+    assert.equal(events.length,1);
+    assert.equal((await decide(key)).status,200);
+});
+test('offer criteria, active party, battle and withdrawal checks preserve the listing',async ()=>{
+    await sql("UPDATE trades SET request_variant='Normal'");
+    assert.equal((await offer()).body.error.code,'TRADE_MORTY_NOT_MATCH_CRITERIA');
+    await sql("UPDATE trades SET request_variant='Shiny'");
+    const key = (await offer()).body.offer.trade_offer_id;
+    await sql('UPDATE users SET active_deck_id=1 WHERE player_id=?',[b.player_id]);
+    assert.equal((await decide(key)).status,409);
+    await sql('UPDATE users SET active_deck_id=0');
+    env.battles.set('fixture',{player_id:b.player_id,state:'ACTIVE'});
+    assert.equal((await decide(key)).status,409);
+    env.battles.clear();
+    const cancel = actor=>post('trading/cancel-trade-offer',{trade_offer_id:key},{cookie:actor.cookie});
+    assert.equal((await cancel(a)).status,403);
+    assert.equal((await cancel(b)).status,200);
+    assert.equal((await cancel(b)).status,404);
+    assert.equal((await offer()).status,200);
+    assert.equal((await post('trading/cancel-trade',{trade_id:parent},{cookie:a.cookie})).status,200);
+    assert.equal((await sql('SELECT * FROM trade_offers')).length,0);
+    assert.deepEqual(events.at(-1),['Second','trade:offer-rejected',{}]);
+});
+
+const board = async (user,use_friends=true)=>(await post('trading/get-trades',{session_id:user.session_id,use_friends})).body;
+const create = extra=>post('trading/request-morty',{session_id:a.session_id,player_id:a.player_id,owned_morty_id:a.key,
+    requested_morty_id:'MortyRabbit',request_variant:'Shiny',is_free_trade:true,...extra});
+test('native free request, board, offer, acceptance and exact completion aliases',async ()=>{
+    await sql('DELETE FROM trades');
+    const config = await post('trading/config',{premium_trade_cost:0,max_trades:100});
+    assert.equal(config.body.max_trades,3);
+    assert.equal((await create({is_free_trade:false})).status,409);
+    const requests = await Promise.all([create(),create()]);
+    assert.equal(requests.filter(r=>r.status===200).length,1);
+    const created = requests.find(r=>r.status===200).body;
+    parent = created.trade.trade_id;
+    assert.equal(created.cooldown.trades,1);
+    assert.equal((await board(b,false)).trade_requests.length,0);
+    await sql("UPDATE friend_list SET pending='true'");
+    assert.equal((await board(b)).trade_requests.length,0);
+    assert.equal((await offer()).status,403);
+    await sql("UPDATE friend_list SET pending='false'");
+    const viewed = await board(b);
+    assert.deepEqual(viewed.trade_requests,[created.trade]);
+    assert.equal(viewed.trade_mortys[0].net_id,a.key);
+    assert.equal(viewed.trade_attacks[0].net_id,a.key);
+    const submitted = (await offer()).body.offer;
+    const incoming = await board(a);
+    assert.equal(incoming.trade_offers[0].trade_offer_id,submitted.trade_offer_id);
+    assert.equal(incoming.trade_offers[0].offering_morty_id,'MortyRabbit');
+    assert.equal(incoming.trade_offers[0].request_user_name,'First');
+    assert.equal(incoming.trade_mortys.length,2);
+    assert.doesNotMatch(JSON.stringify(incoming),/session_id|secret|ivs|evs/);
+    assert.equal((await decide(submitted.trade_offer_id)).status,200);
+    for (const user of [a,b]) {
+        const result = await board(user);
+        assert.deepEqual(result.trade_requests,[]);
+        assert.deepEqual(result.trade_offers,[]);
+        assert.deepEqual(result.competed_trades,result.completed_trades);
+        assert.equal(result.completed_trades.length,1);
+        assert.equal(result.completed_trades[0].trade_request_id,parent);
+    }
+    assert.equal((await create({owned_morty_id:b.key})).status,409);
+});
+
+test('only the recipient can accept a friend request and a decline removes pending visibility',async ()=>{
+    await sql('DELETE FROM friend_list');
+    const invite = ()=>post('session/friend/request',{session_id:a.session_id,player_id:b.player_id});
+    const answer = (user,peer,approve)=>post('session/friend/response',{session_id:user.session_id,
+        player_id:peer.player_id,approve});
+    assert.equal((await invite()).status,200);
+    assert.equal((await answer(a,b,true)).status,400);
+    assert.equal((await board(b)).trade_requests.length,0);
+    assert.equal((await answer(b,a,false)).status,200);
+    assert.deepEqual(await sql('SELECT * FROM friend_list'),[]);
+    assert.equal((await invite()).status,200);
+    const attempts = await Promise.all([answer(b,a,true),answer(b,a,true)]);
+    assert.deepEqual(attempts.map(r=>r.status).sort(),[200,400]);
+    assert.equal((await board(b)).trade_requests.length,1);
+});
+
+test('competing bidders see only their offers and settlement releases the losing spare',async ()=>{
+    // Model a second household for the two-account registration limit.
+    await sql("UPDATE users SET created_with_ip='192.0.2.1' WHERE player_id=?",[a.player_id]);
+    const c = await account('Third','MortyRabbit');
+    await sql("INSERT INTO friend_list(player_id_a,player_id_b,pending,created,modified) VALUES (?,?,'false',NOW(),NOW())",
+        [a.player_id,c.player_id]);
+    const winner = (await offer()).body.offer.trade_offer_id;
+    const loser = (await offer({session_id:c.session_id,player_id:c.player_id,offered_morty_id:c.key})).body.offer.trade_offer_id;
+    assert.equal((await board(a)).trade_offers.length,2);
+    assert.deepEqual((await board(c)).trade_offers.map(o=>o.trade_offer_id),[loser]);
+    assert.equal((await decide(winner)).status,200);
+    assert.equal((await decide(loser)).status,404);
+    assert.equal((await board(c)).completed_trades.length,0);
+    assert.equal((await c.details()).owned_morties.find(m=>m.owned_morty_id===c.key).is_trading_locked,false);
+    assert.deepEqual(events.filter(([who])=>who==='Third'),[['Third','trade:offer-rejected',{}]]);
+});

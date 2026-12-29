@@ -7,6 +7,7 @@ const mysql = require('mysql2/promise');
 const { EventEmitter } = require('node:events');
 
 function setupServer({growth = false,challenges = false} = {}) {
+    delete process.env.PM_NODE_TRADING;
     delete process.env.PM_NODE_DIMENSIONS;
     delete process.env.PM_NODE_MOVING;
     delete process.env.PM_NODE_RAID;
