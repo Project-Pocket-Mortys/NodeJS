@@ -4118,12 +4118,15 @@ async function legacyBotMortyXp(ownedMortyId,playerId,botTeam,wildOwnedMortyId,p
         [ownedMortyId, playerId]
     );
 
-    const currentMortyLevel  = mortyRows.length ? parseInt(mortyRows[0].level,        10) : 1;
-    const currentMortyXp     = mortyRows.length ? parseInt(mortyRows[0].xp,           10) : 0;
-    const currentHpStat      = mortyRows.length ? parseInt(mortyRows[0].hp_stat,      10) : 20;
-    const currentAttackStat  = mortyRows.length ? parseInt(mortyRows[0].attack_stat,  10) : 11;
-    const currentDefenceStat = mortyRows.length ? parseInt(mortyRows[0].defence_stat, 10) : 10;
-    const currentSpeedStat   = mortyRows.length ? parseInt(mortyRows[0].speed_stat,   10) : 10;
+    // Legacy saves can omit individual fields. Never bind NaN to a BIGINT.
+    const row = mortyRows[0];
+    if (!row) throw new Rejection(409,'FAILED');
+    const currentMortyLevel = Number(row.level ?? 1);
+    const currentMortyXp = Number(row.xp ?? 0);
+    const currentHpStat = Number(row.hp_stat ?? 20);
+    const currentAttackStat = Number(row.attack_stat ?? 11);
+    const currentDefenceStat = Number(row.defence_stat ?? 10);
+    const currentSpeedStat = Number(row.speed_stat ?? 10);
 
     const attacker = { level: currentMortyLevel };
     const defender = {
@@ -5009,9 +5012,11 @@ if (battle.battle_type == "PvB") {
     let outcome = "CONTINUE";
     let turnDatas = [];
     let campaignReward;
+    const switching = type==='SWITCH' && !growth.enabled();
+    const team = battle.player.owned_morties;
     if (!sameCampaignWindow(arrival,battle) || battle.room_id!==roomId ||
         battle.player._meta.session_id!==sessionId || battle.state!=='ACTIVE' ||
-        !['ATTACK','RUN'].includes(type)) return res.status(409).json({success:false});
+        (!switching && !['ATTACK','RUN'].includes(type))) return res.status(409).json({success:false});
     releaseMove = reserveParty(playerId);
     if (!releaseMove) return res.status(409).json({success:false});
     if ((battle.deadline ?? battle.readyBy)<=Date.now()) {
@@ -5042,6 +5047,59 @@ if (battle.battle_type == "PvB") {
     if (botPayload?.state!=='BATTLE') {
         console.log(`[PvB] Bot ${battle.bot_id} does not exist in room ${roomId}`);
         return res.status(409).json({ success: false, error: "Bot does not exist in this room" });
+    }
+
+    function retaliate(target,aiDamage,playerHpAfter) {
+        turnDatas.push({
+            type: "ATTACK",
+            attacker_player_id: opponentId,
+            defender_player_id: playerId,
+            attack_id: aiMove,
+            element_modifier: 1,
+            effect_datas: [{
+                type: "Hit",
+                is_accurate: true,
+                to_self: false,
+                continue_on_miss: false,
+                is_critical: false,
+                damage: aiDamage,
+                defender_morty_datas: [{
+                    owned_morty_id: target.owned_morty_id,
+                    hp: playerHpAfter
+                }]
+            }],
+            attacker_morty_datas: [{
+                owned_morty_id: wildOwnedMortyId,
+                owned_attacks: [{
+                    attack_id: aiMove,
+                    pp: 1
+                }]
+            }]
+        });
+
+        playerHp = playerHpAfter;
+        if (!playerHp) outcome = !growth.enabled() && team.some(m=>m!==target && m.hp>0)
+            ? 'FORCE_SWITCH' : 'LOSE';
+    }
+
+    if (switching) {
+        const incoming = team.find(m=>m.owned_morty_id===moveId);
+        if (!battle.deadline || ownedMortyId!==battle.player_active_morty ||
+            moveId===ownedMortyId || !(incoming?.hp>0)) return res.status(409).json({success:false});
+        const forced = playerHp===0;
+        const damage = forced ? 0 : Math.floor(Math.random()*3)+1;
+        const hp = Math.max(0,incoming.hp-damage);
+        await legacyTurn(pool,sessionId,battle,botPayload,incoming,{hp,switching:true});
+        battle.player.active_owned_morty = battle.player_active_morty = moveId;
+        battle.growth_actor = incoming;
+        turnDatas.push({type:'SWITCH',attacker_player_id:playerId,defender_player_id:opponentId,
+            owned_morty_id:moveId,attacker_morty_datas:[{owned_morty_id:moveId,hp:incoming.hp,
+                is_poisoned:false,is_paralysed:false}],defender_morty_datas:[]});
+        playerHp = hp;
+        if (!forced) retaliate(incoming,damage,hp);
+        deliverCampaignFrame(battle,'battle:turn-result',{battle_id:battleId,outcome,turn_datas:turnDatas,
+            player_datas:{player:{active_owned_morty:moveId,attacks_to_learn:[],
+                move_log:{cooldown:{},count:{SWITCH:1},cooldown_next:{ITEM:1},last_move_type:'SWITCH'}},opponent:{}}});
     }
 
     if (type === "ATTACK") {
@@ -5098,37 +5156,7 @@ if (battle.battle_type == "PvB") {
 
         // Step 2: AI counter if still alive
         if (enemyHp > 0) {
-            turnDatas.push({
-                type: "ATTACK",
-                attacker_player_id: opponentId,
-                defender_player_id: playerId,
-                attack_id: aiMove,
-                element_modifier: 1,
-                effect_datas: [{
-                    type: "Hit",
-                    is_accurate: true,
-                    to_self: false,
-                    continue_on_miss: false,
-                    is_critical: false,
-                    damage: aiDamage,
-                    defender_morty_datas: [{
-                        owned_morty_id: ownedMortyId,
-                        hp: playerHpAfter
-                    }]
-                }],
-                attacker_morty_datas: [{
-                    owned_morty_id: wildOwnedMortyId,
-                    owned_attacks: [{
-                        attack_id: aiMove,
-                        pp: 1
-                    }]
-                }]
-            });
-
-            playerHp = playerHpAfter;
-            if (playerHp <= 0) {
-                outcome = "LOSE";
-            }
+            retaliate(battle.growth_actor,aiDamage,playerHpAfter);
 
             deliverCampaignFrame(battle, "battle:turn-result", {
                 battle_id: battleId,
@@ -5274,7 +5302,7 @@ if (battle.battle_type == "PvB") {
 
     }
 
-    if (type==='RUN' || outcome!=='CONTINUE') {
+    if (type==='RUN' || !['CONTINUE','FORCE_SWITCH'].includes(outcome)) {
         finishCampaignBattle(battle,botPayload,false);
     } else {
         clearTimeout(battle.timeoutId);

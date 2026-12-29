@@ -82,7 +82,30 @@ before commit and sends the private result after commit. A failed SQL
 award leaves the turn open for retry within its deadline. Expiry rolls
 back the writes and releases the bot. The tests inject both failures.
 
-This uses existing Node damage and XP formulas. Default switching, item
-use and combat tuning remain open. The separate growth-enabled fallback
+This uses existing Node damage and XP formulas. Default item use
+and combat tuning remain open. The separate growth-enabled fallback
 for unenrolled saves still needs review. No migration or Android UI
 verification accompanies this change.
+
+## Default party switches
+
+With growth disabled, use the [Android switch fields and replacement
+rules documented for wild encounters](node-wild.md). After ready, send
+SWITCH with the outgoing owned_morty_id and the incoming ID in move_id.
+The server checks both against the live party and the locked deck before
+changing the active fighter. A voluntary switch takes one counterattack.
+A knockout with a living teammate keeps the bot reserved and returns
+FORCE_SWITCH. The next ready allows a replacement without a counterattack.
+The active fighter receives the existing victory XP. Deck order is unchanged.
+
+The bot tests cover concurrent switches, stale decks, foreign targets,
+knockouts on attacks and switches, and the recipient of victory XP.
+The Android capture covers the replacement wild encounter. Applying that
+sequence to default trainers is a compatibility decision pending UI testing.
+
+The legacy schema in pocket_mortys.sql allows NULL in Morty XP and
+combat stats. A winning reserve with NULL XP reproduced a minimum BIGINT
+write in MariaDB. The victory calculation now applies the existing
+defaults per missing field, including zero starting XP, 11 attack,
+10 defence and 10 speed. The test checks the saved increment against
+the private award. No historical rows are backfilled.

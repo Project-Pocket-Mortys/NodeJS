@@ -186,3 +186,78 @@ test('expiry after staging both XP awards rolls back AP and releases the bot',as
     assert.equal(spawn.state,'WORLD');
     assert.equal(env.battles.size,0);
 });
+
+async function withBench(hp=20) {
+    await sql("INSERT INTO owned_morties (player_id,owned_morty_id,morty_id,level,hp,hp_stat,attacks_array) "+
+        "VALUES ('p','bench','MortyScruffy',5,?,20,?)",[hp,JSON.stringify([
+            {attack_id:'AttackFlail',position:2,pp:3,pp_stat:require('../lib/attack-ap.json').AttackFlail}
+        ])]);
+    await sql("UPDATE decks SET owned_morty_ids=? WHERE player_id='p'",[JSON.stringify(['lead','bench'])]);
+    await begin();
+}
+const swap=(owned_morty_id='lead',move_id='bench')=>post('battle/move',{type:'SWITCH',owned_morty_id,move_id});
+const bench=async()=> (await sql("SELECT hp,xp FROM owned_morties WHERE owned_morty_id='bench'"))[0];
+
+test('voluntary switch counters the incoming Morty once and a forced replacement takes no hit',async()=>{
+    await withBench(1);
+    assert.equal((await swap()).status,409);
+    await ready();
+    for (const id of ['lead','second','missing']) assert.equal((await swap('lead',id)).status,409);
+    const before=await saved();
+    const results=await Promise.all([swap(),swap()]);
+    assert.equal(results.filter(r=>r.status===200).length,1);
+    const [event]=turns();
+    assert.equal(event.outcome,'FORCE_SWITCH');
+    assert.deepEqual(event.turn_datas.map(t=>t.type),['SWITCH','ATTACK']);
+    assert.equal(event.player_datas.player.active_owned_morty,'bench');
+    assert.deepEqual(event.turn_datas[1].effect_datas[0].defender_morty_datas,[{owned_morty_id:'bench',hp:0}]);
+    assert.equal((await bench()).hp,0);
+    await ready();
+    assert.equal((await swap('bench','lead')).status,200);
+    assert.deepEqual(turns()[1].turn_datas.map(t=>t.type),['SWITCH']);
+    assert.equal(turns()[1].outcome,'CONTINUE');
+    assert.deepEqual(await saved(),before);
+    assert.equal(neighbor.length,0);
+});
+
+test('a reserve replaces a knocked-out lead and earns the victory XP',async()=>{
+    await sql("UPDATE owned_morties SET hp=1 WHERE player_id='p'");
+    await withBench();
+    await ready();
+    assert.equal((await move()).status,200);
+    assert.equal(turns()[0].outcome,'FORCE_SWITCH');
+    const lead=await saved();
+    assert.equal(lead.hp,0);
+    await ready();
+    assert.equal((await move()).status,409);
+    assert.equal((await swap()).status,200);
+    const before=await bench();
+    assert.equal(before.hp,20);
+    await ready();
+    assert.equal((await move()).status,409);
+    assert.equal((await post('battle/move',{type:'ATTACK',owned_morty_id:'bench',move_id:'AttackFlail'})).status,200);
+    assert.equal(turns()[2].outcome,'WIN');
+    assert.equal(turns()[2].player_datas.player.xp_datas[0].owned_morty_id,'bench');
+    const award=turns()[2].player_datas.player.xp_datas[0];
+    assert.ok(award.xp_earned>0);
+    assert.equal(Number((await bench()).xp),Number(before.xp)+award.xp_earned);
+    const [stats]=await sql("SELECT attack_stat,defence_stat,speed_stat FROM owned_morties WHERE owned_morty_id='bench'");
+    assert.deepEqual(stats,{attack_stat:11,defence_stat:10,speed_stat:10});
+    const trainerAward=turns()[2].player_datas.player.player_xp_datas.xp_earned;
+    assert.ok(trainerAward>0);
+    assert.deepEqual(await saved(),{...lead,trainer:lead.trainer+trainerAward});
+    assert.equal(spawn.state,'WORLD');
+});
+
+test('a changed deck rejects the switch without consuming the ready turn',async()=>{
+    await withBench();
+    await ready();
+    await sql("UPDATE decks SET owned_morty_ids=? WHERE player_id='p'",[JSON.stringify(['lead'])]);
+    assert.equal((await swap()).status,409);
+    assert.equal((await bench()).hp,20);
+    assert.equal(turns().length,0);
+    assert.equal(env.battles.get(battle_id).player_active_morty,'lead');
+    await sql("UPDATE decks SET owned_morty_ids=? WHERE player_id='p'",[JSON.stringify(['lead','bench'])]);
+    assert.equal((await swap()).status,200);
+    assert.ok((await bench()).hp<20);
+});
