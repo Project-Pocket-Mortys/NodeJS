@@ -27,7 +27,13 @@ Run `node --test test/challenges.test.js test/trading.test.js` to check both dir
 3. /trading/request-morty takes player_id, owned_morty_id, requested_morty_id, request_variant and is_free_trade alongside the session. /trading/offer-morty takes player_id, offered_morty_id and trade_request_id. A specific request matches species and variant. The any request accepts any variant.
 4. /trading/get-trades shows personal requests and optionally confirmed friends' listings. Only the requester sees all incoming offers. Bidders see their own offers. Participant history returns the same last 20 entries under completed_trades and competed_trades.
 5. /trading/offer-response binds trade_request_id, trade_offer_id and boolean request_accepted to the requester. Success returns [null,null]. Rejection leaves the request open. /trading/cancel-trade takes trade_id and /trading/cancel-trade-offer takes trade_offer_id.
-6. After commit the requester receives trade:offer-submit for submissions and withdrawals. Bidders receive trade:offer-accepted or trade:offer-rejected for decisions, including rejection of outstanding alternatives on closure. These private events carry {}. Refresh the board on reconnect because there is no durable event replay.
+6. After commit a new free listing sends `trade:request-submit` once to each connected accepted friend. This uses the board's friendship query in either direction. Pending contacts and the requester receive nothing. The requester receives trade:offer-submit for submissions and withdrawals. Bidders receive trade:offer-accepted or trade:offer-rejected for decisions, including rejection of outstanding alternatives on closure. These private events carry {}. Refresh the board on reconnect because there is no durable event replay.
+
+## New listing refresh
+
+Android 2.41.0 [trade subscriptions](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/trade-refresh-event-contract.md) bind the request handler at `0x17921cc`. It reloads the recipient's trade data and owned details (mask `0x78`). The empty payload and friend audience are Node policy. The board checks visibility again on read. Original recipients and cancellation notifications remain unknown.
+
+Run `node --test test/trading.test.js` for competing submissions, visibility, rollback and retry. The Android server check with `--trading` waits for the friend's SSE refresh before reading the board and making an offer. This exercises transport independently of the Unity UI.
 
 ## Evidence and limits
 

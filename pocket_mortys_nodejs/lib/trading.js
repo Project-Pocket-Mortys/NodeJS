@@ -146,7 +146,11 @@ async function create(db,actor,body) {
 
 async function change(db,route,body,actor,accounts,staged) {
     const {notify} = staged;
-    if (route==='request-morty') return create(db,actor,body);
+    if (route==='request-morty') {
+        const result = await create(db,actor,body);
+        for (const friend of await board.friends(db,actor.player_id)) notify.set(friend,'trade:request-submit');
+        return result;
+    }
     const response = route==='offer-response';
     const withdraw = route==='cancel-trade-offer';
     const cancel = route==='cancel-trade';

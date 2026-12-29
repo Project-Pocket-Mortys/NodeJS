@@ -126,6 +126,7 @@ async function verifyTrade(db,post,first,second,streams) {
     await release(first,a,200,true);
     const request = await call(first,'trading/request-morty',{player_id:first.player_id,owned_morty_id:a.owned_morty_id,
         requested_morty_id:b.morty_id,request_variant:b.variant,is_free_trade:true});
+    assert.deepEqual(await streams.get(second)('trade:request-submit'),{});
     await release(first,a,409);
     const trade_request_id = request.trade.trade_id;
     const board = await call(second,'trading/get-trades',{use_friends:true});

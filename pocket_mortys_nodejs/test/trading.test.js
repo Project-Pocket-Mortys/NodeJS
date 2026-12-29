@@ -147,6 +147,44 @@ test('offer criteria, active party, battle and withdrawal checks preserve the li
 const board = async (user,use_friends=true)=>(await post('trading/get-trades',{session_id:user.session_id,use_friends})).body;
 const create = extra=>post('trading/request-morty',{session_id:a.session_id,player_id:a.player_id,owned_morty_id:a.key,
     requested_morty_id:'MortyRabbit',request_variant:'Shiny',is_free_trade:true,...extra});
+test('new listing refreshes only accepted friends once after competing requests',async ()=>{
+    await sql('DELETE FROM trades');
+    await sql("UPDATE users SET created_with_ip='192.0.2.1'");
+    const reverse = await account('Back','MortyRabbit');
+    const pending = await account('Wait','MortyRabbit');
+    await sql("UPDATE users SET created_with_ip='192.0.2.2' WHERE player_id=?",[pending.player_id]);
+    const outsider = await account('Other','MortyRabbit');
+    await sql("INSERT INTO friend_list(player_id_a,player_id_b,pending,created,modified) VALUES "+
+        "(?,?,'false',NOW(),NOW()),(?,?,'true',NOW(),NOW())",
+        [reverse.player_id,a.player_id,a.player_id,pending.player_id]);
+    assert.equal((await create({is_free_trade:false})).status,409);
+    assert.deepEqual(events,[]);
+    const results = await Promise.all([create(),create()]);
+    assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
+    assert.deepEqual(events.sort(),[['Back','trade:request-submit',{}],['Second','trade:request-submit',{}]]);
+    const listing = results.find(r=>r.status===200).body.trade;
+    for (const friend of [b,reverse]) assert.deepEqual((await board(friend)).trade_requests,[listing]);
+    for (const other of [pending,outsider]) assert.deepEqual((await board(other)).trade_requests,[]);
+});
+
+test('failed listing commit leaves no refresh or cooldown and permits retry',async t=>{
+    await sql('DELETE FROM trades');
+    const connect = env.pool.getConnection.bind(env.pool);
+    t.mock.method(env.pool,'getConnection',async ()=>{
+        const db = await connect();
+        t.mock.method(db,'commit',async ()=>{
+            await db.rollback();
+            throw new Error('Listing commit failed');
+        },{times:1});
+        return db;
+    },{times:1});
+    assert.equal((await create()).status,500);
+    assert.deepEqual(events,[]);
+    assert.deepEqual((await board(b)).trade_requests,[]);
+    assert.equal((await create()).status,200);
+    assert.deepEqual(events,[['Second','trade:request-submit',{}]]);
+});
+
 test('native free request, board, offer, acceptance and exact completion aliases',async ()=>{
     await sql('DELETE FROM trades');
     const config = await post('trading/config',{premium_trade_cost:0,max_trades:100});
