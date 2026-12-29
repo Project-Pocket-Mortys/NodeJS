@@ -381,7 +381,8 @@ async function main() {
         PM_NODE_BOTS:'campaign-v1',PM_NODE_ARENA:'encounter-v1',PM_NODE_RAID:'asteroid-v1',
         PM_NODE_STORAGE_TUTORIAL:'',PM_NODE_SHINY_POTION:events && checkOnly?'fixtures-v1':'',
         PM_NODE_MOVING:'hunt-v1',PM_NODE_DIMENSIONS:'quests-v1',JWT_SECRET:randomUUID()});
-    runtime.android = {pool:database.pool,port,udpHost,install(app) {
+    runtime.android = {pool:database.pool,port,udpHost,
+        parkTeams:checkOnly && preview ? require('./park-fixture').teams : null,install(app) {
         if (routeApp) app.use((req,res,next)=>{
             const asset = content.files.has(req.path) && req.path.split('/').pop();
             // Only log pinned filenames and server-defined route templates.

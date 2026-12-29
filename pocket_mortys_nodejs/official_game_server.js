@@ -7045,6 +7045,17 @@ app.post('/session/battle-bot', async (req, res) => {
 
 // -------------------- Anatomy Park FTUE1 PvCB --------------------
 app.post('/session/battle-custom-battle', async (req, res) => {
+    if (android?.parkTeams) {
+        const {session_id,battle_config_id} = req.body ?? {};
+        const team = android.parkTeams.get(battle_config_id);
+        if (!team || typeof session_id!=='string' || !session_id) return pmError(res,400,'BAD_REQUEST');
+        try {
+            return res.json(await startEventBattle({park:{session_id,team}}));
+        } catch (error) {
+            if (error instanceof Rejection) return pmError(res,error.status,error.message);
+            return pmError(res,500,'FAILED');
+        }
+    }
     // Match headers from your original PHP script
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -7575,7 +7586,7 @@ app.post('/session/battle-invite/revoke', async (req,res)=>{
 });
 
 async function startEventBattle(options) {
-    const request = options.pit ?? options.raidRequest ?? options.hunt;
+    const request = options.pit ?? options.raidRequest ?? options.hunt ?? options.park;
     const {session_id,is_tutorial} = request;
     const [rows] = await pool.execute('SELECT player_id,room_id FROM users WHERE session_id=? LIMIT 2',[session_id]);
     if (rows.length!==1) throw new Rejection(401,'FAILED');

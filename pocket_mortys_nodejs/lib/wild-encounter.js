@@ -74,8 +74,8 @@ function canReceiveBattle(player,session) {
         typeof stream.sseSend==='function' && (stream.writable?.() ?? true));
 }
 
-async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidRequest,hunt}={}) {
-    const scheduled = pit || raidRequest || hunt;
+async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidRequest,hunt,park}={}) {
+    const scheduled = pit || raidRequest || hunt || park;
     let admission;
     const spawns = bot ? SpawnedBots : SpawnedMorties;
     check(!inBattle(Battles,player) && spawn.state === 'WORLD');
@@ -97,7 +97,15 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
                 spawn.owned_morties = [{morty_id:'MortyGunk'}];
             }
             let enemies,inputs;
-            if (hunt) {
+            if (park) {
+                const [rooms] = await db.execute('SELECT world_id FROM room_ids WHERE room_id=? FOR UPDATE',[room]);
+                check(user.state==='WORLD' && user.level>=require('./dimensions').minimumLevel('6') &&
+                    rooms.length===1 && String(rooms[0].world_id)==='6');
+                Object.assign(spawn,{bot_id:crypto.randomUUID(),level:lead.level,placement:[0,0],owned_morties:park.team});
+                ({enemies,inputs} = botRoster(spawn));
+                enemies.forEach((m,i)=>m.custom_morty_name_localisation_id=park.team[i].custom_morty_name_localisation_id);
+                admission = {kickout:Infinity,response:{success:true}};
+            } else if (hunt) {
                 admission = await moving.admit(db,user,hunt,team);
                 spawn.bot_id = admission.update.shard_id;
                 enemies = [admission.enemy];
@@ -121,7 +129,7 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
                 [battle_id,player,room,bot ? spawn.bot_id : spawn.wild_morty_id,snapshot,JSON.stringify(inputs),snapshot,crypto.randomInt(255)]);
             await db.execute('INSERT INTO wild_effects (battle_id,effects_json) VALUES (?,?)',
                 [battle_id,JSON.stringify(effects.fresh(team))]);
-            for (const species of new Set(raidRequest ? [] : enemies.map(m=>m.morty_id))) {
+            for (const species of new Set(raidRequest || park ? [] : enemies.map(m=>m.morty_id))) {
                 const [dex] = await db.execute('SELECT id FROM mortydex WHERE player_id=? AND morty_id=? FOR UPDATE',
                     [player,species]);
                 check(dex.length <= 1);
@@ -148,17 +156,17 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
                 "WHERE player_id=? AND outcome='ACTIVE' AND updated_at<=NOW()-INTERVAL 181 SECOND AND battle_id<>?",
                 [player,battle_id]);
             check((scheduled || spawns.get(room)?.includes(spawn)) && spawn.state === 'BATTLE');
-            return {battle_id,battle_type:hunt ? 'PvMM' : raidRequest ? 'PvRB' : pit ? 'PvA' : bot ? 'PvB' : 'PvWM',
+            return {battle_id,battle_type:park ? 'PvCB' : hunt ? 'PvMM' : raidRequest ? 'PvRB' : pit ? 'PvA' : bot ? 'PvB' : 'PvWM',
                 meta:pit ? {...admission.response,elo_lose_if_run:10,attacker_win_delta:25,attacker_lose_delta:10,
                     defender_win_delta:0,defender_lose_delta:0} : bot ? {} : {player_id:player,room_id:room,wild_morty_id:spawn.wild_morty_id},
                 player:{...profile,owned_morties:team.map(project),owned_items,tags:[],active_owned_morty:lead.owned_morty_id,
                     move_log:{cooldown:{},count:{},cooldown_next:{ITEM:1},last_move_type:{}},
                     _meta:{session_id:session,isPlayerInDB:true,isControlledByAI:false,isRaidBoss:false}},
-                opponent:{...(hunt ? {morty_id:enemy.morty_id,level:enemy.level,state:'BATTLE',owned_items:[]} :
+                opponent:{...(park ? {type:8,state:'BATTLE',owned_items:[]} : hunt ? {morty_id:enemy.morty_id,level:enemy.level,state:'BATTLE',owned_items:[]} :
                     raidRequest ? {...admission.wire,state:'BATTLE',owned_items:[]} : pit ? {level:lead.level,state:'BATTLE',owned_items:[]} : bot ? {bot_id:spawn.bot_id,level:Math.min(spawn.level,100),state:'BATTLE',
                     placement:{coord:[...spawn.placement]},owned_items:[]} : {}),
                     player_id:bot ? spawn.bot_id : crypto.randomUUID(),
-                    ...(raidRequest || hunt ? {} : {username:bot ? spawn.username : 'AWILDMORTY',
+                    ...(raidRequest || hunt || park ? {} : {username:bot ? spawn.username : 'AWILDMORTY',
                         player_avatar_id:bot ? spawn.player_avatar_id : 'NOAVATAR'}),
                     owned_morties:enemies,active_owned_morty:enemy.owned_morty_id,streak:0,shiny_if_potion:!!spawn.shiny_if_potion,
                     _meta:{isPlayerInDB:false,isControlledByAI:true,isRaidBoss:!!raidRequest}}};
@@ -192,7 +200,9 @@ async function move(pool,session,battle,request,spawn,project) {
         const raiding = battle.battle_type === 'PvRB';
         const hunt = battle.battle_type==='PvMM';
         const special = hunt || raiding;
-        const bot = special || pit || battle.battle_type === 'PvB';
+        const park = battle.battle_type==='PvCB';
+        const earnsProgress = !special && !park;
+        const bot = park || special || pit || battle.battle_type === 'PvB';
         const spawns = bot ? SpawnedBots : SpawnedMorties;
         check(entry && entry.outcome === 'ACTIVE' && entry.turn_number === turn && !entry.captured_row_id &&
             entry.player_id === player_id && entry.room_id === room_id &&
@@ -210,6 +220,7 @@ async function move(pool,session,battle,request,spawn,project) {
             check(Array.isArray(enemies) && enemies.length === original.length && inputs.length === enemies.length);
             for (const [i,m] of original.entries()) {
                 const initial = combat.generate(m.morty_id,m.variant,m.level,inputs[i]);
+                if (park) initial.custom_morty_name_localisation_id = spawn.owned_morties[i].custom_morty_name_localisation_id;
                 check(equal({...initial,owned_morty_id:m.owned_morty_id},m) &&
                     enemies[i].owned_morty_id === m.owned_morty_id);
             }
@@ -330,13 +341,13 @@ async function move(pool,session,battle,request,spawn,project) {
                     outcome = 'WIN';
                     player.rewards = [];
                     player.xp_datas = [];
-                    if (verified && !pit && !special) Object.assign(player,await awardMorty(db,row,active,verified,enemy,!bot,project));
-                    if (bot && !special) {
+                    if (verified && !pit && earnsProgress) Object.assign(player,await awardMorty(db,row,active,verified,enemy,!bot,project));
+                    if (bot && earnsProgress) {
                         check(await awardTrainer(db,user,row,enemy,player));
                         await db.execute('INSERT INTO bot_xp_awards (battle_id,owned_row_id,xp_earned,trainer_xp) VALUES (?,?,?,?)',
                             [battle_id,row.id,player.xp_datas[0]?.xp_earned ?? 0,player.player_xp_datas?.xp_earned ?? 0]);
                         actions.PlayerLevelUp = (player.player_xp_datas?.player_datas[0]?.level ?? user.level)-user.level;
-                    } else if (verified && !special) {
+                    } else if (verified && earnsProgress) {
                         await db.execute('INSERT INTO wild_xp_awards (battle_id,owned_row_id,xp_earned) VALUES (?,?,?)',
                             [battle_id,row.id,player.xp_datas[0].xp_earned]);
                     }
@@ -346,11 +357,11 @@ async function move(pool,session,battle,request,spawn,project) {
         if (type === 'ITEM') actions.UseItemNumber = 1;
         if (outcome === 'CAUGHT') actions.BattleCatchPvWM = 1;
         if (raiding && type!=='RUN' && !forced) await raid.record(db,entry,initialHP,enemy.hp);
-        if (!special && outcome === 'WIN') {
+        if (earnsProgress && outcome === 'WIN') {
             actions[bot ? 'BattleWinPvP' : 'BattleWinPvWM'] = 1;
             actions.MortyLevelUp = (player.xp_datas[0]?.owned_morty_datas.at(-1)?.level ?? row.level)-row.level;
         }
-        if (bot && !special && ['WIN','LOSE'].includes(outcome)) actions.BattleCompletePvP = 1;
+        if (bot && earnsProgress && ['WIN','LOSE'].includes(outcome)) actions.BattleCompletePvP = 1;
         if (hunt) await moving.save(db,user,pass,enemy,player,project,battle.kickout);
         if (pit) await arena.record(db,user,battle,outcome,actions,entry);
         const [saved] = await db.execute('UPDATE wild_encounters SET current_json=?,outcome=?,captured_row_id=?,'+

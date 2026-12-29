@@ -119,3 +119,29 @@ This establishes the selector's comparison given its inputs. Other screens, upst
 From `pocket_mortys_nodejs` run `node --test --test-name-pattern="world selection" test/growth.test.js`. The isolated fixtures start one XP below levels 51 and 100. A bot win adds two XP at level 50 and one at level 99 due to the campaign cap. The tests verify the battle snapshot, rejected replay, persisted XP, fresh login SSE, player details, ownership and seven HTTP room joins per account.
 
 To finish Android verification, use isolated level 51 and 100 accounts. Check the displayed trainer level, select each owned world, confirm the room loads and repeat after reconnecting. Record any failure before changing the advertised maximum or join checks.
+
+## Anatomy Park custom battle research
+
+Android 2.41.0 ARM64, Unity 2022.3.62f2, metadata 31. REA 6.8.0 inspected libil2cpp.so with SHA-256 `ff773be7d3718ee307f6342358268748e8fa2487460e7b3857715478cb8e4326`. Targeted Ghidra 12.1.4 output uses native RVAs below.
+
+| Method | RVA | Observation |
+| --- | --- | --- |
+| AnatomyParkFTUEManager StartFTUEPart3, Part6 and Part8 coroutine MoveNext | 0x163237c, 0x1633498, 0x1634450 | Calls SendInviteCustomBattle with AnatomyParkFTUE1, AnatomyParkFTUE2 and AnatomyParkFTUE3 respectively |
+| NetworkBattleInviteAPI.SendInviteCustomBattle | 0x178bc48 | POST /session/battle-custom-battle uses anonymous type 8 with battle_config_id and session_id. The old Node handler requires dimension_id instead. |
+| SendInviteCustomBattle callback | 0x178d17c | Parses HTTP error state. No roster parsed from HTTP success. |
+| NetworkBattleAPI.BattleStartHandler | 0x1788674 | PvCB selects MPOpponentData, ordinary metadata and opponent type 8. MPBattleOpponent.IsCustomBattle at 0x15747a0 checks 8. |
+| MPOpponentMortyData.SetFromDict | 0x158cb1c | Reads custom_morty_name_localisation_id into member offset 0x60. |
+| MPTextDefs.GetCustomMortyNameFromLocalisationId | 0x1777d34 | Splits on a vertical bar with one space on either side, expects three components and calls GetLocalizedString with page, third component as ID and second as tag. |
+
+The Android 1011 text.assetbundle SHA-256 is `bbe4b3036a907354dd7cad8122c0f557491e3259b6f4f349eda27caa913bc7a8`. UnityPy 1.25.2 found six EN entries in DimensionFTUEQuests (eGooglePage 25), keyed ANATOMYPARK_DIMENSION_FTUE_DISEASEDMORTY1 through 6 with a label property. The inferred syntax is `DimensionFTUEQuests | label | ANATOMYPARK_DIMENSION_FTUE_DISEASEDMORTY1`. These are display labels. The bundle does not establish the species mapping or which labels belong to each battle.
+
+From the PHP reference checkout with the existing Android extraction and method map, run in default WSL. Keep generated output outside tracked files.
+
+```bash
+bash tools/research/rea.sh inspect-artifact .research/android/split_config.arm64_v8a/lib/arm64-v8a/libil2cpp.so --format json
+bash tools/research/ghidra-targeted.sh /tmp/park.json '.*(SendInviteCustomBattle|IsCustomBattle|AnatomyParkFTUEManager|GetCustomMortyNameFromLocalisationId|MPOpponentMortyData.*SetFromDict|BattleStartHandler).*'
+```
+
+From the Node server folder run `node tools/android-server.js --check --shop-preview --events --trading`. Append `--emulator $adb emulator-5616` for the disposable emulator shell transport. Only the shop preview check injects the synthetic park teams during its world 6 visit. Normal server and routed Unity launches retain the previous handler.
+
+The test pairs labels in numerical order with MortyBacterium and MortyMutantFlu at the lead's level. It spends six staged Meeseeks Boxes, rejects capture, stale results and concurrent starts, checks unchanged XP, collection and wallets, and verifies that completion still requires the separate avatar callback. The encounter ledger and regular item-use counters apply. The test supplies no trainer win credit, XP, dex progress or extra payout. These fixtures establish neither original balance nor Unity playback. Before enabling gameplay, resolve team selection, reward policy and durable progression for partially completed visits, then verify native starts, results, retry and the final avatar screen.
