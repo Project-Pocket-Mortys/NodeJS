@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const {randomUUID} = require('node:crypto');
 const {setupServer} = require('./fixture');
 const growth = require('../lib/growth');
-const env = setupServer({growth:true});
+const env = setupServer({growth:true,challenges:true});
 async function query(sql,args=[]) {
     return (await env.pool.execute(sql,args))[0];
 }
@@ -150,6 +150,19 @@ test('verified evolution changes bases, keeps the damage deficit and never reviv
     }
 });
 
+async function assign(kind,...ids) {
+    const [{id:user_id,now}] = await query('SELECT id,UNIX_TIMESTAMP() AS now FROM users LIMIT 1');
+    const ends_at = require('../lib/challenges').periods(now)[kind];
+    for (const template_id of ids) {
+        await env.pool.query('INSERT INTO challenge_assignments SET ?',{user_id,challenge_id:randomUUID(),
+            is_daily:Number(kind==='daily'),ends_at,template_id,
+            ...require('../lib/challenge-boards.json')[kind].templates[template_id]});
+    }
+}
+async function credits() {
+    const rows = await query('SELECT tag,progress FROM challenge_assignments WHERE progress>0');
+    return Object.fromEntries(rows.map(r=>[r.tag,r.progress]));
+}
 async function botFixture() {
     const {session_id,owned_morty_id,events,foreign} = await battleFixture();
     env.battles.clear();
@@ -170,6 +183,7 @@ async function botFixture() {
 }
 test('bot start, rollback, retry and reload keep trainer and Morty progression together',async () => {
     const {move,events,foreign,session_id} = await botFixture();
+    await assign('weekly','ChallengePvPWin','ChallengePvPComplete50','ChallengeLevelPlayer');
     await query("CREATE TRIGGER no_bot BEFORE INSERT ON bot_xp_awards FOR EACH ROW SIGNAL SQLSTATE '45000'");
     try {
         assert.equal((await move()).status,500);
@@ -177,6 +191,7 @@ test('bot start, rollback, retry and reload keep trainer and Morty progression t
         assert.equal((await query('SELECT xp FROM owned_morties'))[0].xp,200);
         assert.deepEqual(events,[]);
         assert.equal((await persistedAttacks())[0].pp,12);
+        assert.deepEqual(await credits(),{});
     } finally { await query('DROP TRIGGER no_bot'); }
     assert.equal((await move()).status,200);
     assert.equal((await move()).status,404);
@@ -192,6 +207,7 @@ test('bot start, rollback, retry and reload keep trainer and Morty progression t
     assert.equal(events[0][1].turn_datas[0].attacker_morty_datas[0].owned_attacks[0].pp,11);
     assert.deepEqual(body.owned_morties,reward.xp_datas[0].owned_morty_datas);
     assert.equal((await query('SELECT * FROM bot_xp_awards')).length,1);
+    assert.deepEqual(await credits(),{BattleCompletePvP:1,BattleWinPvP:1,PlayerLevelUp:1});
 });
 test('bot retreats award neither trainer nor Morty XP',async () => {
     const {move} = await botFixture();
@@ -211,6 +227,7 @@ test('trainer levels saturate and reject inconsistent snapshots',() => {
 test('real wild start and three attacks award only Morty XP',async t => {
     t.mock.method(require('node:crypto'),'randomInt',n => Math.floor(n/2));
     const {session_id,owned_morty_id,events,foreign} = await battleFixture();
+    await assign('daily','ChallengeWildMorty','ChallengePvWMWin10','ChallengeLevelMorty');
     env.battles.clear();
     await query("INSERT INTO room_ids (room_id,world_id,zone_id) VALUES ('test','1','1')");
     const wild_morty_id = randomUUID();
@@ -235,6 +252,7 @@ test('real wild start and three attacks award only Morty XP',async t => {
     assert.equal(win.player_datas.player.player_xp_datas,undefined);
     const [saved] = await query('SELECT xp,hp FROM owned_morties');
     assert.equal(saved.xp,235);
+    assert.deepEqual(await credits(),{WildMorty:1,BattleWinPvWM:1,MortyLevelUp:1});
     assert.equal(saved.hp,9);
     assert.equal(saved.hp,win.player_datas.player.xp_datas[0].owned_morty_datas[0].hp);
     const profile = await post('/session/owned_morties/lock',{session_id});

@@ -300,6 +300,15 @@ async function stream(t,id) {
 test('real SSE replacement survives stale close and only the owner receives the reward',async t => {
     const f = await encounter(t);
     env.world.activeRoomSseConnections.clear();
+    process.env.PM_NODE_CHALLENGES = 'rotate-v1';
+    t.after(()=>{ delete process.env.PM_NODE_CHALLENGES; });
+    const [{id:user_id,now}] = await query('SELECT id,UNIX_TIMESTAMP() AS now FROM users WHERE session_id=?',[session]);
+    for (const template_id of ['ChallengePvWMCatch','ChallengeItemUseNumber3']) {
+        const template = require('../lib/challenge-boards.json').daily.templates[template_id];
+        await env.pool.query('INSERT INTO challenge_assignments SET ?',{user_id,challenge_id:randomUUID(),
+            is_daily:1,ends_at:require('../lib/challenges').periods(now).daily,template_id,
+            ...template,progress:template.target-1});
+    }
     const old = await stream(t,session);
     const current = await stream(t,session);
     const neighbor = await stream(t,other);
@@ -316,7 +325,9 @@ test('real SSE replacement survives stale close and only the owner receives the 
     const turns = current.messages.filter(([name])=>name==='battle:turn-result');
     assert.equal(turns.length,1);
     assert.equal(turns[0][1].outcome,'CAUGHT');
-    assert.doesNotMatch(JSON.stringify(neighbor.messages),/battle:|owned_items|rewards|growth_json|next_roll/);
+    assert.deepEqual(current.messages.filter(([name])=>name==='challenge:complete'),[['challenge:complete',[]]]);
+    assert.equal((await query('SELECT COUNT(*) AS n FROM challenge_assignments WHERE progress=target'))[0].n,2);
+    assert.doesNotMatch(JSON.stringify(neighbor.messages),/challenge:|battle:|owned_items|rewards|growth_json|next_roll/);
 });
 test('disconnect outside a selection window abandons the persisted encounter',async t => {
     const f = await encounter(t);

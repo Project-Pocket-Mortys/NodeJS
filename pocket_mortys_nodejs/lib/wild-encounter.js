@@ -1,4 +1,5 @@
 'use strict';
+const challenges = require('./challenges');
 const crypto = require('node:crypto');
 const {isDeepStrictEqual:equal} = require('node:util');
 const {lockAccount} = require('./shop');
@@ -21,8 +22,9 @@ async function transaction(pool,session,player,room,action) {
         await db.beginTransaction();
         const user = await lockAccount(db,session);
         check(user.player_id === player && user.room_id === room);
-        const result = await action(db,user);
-        await db.commit();
+        const actions = {};
+        const result = await action(db,user,actions);
+        await challenges.commit(db,user,actions);
         return result;
     } catch (error) {
         try { await db.rollback(); } catch { db.destroy(); }
@@ -49,7 +51,8 @@ async function start(pool,session,player,room,spawn,project) {
     // Reserve before awaiting SQL. Release on any failed start.
     spawn.state = 'BATTLE';
     try {
-        const payload = await transaction(pool,session,player,room,async (db,user) => {
+        const payload = await transaction(pool,session,player,room,async (db,user,actions) => {
+            actions.WildMorty = 1;
             const team = await party(db,user);
             const lead = team.find(m => m.hp > 0);
             check(lead);
@@ -106,7 +109,7 @@ async function move(pool,session,battle,request,spawn,project) {
     const {battle_id,player_id,room_id,turn} = battle;
     const {type,owned_morty_id,move_id} = request;
     const other = battle.opponent.player_id;
-    return transaction(pool,session,player_id,room_id,async (db,user) => {
+    return transaction(pool,session,player_id,room_id,async (db,user,actions) => {
         const [[entry]] = await db.execute('SELECT * FROM wild_encounters WHERE battle_id=? FOR UPDATE',[battle_id]);
         check(entry && entry.outcome === 'ACTIVE' && entry.turn_number === turn && !entry.captured_row_id &&
             entry.player_id === player_id && entry.room_id === room_id && entry.spawn_id === spawn.wild_morty_id &&
@@ -214,6 +217,12 @@ async function move(pool,session,battle,request,spawn,project) {
                     }
                 } else if (!active.hp) outcome = reserve ? 'FORCE_SWITCH' : 'LOSE';
             }
+        }
+        if (type === 'ITEM') actions.UseItemNumber = 1;
+        if (outcome === 'CAUGHT') actions.BattleCatchPvWM = 1;
+        if (outcome === 'WIN') {
+            actions.BattleWinPvWM = 1;
+            actions.MortyLevelUp = (player.xp_datas[0]?.owned_morty_datas.at(-1)?.level ?? row.level)-row.level;
         }
         const [saved] = await db.execute('UPDATE wild_encounters SET current_json=?,outcome=?,captured_row_id=?,'+
             'turn_number=turn_number+1,next_roll=? WHERE battle_id=? AND turn_number=? AND outcome=\'ACTIVE\'',

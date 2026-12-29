@@ -1,4 +1,5 @@
 'use strict';
+const challenges = require('./challenges');
 const growth = require('./growth');
 const {spend} = require('./attacks');
 const {lockAccount,Rejection} = require('./shop');
@@ -17,7 +18,7 @@ function trainerStep(user,amount) {
     return {level,xp,xp_lower:threshold(level),xp_upper:threshold(level+1)};
 }
 
-async function resolveAttack(pool,battle,session,active,enemy,project,moveId,won) {
+async function resolveAttack(pool,battle,session,active,enemy,project,moveId,won,lost=false) {
     const db = await pool.getConnection();
     try {
         await db.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
@@ -41,7 +42,7 @@ async function resolveAttack(pool,battle,session,active,enemy,project,moveId,won
         const attacks = inputs ? await spend(db,row,active,moveId) : null;
         if (!inputs && moveId === 'AttackStruggle') throw new Rejection(409,'FAILED');
         if (!won) {
-            await db.commit();
+            await challenges.commit(db,user,!wild && lost && inputs ? {BattleCompletePvP:1} : {});
             return {attacks};
         }
         const result = {xp_datas:[],attacks_to_learn:[]};
@@ -76,7 +77,11 @@ async function resolveAttack(pool,battle,session,active,enemy,project,moveId,won
             await db.execute('INSERT INTO bot_xp_awards (battle_id,owned_row_id,xp_earned,trainer_xp) VALUES (?,?,?,?)',
                 [battle.battle_id,row.id,amount,result.player_xp_datas?.xp_earned ?? 0]);
         }
-        await db.commit();
+        await challenges.commit(db,user,wild ? {} : {
+            BattleCompletePvP:1,BattleWinPvP:1,
+            PlayerLevelUp:(result.player_xp_datas?.player_datas[0]?.level ?? user.level)-user.level,
+            MortyLevelUp:(result.xp_datas[0]?.owned_morty_datas.at(-1)?.level ?? row.level)-row.level
+        });
         return {reward:result,attacks};
     } catch (err) {
         try { await db.rollback(); } catch { db.destroy(); }

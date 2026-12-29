@@ -13,6 +13,7 @@ const {livePlayerPositions, activeSseConnections, activeRoomSseConnections, Spaw
 const wild = require('./lib/wild-encounter');
 const {resolveAttack} = require('./lib/battle-xp');
 const {installAttacks,slots} = require('./lib/attacks');
+const challenges = require('./lib/challenges');
 const growth = require('./lib/growth');
 const {installEvolution, reserveParty, reserveWriter, inBattle} = require('./lib/evolution');
 
@@ -1536,7 +1537,7 @@ app.post('/session/player-details', async (req, res) => {
             coins: parseInt(user.coins),
             coupons: parseInt(user.coupons),
             permits: parseInt(user.permits),
-            challenge_reward: false,
+            challenge_reward: await challenges.available(pool,user.id),
             owned_morties: ownedMorties,
 			morty_slots: user.morty_slots,
             active_deck_id: parseInt(user.active_deck_id),
@@ -5355,7 +5356,7 @@ if (battle.battle_type == "PvB") {
         const enemy = botTeam.find(m => m.owned_morty_id === wildOwnedMortyId);
         const resolved = growth.enabled() ? await resolveAttack(pool,battle,sessionId,
             {...battle.growth_actor,hp:playerHp},enemy,projectOwnedMorty,moveId,
-            enemyHpAfter === 0 && !nextBotMorty) : {};
+            enemyHpAfter === 0 && !nextBotMorty,enemyHpAfter > 0 && playerHpAfter === 0) : {};
         campaignReward = resolved.reward;
 
         // Step 1: Push Player Turn
@@ -6297,6 +6298,7 @@ app.post('/session/dispense-item', async (req, res) => {
 });
 
 
+challenges.install(app,pool,sendPrivateSSE);
 app.post('/session/challenge/list', async (req, res) => {
     res.setHeader('X-Powered-By', 'Express');
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -9352,6 +9354,8 @@ app.post('/session/recipe/use', async (req, res) => {
         // ---------------------------------------------------------
 
         await connection.beginTransaction();
+        const craftUser = challenges.enabled() ? await lockAccount(connection,session_id) : null;
+        if (craftUser && craftUser.player_id !== player_id) throw new Rejection(401,'FAILED');
 
         // ---------------------------------------------------------
         // Lock the player's required inventory rows
@@ -9521,7 +9525,7 @@ app.post('/session/recipe/use', async (req, res) => {
         // Commit everything
         // ---------------------------------------------------------
 
-        await connection.commit();
+        await challenges.commit(connection,craftUser,{Craft:1});
 
         // ---------------------------------------------------------
         // Return response

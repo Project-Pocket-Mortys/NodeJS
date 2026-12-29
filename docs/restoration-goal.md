@@ -19,3 +19,4 @@ Preserve ConspiracyRick's working features, Node-specific functionality and attr
 See [Node evolution](node-evolution.md) for the catalog, transaction tests and remaining Android checks.
 See [Node growth](node-growth.md) for starter, evolution, wild and trainer progression checks.
 See [wild effects and capture](node-wild.md) and [party items](node-items.md) for combat verification and remaining emulator checks.
+See [Node challenges](node-challenges.md) for board eligibility, progression and reward verification.

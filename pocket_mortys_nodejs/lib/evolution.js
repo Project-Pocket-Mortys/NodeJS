@@ -1,4 +1,5 @@
 'use strict';
+const challenges = require('./challenges');
 
 const { randomUUID } = require('node:crypto');
 const { lockAccount, Rejection } = require('./shop');
@@ -133,7 +134,7 @@ async function absorb(db, user, targetId, donorIds, project) {
     return result;
 }
 
-function accountAction(pool, action, {unauthorized = 'SESSION_ID_INVALID',failure = 'FAILED'} = {}) {
+function accountAction(pool, action, {unauthorized = 'SESSION_ID_INVALID',failure = 'FAILED',progress = () => ({})} = {}) {
     return async (req,res) => {
         res.set('Access-Control-Allow-Origin','*');
         const fields = req.body ?? {};
@@ -147,7 +148,7 @@ function accountAction(pool, action, {unauthorized = 'SESSION_ID_INVALID',failur
             const user = await lockAccount(db,session_id);
             release = reserveWriter(user.player_id);
             const result = await action(db,user,fields);
-            await db.commit();
+            await challenges.commit(db,user,progress(result));
             return res.json(result);
         } catch (err) {
             if (db) {
@@ -172,7 +173,7 @@ function installEvolution(app,pool,battles,project,projectLockProfile) {
         requireValid(Array.isArray(ids) && ids.length && ids.every(text),'ABSORB_OWNED_MORTY_IDS_INVALID',400);
         requireValid(user.state !== 'BATTLE' && !inBattle(battles,user.player_id));
         return absorb(db,user,owned_morty_id,[...new Set(ids)],project);
-    }));
+    },{progress:result => result.created ? {EvolveMorty:1} : {}}));
 
     app.post('/session/owned_morties/lock', accountAction(pool, async (db,user,fields) => {
         const {player_id,owned_morty_id,is_locked} = fields;

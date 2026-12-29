@@ -112,7 +112,7 @@ function installItems(app,pool,battles,project) {
         const {effect_value,stock} = await apply(db,row,item_id,target);
         return {owned_morty_id,item_id,is_success:true,effect_value,owned_morties:[{...target,...flags(target)}],
             owned_items:[stock],attacks_to_learn:[]};
-    },{unauthorized:'FAILED'});
+    },{unauthorized:'FAILED',progress:() => ({UseItemNumber:1})});
     app.post('/session/use-item',(req,res) => {
         const {session_id,owned_morty_id,item_id} = req.body ?? {};
         if (![session_id,owned_morty_id].every(id => typeof id === 'string' && id.trim() === id && id) ||
