@@ -1,5 +1,5 @@
 'use strict';
-const {parseDeckArray,maxPartySize} = require('./party');
+const {parseDeckArray,maxPartySize,requireBattleParty} = require('./party');
 const {Rejection} = require('./account');
 const {slots} = require('./attacks');
 const growth = require('./growth');
@@ -20,6 +20,12 @@ async function party(db,user) {
     return ids.map(id => members.get(id));
 }
 
+async function admissionParty(db,user) {
+    const team = await party(db,user);
+    await requireBattleParty(db,team);
+    return team;
+}
+
 // Entry and switches must agree on whether the locked fighter can take a turn.
 async function validateFighter(db,fighter) {
     check(fighter && fighter.hp<=fighter.hp_stat && fighter.level>=1 && fighter.level<=100 &&
@@ -31,4 +37,4 @@ async function validateFighter(db,fighter) {
     return inputs;
 }
 
-module.exports = {party,validateFighter};
+module.exports = {party,admissionParty,validateFighter};

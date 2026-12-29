@@ -105,3 +105,26 @@ from the server directory. Six cases cover both accounts, stale active
 and inactive slots, and outgoing case variants. Each retries after an
 HTTP deck repair, checks one private acceptance event and one completion
 record, and compares the transferred growth inputs with their originals.
+
+## Battle eligibility for listed Mortys
+
+An older deck can already contain a fighter reserved for trade. An account
+with no deck can also select its first owned Morty through the default
+battle fallback. Node checks the entire party against stored trade locks,
+open requests and offers before starting a battle. Ordinary favorites
+remain eligible. This extends the existing deck editor policy to battle
+entry. It is a Node save compatibility rule.
+
+The default wild, room bot and friend paths use the same party reader.
+Campaign battles and new Moving Mortys pass purchases check the party
+inside the account transaction before payment. Rejection leaves the deck,
+listing, inventory and balance intact. The player can withdraw the listing
+or offer, or select a different team. The server never removes a stored
+lock automatically.
+
+Run `node --test --test-name-pattern="battle party refuses|listed fallback" test/trading.test.js test/legacy-capture.test.js`.
+Nine HTTP cases cover campaign wild, default bot and Fight Pit entry
+with a listing, an offer or a stored lock. Each retries after clearing the
+reservation. A baseline capture case withdraws the listing for the
+fallback lead and verifies that the catch uses one chip, enters storage
+and leaves the missing deck unchanged.

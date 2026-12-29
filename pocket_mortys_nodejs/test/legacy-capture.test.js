@@ -1333,3 +1333,25 @@ test('default ready capture survives rejected room transfers without a public de
     assert.equal(await stock(),1);
     assert.equal((await post('leave-room')).status,200);
 });
+
+test('a listed fallback lead cannot start a default capture until withdrawn',async t=>{
+    assert.equal((await move({type:'RUN'})).status,200);
+    await sql('DELETE FROM decks');
+    frames.length=0;
+    await sql("INSERT INTO trades(trade_id,player_id,morty_trade_id) VALUES ('fallback','p','lead')");
+    try {
+        assert.equal((await wildStart()).status,409);
+        assert.deepEqual(frames,[]);
+        assert.equal(env.battles.size,0);
+        assert.equal(await stock(),2);
+    } finally { await sql("DELETE FROM trades WHERE trade_id='fallback'"); }
+    assert.equal((await wildStart()).status,200);
+    battle_id=frames.find(([name])=>name==='battle:start')[1].battle_id;
+    assert.equal((await ready()).status,200);
+    t.mock.method(Math,'random',()=>0);
+    assert.equal((await move()).status,200);
+    assert.equal(turns()[0].outcome,'CAUGHT');
+    assert.equal(await stock(),1);
+    assert.deepEqual(await sql('SELECT * FROM decks'),[]);
+    assert.equal((await sql('SELECT id FROM owned_morties')).length,2);
+});

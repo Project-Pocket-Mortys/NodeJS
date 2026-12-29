@@ -629,3 +629,51 @@ test('trade deck integrity for '+recipient+' with '+damage,async()=>{
     assert.equal((await sql('SELECT * FROM completed_trades')).length,1);
     assert.deepEqual(events.slice(count),[['Second','trade:offer-accepted',{}]]);
 });
+
+for (const mode of ['wild','bot','pit']) for (const reservation of ['request','offer','stored'])
+test('battle party refuses a reserved '+reservation+' in '+mode+' until released',async t=>{
+    const actor=reservation==='request'?a:b;
+    const {session_id,player_id}=actor;
+    const key=reservation==='offer'?(await offer()).body.offer.trade_offer_id:null;
+    if (reservation==='stored') await sql("UPDATE owned_morties SET is_trading_locked='true' WHERE id=?",[actor.id]);
+    const room=randomUUID(), id=randomUUID();
+    await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES (?,'1','1')",[room]);
+    await sql("UPDATE users SET room_id=?,state='WORLD',active_deck_id=1 WHERE player_id=?",[room,player_id]);
+    env.world.livePlayerPositions.set(player_id,{roomId:room,x:2,y:2});
+    let start;
+    if (mode==='wild') {
+        env.world.SpawnedMorties.set(room,[{wild_morty_id:id,state:'WORLD',morty_id:'MortyScruffy',placement:[2,2]}]);
+        start=()=>post('session/battle-wild-morty',{session_id,wild_morty_id:id});
+    } else if (mode==='bot') {
+        env.world.SpawnedBots.set(room,[{bot_id:id,state:'WORLD',placement:[2,2],level:5,username:'Bot',
+            player_avatar_id:'AvatarRickDefault',owned_morties:[
+                {owned_morty_id:randomUUID(),morty_id:'MortyDefault',level:5,hp:20}
+            ]}]);
+        start=()=>post('session/battle-bot',{session_id,bot_id:id});
+    } else {
+        process.env.PM_NODE_ARENA='encounter-v1';
+        t.after(()=>{delete process.env.PM_NODE_ARENA;});
+        const now=await require('../lib/arena').clock(env.pool);
+        await sql('INSERT INTO pit_events SET ?',{event_id:id,visible_at:now-20000,starts_at:now-10000,
+            closes_at:now+60000,kickout_at:now+90000,rewards_at:now+120000,ends_at:now+180000});
+        start=()=>post('arena/battle/bot',{session_id,event_id:id,use_energy:true,is_tutorial:false});
+    }
+    const before=await snapshot(), count=events.length;
+    assert.equal((await start()).status,409);
+    assert.deepEqual(await snapshot(),before);
+    assert.equal(events.length,count);
+    assert.equal(env.battles.size,0);
+    assert.deepEqual(await sql('SELECT * FROM wild_encounters'),[]);
+    if (mode==='pit') assert.deepEqual(await sql('SELECT energy FROM pit_players WHERE event_id=?',[id]),[]);
+    if (reservation==='stored') await sql("UPDATE owned_morties SET is_trading_locked='false' WHERE id=?",[actor.id]);
+    else {
+        const cancel=key?'cancel-trade-offer':'cancel-trade';
+        const fields=key?{trade_offer_id:key}:{trade_id:parent};
+        assert.equal((await post('trading/'+cancel,fields,{cookie:actor.cookie})).status,200);
+    }
+    assert.equal((await start()).status,200);
+    const {battle_id,player}=events.find(([,name])=>name==='battle:start')[2];
+    assert.equal(player.active_owned_morty,actor.key);
+    if (mode==='pit') assert.deepEqual(await sql('SELECT energy FROM pit_players WHERE event_id=?',[id]),[{energy:4}]);
+    assert.equal((await post('session/battle/move',{session_id,battle_id,type:'RUN',owned_morty_id:actor.key})).status,200);
+});

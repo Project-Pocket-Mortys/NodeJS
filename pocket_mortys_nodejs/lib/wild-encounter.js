@@ -1,7 +1,7 @@
 'use strict';
 const mortyReward = require('./morty-reward');
 const {partyRows} = require('./party');
-const {party,validateFighter} = require('./campaign-party');
+const {party,admissionParty,validateFighter} = require('./campaign-party');
 const moving = require('./moving');
 const windows = require('./encounter-windows');
 const dimensions = require('./dimensions');
@@ -128,7 +128,7 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
             else {
                 legacyTrainer = !await trainerEnrolled(db,user,!raidRequest && !hunt && !park);
             }
-            const team = await party(db,user);
+            const team = await admissionParty(db,user);
             admittedRows = partyRows(team);
             const lead = team.find(m => m.hp > 0);
             check(lead);

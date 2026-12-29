@@ -1,6 +1,6 @@
 'use strict';
 const {checkEventParty} = require('./encounter-windows');
-const {parseDeckArray} = require('./party');
+const {parseDeckArray,tradeLocked:locked,requireUnreserved} = require('./party');
 const {readReceipt} = require('./commit-receipt');
 const challenges = require('./challenges');
 
@@ -36,7 +36,6 @@ function inBattle(battles, player) {
 }
 
 const text = value => typeof value === 'string' && value.trim() === value && value.length > 0;
-const locked = value => ![null, false, 0, '0', 'false', ''].includes(value);
 const assigned = row => !!row.fight_pit_id && row.fight_pit_id !== 'null';
 const variants = new Set(['Normal','Shiny','Pulsing']);
 
@@ -64,12 +63,6 @@ async function checkDeckReferences(db,groups,outgoing,incoming) {
     const [conflicts] = await db.query('SELECT id FROM owned_morties WHERE owned_morty_id IN (?) '+
         'AND owned_morty_id IN (?) LIMIT 1',[affected,[...retained]]);
     requireValid(!conflicts.length);
-}
-
-async function requireUnreserved(db,requested) {
-    const [listings] = await db.query('SELECT id FROM trades WHERE morty_trade_id IN (?) LIMIT 1 FOR UPDATE',[requested]);
-    const [offers] = await db.query('SELECT id FROM trade_offers WHERE morty_offer_id IN (?) LIMIT 1 FOR UPDATE',[requested]);
-    requireValid(!listings.length && !offers.length);
 }
 
 async function markCaught(db, player, species) {

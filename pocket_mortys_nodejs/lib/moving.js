@@ -8,7 +8,7 @@ const challenges = require('./challenges');
 const {readReceipt} = require('./commit-receipt');
 const {generate,check} = require('./wild-combat');
 const growth = require('./growth');
-const {party,validateFighter} = require('./campaign-party');
+const {admissionParty,validateFighter} = require('./campaign-party');
 const storeMorty = require('./store-morty');
 const tiles = require('./moving-tiles.json');
 const enabled = ()=>process.env.PM_NODE_GROWTH==='campaign-v1' && process.env.PM_NODE_MOVING==='hunt-v1';
@@ -84,7 +84,7 @@ async function purchase(db,user,body,busy,actions) {
         if (user.state!=='WORLD' || busy(user.player_id)) fail('UNKNOWN');
         const encounters = await require('./encounter-windows').recent(db,user.player_id);
         if (encounters.some(row=>row.owner!==user.id || !row.expired)) fail('PLAYER_ALREADY_IN_EVENT');
-        const team = await party(db,user);
+        const team = await admissionParty(db,user);
         await validateFighter(db,team.find(m=>m.hp>0));
         const id = event.reward_morty_id;
         const species = require('./growth.json')[id];

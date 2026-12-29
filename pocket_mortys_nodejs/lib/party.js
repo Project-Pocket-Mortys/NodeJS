@@ -1,4 +1,20 @@
 'use strict';
+const {Rejection} = require('./account');
+
+const tradeLocked = value => ![null, false, 0, '0', 'false', ''].includes(value);
+
+async function requireUnreserved(db,requested) {
+    const [listings] = await db.query('SELECT id FROM trades WHERE morty_trade_id IN (?) LIMIT 1 FOR UPDATE',[requested]);
+    const [offers] = await db.query('SELECT id FROM trade_offers WHERE morty_offer_id IN (?) LIMIT 1 FOR UPDATE',[requested]);
+    if (listings.length || offers.length) throw new Rejection(409,'FAILED');
+}
+
+// A stale saved slot or an older account's first-owned fallback can
+// bypass the deck editor. Check the entire roster before reserving it.
+async function requireBattleParty(db,team) {
+    if (team.some(m=>tradeLocked(m.is_trading_locked))) throw new Rejection(409,'FAILED');
+    await requireUnreserved(db,team.map(m=>m.owned_morty_id));
+}
 
 // Some legacy TEXT columns hold one extra JSON string layer, sometimes
 // without its outer quotes. Decode one layer only. Never split IDs for writes.
@@ -51,7 +67,6 @@ function partyRows(team) {
 
 // Default wild and trainer battles must expose the same order as the saved deck.
 async function legacyBattleParty(db,playerId,deckId,{allowFallback=true}={}) {
-    const {Rejection} = require('./account');
     const [decks] = await db.execute(
         'SELECT owned_morty_ids,id,player_id FROM decks WHERE player_id=? AND deck_id=? LIMIT 2',[playerId,deckId ?? 0]);
     if (decks.length>1 || (decks.length && decks[0].player_id!==playerId)) throw new Rejection(409,'FAILED');
@@ -69,6 +84,7 @@ async function legacyBattleParty(db,playerId,deckId,{allowFallback=true}={}) {
         throw new Rejection(409,'FAILED');
     }
     const team = ids.length ? ids.map(id=>members.get(id)) : rows;
+    await requireBattleParty(db,team);
     const lead = team.find(m=>m.hp>0);
     if (!lead) throw new Rejection(409,'FAILED');
     // Keep database identities private. A fallback lead does not prove deck membership.
@@ -76,4 +92,4 @@ async function legacyBattleParty(db,playerId,deckId,{allowFallback=true}={}) {
     return {team,activeOwnedMorty:lead.owned_morty_id,captureDeck,partyRows:partyRows(team)};
 }
 
-module.exports = {maxPartySize, parseIdList, activeParty, parseDeckArray, partyRows, legacyBattleParty};
+module.exports = {tradeLocked,requireUnreserved,requireBattleParty,maxPartySize, parseIdList, activeParty, parseDeckArray, partyRows, legacyBattleParty};
