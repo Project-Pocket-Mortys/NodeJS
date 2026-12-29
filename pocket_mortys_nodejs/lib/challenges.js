@@ -17,7 +17,7 @@ function periods(now) {
     return {daily:(day+1)*86400,weekly:(day+7-(weekday+6)%7)*86400};
 }
 
-function draw(player,kind,end,enrolled,level) {
+function draw(player,kind,end,enrolled,level,pit=false) {
     const {templates,limit} = catalog[kind];
     const seed = [player,kind,new Date(end*1000).toISOString().slice(0,19).replace('T',' ')].join('|');
     const ranked = Object.keys(templates).map(id => [id,createHash('sha256').update(seed+'|'+id).digest('hex')])
@@ -27,6 +27,8 @@ function draw(player,kind,end,enrolled,level) {
         const t = templates[id];
         if (t.tag === 'PlayerLevelUp') {
             if (!enrolled || !(level >= 1 && level <= 95)) continue;
+        } else if (['BattleCompleteArena','BattleWinArena'].includes(t.tag)) {
+            if (!pit) continue;
         } else if (!supported.has(t.tag)) continue;
         if (!enrolled && ['BattleCompletePvP','BattleWinPvP'].includes(t.tag)) continue;
         if (!chosen.has(t.tag)) chosen.set(t.tag,{template_id:id,...t});
@@ -45,7 +47,7 @@ async function boards(db,user) {
     const now = await timestamp(db);
     const [rows] = await db.execute('SELECT * FROM challenge_assignments WHERE user_id=? AND ends_at>? FOR UPDATE',
         [user.id,now]);
-    let enrolled;
+    let enrolled,pit;
     for (const [kind,end] of Object.entries(periods(now))) {
         const daily = Number(kind==='daily');
         if (rows.some(row=>row.is_daily===daily && row.ends_at===end)) continue;
@@ -53,8 +55,9 @@ async function boards(db,user) {
             const [receipts] = await db.execute('SELECT 1 FROM trainer_growth WHERE user_id=? AND player_id=?',
                 [user.id,user.player_id]);
             enrolled = receipts.length === 1;
+            pit = enrolled && await require('./arena').playable(db);
         }
-        for (const template of draw(user.player_id,kind,end,enrolled,user.level)) {
+        for (const template of draw(user.player_id,kind,end,enrolled,user.level,pit)) {
             const row = {...template,user_id:user.id,challenge_id:randomUUID(),is_daily:daily,ends_at:end,
                 progress:0,claimed_at:null};
             await db.query('INSERT INTO challenge_assignments SET ?',[row]);
@@ -107,27 +110,7 @@ async function grant(db,user,row) {
     const template = catalog[row.is_daily?'daily':'weekly'].templates[row.template_id];
     check(template && template.tag === row.tag && template.target === row.target &&
         template.reward_type === type && template.reward_amount === amount && template.reward_id === item_id);
-    const result = {type,amount,amount_received:amount};
-    if (type === 'ITEM') {
-        const [stock] = await db.execute('SELECT id,player_id,item_id,quantity FROM owned_items '+
-            'WHERE player_id=? AND item_id=? LIMIT 2 FOR UPDATE',[user.player_id,item_id]);
-        const item = stock[0];
-        check(!item || (stock.length === 1 && item.player_id === user.player_id && item.item_id === item_id &&
-            Number.isInteger(item.quantity) && item.quantity >= 0));
-        const quantity = (item?.quantity ?? 0)+amount;
-        check(quantity <= 10);
-        if (item) await db.execute('UPDATE owned_items SET quantity=? WHERE id=?',[quantity,item.id]);
-        else await db.execute('INSERT INTO owned_items (player_id,item_id,quantity) VALUES (?,?,?)',
-            [user.player_id,item_id,quantity]);
-        return {...result,item_id,quantity};
-    }
-    check(type === 'COIN' || type === 'COUPON');
-    const column = type === 'COIN' ? 'coins' : 'coupons';
-    const balance = user[column];
-    check(Number.isInteger(balance) && balance >= 0 && balance <= 2147483647-amount);
-    const quantity = balance+amount;
-    await db.execute('UPDATE users SET '+column+'=? WHERE id=?',[quantity,user.id]);
-    return {...result,quantity};
+    return require('./grant')(db,user,type,amount,item_id);
 }
 
 async function claim(db,user,id) {

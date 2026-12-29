@@ -1,0 +1,265 @@
+'use strict';
+const {test,beforeEach} = require('node:test');
+const assert = require('node:assert/strict');
+const {randomUUID} = require('node:crypto');
+const arena = require('../lib/arena');
+const env = require('./fixture').setupServer({growth:true,challenges:true});
+process.env.PM_NODE_ARENA = 'encounter-v1';
+const sql = async (...args)=>(await env.pool.query(...args))[0];
+let session_id,player_id,event_id,owned_morty_id,events,foreign,now;
+async function post(path,fields={}) {
+    const r = await fetch(env.origin+path,{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({session_id,event_id,...fields})});
+    return {status:r.status,body:await r.json()};
+}
+const enter = (use_energy=true,is_tutorial=false)=>post('/arena/battle/bot',{use_energy,is_tutorial});
+const energy = async ()=>(await post('/arena/energy/fetch')).body.energy_amount;
+const last = name=>events.filter(e=>e[0]===name).at(-1)?.[1];
+const move = (type='RUN',move_id)=>post('/session/battle/move',{battle_id:last('battle:start').battle_id,type,owned_morty_id,move_id});
+const ready = ()=>post('/session/battle/ready',{battle_id:last('battle:start').battle_id});
+beforeEach(async ()=>{
+    for (const b of env.battles.values()) clearTimeout(b.timeoutId);
+    for (const map of Object.values(env.world)) map.clear();
+    for (const table of ['pit_matches','pit_players','pit_events','wild_encounters','bot_xp_awards','room_ids',
+        'owned_items','owned_morties','decks','mortydex','owned_avatars','users']) await sql('DELETE FROM '+table);
+    session_id = randomUUID();
+    event_id = randomUUID();
+    assert.equal((await post('/user/register',{username:'TestPit',player_avatar_ids:['AvatarRickDefault']})).status,200);
+    [{player_id,owned_morty_id}] = await sql('SELECT player_id,owned_morty_id FROM owned_morties');
+    await sql("UPDATE users SET session_id=?,room_id='pit',state='WORLD',coupons=3,coins=0",[session_id]);
+    await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('pit','1','1')");
+    now = await arena.clock(env.pool);
+    await sql('INSERT INTO pit_events SET ?',{event_id,visible_at:now-20000,starts_at:now-10000,closes_at:now+60000,
+        kickout_at:now+90000,rewards_at:now+120000,ends_at:now+180000});
+    events = [];
+    foreign = [];
+    env.world.activeSseConnections.set(player_id,(name,data)=>events.push([name,JSON.parse(data)]));
+    env.world.activeSseConnections.set('other',name=>foreign.push(name));
+});
+
+test('phase boundaries, authentication, maintenance and energy catch-up',async ()=>{
+    const [event] = await sql('SELECT * FROM pit_events');
+    assert.deepEqual([event.visible_at,event.starts_at,event.closes_at,event.kickout_at,event.rewards_at,event.ends_at]
+        .map(at=>arena.wire(event,at).current_phase),['NOT_STARTED','ACTIVE','GRACE_NO_NEW_BATTLES','GRACE_KICKOUT','COOLDOWN','ENDED']);
+    assert.equal((await post('/arena/events/list',{session_id:'unknown'})).status,401);
+    assert.equal((await post('/arena/events/list')).body.events[0].current_phase,'ACTIVE');
+    assert.equal((await post('/arena/rewards/list')).body.rewards.length,48);
+    assert.equal((await enter(1)).status,400);
+    await sql('UPDATE pit_events SET maintenance=1');
+    assert.equal((await enter()).body.error.code,'ARENA_MAINTENANCE');
+    assert.equal(await energy(),5);
+    await sql('UPDATE pit_players SET energy=0,due=?',[now-1800000]);
+    assert.equal(await energy(),2);
+    assert.equal((await sql('SELECT due FROM pit_players'))[0].due,now+1800000);
+    assert.equal((await enter(false)).status,409);
+});
+
+test('concurrent admission, one free tutorial, retreat and timed abandonment',async ()=>{
+    const replies = await Promise.all([enter(true,true),enter(true,true)]);
+    assert.deepEqual(replies.map(r=>r.status).sort(),[200,409]);
+    assert.equal(replies.find(r=>r.status===200).body.used_energy,false);
+    assert.equal(await energy(),5);
+    const start = last('battle:start');
+    assert.equal(start.battle_type,'PvA');
+    assert.equal(start.opponent.owned_morties[0].morty_id,'MortyGunk');
+    assert.ok(!('coupons' in start.player));
+    assert.equal((await move()).status,200);
+    assert.equal((await enter(true,true)).body.energy,4);
+    const b = env.battles.get(last('battle:start').battle_id);
+    b.readyBy = Date.now()-1;
+    assert.equal((await move()).status,409);
+    assert.equal(last('battle:turn-result').outcome,'ABANDONED');
+    assert.equal(await energy(),4);
+    assert.deepEqual(await sql('SELECT score_after FROM pit_matches ORDER BY score_after'),[{score_after:null},{score_after:0}]);
+    assert.deepEqual(foreign,[]);
+});
+
+test('coupon tutorial, insufficient funds, stale choice and admission rollback',async ()=>{
+    assert.equal((await enter(false)).status,409);
+    assert.equal(await energy(),5);
+    await sql('UPDATE pit_players SET energy=0,due=?',[now+1800000]);
+    assert.equal((await enter()).body.error.code,'NOT_ENOUGH_ENERGY');
+    await sql("CREATE TRIGGER fail_match BEFORE INSERT ON pit_matches FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try {
+        assert.equal((await enter(false,true)).status,500);
+        assert.equal((await sql('SELECT coupons FROM users'))[0].coupons,3);
+        assert.equal(env.battles.size,0);
+        assert.equal(last('battle:start'),undefined);
+    } finally { await sql('DROP TRIGGER fail_match'); }
+    assert.equal((await enter(false,true)).status,200);
+    assert.equal((await move()).status,200);
+    assert.equal((await sql('SELECT coupons FROM users'))[0].coupons,1);
+    assert.equal((await enter(false)).body.error.code,'NOT_ENOUGH_COUPONS');
+    await sql('UPDATE pit_players SET energy=1');
+    assert.equal((await enter(true,true)).body.energy,0);
+    assert.equal((await move()).status,200);
+});
+
+test('real win during grace, trainer XP, standings, atomic full tier and duplicate-safe claims',async ()=>{
+    await sql("DELETE FROM owned_items");
+    await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemMrMeeseek',1)",[player_id]);
+    assert.equal((await enter()).status,200);
+    assert.equal((await ready()).status,200);
+    assert.equal((await move('ITEM','ItemMortyChip')).status,409);
+    await sql('UPDATE pit_events SET closes_at=?',[now-1]);
+    assert.equal((await move('ITEM','ItemMrMeeseek')).status,200);
+    assert.equal(last('battle:turn-result').outcome,'WIN');
+    assert.equal((await sql('SELECT xp FROM users'))[0].xp>0,true);
+    assert.equal((await sql('SELECT xp FROM owned_morties'))[0].xp,125);
+    assert.equal((await move()).status,404);
+    assert.equal((await enter()).body.error.code,'ARENA_NOT_ACTIVE');
+    const [row] = (await post('/arena/scores/list')).body.results;
+    assert.deepEqual([row.score,row.rank_id,row.streak,row.is_player],[25,1,1,true]);
+    const claim = ()=>post('/arena/rewards/claim');
+    assert.equal((await claim()).body.error.code,'NO_REWARDS_PENDING');
+    await sql('UPDATE pit_events SET kickout_at=?,rewards_at=?',[now,now]);
+    const pending = async ()=>(await post('/arena/rewards/pending/list')).body.result;
+    assert.equal((await pending())[0].rank,1);
+    await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemMegaSeedLevelUp',10)",[player_id]);
+    assert.equal((await claim()).status,409);
+    assert.equal((await sql('SELECT * FROM owned_items')).length,2);
+    assert.equal((await pending()).length,1);
+    await sql("UPDATE owned_items SET quantity=0 WHERE item_id='ItemMegaSeedLevelUp'");
+    const replies = await Promise.all([claim(),claim()]);
+    assert.deepEqual(replies.map(r=>r.status).sort(),[200,409]);
+    assert.equal(replies.find(r=>r.status===200).body.result.length,6);
+    assert.equal(replies.find(r=>r.status===409).body.error.code,'ALREADY_CLAIMED');
+    assert.equal((await sql('SELECT coins FROM users'))[0].coins,12500);
+    assert.deepEqual(await pending(),[]);
+});
+
+test('late score failure reverses training, stock and progress before a single committed retry',async ()=>{
+    const [{id:user_id}] = await sql('SELECT id FROM users');
+    const ends = require('../lib/challenges').periods(Math.floor(now/1000));
+    for (const [kind,template_id] of [['weekly','ChallengeFightPitWin'],['daily','ChallengeFightPit']]) {
+        await sql('INSERT INTO challenge_assignments SET ?',{user_id,template_id,challenge_id:randomUUID(),
+            is_daily:Number(kind==='daily'),ends_at:ends[kind],...require('../lib/challenge-boards.json')[kind].templates[template_id]});
+    }
+    await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemMrMeeseek',1)",[player_id]);
+    assert.equal((await enter()).status,200);
+    assert.equal((await ready()).status,200);
+    await sql("CREATE TRIGGER fail_score BEFORE UPDATE ON pit_matches FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try {
+        assert.equal((await move('ITEM','ItemMrMeeseek')).status,500);
+        assert.equal((await sql('SELECT xp FROM users'))[0].xp,0);
+        assert.equal((await sql("SELECT quantity FROM owned_items WHERE item_id='ItemMrMeeseek'"))[0].quantity,1);
+        assert.deepEqual(await sql('SELECT * FROM bot_xp_awards'),[]);
+        assert.equal(last('battle:turn-result'),undefined);
+        assert.deepEqual(await sql('SELECT progress FROM challenge_assignments'),[{progress:0},{progress:0}]);
+    } finally { await sql('DROP TRIGGER fail_score'); }
+    assert.equal((await move('ITEM','ItemMrMeeseek')).status,200);
+    assert.deepEqual(await sql('SELECT progress FROM challenge_assignments'),[{progress:1},{progress:1}]);
+    for (const score of [15,5,0,0]) {
+        assert.equal((await enter()).status,200);
+        assert.equal((await move()).status,200);
+        assert.equal((await sql('SELECT score FROM pit_players'))[0].score,score);
+    }
+    assert.deepEqual(await sql('SELECT progress FROM challenge_assignments'),[{progress:1},{progress:1}]);
+});
+
+test('rank ties use earliest score then player ID and settlement freezes places',async ()=>{
+    assert.equal(await energy(),5);
+    await sql('UPDATE pit_players SET score=25,achieved_at=?,last_battle_at=?,team=?',[now,now,'[]']);
+    for (const [id,at] of [['z',now-2],['a',now-1],['b',now-1]]) {
+        const user = await sql("INSERT INTO users(secret,session_id,player_id) VALUES ('fixture',?,?)",[randomUUID(),id]);
+        await sql('INSERT INTO pit_players SET ?',{user_id:user.insertId,event_id,score:25,achieved_at:at,last_battle_at:at,team:'[]'});
+    }
+    const scores = async ()=>(await post('/arena/scores/list')).body.results;
+    assert.deepEqual((await scores()).map(r=>r.player_id),['z','a','b',player_id]);
+    await sql('UPDATE pit_events SET closes_at=?,kickout_at=?,rewards_at=?',[now,now,now]);
+    assert.equal((await scores())[3].rank_id,4);
+    await sql("DELETE FROM users WHERE player_id='z'");
+    assert.equal((await scores()).at(-1).rank_id,4);
+    assert.equal((await post('/arena/rewards/pending/list')).body.result[0].rank,4);
+});
+
+test('real SSE sends current event on reconnect, one phase update and one expiry',async t=>{
+    const token = require('jsonwebtoken').sign({session_id},'local-fixture');
+    async function stream() {
+        const controller = new AbortController();
+        const r = await fetch(env.origin+'/sse?since=1&token='+encodeURIComponent(token),{signal:controller.signal});
+        assert.equal(r.status,200);
+        const frames = [];
+        const done = (async ()=>{
+            let pending = '';
+            try {
+                for await (const part of r.body.pipeThrough(new TextDecoderStream())) {
+                    pending += part;
+                    const chunks = pending.split('\n\n');
+                    pending = chunks.pop();
+                    for (const frame of chunks) if (frame.startsWith('event: arena:')) {
+                        const [name,data] = frame.split('\n');
+                        frames.push([name.slice(7),JSON.parse(data.slice(6)).current_phase]);
+                    }
+                }
+            } catch (e) { if (!controller.signal.aborted) throw e; }
+        })();
+        const close = async ()=>{ controller.abort(); await done; };
+        t.after(close);
+        const wait = async count=>{
+            for (let i=0;i<150 && frames.length<count;i++) await new Promise(resolve=>setTimeout(resolve,30));
+            assert.equal(frames.length,count);
+        };
+        await wait(1);
+        return {frames,close,wait};
+    }
+    const first = await stream();
+    await first.close();
+    const current = await stream();
+    await sql('UPDATE pit_events SET closes_at=?',[now]);
+    await current.wait(2);
+    await sql('UPDATE pit_events SET kickout_at=?,rewards_at=?,ends_at=?',[now,now,now+1]);
+    await current.wait(3);
+    assert.deepEqual(current.frames,[['arena:event-started','ACTIVE'],['arena:event-phase-change','GRACE_NO_NEW_BATTLES'],
+        ['arena:event-phase-change','ENDED']]);
+});
+
+test('a second worker cannot charge for an active match, and mismatched admission rolls back a turn',async ()=>{
+    assert.equal((await enter()).status,200);
+    const id = last('battle:start').battle_id;
+    const live = env.battles.get(id);
+    env.battles.delete(id);
+    try {
+        assert.equal((await enter()).body.error.code,'SENT_INVITE_PENDING');
+        assert.equal(await energy(),4);
+        assert.equal((await sql('SELECT * FROM pit_matches')).length,1);
+    } finally { env.battles.set(id,live); }
+    const [{start_hash}] = await sql('SELECT start_hash FROM pit_matches');
+    await sql("UPDATE pit_matches SET start_hash=REPEAT('0',64)");
+    assert.equal((await ready()).status,200);
+    assert.equal((await move('ATTACK','AttackOutburst')).status,409);
+    assert.deepEqual(await sql('SELECT turn_number FROM wild_encounters'),[{turn_number:0}]);
+    const [row] = await sql('SELECT attacks_array FROM owned_morties');
+    assert.equal(JSON.parse(row.attacks_array)[0].pp,12);
+    await sql('UPDATE pit_matches SET start_hash=?',[start_hash]);
+    assert.equal((await move('ATTACK','AttackOutburst')).status,200);
+    assert.equal((await move()).status,200);
+});
+
+test('event loss deducts ten, saves damage and awards no trainer XP',async t=>{
+    t.mock.method(require('node:crypto'),'randomInt',n=>Math.floor(n/2));
+    await energy();
+    await sql('UPDATE pit_players SET score=30,achieved_at=?,last_battle_at=?,team=?',[now,now,'[]']);
+    await sql('UPDATE owned_morties SET hp=1');
+    assert.equal((await enter()).status,200);
+    for (let i=0;i<3 && env.battles.size;i++) {
+        assert.equal((await ready()).status,200);
+        assert.equal((await move('ATTACK','AttackOutburst')).status,200);
+    }
+    assert.equal(last('battle:turn-result').outcome,'LOSE');
+    assert.deepEqual(await sql('SELECT score,streak FROM pit_players'),[{score:20,streak:0}]);
+    assert.deepEqual(await sql('SELECT hp FROM owned_morties'),[{hp:0}]);
+    assert.deepEqual(await sql('SELECT xp FROM users'),[{xp:0}]);
+});
+
+test('lost worker releases a stale admission without points, refunds or duplicate tutorial',async ()=>{
+    assert.equal((await enter(true,true)).status,200);
+    const id = last('battle:start').battle_id;
+    clearTimeout(env.battles.get(id).timeoutId);
+    env.battles.delete(id);
+    await sql('UPDATE wild_encounters SET updated_at=NOW()-INTERVAL 4 MINUTE WHERE battle_id=?',[id]);
+    assert.equal((await enter(true,true)).body.energy,4);
+    assert.equal((await sql('SELECT outcome FROM wild_encounters WHERE battle_id=?',[id]))[0].outcome,'ABANDONED');
+    assert.equal((await post('/arena/scores/list')).status,404);
+    assert.equal((await move()).status,200);
+});

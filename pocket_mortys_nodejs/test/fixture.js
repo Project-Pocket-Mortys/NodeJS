@@ -12,6 +12,7 @@ const { EventEmitter } = require('node:events');
 
 const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8' }).trim();
 function setupServer({growth = false,challenges = false} = {}) {
+    delete process.env.PM_NODE_ARENA;
     delete process.env.PM_NODE_BOTS;
     if (challenges) process.env.PM_NODE_CHALLENGES = 'rotate-v1';
     else delete process.env.PM_NODE_CHALLENGES;
@@ -40,10 +41,11 @@ function setupServer({growth = false,challenges = false} = {}) {
         for (const stmt of ddl) await pool.query(stmt);
 
         if (growth) {
-            for (const file of ['001-growth.sql','002-wild-xp.sql','003-trainer.sql','004-bot-xp.sql','005-attack-ap.sql','006-wild-encounters.sql','007-wild-effects.sql','008-challenges.sql']) {
+            for (const file of ['001-growth.sql','002-wild-xp.sql','003-trainer.sql','004-bot-xp.sql','005-attack-ap.sql','006-wild-encounters.sql','007-wild-effects.sql','008-challenges.sql','009-arena.sql']) {
                 const sql = readFileSync(require.resolve('../migrations/'+file),'utf8');
-                await pool.query(sql);
-                await pool.query(sql);
+                for (let pass=0;pass<2;pass++) {
+                    for (const statement of sql.split(/;\s*(?=CREATE TABLE)/)) await pool.query(statement);
+                }
             }
         }
 
