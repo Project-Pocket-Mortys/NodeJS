@@ -3662,7 +3662,13 @@ function finishCampaignBattle(battle,spawn,replace) {
 
 function deliverCampaignFrame(battle,name,data) {
     const {player_id,_meta} = battle.player;
-    return wild.canReceiveBattle(player_id,_meta.session_id) && sendPrivateSSE(player_id,name,data);
+    if (!wild.canReceiveBattle(player_id,_meta.session_id)) return false;
+    if (name==='battle:start') {
+        const {_meta:local,...player} = data.player;
+        const {_meta:remote,...opponent} = data.opponent;
+        return sendPrivateSSE(player_id,name,{...data,player,opponent});
+    }
+    return sendPrivateSSE(player_id,name,data);
 }
 
 function finishAbandonedBattle(battle,reason) {
@@ -3746,6 +3752,9 @@ app.post('/session/battle/ready', async (req, res) => {
 		
         const battle = Battles.get(battleId);
         if (growth.enabled() && !battle) return res.status(404).json({success:false});
+        if (battle?.battle_type==='PvP' && (battle.state!=='ACTIVE' || battle.room_id!==roomId ||
+            ![battle.player.player_id,battle.opponent.player_id].includes(playerId)))
+            return res.status(403).json({success:false});
         if (battle?.campaign) {
             if (battle.player_id !== playerId || battle.room_id !== roomId ||
                 battle.player._meta.session_id !== sessionId) return res.status(403).json({success:false});
@@ -3796,6 +3805,13 @@ app.post('/session/battle/ready', async (req, res) => {
 // ⚔️ ROUTE: PROCESS BATTLE TURN ACTION
 // ============================================================================
 const PVP_MOVE_TIMEOUT_MS = 30000;
+
+function opponentMember(member) {
+    const {owned_morty_id,morty_id,variant,level,hp,hp_stat,attack_stat,defence_stat,speed_stat,
+        owned_attacks} = member;
+    return {owned_morty_id,morty_id,variant,level,hp,hp_stat,attack_stat,defence_stat,speed_stat,
+        owned_attacks};
+}
 
 function getPvpMoveLog(battle, playerId) {
     if (!battle.moveLogs) battle.moveLogs = {};
@@ -4020,7 +4036,7 @@ async function resolvePvpTurn(battleId) {
             },
             opponent: {
                 active_owned_morty: otherSide.active_owned_morty,
-                owned_morties:      otherSide.owned_morties,
+                owned_morties:      otherSide.owned_morties.map(opponentMember),
                 move_log:           getPvpMoveLog(battle, String(otherSide.player_id))
             }
         }
@@ -4522,7 +4538,7 @@ app.post('/session/battle/move', async (req, res) => {
                         battle_id: battleId,
                         owned_morties: opponentSide.owned_morties.filter(
                             morty => !mortyCannotBattle(morty)
-                        )
+                        ).map(opponentMember)
                     });
                 }
 
@@ -7232,7 +7248,7 @@ app.post('/session/battle-invite/create', async (req, res) => {
         // Query owned_morties matching the player and extracted IDs
         // Note: owned_morty_id is a text field in owned_morties, so we match against it
         const [morties] = await pool.query(
-            `SELECT owned_morty_id, morty_id, hp, variant, is_locked, is_trading_locked, fight_pit_id 
+            `SELECT owned_morty_id, morty_id, hp, variant
              FROM owned_morties 
              WHERE player_id = ? AND owned_morty_id IN (${placeholders})`,
             [targetPlayerId, ...mortyIdsArray]
@@ -7385,14 +7401,14 @@ app.post('/session/battle-invite/response', async (req, res) => {
     });
 
     // ── Load a full player payload (deck, morties, attacks) ────────────────
-    const loadPlayer = async (playerId, playerSessionId = null) => {
+    const loadPlayer = async playerId => {
         const [rows] = await pool.execute(
             `SELECT player_id, username, player_avatar_id, level, xp, streak,
                     coins, coupons, permits, xp_lower, xp_upper, active_deck_id, room_id, tags
              FROM users
-             WHERE ${playerSessionId ? "session_id" : "player_id"} = ?
+             WHERE player_id = ?
              LIMIT 1`,
-            [playerSessionId || playerId]
+            [playerId]
         );
 
         const user = rows[0];
@@ -7483,12 +7499,6 @@ app.post('/session/battle-invite/response', async (req, res) => {
             tags:              normalizeTags(user.tags),
             xp_lower:          Number(user.xp_lower || 0),
             xp_upper:          Number(user.xp_upper || 0),
-            _meta: {
-                session_id:       playerSessionId,
-                isPlayerInDB:     true,
-                isControlledByAI: false,
-                isRaidBoss:       false
-            },
             active_owned_morty: activeMorty?.owned_morty_id || "",
             move_log: {
                 cooldown:       {},
@@ -7533,13 +7543,17 @@ app.post('/session/battle-invite/response', async (req, res) => {
         created_at: new Date().toISOString()
     });
 
-    // Each player sees themselves as "player" and the other as "opponent"
-    await sendPrivateSSE(player.player_id, "battle:start", battlePayload);
-    await sendPrivateSSE(opponent.player_id, "battle:start", {
-        ...battlePayload,
-        player:   opponent,
-        opponent: player
-    });
+    // Keep PvP for the existing resolver. Android friend invites use PvF on the wire.
+    const friend = battle_type==='PvF';
+    for (const [self,other] of [[player,opponent],[opponent,player]]) {
+        const {player_id,username,player_avatar_id,level,streak,active_owned_morty,move_log} = other;
+        sendPrivateSSE(self.player_id,'battle:start',{
+            battle_id:battleId,battle_type:friend?'PvF':'PvP',meta:friend?{}:battlePayload.meta,
+            player:{...self,type:4,state:'BATTLE'},
+            opponent:{player_id,username,player_avatar_id,level,streak,active_owned_morty,move_log,
+                type:2,state:'BATTLE',owned_morties:other.owned_morties.map(opponentMember)}
+        });
+    }
 
     await broadcastRoomSSE(player.room_id, "room:user-state-changed", {
         player_id: player.player_id,

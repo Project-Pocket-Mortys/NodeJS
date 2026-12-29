@@ -78,6 +78,16 @@ If a local write fails after commit, the room handler returns 409 after attempti
 
 The paired Android transport scenario in `tools/room-encounters.js` disconnects before both requests, checks for zero receipts, reconnects and opens a wild battle. It closes the last stream before readiness, verifies the neighbor sees BATTLE and WORLD for that spawn without private frames, then checks the abandoned receipt at turn zero. The subsequent full room sweep must reuse both opponents. The HTTP regressions in `test/wild.test.js` and `test/growth.test.js` also exercise failed local writes and a mismatched login. These checks run against the replacement server and do not establish original service behavior or Unity rendering.
 
+## Private battle views
+
+The [Android friend invite producer](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/friend-battle-invite-contract.md) sends `PvF`. The [native battle start analysis](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/private-battle-start-views.md) establishes role types, active IDs, move history and optional player fields. This is static Android evidence. Node retains its existing human combat resolver.
+
+* A `PvF` invite starts with `battle_type` set to `PvF` and empty metadata. The in-memory battle still uses `PvP`. Each recipient is the local PLAYER (4), with the other trainer represented as USER (2). Only the local side receives its wallet, account XP and private party progress. The invitation preview omits lock and Fight Pit fields.
+* The attack turn and forced-opponent-switch response share the opponent combat fields. Only participants in the original room can ready an active human battle. Campaign starts retain the session for server-side checks and omit both internal metadata objects on the wire.
+* Run `node --test test/battle-views.test.js test/wild.test.js` in pocket_mortys_nodejs. Three synthetic accounts use separate event streams. Two accept an invitation, ready, attack and retreat. The observer's ready request fails and its stream receives no private battle frames.
+
+The isolated fixture tests the HTTP and SSE exchange. Android friend battle playback, invite revocation and replay, and human combat parity remain open. Human attacks still use the preexisting 20 damage placeholder.
+
 ## Currency refresh during combat
 
 Android 2.41.0 sends `POST /session/player-details` with `session_id` and `include: ["currency"]`. Its [resource callback](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/battle-resource-refresh-contract.md) applies the fields present in the reply. Sending the collection can replace the Mortys referenced by a running battle. The [paired PHP emulator capture](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/android-currency-refresh.md) confirms continued play with that key omitted.

@@ -44,6 +44,7 @@ async function encounter(t,attack,prepareLead) {
     assert.equal((await start()).status,200);
     const [name,payload] = privateEvents.shift();
     assert.equal(name,'battle:start');
+    assert.doesNotMatch(JSON.stringify(payload),/"(_meta|session_id|token)":/);
     const {battle_id} = payload;
     const ready = (fields={}) => post('/session/battle/ready',{battle_id,...fields});
     const move = (fields={}) => post('/session/battle/move',{battle_id,owned_morty_id,type:'ITEM',move_id:'ItemMortyChip',...fields});
