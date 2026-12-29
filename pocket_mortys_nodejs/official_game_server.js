@@ -2676,6 +2676,7 @@ function randomPickupContents(exclude = []) {
 }
 
 const {grantPickup} = require('./lib/grant');
+const pickupReceipt = require('./lib/pickup-receipt');
 
 app.post('/session/collect-pickup', async (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -2749,7 +2750,8 @@ app.post('/session/collect-pickup', async (req, res) => {
         // 4. Transaction with deadlock retry
         // In-memory removal happens AFTER commit so retries can still find the pickup
         const contents = collectedPickup.contents || [];
-        let results    = [];
+        let results = [];
+        let previouslyCollected = false;
 
         const MAX_RETRIES = 3;
         let attempt      = 0;
@@ -2763,14 +2765,28 @@ app.post('/session/collect-pickup', async (req, res) => {
                     throw new Rejection(401, 'NOT_AUTHENTICATED');
                 }
 
+                const claim = await pickupReceipt.reserve(connection, owner, roomId, pickupId);
+                if (claim?.collected) {
+                    await connection.rollback();
+                    previouslyCollected = true;
+                    break;
+                }
                 for (const reward of contents) {
                     results.push(await grantPickup(connection, owner, reward));
                 }
 
-                await connection.commit();
-                break; // success
+                try {
+                    await connection.commit();
+                } catch (error) {
+                    if (!claim || error.code === 'ER_LOCK_DEADLOCK') throw error;
+                    connection.destroy();
+                    connection = null;
+                    if (!await pickupReceipt.confirmed(pool, claim.receipt, owner, roomId, pickupId)) throw error;
+                }
+                break;
 
             } catch (txErr) {
+                if (!connection) throw txErr;
                 await connection.rollback();
                 results = []; // reset for retry
 
@@ -2785,7 +2801,7 @@ app.post('/session/collect-pickup', async (req, res) => {
             }
         }
 
-        // 5. Commit succeeded — NOW remove from memory
+        // A confirmed grant, including one from an earlier attempt, retires the pickup.
         if (roomItems instanceof Map) {
             roomItems.delete(pickupId);
         } else if (Array.isArray(roomItems)) {
@@ -2850,6 +2866,7 @@ app.post('/session/collect-pickup', async (req, res) => {
         await broadcastRoomSSE(roomId, "room:pickup-removed", { pickup_id: pickupId });
         await broadcastRoomSSE(roomId, "room:pickup-added", newPickupPayload);
 
+        if (previouslyCollected) return res.status(409).json({error:{code:'PICKUP_ALREADY_COLLECTED'}});
         return res.json({ pickup_id: pickupId, contents: results });
 
     } catch (err) {

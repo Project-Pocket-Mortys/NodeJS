@@ -44,6 +44,7 @@ test('earned chips fund captures, partial absorption and a playable evolution af
     assert.deepEqual([initial.coins,stock(initial,chip),initial.owned_morties.length],[0,1,1]);
     const join = ()=>call('join-room',{world_id:'1'});
     const position = ([x,y])=>env.world.livePlayerPositions.set(player_id,{roomId,x,y});
+    const collected = new Set();
     let coins=0,chips=1,pickups=0,purchased=0,spent=0;
     const ingredients = ['ItemBattery','ItemTurbulentJuiceTube','ItemCircuitBoard','ItemTinCan'];
     async function supplies(craft=false) {
@@ -55,6 +56,8 @@ test('earned chips fund captures, partial absorption and a playable evolution af
             assert.ok(++pickups<=2500,'Pickup budget exceeded');
             position(next.placement);
             const receipt = await call('collect-pickup',{pickup_id:next.pickup_id});
+            assert.equal(receipt.pickup_id,next.pickup_id);
+            collected.add(receipt.pickup_id);
             for (const r of receipt.contents) {
                 if (r.type==='COIN') coins+=r.amount_received;
                 if (r.item_id===chip) chips+=r.amount_received;
@@ -181,6 +184,10 @@ test('earned chips fund captures, partial absorption and a playable evolution af
     assert.deepEqual([final.coins,stock(final,chip),final.xp],[coins,chips,0]);
     const [[row]] = await env.pool.execute("SELECT COUNT(*) AS captures FROM wild_encounters WHERE outcome='CAUGHT'");
     assert.equal(row.captures,collection.length);
+    const [claims] = await env.pool.execute('SELECT pickup_id FROM pickup_receipts r JOIN users u ON u.id=r.user_id '+
+        'WHERE r.room_id=? AND u.player_id=?',[roomId,player_id]);
+    assert.equal(claims.length,pickups);
+    assert.deepEqual(new Set(claims.map(r=>r.pickup_id)),collected);
     console.log({species,destination,pickups,purchased,spent,captures:collection.length,family:caught.length,xp:snapshot.xp});
     await live.close();
     await until(()=>!env.world.activeSseConnections.has(player_id));

@@ -395,3 +395,86 @@ test('shop receipt migration works independently on an existing baseline save',a
         assert.deepEqual((await pool.query('SELECT * FROM shop_receipts'))[0],[]);
     } finally { await pool.query('DROP TABLE shop_receipts'); }
 });
+
+async function installPickupReceipts(t) {
+    const schema=require('node:fs').readFileSync(require.resolve('../migrations/024-pickup-receipts.sql'),'utf8');
+    await pool.query(schema);
+    t.after(()=>pool.query('DROP TABLE pickup_receipts'));
+    await pool.query(schema);
+}
+
+for (const mode of ['committed','rollback','outage']) test('pickup commit recovery '+mode,async t=>{
+    await installPickupReceipts(t);
+    const f=await pickupFixture();
+    await pool.query("INSERT INTO users(secret,session_id,player_id,room_id,coins) VALUES ('peer','s2','peer','meadow',1000)");
+    env.world.livePlayerPositions.set('peer',{x:27,y:18,roomId:'meadow'});
+    const acquire=pool.getConnection.bind(pool);
+    t.mock.method(pool,'getConnection',async()=>{
+        const db=await acquire();
+        const commit=db.commit.bind(db);
+        t.mock.method(db,'commit',async()=>{
+            if (mode!=='rollback') await commit();
+            if (mode==='outage') t.mock.method(pool,'getConnection',async()=>{
+                throw Error('Synthetic receipt outage');
+            },{times:1});
+            throw Object.assign(Error('Lost pickup commit acknowledgement'),{code:'ECONNRESET'});
+        },{times:1});
+        return db;
+    },{times:1});
+    const first=await f.collect();
+    assert.equal(first.status,mode==='committed'?200:500);
+    if (mode==='committed') {
+        assert.deepEqual(first.body,{pickup_id:f.pickup_id,contents:[
+            {type:'COIN',amount:125,amount_received:125,quantity:1125},
+            {type:'ITEM',item_id:'ItemSerum',amount:1,amount_received:1,quantity:1}
+        ]});
+    } else {
+        assert.deepEqual(f.events,[]);
+        assert.equal(f.roomItems[0].pickup_id,f.pickup_id);
+    }
+    t.mock.restoreAll();
+    const second=await f.collect('s2');
+    assert.equal(second.status,mode==='rollback'?200:409);
+    if (mode!=='rollback') assert.deepEqual(second.body,{error:{code:'PICKUP_ALREADY_COLLECTED'}});
+    assert.equal((await f.collect()).status,409);
+    const winner=mode==='rollback'?'peer':'p';
+    assert.deepEqual((await pool.query('SELECT player_id FROM users WHERE coins=1125'))[0],[{player_id:winner}]);
+    assert.deepEqual((await pool.query('SELECT player_id,quantity FROM owned_items'))[0],[{player_id:winner,quantity:1}]);
+    assert.deepEqual((await pool.query('SELECT r.room_id,pickup_id,player_id FROM pickup_receipts r JOIN users u ON r.user_id=u.id'))[0],
+        [{room_id:'meadow',pickup_id:f.pickup_id,player_id:winner}]);
+    assert.deepEqual(f.events,[['room:pickup-removed',{pickup_id:f.pickup_id}],['room:pickup-added',f.roomItems[0]]]);
+    assert.notEqual(f.roomItems[0].pickup_id,f.pickup_id);
+});
+
+test('pickup commit receipt rolls back with invalid stock and protects stale rooms after account deletion',async t=>{
+    await installPickupReceipts(t);
+    const f=await pickupFixture();
+    const original=f.roomItems[0];
+    await pool.query("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p','ItemSerum',13)");
+    const before=await state();
+    assert.equal((await f.collect()).status,409);
+    assert.deepEqual(await state(),before);
+    assert.deepEqual((await pool.query('SELECT * FROM pickup_receipts'))[0],[]);
+    await pool.query("UPDATE owned_items SET quantity=10");
+    const receipt=await f.collect();
+    assert.equal(receipt.status,200);
+    assert.equal(receipt.body.contents[1].amount_received,0);
+    await pool.query("DELETE FROM users WHERE player_id='p'");
+    assert.deepEqual((await pool.query('SELECT user_id FROM pickup_receipts'))[0],[{user_id:null}]);
+    await pool.query("INSERT INTO users(secret,session_id,player_id,room_id,coins) VALUES ('peer','s2','peer','meadow',1000)");
+    env.world.livePlayerPositions.set('peer',{x:27,y:18,roomId:'meadow'});
+    // Recreate a stale room view. It must retire the old crate without replaying the grant.
+    env.world.SpawnedItems.set('meadow',new Map([[f.pickup_id,original]]));
+    f.events.length=0;
+    assert.deepEqual(await f.collect('s2'),{status:409,body:{error:{code:'PICKUP_ALREADY_COLLECTED'}}});
+    assert.deepEqual(f.events.map(([event])=>event),['room:pickup-removed','room:pickup-added']);
+    assert.deepEqual((await pool.query("SELECT coins FROM users WHERE player_id='peer'"))[0],[{coins:1000}]);
+    assert.deepEqual((await pool.query("SELECT quantity FROM owned_items WHERE player_id='peer'"))[0],[]);
+    // Pickup IDs are scoped to their room.
+    await pool.query("UPDATE users SET room_id='other' WHERE player_id='peer'");
+    env.world.livePlayerPositions.set('peer',{x:27,y:18,roomId:'other'});
+    env.world.SpawnedItems.set('other',[original]);
+    assert.equal((await f.collect('s2')).status,200);
+    assert.deepEqual((await pool.query('SELECT room_id FROM pickup_receipts ORDER BY room_id'))[0],
+        [{room_id:'meadow'},{room_id:'other'}]);
+});

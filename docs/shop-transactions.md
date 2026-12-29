@@ -153,3 +153,13 @@ pass count and profile reload. Another test replays an easy purchase
 after both shop purchases and checks the original shard and current
 balances. The [default calendar](node-moving-mortys.md) rejects purchases
 while playable hunts are disabled. These checks use synthetic accounts.
+
+## Pickup recovery after a lost acknowledgement
+
+Optional migration 024 adds an InnoDB receipt keyed by room and pickup ID. It can be applied independently on the baseline Node schema. The existing in-memory reservation remains active during the transaction. Each attempt inserts a private UUID and owner under the same transaction as all crate grants. A grant failure rolls back the receipt as well. A capped stack with zero received remains a valid grant.
+
+When the commit acknowledgement is lost, Node discards the connection and checks the UUID, owner and room pickup on a fresh connection. A confirmed grant returns the original contents and sends the usual removal and replacement frames. If verification fails, the request returns HTTP 500 without broadcasting. Reload player details to check the wallet and stacks. On a subsequent collection attempt, a stored receipt retires the stale pickup, broadcasts its replacement and returns HTTP 409 PICKUP_ALREADY_COLLECTED without exposing the earlier rewards. A rolled-back attempt leaves the pickup available.
+
+No client request or response fields change. Without migration 024 the baseline has only the single-worker reservation and cannot distinguish a committed grant from a failed commit after connection loss. Migration 024 prevents duplicate payment for the same room and pickup ID. It does not synchronize different workers' spawn lists or restore rooms after restart. There is no automatic pruning. Deleting an account clears the receipt owner while preserving the room and pickup key against stale retries.
+
+Run `node --test test/shop.test.js test/capture-journey.js` in pocket_mortys_nodejs. The fault tests use two accounts, real MariaDB commits and synthetic connection errors. The journey matches every collected pickup ID against the saved receipts after reconnect, capture, evolution and a subsequent wild victory.
