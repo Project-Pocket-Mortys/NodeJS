@@ -4,8 +4,10 @@ const assert = require('node:assert/strict');
 const {randomUUID} = require('node:crypto');
 const {stream,until} = require('./stream');
 const {periods} = require('../lib/challenges');
+const fixture = require('../tools/gacha-fixture');
+let draw;
 const env = require('./fixture').setupServer({growth:true,challenges:true,beforeLoad(){
-    require('../lib/runtime').gachaDraw = require('../tools/gacha-fixture').draw;
+    require('../lib/runtime').gachaDraw = (...args)=>draw(...args);
 }});
 const sql = async (...args)=>(await env.pool.query(...args))[0];
 let session_id,player_id;
@@ -21,8 +23,9 @@ const pull = (number,status)=>post('gacha',{gacha_id:'GachaMPProduct'+number,pla
     cost:0,level:100,item_id:'ItemMortyChip',coupons:999},status);
 const profile = ()=>post('player-details');
 beforeEach(async ()=>{
+    draw = fixture.draw;
     env.battles.clear();
-    for (const name of ['morty_growth','owned_morties','owned_items','mortydex','users']) await sql('DELETE FROM '+name);
+    for (const name of ['decks','morty_growth','owned_morties','owned_items','mortydex','users']) await sql('DELETE FROM '+name);
     session_id=randomUUID();
     player_id=randomUUID();
     const user = await sql("INSERT INTO users(secret,session_id,player_id,state,coupons,morty_slots) VALUES ('local',?,?,'WORLD',40,350)",
@@ -53,6 +56,8 @@ for (const [number,cost,items,morties] of [[1,5,1,3],[2,15,4,7],[3,40,10,10]]) {
         assert.equal(saved.owned_morties.length,morties);
         for (const reward of response.result.slice(items)) {
             assert.equal(reward.type,'MORTY');
+            assert.equal(reward.amount,1);
+            assert.equal(reward.amount_received,1);
             assert.equal(reward.added_to_active_deck,false);
             assert.equal(reward.level,32);
             assert.equal(reward.owned_morty.xp,32**3);
@@ -70,6 +75,7 @@ test('invalid requests, active battle, insufficient coupons, full storage and la
     await post('gacha',{gacha_id:'bad'},409);
     env.battles.set('active',{player_id,state:'ACTIVE'});
     await pull(1,409);
+    draw = fixture.draw;
     env.battles.clear();
     await sql('UPDATE users SET coupons=4');
     assert.equal((await pull(1,409)).error.code,'INSUFFICIENT_COUPONS');
@@ -121,4 +127,32 @@ test('receipt upgrade retains crafting history and a late challenge failure roll
         assert.deepEqual(await sql('SELECT * FROM '+table),[]);
     assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:40}]);
     assert.equal((await pull(2)).coupons,25);
+});
+
+test('four equal pack rewards can evolve once while retaining the selected growth values',async ()=>{
+    draw = (product,slot)=>slot.parameters.division_guarantee===2
+        ? {morty_id:'MortyAgent',level:32} : fixture.draw(product,slot);
+    const {result} = await pull(3);
+    const agents = result.filter(r=>r.morty_id==='MortyAgent').map(r=>r.owned_morty.owned_morty_id);
+    assert.equal(new Set(agents).size,4);
+    const [target,...donors] = agents;
+    const read = id=>sql('SELECT g.ivs,g.evs FROM morty_growth g JOIN owned_morties m ON m.id=g.owned_row_id WHERE m.owned_morty_id=?',[id]);
+    const inputs = await read(target);
+    assert.equal(inputs.length,1);
+    await sql('UPDATE users SET active_deck_id=0,decks_owned=1 WHERE player_id=?',[player_id]);
+    await sql('INSERT INTO decks(player_id,deck_id,owned_morty_ids) VALUES (?,0,?)',[player_id,JSON.stringify([target])]);
+    const request = {owned_morty_id:target,absorb_owned_morty_ids:donors};
+    const {created,removed} = await post('owned_morties/absorb',request);
+    assert.equal(created.morty_id,'MortySpy');
+    assert.equal(created.xp,32**3);
+    assert.deepEqual(new Set(removed),new Set(agents));
+    await post('owned_morties/absorb',request,404);
+    const saved = await profile();
+    assert.equal(saved.coupons,0);
+    assert.equal(saved.owned_morties.length,7);
+    assert.ok(saved.owned_morties.every(m=>!agents.includes(m.owned_morty_id)));
+    assert.deepEqual(saved.decks[0].owned_morty_ids,[created.owned_morty_id]);
+    assert.deepEqual(saved.owned_morties.find(m=>m.owned_morty_id===created.owned_morty_id),created);
+    assert.deepEqual(await read(created.owned_morty_id),inputs);
+    assert.equal((await sql('SELECT * FROM morty_growth')).length,7);
 });

@@ -25,7 +25,33 @@ From the PHP reference checkout with the existing extraction in default WSL, run
 ```sh
 bash tools/research/rea.sh inspect-artifact .research/android/split_config.arm64_v8a/lib/arm64-v8a/libil2cpp.so --format json
 bash tools/research/ghidra-targeted.sh /tmp/node-gacha.json '.*(PurchaseMultiplayerGacha|LoadMultiplayerGachaInfo).*'
+bash tools/research/ghidra-targeted.sh /tmp/node-pack.json '^(RewardData..[.]ctor|MPRewardData..(Cast|GetRewardDatasForDictArray)|MPPlayerData..ApplyRewardData|MPRewardUI..CreateRewardContent|Reward(Morty)?ScrollElement..SetUp).*'
 ```
+
+### Applying a pack in order
+
+At 0x165ef50 the client creates one reward per result dictionary in array
+order. The constructor at 0x1582714 initializes both amount fields to the
+supplied zero. Cast at 0x165e340 reads `amount` and `amount_received`.
+The fixture supplies one of each for a single stored Morty. This describes
+the grant and does not establish the original server's response.
+MPRewardUI.CreateRewardContent (0x15db818) calls the Morty element setup
+(0x14e0300), which delegates to RewardScrollElement.SetUp (0x14e0808).
+That method formats the offered amount when a quantity label exists.
+Whether the shipped prefab shows that label still needs a Unity check.
+
+ApplyRewardDatas at 0x15923a4 applies each entry in turn. The item path
+at 0x1592594 assigns the returned `quantity`. For example, starting with
+one Serum, four more draws return totals 2, 3, 4 and 5. Adding those
+totals together would give the wrong inventory.
+
+The emulator check buys packs 1 and 2 from 20 synthetic coupons. It
+models these assignments, keys fighters by owned ID and compares both
+reloads with the model. This exercises Android shell HTTP transport.
+The separate database test substitutes four Agent draws in the division
+2 slots of pack 3 and puts the selected fighter in a test deck. Evolving
+to Spy preserves XP, IVs and EVs and replaces the deck entry. A second
+absorb cannot reuse the old IDs.
 
 The [PHP reference](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/session/gacha/index.php)
 returns items first and may append Mortys to a deck. The [peer server](https://github.com/molnarnoah/Pocket-Mortys-RE-Online/blob/f7b2a96aaaa134555790ff053660d2599c624de4/src/routes/pm.ts#L1203-L1246)
