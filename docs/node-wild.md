@@ -6,7 +6,7 @@ Use a disposable Node database with migrations 001 through 007 in order and PM_N
 
 The default PvWM resolver now charges one ItemMortyChip on each resolved attempt, including a miss. It shares the [campaign stock and capacity rules](node-items.md) without requiring growth tables. The default HP-based catch roll, opponent generation and retaliation remain legacy behavior. None of these defaults establishes original server probabilities.
 
-The owner sends /session/battle/ready and then /session/battle/move with type ITEM, move_id ItemMortyChip and the living lead's owned_morty_id. One ready permits a single chip attempt or ATTACK. A resolved attack closes that opportunity. A missing chip, full collection or failed SQL write leaves the opportunity open. A missed catch requires another ready. Requests bind to the current encounter and turn before the session lookup. There is no client nonce to distinguish a retry sent after the next ready from a new request.
+The owner sends /session/battle/ready and then /session/battle/move with type ITEM, move_id ItemMortyChip and the living lead's owned_morty_id. One ready permits a single chip attempt, ATTACK or SWITCH. A resolved attack closes that opportunity. A missing chip, full collection or failed SQL write leaves the opportunity open. A missed catch requires another ready. Requests bind to the current encounter and turn before the session lookup. There is no client nonce to distinguish a retry sent after the next ready from a new request.
 
 The account lock covers the chip, collection, MortyDex and optional active deck update. A full, missing, ambiguous or unreadable deck leaves the new Morty in storage. A disconnect detected before commit rolls back the transaction. The room replacement and private turn frames follow commit. A disconnect during or after commit can lose the response. Reload player details to recover the durable inventory. The default battle itself is in memory and cannot resume after process loss.
 
@@ -15,6 +15,17 @@ The default wild resolver now saves retaliation damage with the chip or attack c
 The default damage values remain seven for a player's hit and one to three for retaliation. The baseline does not track wild opponent AP or award campaign growth. These tests establish transaction and reload behavior only.
 
 Run `node --test test/legacy-capture.test.js` from pocket_mortys_nodejs. The baseline HTTP fixtures use deterministic catch rolls, private and room callbacks, database triggers that reject deck or HP updates and a simulated encounter removal before commit. Android rendering and timing on this path remain unverified.
+
+## Switching in default wild battles
+
+The [Android 2.41.0 switching capture against the PHP replacement](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/android-battle-switching.md) shows a voluntary switch to a one-HP reserve, a knockout, a forced replacement and a retreat. It establishes the client request fields and accepted sequence. The counterattack and turn costs follow the replacement policy.
+
+* After ready, send SWITCH with the outgoing owned_morty_id and the incoming instance ID in move_id. The private result identifies the incoming member in both the SWITCH action and player.active_owned_morty. Deck order stays unchanged.
+* A voluntary switch takes one counterattack against the incoming member. A knockout after a switch, attack or failed chip returns FORCE_SWITCH when a living teammate remains. The spawn stays in battle. A knockout with no living reserve returns LOSE and releases the spawn.
+* After FORCE_SWITCH, send ready and SWITCH from the fainted member. The replacement takes no counterattack. Send ready again for the next ordinary turn. Switching consumes no AP or items.
+* The account transaction checks the saved party before committing a switch or a knockout with reserves. A stale roster, invalid target or failed HP write leaves the turn open. Only a committed switch changes the active identity in memory.
+
+Run `node --test test/legacy-capture.test.js` for the disposable baseline HTTP checks and private frame assertions. The reserve also attacks and captures in two fixtures. The tests verify the original deck order and saved damage after the battle. Unity playback against Node remains open.
 
 ## Evidence
 

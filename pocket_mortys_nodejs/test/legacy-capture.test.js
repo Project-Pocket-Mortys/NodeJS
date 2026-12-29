@@ -215,3 +215,120 @@ test('default wild attacks accept a missing saved maximum but reject stale AP an
     assert.equal((await post('heal')).status,200);
     assert.deepEqual(await savedLead(),[20,12]);
 });
+
+async function withReserve(hp,leadHp=20) {
+    assert.equal((await move({type:'RUN'})).status,200);
+    await sql('UPDATE owned_morties SET hp=?',[leadHp]);
+    await sql("INSERT INTO owned_morties (player_id,owned_morty_id,morty_id,level,hp,hp_stat,attacks_array) "+
+        "VALUES ('p','bench','MortyScruffy',5,?,20,?)",[hp,JSON.stringify([
+            {attack_id:'AttackFlail',position:2,pp:3,pp_stat:require('../lib/attack-ap.json').AttackFlail}
+        ])]);
+    await sql('UPDATE decks SET owned_morty_ids=?',[JSON.stringify(['lead','bench'])]);
+    frames.length = 0;
+    assert.equal((await post('battle-wild-morty',{wild_morty_id:'wild'})).status,200);
+    battle_id = frames.find(([name])=>name==='battle:start')[1].battle_id;
+}
+const swap = (owned_morty_id='lead',move_id='bench')=>move({type:'SWITCH',owned_morty_id,move_id});
+const benchHp = async ()=> (await sql("SELECT hp FROM owned_morties WHERE owned_morty_id='bench'"))[0].hp;
+
+test('default voluntary switch takes one counter then forced replacement takes none',async t=>{
+    await withReserve(1);
+    t.mock.method(Math,'random',()=>0.5);
+    assert.equal((await swap()).status,409);
+    await ready();
+    for (const ids of [['lead','lead'],['bench','lead'],['lead','foreign']])
+        assert.equal((await swap(...ids)).status,409);
+    assert.equal((await swap()).status,200);
+    const first = turns()[0];
+    assert.equal(first.outcome,'FORCE_SWITCH');
+    assert.deepEqual(first.turn_datas.map(a=>a.type),['SWITCH','ATTACK']);
+    assert.equal(first.turn_datas[0].owned_morty_id,'bench');
+    assert.deepEqual(first.turn_datas[1].effect_datas[0].defender_morty_datas,[{owned_morty_id:'bench',hp:0}]);
+    assert.equal(await benchHp(),0);
+    assert.equal(spawn.state,'BATTLE');
+    assert.equal((await swap('bench','lead')).status,409);
+    await ready();
+    assert.equal((await move({owned_morty_id:'bench'})).status,409);
+    assert.equal((await attack('AttackFlail',{owned_morty_id:'bench'})).status,409);
+    const pair = await Promise.all([swap('bench','lead'),swap('bench','lead')]);
+    assert.deepEqual(pair.map(r=>r.status).sort(),[200,409]);
+    assert.deepEqual(turns()[1].turn_datas.map(a=>a.type),['SWITCH']);
+    assert.equal(turns()[1].outcome,'CONTINUE');
+    assert.equal(turns()[1].player_datas.player.active_owned_morty,'lead');
+    assert.equal((await move({type:'RUN'})).status,200);
+    assert.deepEqual(await savedLead(),[20,2]);
+    assert.equal(await stock(),2);
+    assert.deepEqual((await post('player-details')).body.owned_morties.map(m=>m.hp),[20,0]);
+    assert.ok(!neighbor.includes('battle:turn-result'));
+});
+
+for (const source of ['chip','attack']) test('default '+source+' knockout lets the reserve fight and capture',async t=>{
+    await withReserve(20,1);
+    t.mock.method(Math,'random',()=>0.99);
+    await ready();
+    assert.equal((await (source==='chip'?move():attack())).status,200);
+    assert.equal(turns()[0].outcome,'FORCE_SWITCH');
+    assert.notEqual(turns()[0].battle_abandoned,true);
+    await ready();
+    assert.equal((await swap()).status,200);
+    assert.equal(await benchHp(),20);
+    await ready();
+    assert.equal((await attack()).status,409);
+    assert.equal((await attack('AttackFlail',{owned_morty_id:'bench'})).status,200);
+    assert.equal(await benchHp(),17);
+    assert.equal(turns()[2].turn_datas[0].attacker_morty_datas[0].owned_attacks[0].pp,2);
+    await ready();
+    t.mock.method(Math,'random',()=>0);
+    assert.equal((await move({owned_morty_id:'bench'})).status,200);
+    assert.equal(turns().at(-1).outcome,'CAUGHT');
+    assert.equal(await stock(),source==='chip'?0:1);
+    const [lead,bench,caught] = (await post('player-details')).body.owned_morties;
+    assert.deepEqual([lead.hp,bench.hp,bench.owned_attacks[0].pp,caught.variant],[0,17,2,'Shiny']);
+});
+
+test('default switch rejects stale and fainted targets and rolls back failed damage',async t=>{
+    await withReserve(10);
+    t.mock.method(Math,'random',()=>0);
+    await ready();
+    await sql("UPDATE owned_morties SET hp=0 WHERE owned_morty_id='bench'");
+    assert.equal((await swap()).status,409);
+    await sql("UPDATE owned_morties SET hp=10 WHERE owned_morty_id='bench'");
+    await sql("CREATE TRIGGER stop_switch BEFORE UPDATE ON owned_morties FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try { assert.equal((await swap()).status,500); }
+    finally { await sql('DROP TRIGGER stop_switch'); }
+    assert.deepEqual(turns(),[]);
+    assert.equal(await benchHp(),10);
+    assert.equal(env.battles.get(battle_id).player.active_owned_morty,'lead');
+    assert.equal((await swap()).status,200);
+    assert.equal(await benchHp(),9);
+    assert.deepEqual(await savedLead(),[20,2]);
+});
+
+test('a stale reserve cannot be switched in or trigger a forced switch on a paid turn',async t=>{
+    await withReserve(10,1);
+    t.mock.method(Math,'random',()=>0.99);
+    await ready();
+    await sql('UPDATE decks SET owned_morty_ids=?',[JSON.stringify(['lead'])]);
+    assert.equal((await swap()).status,409);
+    assert.equal((await move()).status,409);
+    assert.equal((await attack()).status,409);
+    assert.deepEqual(await savedLead(),[1,2]);
+    assert.equal(await stock(),2);
+    assert.deepEqual(turns(),[]);
+    await sql('UPDATE decks SET owned_morty_ids=?',[JSON.stringify(['lead','bench'])]);
+    assert.equal((await move()).status,200);
+    assert.equal(turns()[0].outcome,'FORCE_SWITCH');
+});
+
+test('a fainted reserve leaves the final knockout terminal',async t=>{
+    await withReserve(0,1);
+    t.mock.method(Math,'random',()=>0.99);
+    await ready();
+    assert.equal((await swap()).status,409);
+    assert.equal((await move()).status,200);
+    assert.equal(turns()[0].outcome,'LOSE');
+    assert.equal(env.battles.has(battle_id),false);
+    assert.equal(spawn.state,'WORLD');
+    assert.deepEqual(await savedLead(),[0,2]);
+    assert.equal(await stock(),1);
+});

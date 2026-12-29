@@ -1,6 +1,7 @@
 'use strict';
 const {randomUUID} = require('node:crypto');
 const {lockAccount,Rejection} = require('./account');
+const {activeParty} = require('./party');
 const {spend} = require('./attacks');
 const {spendChip} = require('./items');
 const {markCaught,decodeDeck} = require('./evolution');
@@ -39,7 +40,17 @@ async function store(db,user,enemy,readParty) {
     return result;
 }
 
-module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chip,caught,readParty,moveId}) {
+// A forced switch is only useful if the saved party still has the same reserves.
+async function checkParty(db,user,team) {
+    const ids = await activeParty(db,user.player_id,user.active_deck_id);
+    check(ids.length===team.length && new Set(ids).size===ids.length);
+    const [rows] = await db.query('SELECT player_id,owned_morty_id,morty_id,hp FROM owned_morties '+
+        'WHERE player_id=? AND owned_morty_id IN (?) FOR UPDATE',[user.player_id,ids]);
+    check(rows.length===ids.length && team.every(m=>rows.some(row=>row.player_id===user.player_id &&
+        row.owned_morty_id===m.owned_morty_id && row.morty_id===m.morty_id && row.hp===m.hp)));
+}
+
+module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chip,caught,readParty,moveId,switching}) {
     const db = await pool.getConnection();
     try {
         await db.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
@@ -51,13 +62,15 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
         const row = rows[0];
         check(rows.length===1 && row.player_id===user.player_id && row.owned_morty_id===active.owned_morty_id &&
             row.morty_id===active.morty_id && row.hp===active.hp && row.hp>0 && row.hp<=row.hp_stat);
-        let result;
+        if (switching || (hp===0 && battle.player.owned_morties.length>1))
+            await checkParty(db,user,battle.player.owned_morties);
+        let result = {};
         if (chip) {
             await spendChip(db,user);
             result = caught ? await store(db,user,caught,readParty) : {};
             [result.ownedItems] = await db.execute('SELECT item_id,quantity FROM owned_items WHERE player_id=? ORDER BY item_id',
                 [user.player_id]);
-        } else {
+        } else if (!switching) {
             result = {attacks:await spend(db,row,active,moveId,{repairMaxima:true})};
         }
         if (hp!==row.hp) {

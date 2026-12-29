@@ -4550,7 +4550,12 @@ app.post('/session/battle/move', async (req, res) => {
             let outcome = "CONTINUE";
             let turnDatas = [];
             let reward = null;
-            const active = battle.player.owned_morties.find(m => m.owned_morty_id === battle.player.active_owned_morty);
+            const team = battle.player.owned_morties;
+            const current = team.find(m=>m.owned_morty_id===battle.player.active_owned_morty);
+            const switching = type==='SWITCH';
+            const active = switching ? team.find(m=>m.owned_morty_id===moveId) : current;
+            if (switching && (!current || current===active || current.owned_morty_id!==ownedMortyId ||
+                !battle.wildReady || !(active?.hp>0))) return res.status(409).json({success:false});
             if (!active) return res.status(409).json({success:false});
             if (battle.room_id!==roomId || battle.player._meta?.session_id!==sessionId ||
                 !sameCampaignWindow(arrival,battle)) return res.status(409).json({success:false});
@@ -4602,10 +4607,55 @@ app.post('/session/battle/move', async (req, res) => {
 			// Select an attack from the actual wild Morty.
             const aiMove = getAiMove(wildMorty);
 
-            //console.log(">>> Opponent Player ID:", opponentId);
-            //console.log(">>> Opponent Owned Morty ID:", wildOwnedMortyId);
-            //console.log(">>> Wild Morty ID:", wildMortyId);
-			
+            function retaliate(aiDamage,playerHpAfter) {
+                turnDatas.push({
+                    type: "ATTACK",
+                    attacker_player_id: opponentId,
+                    defender_player_id: playerId,
+                    attack_id: aiMove,
+                    element_modifier: 1,
+                    effect_datas: [{
+                        type: "Hit",
+                        is_accurate: true,
+                        to_self: false,
+                        continue_on_miss: false,
+                        is_critical: false,
+                        damage: aiDamage,
+                        defender_morty_datas: [{
+                            owned_morty_id: active.owned_morty_id,
+                            hp: playerHpAfter
+                        }]
+                    }],
+                    attacker_morty_datas: [{
+                        owned_morty_id: wildOwnedMortyId,
+                        owned_attacks: [{
+                            attack_id: aiMove,
+                            pp: 1
+                        }]
+                    }]
+                });
+                playerHp = playerHpAfter;
+                if (!playerHp) outcome = team.some(m=>m!==active && m.hp>0) ? 'FORCE_SWITCH' : 'LOSE';
+            }
+
+            if (switching) {
+                const forced = current.hp===0;
+                const damage = forced ? 0 : Math.floor(Math.random()*3)+1;
+                const hp = Math.max(active.hp-damage,0);
+                await legacyWild(pool,sessionId,battle,wildPayload,active,{hp,switching:true});
+                battle.wildReady = false;
+                battle.turn = (battle.turn ?? 0)+1;
+                battle.player.active_owned_morty = moveId;
+                turnDatas.push({type:'SWITCH',attacker_player_id:playerId,defender_player_id:opponentId,
+                    owned_morty_id:moveId,attacker_morty_datas:[{owned_morty_id:moveId,hp:active.hp,
+                        is_poisoned:false,is_paralysed:false}],defender_morty_datas:[]});
+                if (!forced) retaliate(damage,hp);
+                active.hp = hp;
+                await sendPrivateSSE(playerId,'battle:turn-result',{battle_id:battleId,outcome,turn_datas:turnDatas,
+                    player_datas:{player:{active_owned_morty:moveId,attacks_to_learn:[],
+                        move_log:{cooldown:{},count:{SWITCH:1},cooldown_next:{ITEM:1},last_move_type:'SWITCH'}},opponent:{}}});
+            }
+
             // ------------------------
             // CASE: RUN FROM BATTLE (Place this right at the top of PvWM logic)
             // ------------------------
@@ -4745,37 +4795,7 @@ app.post('/session/battle/move', async (req, res) => {
                         }
                     }, playerId);
                 } else {
-                    turnDatas.push({
-                        type: "ATTACK",
-                        attacker_player_id: opponentId,
-                        defender_player_id: playerId,
-                        attack_id: aiMove,
-                        element_modifier: 1,
-                        effect_datas: [{
-                            type: "Hit",
-                            is_accurate: true,
-                            to_self: false,
-                            continue_on_miss: false,
-                            is_critical: false,
-                            damage: aiDamage,
-                            defender_morty_datas: [{
-                                owned_morty_id: ownedMortyId,
-                                hp: playerHpAfter
-                            }]
-                        }],
-                        attacker_morty_datas: [{
-                            owned_morty_id: wildOwnedMortyId,
-                            owned_attacks: [{
-                                attack_id: aiMove,
-                                pp: 1
-                            }]
-                        }]
-                    });
-
-                    playerHp = playerHpAfter;
-                    if (playerHp <= 0) {
-                        outcome = "LOSE";
-                    }
+                    retaliate(aiDamage,playerHpAfter);
 					
 					// Evaluates for standard CONTINUE status updates
 					await sendPrivateSSE(playerId, "battle:turn-result", {
@@ -4850,37 +4870,7 @@ app.post('/session/battle/move', async (req, res) => {
 
                 // Step 2: Validate Target State Prior to Counteraction
                 if (enemyHp > 0) {
-                    turnDatas.push({
-                        type: "ATTACK",
-                        attacker_player_id: opponentId,
-                        defender_player_id: playerId,
-                        attack_id: aiMove,
-                        element_modifier: 1,
-                        effect_datas: [{
-                            type: "Hit",
-                            is_accurate: true,
-                            to_self: false,
-                            continue_on_miss: false,
-                            is_critical: false,
-                            damage: aiDamage,
-                            defender_morty_datas: [{
-                                owned_morty_id: ownedMortyId,
-                                hp: playerHpAfter
-                            }]
-                        }],
-                        attacker_morty_datas: [{
-                            owned_morty_id: wildOwnedMortyId,
-                            owned_attacks: [{
-                                attack_id: aiMove,
-                                pp: 1
-                            }]
-                        }]
-                    });
-
-                    playerHp = playerHpAfter;
-                    if (playerHp <= 0) {
-                        outcome = "LOSE";
-                    }
+                    retaliate(aiDamage,playerHpAfter);
 
                     await sendPrivateSSE(playerId, "battle:turn-result", {
                         battle_id: battleId,
@@ -4906,7 +4896,7 @@ app.post('/session/battle/move', async (req, res) => {
                             },
                             opponent: {}
                         },
-                        battle_abandoned: true
+                        battle_abandoned: false
                     }, playerId);
 
                 } else {
