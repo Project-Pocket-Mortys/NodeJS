@@ -710,6 +710,24 @@ async function getActiveDeckMorties(playerId) {
     return ordered;
 }
 
+// A stream belongs to at most one room. Increment even on leave during
+// initial polling so an older SELECT cannot put it back in the old room.
+function setStreamRoom(connection, roomId = null) {
+    if (!connection) return;
+    const send = typeof connection === 'function' ? connection : connection.sseSend;
+    connection.roomRevision = (connection.roomRevision || 0) + 1;
+    const old = activeRoomSseConnections.get(connection.roomId);
+    if (old) {
+        old.delete(send);
+        if (!old.size) activeRoomSseConnections.delete(connection.roomId);
+    }
+    connection.roomId = roomId;
+    if (roomId) {
+        if (!activeRoomSseConnections.has(roomId)) activeRoomSseConnections.set(roomId, new Set());
+        activeRoomSseConnections.get(roomId).add(send);
+    }
+}
+
 function broadcastRoomSSE(roomId, eventName, payload, excludePlayerId = null) {
     const data = typeof payload === "string"
         ? payload
@@ -1164,7 +1182,14 @@ app.get('/sse', async (req, res) => {
 
     // --- 1. REGISTER CONNECTION FOR DYNAMIC PING ROUTING ---
     const sessionHex = session_id.replaceAll("-", "");
-    activeSseConnections.set(player_id, { sseSend, kick: null, sessionHex });
+    if (req.destroyed || res.writableEnded) return;
+    const previous = activeSseConnections.get(player_id);
+    const connection = {sseSend, kick:null, sessionHex, roomRevision:0, end:()=>res.end()};
+    activeSseConnections.set(player_id, connection);
+    if (previous?.end) {
+        setStreamRoom(previous);
+        previous.end();
+    }
     sessionHexToPlayerId.set(sessionHex, player_id);
 
     const sessionPayload = {
@@ -1229,18 +1254,12 @@ app.get('/sse', async (req, res) => {
             sessionHexToPlayerId.delete(sessionHex);
         }
 
-        // room_id may have changed since this handler was registered — sweep
-        // every room to be certain this sseSend isn't left behind anywhere.
-        for (const [rid, conns] of activeRoomSseConnections.entries()) {
-            if (conns.delete(sseSend) && conns.size === 0) {
-                activeRoomSseConnections.delete(rid);
-            }
-        }
+        setStreamRoom(connection);
 
         // ============================================================
         // IMMEDIATE BATTLE CLEANUP ON DISCONNECT
         // ============================================================
-        if (current && current.sseSend !== sseSend) return;
+        if (current !== connection) return;
         if (typeof Battles !== 'undefined' && Battles instanceof Map) {
             for (const [bid, b] of Battles.entries()) {
                 if (!b || typeof b !== "object") continue;
@@ -1312,7 +1331,9 @@ app.get('/sse', async (req, res) => {
 
     // Room entry wait-stage loop
     while (connectionActive) {
+        const revision = connection.roomRevision;
         const [roomCheck] = await pool.execute("SELECT room_id FROM users WHERE player_id = ? LIMIT 1", [player_id]);
+        if (revision !== connection.roomRevision) continue;
         const rawRoomId = roomCheck.length ? roomCheck[0].room_id : null;
         room_id = rawRoomId ? String(rawRoomId).trim() : "";
 
@@ -1323,18 +1344,8 @@ app.get('/sse', async (req, res) => {
         await new Promise(resolve => setTimeout(resolve, 250));
     }
 
-    if (!connectionActive || room_id === "" || room_id === "0") return res.end();
-	
-	// ---> ADD THIS SAFETY CHECK <---
-    if (!room_id || room_id.toLowerCase() === "null" || room_id === "0") {
-        return res.end();
-    }
-    // --------------------------------
-	
-	if (!activeRoomSseConnections.has(room_id)) {
-        activeRoomSseConnections.set(room_id, new Set());
-    }
-    activeRoomSseConnections.get(room_id).add(sseSend);
+    if (!connectionActive || activeSseConnections.get(player_id) !== connection) return;
+    setStreamRoom(connection, room_id);
 
     let clientLastEventId = null;
     if (req.headers['last-event-id'] && /^\d+$/.test(req.headers['last-event-id'])) {
@@ -2399,93 +2410,19 @@ app.post('/session/join-room', async (req, res) => {
         
         const room = rooms[0];
         const room_id = room.room_id;
-		
-// ------------------------------------------------------------
-// HANDLE PREVIOUS ROOM / ROOM CHANGE
-// ------------------------------------------------------------
-
-const [previousRoomRows] = await pool.execute(
-    `SELECT room_id
-     FROM users
-     WHERE player_id = ?
-     LIMIT 1`,
-    [player_id]
-);
-
-const previousRoomId = previousRoomRows.length ? String(previousRoomRows[0].room_id || "") : "";
-
-const newRoomId = String(room_id);
-
-const playerConn = activeSseConnections.get(String(player_id));
-const playerSse  = playerConn ? (typeof playerConn === "function" ? playerConn : playerConn.sseSend) : null;
-
-if (
-    previousRoomId !== "" &&
-    previousRoomId !== "0"
-) {
-    // Tell the other players in the old room
-    // that this player is leaving.
-    broadcastRoomSSE(
-        previousRoomId,
-        "room:user-removed",
-        {
-            room_id: previousRoomId,
-            player_id: String(player_id)
-        },
-        player_id
-    );
-
-    // --------------------------------------------------------
-    // MOVING TO A DIFFERENT ROOM
-    // --------------------------------------------------------
-
-    if (previousRoomId !== newRoomId) {
-
-        if (playerSse) {
-            const oldConnections =
-                activeRoomSseConnections.get(previousRoomId);
-
-            if (oldConnections) {
-                oldConnections.delete(playerSse);
-
-                if (oldConnections.size === 0) {
-                    activeRoomSseConnections.delete(previousRoomId);
-                }
-            }
-        }
-
-        //console.log(`[ROOM MOVE] ${player_id}: ${previousRoomId} -> ${newRoomId}`);
-    }
-
-    // --------------------------------------------------------
-    // REJOINING THE SAME ROOM
-    // --------------------------------------------------------
-
-    else {
-        //console.log(`[ROOM REJOIN] ${player_id} rejoining ${newRoomId}`);
-    }
-}
-
-        await pool.execute(
-            `UPDATE users SET room_id = ?, state = 'WORLD', last_seen = NOW() WHERE player_id = ?`,
-            [room_id, player_id]
+        const previousRoomId = String(me.room_id || "");
+        const [joined] = await pool.execute(
+            "UPDATE users SET room_id = ?, state = 'WORLD', last_seen = NOW() "+
+            "WHERE player_id = ? AND session_id = ? AND room_id <=> ?",
+            [room_id, player_id, session_id, me.room_id]
         );
-		
-		// ------------------------------------------------------------
-// ENSURE PLAYER IS SUBSCRIBED TO THE NEW ROOM SSE
-// ------------------------------------------------------------
-
-if (playerSse) {
-    if (!activeRoomSseConnections.has(newRoomId)) {
-        activeRoomSseConnections.set(newRoomId, new Set());
-    }
-
-    activeRoomSseConnections
-        .get(newRoomId)
-        .add(playerSse);
-
-    //console.log(`[SSE ROOM REGISTER] player=${player_id} room=${newRoomId}`);
-}
+        if (!joined.affectedRows) return res.status(409).json({success:false});
+        setStreamRoom(activeSseConnections.get(String(player_id)), String(room_id));
+        registerPlayerUdpSession(player_id, session_id.replaceAll("-", "").toLowerCase(), room_id);
+        if (previousRoomId && previousRoomId !== "0") {
+            broadcastRoomSSE(previousRoomId, "room:user-removed",
+                {room_id:previousRoomId, player_id:String(player_id)}, player_id);
+        }
 
         const [roomUsers] = await pool.execute(
             `SELECT player_id, username, player_avatar_id, level, state, active_deck_id 
@@ -2493,10 +2430,6 @@ if (playerSse) {
             [room_id]
         );
 		
-		const sessionHex = session_id.replaceAll("-", "");
-		// client UDP token received from client
-        registerPlayerUdpSession(player_id, sessionHex, room_id);
-
         const users = [];
 
         for (const u of roomUsers) {
@@ -2688,18 +2621,15 @@ app.post('/session/leave-room', async (req, res) => {
         const player_id = user.player_id;
         const room_id = user.room_id;
 
-        // 2. Broadcast leave event to everyone else via your existing event queue publisher
-        // We look up the room_id from the user profile just like the PHP script's query
-        if (room_id && room_id !== "0" && room_id !== "") {
-            await broadcastRoomSSE(String(room_id), "room:user-removed", { room_id: String(room_id), player_id: String(player_id) }, player_id);
-			
-			//console.log("room id: ", String(room_id), "room:user-removed", {  room_id: String(room_id), player_id: String(player_id) }, player_id);
-            
+        if (room_id && room_id !== "0") {
             const [left] = await pool.execute(
                 "UPDATE users SET room_id = NULL, state = NULL WHERE player_id = ? AND session_id = ? AND room_id = ?",
                 [player_id, session_id, room_id]
             );
             if (left.affectedRows) {
+                setStreamRoom(activeSseConnections.get(String(player_id)));
+                broadcastRoomSSE(String(room_id), "room:user-removed",
+                    {room_id:String(room_id), player_id:String(player_id)}, player_id);
                 const key = session_id.replaceAll("-", "").toLowerCase();
                 if (udpPlayers.get(key)?.roomId === room_id) unregisterPlayerUdpSession(key);
                 if (livePlayerPositions.get(player_id)?.roomId === room_id) livePlayerPositions.delete(player_id);

@@ -38,3 +38,9 @@ These are server process settings. The fixtures set them automatically. The opt-
 * Review guessed multiplayer rules and original-server gaps in the linked feature notes. Retain the tested replacement rules unless stronger evidence becomes available. The feature branches remain local pending write access.
 
 See [Android bootstrap](node-android-bootstrap.md) for isolated server and emulator shell checks and remaining device limits.
+
+## Room stream ownership
+
+Node keeps one current SSE response per player. A replacement registers before ending the older response. Only a close on the current stream can abandon the player's active battle. This is Node's recovery policy. It does not replay missed frames. The initial room lookup discards stale results if a join or leave completed while SQL was in flight.
+
+After a successful room write the server moves the listener and UDP registration together. Leave detaches room delivery while preserving the private stream. A failed database write must preserve the subscription and must not announce a departure. Run `node --test test/wild.test.js` to exercise two accounts over HTTP and SSE. The room emote sequence expects Before, Back and Final only. AfterLeave, Elsewhere and Transferred belong to the other account's room. In the overlapping stream test the old response ends and only the replacement receives the capture result and challenge notification. Android's reconnect timing still needs direct verification.

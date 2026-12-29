@@ -294,7 +294,7 @@ async function stream(t,id) {
     const close = async () => {controller.abort(); await done;};
     t.after(close);
     await until(()=>messages.some(([n])=>n==='session:start'));
-    return {messages,close};
+    return {messages,close,done};
 }
 
 test('real SSE replacement survives stale close and only the owner receives the reward',async t => {
@@ -312,7 +312,7 @@ test('real SSE replacement survives stale close and only the owner receives the 
     const old = await stream(t,session);
     const current = await stream(t,session);
     const neighbor = await stream(t,other);
-    await until(()=>env.world.activeRoomSseConnections.get(room)?.size===3);
+    await Promise.race([old.done,delay(1500,null,{ref:false}).then(()=>assert.fail("Superseded stream still open"))]);
     await old.close();
     await until(()=>env.world.activeRoomSseConnections.get(room)?.size===2);
     assert.ok(env.battles.has(f.battle_id));
@@ -485,4 +485,62 @@ test('wild AP restoration returns the post-use slots and rejects stale or out-of
     assert.equal((await rock()).status,409);
     assert.equal(JSON.parse((await query('SELECT attacks_array FROM owned_morties'))[0].attacks_array)[0].pp,12);
     assert.equal((await query("SELECT quantity FROM owned_items WHERE item_id='ItemPlutonicRock'"))[0].quantity,1);
+});
+
+test('room emotes follow leave, transfer and rejoin without reaching a superseded stream',async t=>{
+    const f = await encounter(t);
+    assert.equal((await f.move({type:'RUN'})).status,200);
+    env.world.activeRoomSseConnections.clear();
+    await query("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('plaza','2','1')");
+    const old = await stream(t,session);
+    const current = await stream(t,session);
+    const neighbor = await stream(t,other);
+    const emotes = client=>client.messages.filter(([name])=>name==='emote:room').map(([,data])=>data.emote);
+    async function emit(emote) {
+        assert.equal((await post('/session/emote/room',{session_id:other,emote})).status,200);
+        await until(()=>emotes(neighbor).includes(emote));
+    }
+    const join = async world_id=>assert.equal((await post('/session/join-room',{world_id})).status,200);
+    await until(()=>env.world.activeRoomSseConnections.get(room)?.has(env.world.activeSseConnections.get(f.player_id).sseSend));
+    await emit('Before');
+    await until(()=>emotes(current).includes('Before'));
+    assert.equal((await post('/session/leave-room',{})).status,200);
+    await emit('AfterLeave');
+    await join('2');
+    await emit('Elsewhere');
+    await join('1');
+    await emit('Back');
+    await until(()=>emotes(current).includes('Back'));
+    await join('2');
+    await emit('Transferred');
+    await join('1');
+    await emit('Final');
+    await until(()=>emotes(current).includes('Final'));
+    assert.deepEqual(emotes(current),['Before','Back','Final']);
+    assert.deepEqual(emotes(old),[]);
+    assert.equal(env.world.activeRoomSseConnections.get(room).size,2);
+    assert.equal(env.world.activeRoomSseConnections.has('plaza'),false);
+});
+
+test('failed room changes preserve subscriptions and send no false departure',async t=>{
+    const f = await encounter(t);
+    await f.move({type:'RUN'});
+    env.world.activeRoomSseConnections.clear();
+    await query("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('plaza','2','1')");
+    const current = await stream(t,session);
+    const neighbor = await stream(t,other);
+    await until(()=>env.world.activeRoomSseConnections.get(room)?.size===2);
+    await query("CREATE TRIGGER reject_room BEFORE UPDATE ON users FOR EACH ROW "+
+        "BEGIN IF NOT (NEW.room_id <=> OLD.room_id) THEN SIGNAL SQLSTATE '45000'; END IF; END");
+    try {
+        assert.equal((await post('/session/join-room',{world_id:'2'})).status,500);
+        assert.equal((await post('/session/leave-room',{})).status,500);
+    } finally { await query('DROP TRIGGER reject_room'); }
+    assert.equal((await post('/session/emote/room',{session_id:other,emote:'StillHere'})).status,200);
+    for (const client of [current,neighbor]) {
+        await until(()=>client.messages.some(([name])=>name==='emote:room'));
+        assert.ok(!client.messages.some(([name])=>name==='room:user-removed'));
+    }
+    assert.equal(env.world.activeRoomSseConnections.get(room).size,2);
+    assert.equal(env.world.activeRoomSseConnections.has('plaza'),false);
 });
