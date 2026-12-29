@@ -10,7 +10,7 @@ The [Android 2.41.0 slot trace](https://github.com/Project-Pocket-Mortys/PHP/blo
 * For the [growth profile](node-growth.md), verified instances require WORLD state and distinct moves. New selections must be available to the current species at its level. An inherited move can stay in its existing slot. New moves start full. Equipped moves use attacks_array. Migration 005 stores unequipped balances against the numeric growth row. Re-equipping preserves spent AP including zero. Evolution retains this row and consuming a donor deletes its balances through cascading foreign keys.
 * POST /session/battle/move on verified wild and bot attacks checks the active identity and compares live slots with the locked database row. One AP is spent per executed attack. On victory the debit, XP and EVs commit together. The private battle:turn-result attacker_morty_datas carries the remaining pp. AttackStruggle requires all slots at zero and returns no slot change. This covers AP handling only. See [wild combat](node-wild.md) for damage, recoil and enemy AP. PvP and other modes still need verification.
 * POST /session/heal restores equipped AP and HP for the active deck only. It leaves unequipped balances intact. Active battles block healing and attack edits.
-* Legacy edits preserve current AP by attack ID across sparse slot changes, including zero. Newly equipped moves start at two AP capped at the Android maximum. Default wild battles spend saved AP even without growth records. Other legacy battle modes retain their earlier AP behavior. No old attack rows are rewritten on startup.
+* Legacy edits preserve current AP by attack ID across sparse slot changes, including zero. Moves without history start at two AP capped at the Android maximum. Default wild battles spend saved AP even without growth records. Other legacy battle modes retain their earlier AP behavior. No old attack rows are rewritten on startup.
 
 ## Default wild turns
 
@@ -20,7 +20,14 @@ Run `node --test test/legacy-capture.test.js` without growth migrations. Fixture
 
 ## Legacy attack edits and AP recovery
 
-The locked legacy row supplies the balance for each retained attack, including inherited attacks after evolution. The editor accepts an array or a single saved attack and refreshes pp_stat from Android data. Duplicate copies of a retained attack or an out-of-range balance reject the batch. A player can remove a damaged entry. Legacy saves have no unequipped balance history, so removing a move and adding it in a later request still grants the opening allowance. This is a replacement rule.
+The locked legacy row supplies the balance for each retained attack, including inherited attacks after evolution. The editor accepts an array or a single saved attack and refreshes pp_stat from Android data. Duplicate copies of a retained attack or an out-of-range balance reject the batch. A player can remove a damaged entry.
+### Optional history for older saves
+
+Apply `migrations/019-legacy-attack-ap.sql` on a disposable schema copy. It works independently of the growth flag and migration 005. The latter requires a growth record, so 019 stores only legacy balances in a separate InnoDB table keyed to the numeric owned row. No stats or historical AP are backfilled. The unmigrated schema still forgets removed moves.
+
+The editor records valid removed attacks and consumes their history on re-equipping, in the same transaction as the equipped slots. A current slot takes precedence. Removing a duplicate or invalid slot discards its unusable balance. An invalid remembered balance rejects restoration and rolls back the batch. Evolution keeps the target row and deleting donors cascades to their history. This extends Node's verified-save policy to older accounts. Original multiplayer refill behavior is unknown.
+
+Run `node --test test/evolution.test.js` to check both schemas, migration replay, a rejected batch, invalid history, donor cleanup and simultaneous retries. The Android server check swaps a legacy donor's seven-AP Slam for Cry, reconnects, restores Slam in slot 1 and verifies cleanup after absorption. The check uses HTTP and SSE transport with synthetic accounts.
 
 The evolution fixture reorders exhausted Flail and partially spent Lick after transformation, adds Cry, retries the edit and reloads player details. It also checks single-object saves and rollback for invalid balances.
 

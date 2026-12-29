@@ -404,3 +404,40 @@ test('evolution rewrites escaped deck references in place and preserves order on
     assert.deepEqual(saved.decks,body.decks);
     assert.deepEqual(saved.owned_morties.map(m=>m.owned_morty_id),[spare,evolved]);
 });
+
+test('legacy AP history survives evolution and retries and cascades with donors',async t => {
+    const sql = require('node:fs').readFileSync(require.resolve('../migrations/019-legacy-attack-ap.sql'),'utf8');
+    await env.pool.query(sql);
+    t.after(()=>env.pool.query('DROP TABLE legacy_attack_ap'));
+    const edit = (...owned_morties)=>post('owned_morties/learn-attacks',{owned_morties});
+    const cry = owned_morty_id=>({owned_morty_id,attack_ids:['AttackCry']});
+    const history = ()=>query('SELECT attack_id,pp FROM legacy_attack_ap ORDER BY owned_row_id,attack_id');
+    const previous = [{attack_id:'AttackFlail',pp:0},{attack_id:'AttackLick',pp:3}];
+    assert.equal((await edit(cry(target),cry(donor))).status,200);
+    await env.pool.query(sql);
+    assert.deepEqual(await history(),[...previous,...previous]);
+    const {body:{created}} = await absorb();
+    const owned_morty_id = created.owned_morty_id;
+    assert.deepEqual(await history(),previous);
+
+    const restore = {owned_morty_id,attack_ids:[null,'AttackFlail','AttackLick']};
+    const before = await snapshot();
+    assert.equal((await edit(restore,cry(other))).status,409);
+    assert.deepEqual(await history(),previous);
+    assert.deepEqual(await snapshot(),before);
+
+    await query("UPDATE legacy_attack_ap SET pp=99 WHERE attack_id='AttackFlail'");
+    assert.equal((await edit(restore)).status,409);
+    assert.deepEqual(await snapshot(),before);
+    assert.equal((await history())[0].pp,99);
+    await query("UPDATE legacy_attack_ap SET pp=0 WHERE attack_id='AttackFlail'");
+
+    const results = await Promise.all([edit(restore),edit(restore)]);
+    for (const result of results) {
+        assert.equal(result.status,200);
+        assert.deepEqual(result.body.owned_morties[0].owned_attacks.map(m=>m.pp),[0,3]);
+    }
+    assert.deepEqual(await history(),[{attack_id:'AttackCry',pp:2}]);
+    const reloaded = (await details()).owned_morties.find(m=>m.owned_morty_id===owned_morty_id);
+    assert.deepEqual(reloaded.owned_attacks,results[0].body.owned_morties[0].owned_attacks);
+});

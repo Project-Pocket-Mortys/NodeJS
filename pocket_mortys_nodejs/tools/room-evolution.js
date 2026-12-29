@@ -7,21 +7,31 @@ async function verifyEvolution(db,{session_id,player_id},post,reconnect) {
     const call = (path,fields={},status=200)=>post('/session/'+path,{session_id,...fields},status);
     const details = ()=>call('player-details');
     const room = await call('join-room',{world_id:'1'});
-    const read = await reconnect();
+    await reconnect();
     const before = await details();
     const [target,a,b,c] = Array.from({length:4},()=>randomUUID());
     const inputs = growth.initial('MortyScruffy',()=>16);
     const attacks = [{attack_id:'AttackSlam',position:0,pp:7,pp_stat:12}];
     // Only provision the four specimens and a finishing item on this disposable trainer.
-    let rowId;
+    let rowId,legacyId;
     for (const owned_morty_id of [target,a,b,c]) {
         const [insert] = await db.query('INSERT INTO owned_morties SET ?',{
             player_id,owned_morty_id,morty_id:'MortyScruffy',variant:'Normal',level:5,
             xp:215,xp_lower:125,xp_upper:216,hp:17,...growth.stats('MortyScruffy',5,inputs),
             evolution_points:0,attacks_array:JSON.stringify(attacks)});
         if (owned_morty_id===target) rowId = insert.insertId;
-        await growth.record(db,insert.insertId,player_id,'MortyScruffy',inputs);
+        if (owned_morty_id===a) legacyId = insert.insertId;
+        else await growth.record(db,insert.insertId,player_id,'MortyScruffy',inputs);
     }
+    // A legacy donor has no growth record. Its AP must survive swapping moves and reconnecting.
+    const swap = attack_ids=>call('owned_morties/learn-attacks',{owned_morties:[{owned_morty_id:a,attack_ids}]});
+    await swap(['AttackCry']);
+    const read = await reconnect();
+    const restored = await swap([null,'AttackSlam']);
+    assert.deepEqual(restored.owned_morties[0].owned_attacks,[{...attacks[0],position:1}]);
+    const history = async ()=>(await db.execute(
+        'SELECT attack_id,pp FROM legacy_attack_ap WHERE owned_row_id=?',[legacyId]))[0];
+    assert.deepEqual(await history(),[{attack_id:'AttackCry',pp:2}]);
     const deck_id = 1;
     await call('deck/edit',{deck_id,owned_morty_ids:[target,a,b,c]});
     await call('deck/set-active',{deck_id});
@@ -29,6 +39,8 @@ async function verifyEvolution(db,{session_id,player_id},post,reconnect) {
     const partial = await absorb([a]);
     assert.deepEqual(partial.modified,{owned_morty_id:target,evolution_points:1});
     assert.deepEqual(partial.removed,[a]);
+    assert.deepEqual(await history(),[]);
+    console.log('Verified legacy donor AP after reconnect and history cleanup on absorption');
     const transformed = await absorb([b,c]);
     const {created} = transformed;
     const id = created.owned_morty_id;

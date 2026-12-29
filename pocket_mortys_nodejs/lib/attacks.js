@@ -31,7 +31,29 @@ function slots(row,{repairMaxima=false}={}) {
     return moves;
 }
 
-function editLegacy(row,ids) {
+async function legacyHistory(db,row,saved,ids) {
+    const [[table]] = await db.query("SELECT ENGINE FROM information_schema.TABLES "+
+        "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='legacy_attack_ap'");
+    if (!table) return new Map();
+    if (table.ENGINE !== 'InnoDB') throw new Error('Legacy attack history requires InnoDB');
+    // The owned row is already locked. Touch only the moves involved in this edit.
+    const filter = ' WHERE owned_row_id=? AND attack_id IN (?,?,?,?)';
+    const params = [row.id,...Array.from({length:4},(_,i)=>ids[i] ?? null)];
+    const [history] = await db.execute('SELECT attack_id,pp FROM legacy_attack_ap'+filter+' FOR UPDATE',params);
+    if (history.length) await db.execute('DELETE FROM legacy_attack_ap'+filter,params);
+    for (const move of saved) {
+        if (!maxima.has(move?.attack_id) || ids.includes(move.attack_id)) continue;
+        const {attack_id,pp} = move;
+        // Allow removing damaged legacy entries without recording a guessed balance.
+        if (!Number.isInteger(pp) || pp < 0 || pp > maxima.get(attack_id) ||
+            saved.some(other => other !== move && other?.attack_id === attack_id)) continue;
+        await db.execute('INSERT INTO legacy_attack_ap (owned_row_id,attack_id,pp) VALUES (?,?,?) '+
+            'ON DUPLICATE KEY UPDATE pp=VALUES(pp)',[row.id,attack_id,pp]);
+    }
+    return new Map(history.map(m=>[m.attack_id,m.pp]));
+}
+
+async function editLegacy(db,row,ids) {
     let saved = row.attacks_array;
     if (typeof saved === 'string') {
         try { saved = JSON.parse(saved || '[]'); }
@@ -43,6 +65,7 @@ function editLegacy(row,ids) {
         check(typeof saved.attack_id === 'string');
         saved = [saved];
     }
+    const history = await legacyHistory(db,row,saved,ids);
     const next = [];
     ids.forEach((attack_id,position) => {
         if (attack_id === null) return;
@@ -51,7 +74,7 @@ function editLegacy(row,ids) {
         // Only newly equipped moves receive the legacy opening allowance.
         const retained = saved.filter(move => move?.attack_id === attack_id);
         check(retained.length <= 1);
-        const pp = retained.length ? retained[0].pp : Math.min(2,pp_stat);
+        const pp = retained.length ? retained[0].pp : history.get(attack_id) ?? Math.min(2,pp_stat);
         validate(attack_id,pp);
         next.push({attack_id,position,pp,pp_stat});
     });
@@ -99,7 +122,7 @@ function installAttacks(app,pool,battles,project,{raid,trading}) {
             const ids = entry.attack_ids.slice(0,4);
             const selected = ids.filter(id => id !== null);
             if (!selected.length) continue;
-            check(new Set(selected).size === selected.length);
+            check(selected.every(id=>maxima.has(id)) && new Set(selected).size === selected.length);
             check(typeof id === 'string' && !updated.has(id));
             const [rows] = await db.execute(
                 'SELECT * FROM owned_morties WHERE player_id=? AND owned_morty_id=? LIMIT 2 FOR UPDATE',
@@ -112,7 +135,7 @@ function installAttacks(app,pool,battles,project,{raid,trading}) {
                 check(user.state === 'WORLD');
                 attacks = await editVerified(db,row,ids);
             } else {
-                attacks = editLegacy(row,ids);
+                attacks = await editLegacy(db,row,ids);
             }
             row.attacks_array = JSON.stringify(attacks);
             await db.execute('UPDATE owned_morties SET attacks_array=? WHERE id=?',[row.attacks_array,row.id]);
