@@ -4,7 +4,7 @@ function check(ok) {
     if (!ok) throw new Rejection(409,'FAILED');
 }
 
-module.exports = async function grant(db,user,type,amount,item_id) {
+module.exports = async function grant(db,user,type,amount,item_id,fullCode='FAILED') {
     check(Number.isSafeInteger(amount) && amount>0);
     const result = {type,amount,amount_received:amount};
     if (type === 'ITEM') {
@@ -14,7 +14,7 @@ module.exports = async function grant(db,user,type,amount,item_id) {
         check(!item || (stock.length === 1 && item.player_id === user.player_id && item.item_id === item_id &&
             Number.isInteger(item.quantity) && item.quantity >= 0));
         const quantity = (item?.quantity ?? 0)+amount;
-        check(quantity <= 10);
+        if (quantity>10) throw new Rejection(409,fullCode);
         if (item) await db.execute('UPDATE owned_items SET quantity=? WHERE id=?',[quantity,item.id]);
         else await db.execute('INSERT INTO owned_items (player_id,item_id,quantity) VALUES (?,?,?)',
             [user.player_id,item_id,quantity]);

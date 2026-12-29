@@ -1,0 +1,299 @@
+'use strict';
+const {test,beforeEach} = require('node:test');
+const assert = require('node:assert/strict');
+const {randomUUID} = require('node:crypto');
+const raid = require('../lib/raid');
+const {generate,counter} = require('../lib/raid-combat');
+const env = require('./fixture').setupServer({growth:true,challenges:true});
+process.env.PM_NODE_RAID = 'asteroid-v1';
+const sql = async (...args)=>(await env.pool.query(...args))[0];
+const event_id = raid.eventId;
+let now,shard_id;
+async function post(path,body) {
+    const r = await fetch(env.origin+'/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    return {status:r.status,body:await r.json()};
+}
+async function trainer(username) {
+    assert.equal((await post('user/register',{username,player_avatar_ids:['AvatarRickDefault']})).status,200);
+    const [row] = await sql('SELECT * FROM users ORDER BY id DESC LIMIT 1');
+    const {id,player_id} = row;
+    const [{owned_morty_id}] = await sql('SELECT owned_morty_id FROM owned_morties WHERE player_id=?',[player_id]);
+    const session_id = randomUUID();
+    await sql("UPDATE users SET session_id=?,room_id=?,state='WORLD',permits=8,coupons=3,coins=0 WHERE id=?",
+        [session_id,username,id]);
+    await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES (?,'1','1')",[username]);
+    await sql('DELETE FROM owned_items WHERE player_id=?',[player_id]);
+    const events = [];
+    env.world.activeSseConnections.set(player_id,(name,data)=>events.push([name,JSON.parse(data)]));
+    const last = name=>events.filter(e=>e[0]===name).at(-1)?.[1];
+    const call = (path,extra={})=>post(path,{session_id,...extra});
+    const start = (currency='permits')=>call('session/battle-boss',{raid_boss_id:'killer_asteroid',currency});
+    const battle = ()=>last('battle:start');
+    const ready = ()=>call('session/battle/ready',{battle_id:battle().battle_id});
+    const move = (type='ATTACK',move_id='AttackOutburst')=>call('session/battle/move',
+        {battle_id:battle().battle_id,type,move_id,owned_morty_id});
+    const claim = ()=>call('event/claimRewards',{event_id});
+    return {call,id,player_id,session_id,events,last,start,battle,ready,move,claim};
+}
+beforeEach(async ()=>{
+    for (const b of env.battles.values()) clearTimeout(b.timeoutId);
+    for (const map of Object.values(env.world)) map.clear();
+    for (const table of ['asteroid_players','asteroid_events','wild_encounters','room_ids','owned_items','owned_morties',
+        'decks','mortydex','owned_avatars','users']) await sql('DELETE FROM '+table);
+    now = await require('../lib/arena').clock(env.pool);
+    shard_id = randomUUID();
+    await sql('INSERT INTO asteroid_events SET ?',{event_id,shard_id,visible_at:now-20000,starts_at:now-10000,
+        closes_at:now+60000,cleanup_at:now+90000,rewards_at:now+120000,ends_at:now+180000});
+});
+const rewardPhase = ()=>sql('UPDATE asteroid_events SET closes_at=?,cleanup_at=?,rewards_at=?',[now,now,now]);
+const deterministic = t=>t.mock.method(require('node:crypto'),'randomInt',n=>Math.floor(n/2));
+
+test('four percentage moves, stage arithmetic and AP on miss',()=>{
+    const target = {hp:103,hp_stat:103,morty_id:'MortyDefault',level:5};
+    const enemy = generate({boss_id:'killer_asteroid',current_health:99,initial_health:99},target);
+    assert.equal(counter(enemy,{...target},'s','p',{},{},()=>0).effect_datas[0].damage,77);
+    assert.equal(counter(enemy,{...target},'s','p',{},{Defence:4},()=>0).effect_datas[0].damage,38);
+    const miss = counter(enemy,{...target},'s','p',{},{},n=>n-1);
+    assert.equal(miss.effect_datas[0].damage,0);
+    assert.equal(miss.effect_datas[0].is_accurate,false);
+    assert.equal(enemy.owned_attacks[3].pp,31999);
+});
+
+test('entry reserves one permit, rejects stale prices and keeps the legacy wallet intact',async ()=>{
+    const a = await trainer('Red');
+    const permits = async ()=>(await a.call('session/player-details')).body.permits;
+    assert.equal(await permits(),50);
+    assert.equal((await a.call('event/brackets')).body.results.length,50);
+    assert.equal((await a.start('coupons')).status,409);
+    const entries = await Promise.all([a.start(),a.start()]);
+    assert.deepEqual(entries.map(r=>r.status).sort(),[200,409]);
+    assert.equal(a.battle().battle_type,'PvRB');
+    assert.equal(a.battle().player.permits,49);
+    assert.equal(a.battle().opponent.player_id,shard_id);
+    assert.equal(a.battle().opponent.current_health,raid.health);
+    assert.equal((await a.move('RUN')).status,200);
+    await a.call('event/check');
+    assert.equal(await permits(),49);
+    await sql('UPDATE asteroid_players SET permits=0');
+    assert.equal((await a.start()).status,409);
+    assert.equal((await a.start('coupons')).status,200);
+    assert.equal(a.battle().player.coupons,1);
+    assert.equal((await a.move('RUN')).status,200);
+    assert.equal((await a.start('coupons')).status,409);
+    assert.deepEqual(await sql('SELECT * FROM asteroid_hits'),[]);
+    assert.equal(await permits(),0);
+    await rewardPhase();
+    await sql('UPDATE asteroid_events SET ends_at=?',[now+1]);
+    assert.equal(await permits(),8);
+});
+
+test('two rooms race for one HP, one player claims all grants once after bag recovery',async t=>{
+    deterministic(t);
+    const players = [await trainer('Red'),await trainer('Blue')];
+    await sql('UPDATE asteroid_events SET total_damage=?',[raid.health-1]);
+    for (const a of players) {
+        assert.equal((await a.start()).status,200);
+        assert.equal((await a.ready()).status,200);
+        assert.equal((await a.move('ITEM','ItemMortyChip')).status,409);
+        assert.equal((await a.move('ITEM','ItemMrMeeseek')).status,409);
+    }
+    assert.notEqual(players[0].battle().opponent.active_owned_morty,players[1].battle().opponent.active_owned_morty);
+    const replies = await Promise.all(players.map(a=>a.move()));
+    assert.deepEqual(replies.map(r=>r.status).sort(),[200,409]);
+    const winner = players[replies.findIndex(r=>r.status===200)],other = players.find(a=>a!==winner);
+    assert.equal(winner.last('battle:turn-result').outcome,'WIN');
+    assert.equal(other.last('battle:turn-result').outcome,'ABANDONED');
+    assert.deepEqual(await sql('SELECT credited FROM asteroid_hits'),[{credited:1}]);
+    assert.deepEqual(await sql('SELECT total_damage FROM asteroid_events'),[{total_damage:raid.health}]);
+    assert.equal((await winner.move()).status,404);
+    assert.equal((await other.start()).status,409);
+    assert.equal((await winner.call('shard/scores',{range:6})).body.results[0].score,1);
+    assert.equal((await winner.claim()).body.error.code,'NO_REWARDS_PENDING');
+    await rewardPhase();
+    assert.deepEqual((await other.call('event/pendingRewards')).body.result,[]);
+    const pending = (await winner.call('event/pendingRewards')).body.result[0];
+    assert.equal(pending.did_win.did_win,true);
+    await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemHalzinger',10)",[winner.player_id]);
+    assert.equal((await winner.claim()).body.error.code,'NOT_ENOUGH_SPACE');
+    assert.equal((await sql('SELECT * FROM owned_morties')).length,2);
+    await sql('UPDATE owned_items SET quantity=0');
+    const claims = await Promise.all([winner.claim(),winner.claim()]);
+    assert.deepEqual(claims.map(r=>r.status).sort(),[200,409]);
+    const morty = claims.find(r=>r.status===200).body.result.find(r=>r.type==='MORTY');
+    assert.equal(morty.owned_morty.morty_id,'MortyNoDinos');
+    assert.equal(morty.added_to_active_deck,false);
+    assert.deepEqual(await sql('SELECT level,variant FROM owned_morties WHERE morty_id=?',['MortyNoDinos']),[{level:5,variant:'Normal'}]);
+    assert.deepEqual(await sql('SELECT coins,coupons,xp FROM users WHERE id=?',[winner.id]),[{coins:2000,coupons:39,xp:0}]);
+    assert.deepEqual((await winner.call('event/pendingRewards')).body.result,[]);
+});
+
+test('a late hit failure reverses HP and AP and a grace turn earns base rewards only',async t=>{
+    deterministic(t);
+    const a = await trainer('Red');
+    assert.equal((await a.start()).status,200);
+    assert.equal((await a.ready()).status,200);
+    await sql('UPDATE asteroid_events SET closes_at=?',[now]);
+    await sql("CREATE TRIGGER fail_hp BEFORE UPDATE ON asteroid_events FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try {
+        assert.equal((await a.move()).status,500);
+        assert.deepEqual(await sql('SELECT * FROM asteroid_hits'),[]);
+        const [member] = await sql('SELECT hp,attacks_array FROM owned_morties');
+        assert.equal(member.hp,21);
+        assert.equal(JSON.parse(member.attacks_array)[0].pp,12);
+    } finally { await sql('DROP TRIGGER fail_hp'); }
+    assert.equal((await a.move()).status,200);
+    const turn = a.last('battle:turn-result');
+    assert.equal(turn.turn_datas[0].attacker_player_id,a.player_id);
+    assert.equal(turn.turn_datas[1].effect_datas[0].type,'Percenthit');
+    const [{credited}] = await sql('SELECT credited FROM asteroid_hits');
+    assert.ok(credited>0);
+    assert.deepEqual(await sql('SELECT total_damage FROM asteroid_events'),[{total_damage:credited}]);
+    assert.equal((await a.move('RUN')).status,200);
+    assert.equal((await a.start()).status,409);
+    await rewardPhase();
+    assert.equal((await a.claim()).status,200);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:2000,coupons:38}]);
+});
+
+test('boss immunity and zero damage participate without moving shard HP',async t=>{
+    deterministic(t);
+    const a = await trainer('Green');
+    for (const id of ['AttackNoxiousFumes','AttackFamilyTree']) {
+        await sql('UPDATE owned_morties SET hp=hp_stat,attacks_array=?',[JSON.stringify([{
+            attack_id:id,position:0,pp:1,pp_stat:require('../lib/attack-ap.json')[id]}])]);
+        assert.equal((await a.start()).status,200);
+        assert.equal((await a.ready()).status,200);
+        assert.equal((await a.move('ATTACK',id)).status,200);
+        const turn = a.last('battle:turn-result');
+        assert.equal(turn.turn_datas[0].effect_datas[0].is_accurate,false);
+        assert.equal((await a.move('RUN')).status,200);
+    }
+    assert.deepEqual(await sql('SELECT credited FROM asteroid_hits'),[{credited:0},{credited:0}]);
+    assert.deepEqual(await sql('SELECT total_damage FROM asteroid_events'),[{total_damage:0}]);
+    assert.equal((await a.call('shard/scores',{range:6})).body.results[0].score,0);
+    await rewardPhase();
+    assert.equal((await a.call('event/pendingRewards')).body.result.length,1);
+});
+
+test('wrong world, invalid currency, competing entry and failed receipt do not spend',async ()=>{
+    const a = await trainer('Yellow');
+    assert.equal((await a.start('coins')).status,400);
+    await sql("UPDATE room_ids SET world_id='2'");
+    assert.equal((await a.start()).status,409);
+    await sql("UPDATE room_ids SET world_id='1'");
+    await sql("CREATE TRIGGER reject_raid BEFORE INSERT ON asteroid_matches FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try {
+        assert.equal((await a.start()).status,500);
+        assert.equal(env.battles.size,0);
+        assert.deepEqual(await sql('SELECT * FROM asteroid_players'),[]);
+        assert.deepEqual(await sql('SELECT * FROM wild_encounters'),[]);
+    } finally { await sql('DROP TRIGGER reject_raid'); }
+    assert.equal((await a.start()).status,200);
+    const id = a.battle().battle_id;
+    const b = env.battles.get(id);
+    env.battles.delete(id);
+    try { assert.equal((await a.start()).status,409); }
+    finally { env.battles.set(id,b); }
+    assert.equal((await a.move('RUN')).status,200);
+    assert.deepEqual(await sql('SELECT permits FROM asteroid_players'),[{permits:49}]);
+});
+
+async function stream(t,session_id) {
+    const token = require('jsonwebtoken').sign({session_id},'local-fixture');
+    const controller = new AbortController();
+    const r = await fetch(env.origin+'/sse?since=1&token='+encodeURIComponent(token),{signal:controller.signal});
+    assert.equal(r.status,200);
+    const messages = [];
+    const done = (async ()=>{
+        let pending = '';
+        try {
+            for await (const chunk of r.body.pipeThrough(new TextDecoderStream())) {
+                pending += chunk;
+                const frames = pending.split('\n\n');
+                pending = frames.pop();
+                for (const frame of frames) {
+                    const [name,data] = frame.split('\n');
+                    if (/^event: (shard:|battle:)/.test(name)) messages.push([name.slice(7),JSON.parse(data.slice(6))]);
+                }
+            }
+        } catch (err) { if (!controller.signal.aborted) throw err; }
+    })();
+    const close = async ()=>{controller.abort();await done;};
+    t.after(close);
+    const wait = async (name,n=1)=>{
+        for (let i=0;i<160;i++) {
+            const hits = messages.filter(([event])=>event===name);
+            if (hits.length>=n) return hits[n-1][1];
+            await new Promise(resolve=>setTimeout(resolve,30));
+        }
+        assert.fail('Missing '+name);
+    };
+    return {wait,messages,close};
+}
+
+test('real stream projects shared health, refreshes privately, reconnects and removes expired events',async t=>{
+    deterministic(t);
+    const a = await trainer('Red'), b = await trainer('Blue');
+    const name = 'shard:raid-boss-state-changed';
+    const observer = await stream(t,b.session_id);
+    assert.equal((await observer.wait(name)).current_health,raid.health);
+    assert.equal((await b.call('event/check')).status,200);
+    assert.equal((await observer.wait(name,2)).current_state,'active');
+    assert.equal((await a.start()).status,200);
+    assert.equal((await a.ready()).status,200);
+    assert.equal((await a.move()).status,200);
+    const changed = await observer.wait(name,3);
+    assert.ok(changed.current_health<raid.health);
+    assert.equal(changed.shard_id,shard_id);
+    assert.doesNotMatch(JSON.stringify(observer.messages),/player_id|coupons|owned_morties|battle:|session_id/);
+    await observer.close();
+    const current = await stream(t,b.session_id);
+    assert.equal((await current.wait(name)).current_health,changed.current_health);
+    await rewardPhase();
+    await sql('UPDATE asteroid_events SET ends_at=?',[now+1]);
+    assert.deepEqual(await current.wait('shard:raid-boss-removed'),{raid_event_id:event_id});
+    assert.equal((await a.move('RUN')).status,409);
+    assert.equal(a.last('battle:turn-result').outcome,'ABANDONED');
+});
+
+test('standings expose only top three and six neighbors with stable damage ties',async ()=>{
+    const a = await trainer('Red');
+    await a.call('event/check');
+    for (let i=1;i<=20;i++) {
+        const user_id = i===15 ? a.id : (await sql("INSERT INTO users(secret,player_id,username) VALUES ('test',?,?)",
+            ['player'+String(i).padStart(2,'0'),'User'+i])).insertId;
+        if (i!==15) await sql('INSERT INTO asteroid_players SET ?',{event_id,user_id});
+        const battle_id = randomUUID();
+        await sql('INSERT INTO asteroid_matches SET ?',{battle_id,user_id,event_id,currency:'permits',start_hash:'a'.repeat(64)});
+        await sql('INSERT INTO asteroid_hits SET ?',{battle_id,turn_number:1,credited:i<=3 ? 100 : 30-i,
+            recorded_at:i===3 ? '2026-01-01 00:00:00' : '2026-01-02 00:00:00'});
+        if (i===3) await sql('INSERT INTO asteroid_hits SET ?',{battle_id,turn_number:2,credited:0,recorded_at:'2026-01-03 00:00:00'});
+    }
+    assert.equal((await a.call('shard/scores',{range:7})).status,400);
+    const {results} = (await a.call('shard/scores',{range:6})).body;
+    assert.deepEqual(results.map(r=>r.rank_id),[1,2,3,9,10,11,12,13,14,15,16,17,18,19,20]);
+    assert.deepEqual(results.slice(0,3).map(r=>r.username),['User3','User1','User2']);
+    assert.equal(results.find(r=>r.is_player).rank_id,15);
+});
+
+test('a defeated shard closes readiness and never spends another action',async ()=>{
+    const a = await trainer('Red');
+    assert.equal((await a.start()).status,200);
+    await sql('UPDATE asteroid_events SET total_damage=?',[raid.health]);
+    assert.equal((await a.ready()).status,409);
+    assert.equal(a.last('battle:turn-result').outcome,'ABANDONED');
+    assert.equal(env.battles.size,0);
+    assert.deepEqual(await sql('SELECT permits FROM asteroid_players'),[{permits:49}]);
+    assert.deepEqual(await sql('SELECT * FROM asteroid_hits'),[]);
+});
+
+test('readiness timeout retains the original debit and no damage receipt',async ()=>{
+    const a = await trainer('Red');
+    assert.equal((await a.start()).status,200);
+    const b = env.battles.get(a.battle().battle_id);
+    b.readyBy = Date.now()-1;
+    assert.equal((await a.move('RUN')).status,409);
+    assert.equal(a.last('battle:turn-result').outcome,'ABANDONED');
+    assert.deepEqual(await sql('SELECT permits FROM asteroid_players'),[{permits:49}]);
+    assert.deepEqual(await sql('SELECT * FROM asteroid_hits'),[]);
+});

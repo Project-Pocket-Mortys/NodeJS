@@ -14,6 +14,7 @@ const wild = require('./lib/wild-encounter');
 const {resolveAttack} = require('./lib/battle-xp');
 const {installAttacks,slots} = require('./lib/attacks');
 const challenges = require('./lib/challenges');
+const raid = require('./lib/raid');
 const arena = require('./lib/arena');
 const growth = require('./lib/growth');
 const {installEvolution, reserveParty, reserveWriter, inBattle} = require('./lib/evolution');
@@ -1187,6 +1188,11 @@ app.get('/sse', async (req, res) => {
 
     sseSend("session:start", JSON.stringify(sessionPayload));
     req.once("close",arena.subscribe(pool,sseSend));
+    req.once("close",raid.subscribe(pool,user,sseSend,async ()=>{
+        for (const battle of Battles.values()) {
+            if (battle.player_id===player_id && battle.battle_type==='PvRB') await expireCampaignBattle(battle,'raid');
+        }
+    }));
 
     let room_id = "";
     let connectionActive = true;
@@ -1538,7 +1544,7 @@ app.post('/session/player-details', async (req, res) => {
             streak: parseInt(user.streak),
             coins: parseInt(user.coins),
             coupons: parseInt(user.coupons),
-            permits: parseInt(user.permits),
+            permits: await raid.permits(pool,user),
             challenge_reward: await challenges.available(pool,user.id),
             owned_morties: ownedMorties,
 			morty_slots: user.morty_slots,
@@ -3177,6 +3183,9 @@ function formatDbTimestamp(dateVal) {
     return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`;
 }
 
+raid.install(app,pool,request=>startEventBattle(request,true),projectOwnedMorty,player=>inBattle(Battles,player));
+arena.install(app,pool,request=>startEventBattle(request,false),player=>inBattle(Battles,player));
+
 app.post('/event/check', async (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -3775,13 +3784,13 @@ app.post('/session/battle-wild-morty', async (req, res) => {
 // ============================================================================
 // ⏱️ BATTLE READY & INITIALIZATION
 // ============================================================================
-function waitForPitReady(battle) {
+function waitForEventReady(battle) {
     battle.readyBy = Math.min(battle.kickout,Date.now()+180000);
     battle.timeoutId = setTimeout(expireCampaignBattle,Math.max(1,battle.readyBy-Date.now()),battle).unref();
 }
 
 function campaignSpawn(battle) {
-    if (battle.pitSpawn) return battle.pitSpawn;
+    if (battle.eventSpawn) return battle.eventSpawn;
     return battle.battle_type === 'PvB'
         ? SpawnedBots.get(battle.room_id)?.find(b=>b.bot_id === battle.bot_id)
         : SpawnedMorties.get(battle.room_id)?.find(m=>m.wild_morty_id === battle.meta.wild_morty_id);
@@ -3792,7 +3801,7 @@ function finishCampaignBattle(battle,spawn,replace) {
     clearTimeout(battle.timeoutId);
     battle.state = 'ENDED';
     Battles.delete(battle_id);
-    if (battle.pitSpawn) {
+    if (battle.eventSpawn) {
         broadcastRoomSSE(room_id,'room:user-state-changed',{player_id,state:'WORLD'});
         return;
     }
@@ -3886,6 +3895,13 @@ app.post('/session/battle/ready', async (req, res) => {
         if (battle?.campaign) {
             if (battle.player_id !== playerId || battle.room_id !== roomId ||
                 battle.player._meta.session_id !== sessionId) return res.status(403).json({success:false});
+            if (battle.battle_type==='PvRB') {
+                const {wire} = await raid.event(pool);
+                if (!['active','grace'].includes(wire?.current_state)) {
+                    await expireCampaignBattle(battle,'raid');
+                    return res.status(409).json({success:false});
+                }
+            }
             const release = reserveParty(playerId);
             if (!release) return res.status(409).json({success:false});
             try {
@@ -3903,7 +3919,7 @@ app.post('/session/battle/ready', async (req, res) => {
         // 4. Construct payload tracking the specific battle details
         const battlePayload = {
             battle_id: battleId,
-            timeout: battle?.pitSpawn ? Math.max(0,Math.ceil((battle.deadline-Date.now())/1000)) : 30
+            timeout: battle?.eventSpawn ? Math.max(0,Math.ceil((battle.deadline-Date.now())/1000)) : 30
         };
 
         // 6. Broadcast the clock frame to kick off the client UI clock tracking 
@@ -4689,7 +4705,14 @@ app.post('/session/battle/move', async (req, res) => {
             }
             releaseMove = reserveParty(playerId);
             if (!releaseMove) return res.status(409).json({success:false});
-            const {active,enemies,event,bench} = await wild.move(pool,sessionId,battle,req.body,spawn,projectOwnedMorty);
+            const result = await wild.move(pool,sessionId,battle,req.body,spawn,projectOwnedMorty);
+            if (result.abandoned) {
+                finishCampaignBattle(battle,spawn,false);
+                sendPrivateSSE(playerId,'battle:turn-result',{battle_id:battleId,outcome:'ABANDONED',battle_abandoned:false,
+                    turn_datas:[],player_datas:{player:{},opponent:{}}});
+                return res.status(409).json({success:false});
+            }
+            const {active,enemies,event,bench} = result;
             clearTimeout(battle.timeoutId);
             battle.deadline = null;
             ++battle.turn;
@@ -4701,7 +4724,7 @@ app.post('/session/battle/move', async (req, res) => {
             sendPrivateSSE(playerId,'battle:turn-result',event);
             if (!['CONTINUE','FORCE_SWITCH'].includes(event.outcome)) {
                 finishCampaignBattle(battle,spawn,['WIN','CAUGHT'].includes(event.outcome));
-            } else if (battle.pitSpawn) waitForPitReady(battle);
+            } else if (battle.eventSpawn) waitForEventReady(battle);
             return res.json({success:true});
         }
 
@@ -7693,7 +7716,7 @@ app.post('/session/battle-invite/revoke', async (req, res) => {
 
 
 
-arena.install(app,pool,async request=>{
+async function startEventBattle(request,raiding) {
     const {session_id,is_tutorial} = request;
     const [rows] = await pool.execute('SELECT player_id,room_id FROM users WHERE session_id=? LIMIT 2',[session_id]);
     if (rows.length!==1) throw new Rejection(401,'FAILED');
@@ -7701,15 +7724,16 @@ arena.install(app,pool,async request=>{
     const release = reserveParty(player_id);
     if (!release) throw new Rejection(409,'SENT_INVITE_PENDING');
     try {
-        const spawn = {bot_id:is_tutorial ? 'B0700000-0000-0000-0000-000000000001' : crypto.randomUUID(),
+        const spawn = raiding ? {state:'WORLD'} : {bot_id:is_tutorial ? 'B0700000-0000-0000-0000-000000000001' : crypto.randomUUID(),
             state:'WORLD',username:'Fight Pit Trainer',player_avatar_id:'AvatarRickDefault',placement:[0,0]};
-        const {payload,response} = await wild.start(pool,session_id,player_id,room_id,spawn,projectOwnedMorty,true,request);
-        waitForPitReady(Battles.get(payload.battle_id));
+        const {payload,response} = await wild.start(pool,session_id,player_id,room_id,spawn,projectOwnedMorty,true,
+            raiding ? null : request,raiding ? request : null);
+        waitForEventReady(Battles.get(payload.battle_id));
         sendPrivateSSE(player_id,'battle:start',payload);
         broadcastRoomSSE(room_id,'room:user-state-changed',{player_id,state:'BATTLE'});
         return response;
     } finally { release(); }
-},player=>inBattle(Battles,player));
+}
 
 app.post('/arena/events/list', (req, res) => {
     // 1. Set required HTTP headers matching the Pocket Mortys client expectations

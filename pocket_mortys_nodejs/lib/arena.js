@@ -255,4 +255,4 @@ function install(app,pool,start,busy) {
         });
     }
 }
-module.exports = {wire,clock,subscribe,playable,admit,record,install};
+module.exports = {wire,clock,snapshotHash,subscribe,playable,admit,record,install};

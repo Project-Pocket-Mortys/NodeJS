@@ -36,8 +36,8 @@ function caught(max,hp,roll) {
 }
 
 function modifier(element,name) {
-    check(Object.hasOwn(species,name));
-    const target = species[name];
+    check(name==='killer_asteroid' || Object.hasOwn(species,name));
+    const target = name==='killer_asteroid' ? 'Rock' : species[name];
     if (!element || !target || element === target) return 1;
     return {Rock:'Scissors',Scissors:'Paper',Paper:'Rock'}[element] === target ? 1.75 : 0.75;
 }
@@ -112,6 +112,7 @@ function applyEffect(effect,actor,target,actorStages,targetStages,random) {
         return {...delta,stat,amount:power};
     }
     if (type === 'Poison' || type === 'Paralyse') {
+        if (recipient.morty_id==='killer_asteroid') return {...delta,is_accurate:false};
         if (is_accurate) {
             const key = type === 'Poison' ? 'is_poisoned' : 'is_paralysed';
             recipient[key] = true;
@@ -167,4 +168,4 @@ function strike(actor,target,slot,from,to,random = draw,actorStages={},targetSta
         attacker_morty_datas,defender_morty_datas:[],effect_datas};
 }
 
-module.exports = {generate,caught,damage,choose,select,strike,check,model};
+module.exports = {generate,caught,damage,choose,select,strike,check,model,modifier};
