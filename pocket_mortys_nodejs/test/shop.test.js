@@ -25,6 +25,43 @@ async function state() {
     return {...user,stock};
 }
 
+async function dispense(item_id,session_id='s') {
+    const response = await fetch(origin+'/session/dispense-item',{method:'POST',
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({item_id,session_id})});
+    return {status:response.status,body:await response.json()};
+}
+
+test('default quest dispenser cannot create shop stock or event items', async ()=>{
+    const before = await state();
+    for (const id of ['ItemSerum','ItemSensationalSerum','ItemShinyPotion','ItemMortyChip','ItemMrMeeseek',
+        'ItemDragonsTear ','unknown','constructor',['ItemDragonsTear']]) {
+        assert.equal((await dispense(id)).status,400);
+    }
+    assert.equal((await dispense('ItemDragonsTear','invalid')).status,401);
+    assert.deepEqual(await state(),before);
+});
+
+test('default quest dispenser acknowledges retries once per account without growth migrations',async ()=>{
+    const ids = ['ItemDragonsTear','ItemDragonsSweat','ItemSentientSwitchblade','ItemWristMountedMatterScanner'];
+    await pool.query("INSERT INTO users(secret,session_id,player_id) VALUES ('fixture2','t','q')");
+    for (const item_id of ids) {
+        for (const result of await Promise.all([dispense(item_id),dispense(item_id),dispense(item_id,'t')])) {
+            assert.deepEqual(result,{status:200,body:{item_id}});
+        }
+        assert.deepEqual(await dispense(item_id),{status:200,body:{item_id}});
+    }
+    assert.deepEqual((await state()).stock,ids.map(item_id=>({item_id,quantity:1})));
+    const [other] = await pool.query("SELECT item_id,quantity FROM owned_items WHERE player_id='q' ORDER BY id");
+    assert.deepEqual(other,(await state()).stock);
+    await pool.query("UPDATE owned_items SET quantity=0 WHERE player_id='p' AND item_id=?",[ids[0]]);
+    assert.equal((await dispense(ids[0])).status,409);
+    assert.equal((await state()).stock[0].quantity,0);
+    await pool.query("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p',?,1)",[ids[1]]);
+    const ambiguous = await state();
+    assert.equal((await dispense(ids[1])).status,409);
+    assert.deepEqual(await state(),ambiguous);
+});
+
 test('persist absolute wallet and stock, including level gates', async () => {
     assert.equal((await post('ItemGreatSerum')).status,409);
     assert.equal((await post('ItemPurePlutonicRock')).status,409);

@@ -1,6 +1,6 @@
 # Dimension quest checkpoints
 
-Apply migration 012 after the other Node migrations in an isolated database and enable PM_NODE_DIMENSIONS=quests-v1. The migration adds an empty per-user progress table. With the switch off, requests still reach the original handlers. Existing items and avatars are never bulk converted.
+Apply migration 012 after the other Node migrations in an isolated database and enable PM_NODE_DIMENSIONS=quests-v1. The migration adds an empty per-user progress table. With the switch off, dimension ownership and completion requests still reach the original handlers. The default item route uses the compatibility rules below. Existing items and avatars are never bulk converted.
 
 The [Android callback analysis](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/dimension-progress-native.md) and [quest data](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/dimension-progress-data.md) establish the request shapes and shipped objectives. The [isolated PHP implementation](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/dimension-progress.md) supplies the inferred avatar mapping and replacement eligibility rules.
 
@@ -19,6 +19,14 @@ Use JSON POST with a string session_id. Dimension numbers must be integers.
 * /session/player-details exposes the resulting items and avatars. Malformed or ambiguous ownership records reject the mutation. A completion failure rolls back the avatar write.
 
 Run `node --test test/dimensions.test.js` from pocket_mortys_nodejs with Docker running. The isolated MariaDB fixtures exercise all worlds, duplicate requests, wrong levels and rooms, saves, concurrent completion, foreign accounts and rollback. Device verification still needs the three quest dialogues, reload and avatar selection. The server has no independent evidence of Android-only dialogue or navigation steps, particularly in world 6.
+
+## Quest items without migrations
+
+The default /session/dispense-item handler accepts the four quest IDs in the table. The [Android request and callback trace](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/dimension-progress-native.md) identifies the two Anime and two Froopyland calls. The success callback at 0x17aad00 needs an item_id to continue. Restricting the fallback to these IDs is a local policy. The previous handler accepted arbitrary items, including shop stock.
+
+The handler locks the account before checking inventory. It grants one copy when no row exists and echoes the same ID on retries with positive stock. A zero stack retains HTTP 409 ITEM_ALREADY_OWNED because the default schema has no independent record of consumption. Duplicate or malformed rows reject the write. A deleted row cannot be distinguished from a first request without checkpoint history. Enable quests-v1 for ordered steps, room and level checks and durable completion.
+
+Run `node --test --test-name-pattern="default quest" test/shop.test.js` from pocket_mortys_nodejs against the disposable baseline schema. The tests cover simultaneous grants, two accounts, retries, invalid sessions, consumed and duplicate rows, and denied non-quest items without wallet changes.
 
 ## Avatar ownership and selection
 

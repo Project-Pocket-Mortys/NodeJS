@@ -46,6 +46,25 @@ async function recordParkWin(db,user,stage,battleId) {
     }
 }
 
+async function questStock(db,player,name) {
+    const [stock] = await db.execute('SELECT id,player_id,item_id,quantity FROM owned_items '+
+        'WHERE player_id=? AND item_id=? LIMIT 2 FOR UPDATE',[player,name]);
+    const entry = stock[0];
+    if (entry) check(stock.length===1 && entry.item_id===name && entry.player_id===player &&
+        Number.isInteger(entry.quantity) && entry.quantity>=0);
+    return entry;
+}
+
+// Without dimension_progress a positive stack is the only receipt for a lost response.
+async function legacyItem(db,user,{item_id}) {
+    if (!owners.has(item_id)) throw new Rejection(400,'FAILED');
+    const entry = await questStock(db,user.player_id,item_id);
+    if (!entry) {
+        await db.execute('INSERT INTO owned_items (player_id,item_id,quantity) VALUES (?,?,1)',[user.player_id,item_id]);
+    } else if (!entry.quantity) throw new Rejection(409,'ITEM_ALREADY_OWNED');
+    return {item_id};
+}
+
 async function advance(db,user,id,item,battles,parkEnabled) {
     const quest = quests.get(id);
     check(quest,400);
@@ -61,11 +80,7 @@ async function advance(db,user,id,item,battles,parkEnabled) {
     // Restore only a consecutive prefix. A consumed checkpoint never grants another copy.
     let step = row.step;
     for (const [index,name] of quest.items.entries()) {
-        const [stock] = await db.execute('SELECT id,player_id,item_id,quantity FROM owned_items '+
-            'WHERE player_id=? AND item_id=? LIMIT 2 FOR UPDATE',[player,name]);
-        const entry = stock[0];
-        if (entry) check(stock.length===1 && entry.item_id===name && entry.player_id===player &&
-            Number.isInteger(entry.quantity) && entry.quantity>=0);
+        const entry = await questStock(db,player,name);
         if (name===item && !entry?.quantity) {
             check(index===step && !row.completed_at);
             if (entry) await db.execute('UPDATE owned_items SET quantity=1 WHERE id=?',[entry.id]);
@@ -106,5 +121,10 @@ function install(app,pool,battles,parkEnabled=false) {
     route('dimensions/dispense-dimension-ftue-rewards',(db,user,body)=>
         advance(db,user,dimension(body.dimension_id),null,battles,parkEnabled));
     route('dispense-item',(db,user,body)=>advance(db,user,owners.get(body.item_id),body.item_id,battles));
+    const legacy = accountAction(pool,legacyItem,{unauthorized:'NOT_AUTHENTICATED',failure:'SERVER_ERROR'});
+    app.post('/session/dispense-item',(req,res)=>{
+        if (!req.body?.session_id || !req.body.item_id) return res.status(400).json({error:{code:'BAD_REQUEST'}});
+        return legacy(req,res);
+    });
 }
 module.exports = {install,worlds,minimumLevel,checkParkStage,recordParkWin};

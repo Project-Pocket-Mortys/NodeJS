@@ -6070,69 +6070,6 @@ for (let morty of mortyRows) {
         if (connection) connection.release();
     }
 });
-// -------------------- dispense-item --------------------
-app.post('/session/dispense-item', async (req, res) => {
-    // Match the headers from your PHP script
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-
-    const session_id = req.body.session_id ? String(req.body.session_id) : '';
-    const item_id = req.body.item_id ? String(req.body.item_id) : '';
-
-    // Validation check
-    if (session_id === '' || item_id === '') {
-        return res.status(400).json({
-            error: { code: "BAD_REQUEST" }
-        });
-    }
-
-    try {
-        // 1. Validate user via session
-        const user = await requireUserBySession(session_id);
-        const player_id = user.player_id;
-
-        // 2. Check if item already exists
-        const [rows] = await pool.execute(`
-            SELECT quantity 
-            FROM owned_items 
-            WHERE player_id = ? AND item_id = ?
-            LIMIT 1
-        `, [player_id, item_id]);
-
-        if (rows.length > 0) {
-            // The user already has this item, throw conflict error
-            return res.status(409).json({
-                error: { code: "ITEM_ALREADY_OWNED" }
-            });
-        }
-
-        // 3. Insert new item (only if it didn't exist)
-        await pool.execute(`
-            INSERT INTO owned_items (player_id, item_id, quantity)
-            VALUES (?, ?, 1)
-        `, [player_id, item_id]);
-
-        // 4. Success payload response
-        return res.json({
-            item_id: item_id
-        });
-
-    } catch (err) {
-        // Handle unauthorized exceptions thrown from helper methods
-        if (err.statusCode === 401) {
-            return res.status(401).json({
-                error: { code: "NOT_AUTHENTICATED" }
-            });
-        }
-        
-        console.error("[Item API] Internal server error:", err.message);
-        return res.status(500).json({
-            error: { code: "SERVER_ERROR" }
-        });
-    }
-});
-
-
 challenges.install(app,pool,sendPrivateSSE);
 app.post('/session/challenge/list', async (req, res) => {
     res.setHeader('X-Powered-By', 'Express');
