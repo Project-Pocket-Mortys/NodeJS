@@ -852,3 +852,30 @@ test('event entry protects raid permits and coupons when a lead cannot attack',a
     assert.equal((await a.move('ATTACK','AttackStruggle')).status,200);
     assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:1}]);
 });
+
+test('event switch rejects unusable reserve after raid knockout without spending the forced turn',async t=>{
+    deterministic(t);
+    const a=await trainer('Red');
+    const [lead]=await sql('SELECT owned_morty_id FROM owned_morties');
+    await sql('UPDATE owned_morties SET hp=1');
+    const {broken,valid}=await require('./event-reserves')(sql,a.player_id,lead.owned_morty_id);
+    assert.equal((await a.start()).status,200);
+    assert.equal((await a.ready()).status,200);
+    assert.equal((await a.move()).status,200);
+    assert.equal(a.last('battle:turn-result').outcome,'FORCE_SWITCH');
+    assert.equal((await a.ready()).status,200);
+    const hits=await sql('SELECT * FROM asteroid_hits');
+    const count=a.events.length;
+    assert.equal((await a.move('SWITCH',broken)).status,409);
+    assert.equal(a.events.length,count);
+    assert.equal((await a.move('SWITCH',valid)).status,200);
+    const turn=a.last('battle:turn-result');
+    assert.deepEqual(turn.turn_datas.map(d=>d.type),['SWITCH']);
+    assert.equal(turn.player_datas.player.active_owned_morty,valid);
+    assert.deepEqual(await sql('SELECT * FROM asteroid_hits'),hits);
+    assert.equal((await a.ready()).status,200);
+    assert.equal((await a.call('session/battle/move',{battle_id:a.battle().battle_id,type:'ATTACK',
+        owned_morty_id:valid,move_id:'AttackStruggle'})).status,200);
+    assert.equal(a.last('battle:turn-result').turn_datas[0].attack_id,'AttackStruggle');
+    assert.deepEqual(await sql('SELECT permits FROM asteroid_players'),[{permits:49}]);
+});

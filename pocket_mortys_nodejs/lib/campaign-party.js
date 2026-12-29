@@ -20,13 +20,15 @@ async function party(db,user) {
     return ids.map(id => members.get(id));
 }
 
-// Check the same locked lead that will take the first turn, before committing a debit.
-async function validateEventLead(db,lead) {
-    check(lead && lead.hp<=lead.hp_stat && lead.level>=1 && lead.level<=100 &&
-        lead.attack_stat>0 && lead.defence_stat>0);
-    const legacy = !await growth.read(db,lead);
-    const moves = slots(lead,{legacyPositions:legacy,repairMaxima:legacy});
-    check(canAttack(lead.morty_id,moves));
+// Entry and switches must agree on whether the locked fighter can take a turn.
+async function validateEventFighter(db,fighter) {
+    check(fighter && fighter.hp<=fighter.hp_stat && fighter.level>=1 && fighter.level<=100 &&
+        fighter.attack_stat>0 && fighter.defence_stat>0);
+    const inputs = await growth.read(db,fighter);
+    const legacy = !inputs;
+    const moves = slots(fighter,{legacyPositions:legacy,repairMaxima:legacy});
+    check(canAttack(fighter.morty_id,moves));
+    return inputs;
 }
 
-module.exports = {party,validateEventLead};
+module.exports = {party,validateEventFighter};

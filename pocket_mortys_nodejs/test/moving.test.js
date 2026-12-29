@@ -910,3 +910,28 @@ test('event entry protects both pass prices and preserves an existing pass durin
     assert.equal((await start()).status,200);
     assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
 });
+
+test('event switch allows retreat when the only living Moving Mortys reserve is unusable',async t=>{
+    fixed(t);
+    await sql('UPDATE owned_morties SET hp=1');
+    const {broken,valid}=await require('./event-reserves')(sql,player_id,owned_morty_id);
+    await sql('UPDATE owned_morties SET hp=0 WHERE owned_morty_id=?',[valid]);
+    const pass=(await buy()).body;
+    await world(pass.update_data.dimension);
+    assert.equal((await start()).status,200);
+    for (let i=0;i<5;i++) {
+        assert.equal((await ready()).status,200);
+        assert.equal((await move()).status,200);
+        if (last('battle:turn-result').outcome==='FORCE_SWITCH') break;
+    }
+    assert.equal(last('battle:turn-result').outcome,'FORCE_SWITCH');
+    assert.equal((await ready()).status,200);
+    const saved=await sql('SELECT remaining_hp,shard_id FROM moving_passes');
+    const count=events.length;
+    assert.equal((await move('SWITCH',broken)).status,409);
+    assert.equal(events.length,count);
+    assert.equal((await move('RUN')).status,200);
+    assert.equal(last('battle:turn-result').outcome,'RUN');
+    assert.deepEqual(await sql('SELECT remaining_hp,shard_id FROM moving_passes'),saved);
+    assert.equal((await buy()).body.shard_id,pass.shard_id);
+});

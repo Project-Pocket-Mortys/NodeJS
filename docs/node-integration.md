@@ -243,3 +243,13 @@ The server locks the saved party and validates the lead's level, health, combat 
 A rejected lead returns HTTP 409 before entry or pass payment. No new battle starts, the free tutorial remains available, and no spending challenge advances. Buying the same mode again on an existing pass still returns its shard while the party needs repair. A subsequent battle rechecks the party. The check neither refunds earlier purchases nor changes the event clock.
 
 From pocket_mortys_nodejs run `node --test --test-name-pattern=event.entry test/arena.test.js test/raid.test.js test/moving.test.js`. The isolated Android launcher with `--check --events` temporarily stages an empty attack list, checks all three denials and unchanged balances, then restores the exact saved JSON before normal admission. This checks server traffic independently of the in-game UI.
+
+### Switching during event battles
+
+The [Android switch contract](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/battle-switch-contract.md) identifies the outgoing fighter with owned_morty_id and the replacement with move_id. The [Fight Pit turn trace](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/arena-turn-native.md) describes the client's decision at 0x1576f1c to continue, switch or finish. Handling a damaged reserve is a Node recovery policy.
+
+Fight Pit, Killer Asteroid and Moving Mortys now check the selected reserve under the same locks and rules as the initial fighter. An unusable selection returns HTTP 409 without changing the active ID, consuming a turn, triggering retaliation or publishing a turn result. The original deadline continues running. The session can select another fighter or send RUN. A valid forced replacement does not add raid participation or trigger a boss counterattack. A valid voluntary switch still costs the turn. No move data is repaired on selection.
+
+From pocket_mortys_nodejs run `node --test --test-name-pattern=event.switch test/arena.test.js test/raid.test.js test/moving.test.js`. The tests cover retry into an exhausted legacy fighter followed by Struggle, voluntary switching under fire and retreat with a retained Moving Mortys pass. The isolated `--check --events` rehearsal stages a damaged capture on the bench, rejects a Pit switch, retreats through the same ready window and checks the restored collection and decks.
+
+If the only living reserve is unusable, the server still supports retreat and timeout. Whether Unity presents a retry or retreat control after this rejection remains unverified.

@@ -48,11 +48,18 @@ async function verifyEvents(db,session,post,read,reconnect) {
     const raid = await read('shard:raid-boss-state-changed');
     assert.equal(raid.current_state,'active');
     assert.equal(raid.raid_event_id,eventId);
-    async function battle(path,fields,mode) {
+    async function battle(path,fields,mode,damagedReserve) {
         await call(path,fields);
         const start = await read('battle:start');
         assert.equal(start.battle_type,mode);
         const {battle_id,player} = start;
+        if (damagedReserve) {
+            const reserve = player.owned_morties.find(m=>m.owned_morty_id===damagedReserve);
+            assert.ok(reserve.hp>0 && !reserve.owned_attacks.length);
+            await call('/session/battle/ready',{battle_id});
+            await post('/session/battle/move',{session_id,battle_id,type:'SWITCH',
+                owned_morty_id:player.active_owned_morty,move_id:damagedReserve},409);
+        }
         await call('/session/battle/move',{battle_id,type:'RUN',owned_morty_id:player.active_owned_morty});
         const turn = await read('battle:turn-result');
         assert.equal(turn.battle_id,battle_id);
@@ -86,7 +93,22 @@ async function verifyEvents(db,session,post,read,reconnect) {
     assert.equal((await call('/arena/energy/fetch',{event_id:pit.event_id})).energy_amount,5);
     read = await reconnect();
     await battle('/session/battle-boss',boss,'PvRB');
-    await battle('/arena/battle/bot',arena,'PvA');
+    // Use the earlier catch as a damaged bench member on this temporary database.
+    const reserve = prior.owned_morties.find(m=>m.owned_morty_id!==lead);
+    const [[bench]] = await db.execute('SELECT id,attacks_array FROM owned_morties WHERE player_id=? AND owned_morty_id=?',
+        [player_id,reserve.owned_morty_id]);
+    await call('/session/deck/edit',{deck_id:active.deck_id,owned_morty_ids:[lead,reserve.owned_morty_id]});
+    await db.execute("UPDATE owned_morties SET attacks_array='[]' WHERE id=?",[bench.id]);
+    try {
+        await battle('/arena/battle/bot',arena,'PvA',reserve.owned_morty_id);
+    } finally {
+        await db.execute('UPDATE owned_morties SET attacks_array=? WHERE id=?',[bench.attacks_array,bench.id]);
+    }
+    await call('/session/deck/edit',{deck_id:active.deck_id,owned_morty_ids:active.owned_morty_ids});
+    const restored = await call('/session/player-details');
+    assert.deepEqual(restored.owned_morties,prior.owned_morties);
+    assert.deepEqual(restored.decks,prior.decks);
+    console.log('Verified rejected Pit switch, immediate retreat and unchanged health and AP');
     assert.equal((await call('/arena/energy/fetch',{event_id:pit.event_id})).energy_amount,4);
     const paid = await call('/moving-mortys/purchase-pass',purchase);
     assert.deepEqual(await call('/moving-mortys/purchase-pass',purchase),paid);

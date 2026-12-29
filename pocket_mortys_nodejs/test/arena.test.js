@@ -1023,3 +1023,20 @@ test('event entry follows the first living member of the selected deck before ch
     assert.deepEqual(await sql('SELECT hp,attacks_array FROM owned_morties WHERE owned_morty_id=?',[damaged]),
         [{hp:0,attacks_array:'[]'}]);
 });
+
+test('event switch rejects unusable Pit reserve before retaliation and preserves the move window',async t=>{
+    t.mock.method(require('node:crypto'),'randomInt',n=>Math.floor(n/2));
+    const {broken,valid}=await require('./event-reserves')(sql,player_id,owned_morty_id);
+    assert.equal((await enter()).status,200);
+    assert.equal((await ready()).status,200);
+    const before=await sql('SELECT hp,attacks_array FROM owned_morties ORDER BY id');
+    assert.equal((await move('SWITCH',broken)).status,409);
+    assert.equal(last('battle:turn-result'),undefined);
+    assert.deepEqual(await sql('SELECT hp,attacks_array FROM owned_morties ORDER BY id'),before);
+    assert.equal((await move('SWITCH',valid)).status,200);
+    const turn=last('battle:turn-result');
+    assert.equal(turn.player_datas.player.active_owned_morty,valid);
+    assert.deepEqual(turn.turn_datas.map(d=>d.type),['SWITCH','ATTACK']);
+    assert.equal(await energy(),4);
+    assert.equal((await move()).status,200);
+});
