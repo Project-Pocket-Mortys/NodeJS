@@ -281,6 +281,17 @@ async function verify(content) {
         if (events) await require('./event-settlement').settle(database.pool,session,post,streams.get(session),reconnect.get(session),peer,streams.get(peer));
         await require('./room-evolution').verifyEvolution(database.pool,session,post,reconnect.get(session));
         await require('./room-bot-challenge').verifyBotChallenge(database.pool,session,peer,post,reconnect,moveTo);
+        if (events) {
+            const original = await post('/session/player-details',auth);
+            const {config_data} = await post('/decks/slots/config',{},200,{},routes.get(session.session_id));
+            const receipt = await post('/session/decks/slots/buy',auth);
+            assert.deepEqual(receipt,{deck_slots:original.decks_owned+1,coupons:original.coupons-config_data.cost_additional_slot});
+            const upgraded = await post('/session/player-details',auth);
+            assert.deepEqual([upgraded.decks_owned,upgraded.coupons],[receipt.deck_slots,receipt.coupons]);
+            assert.deepEqual(upgraded.decks,original.decks);
+            assert.equal(upgraded.active_deck_id,original.active_deck_id);
+            console.log('Verified raid-funded deck slot purchase and unchanged party');
+        }
         const before = await post('/session/player-details',auth);
         const returned = await post('/session/join-room',{...auth,world_id:'1'});
         const {wild_morty_id} = returned.wild_morties[0];
@@ -294,7 +305,7 @@ async function verify(content) {
         routes.delete(session.session_id);
         const fresh = {session_id:current.session_id};
         const saved = await post('/session/player-details',fresh);
-        for (const key of ['owned_morties','owned_items','coins','coupons','xp'])
+        for (const key of ['owned_morties','owned_items','coins','coupons','xp','decks_owned','active_deck_id','decks'])
             assert.deepEqual(saved[key],before[key]);
         const joined = await post('/session/join-room',{...fresh,world_id:'1'});
         assert.equal(joined.wild_morties.find(m=>m.wild_morty_id===wild_morty_id).state,'WORLD');

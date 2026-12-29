@@ -2,6 +2,8 @@
 
 The local hayward/node-integration branch includes the stacked feature commits through dimension quests. The upstream comparison is [Node main at 3c3709c](https://github.com/Project-Pocket-Mortys/NodeJS/tree/3c3709ccc1097bc4bf8d1301d201a07e59c11bb9). See the [baseline comparison](node-comparison.md) and [restoration goal](restoration-goal.md).
 
+See [deck slot purchases](node-deck-slots.md) for the Android callback, shop contract and raid-funded expansion check.
+
 ## Reproduce the server checks
 
 Use Node 24.20.0 and Docker with Linux containers. From the Node repository root run the following in a disposable checkout.

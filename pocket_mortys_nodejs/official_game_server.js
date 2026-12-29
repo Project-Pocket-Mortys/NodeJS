@@ -3,7 +3,7 @@ if (!android) require('dotenv').config();
 const protocol = android ? 'http' : process.env.PROTOCOL
 const domain = android ? 'localhost:8087' : process.env.SERVER_DOMAIN
 const express = require('express');
-const {installShop, lockAccount, Rejection} = require('./lib/shop');
+const {installShop, lockAccount, Rejection, deckSlotConfig} = require('./lib/shop');
 const crypto = require('crypto');
 const bcrypt = require('bcrypt');
 const mysql = require('mysql2/promise');
@@ -940,14 +940,7 @@ app.post('/decks/slots/config', (req, res) => {
     res.setHeader('X-Powered-By', 'Express');
     res.setHeader('Access-Control-Allow-Origin', '*');
 
-    const slotConfigData = {
-        config_data: {
-            config_id: "MP",
-            starting_deck_slots: 3,
-            max_deck_slots: 9,
-            cost_additional_slot: 10
-        }
-    };
+    const slotConfigData = {config_data:deckSlotConfig};
 
     const responseString = JSON.stringify(slotConfigData);
     const etagHash = crypto.createHash('md5').update(responseString).digest('hex');
@@ -5989,7 +5982,7 @@ app.post('/user/register', async (req, res) => {
                 const [registered] = await connection.execute(`
                     INSERT INTO users (secret, player_id, username, player_avatar_id, level, xp, streak, active_deck_id, decks_owned, tags, xp_lower, xp_upper, created_with_ip)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                `, [secret, player_id, username, avatar, '1', '0', '0', '0', '3', '[]', '0', growth.enabled() ? 100 : 1, ip]);
+                `, [secret, player_id, username, avatar, '1', '0', '0', '0', deckSlotConfig.starting_deck_slots, '[]', '0', growth.enabled() ? 100 : 1, ip]);
                 if (growth.enabled()) {
                     await connection.execute('INSERT INTO trainer_growth (user_id,player_id) VALUES (?,?)',
                         [registered.insertId,player_id]);

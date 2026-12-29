@@ -59,6 +59,22 @@ async function buyStorage(db, user) {
     return { morty_slots, coupons };
 }
 
+const deckSlotConfig = Object.freeze({
+    config_id:'MP',starting_deck_slots:3,max_deck_slots:9,cost_additional_slot:10
+});
+
+async function buyDeckSlot(db,user) {
+    if (!validInt(user.decks_owned) || user.decks_owned<1 || !validInt(user.coupons))
+        throw new Rejection(409,'FAILED');
+    if (user.decks_owned>=deckSlotConfig.max_deck_slots) throw new Rejection(400,'MAX_DECK_SLOTS');
+    if (user.coupons<deckSlotConfig.cost_additional_slot) throw new Rejection(400,'NOT_ENOUGH_COUPONS');
+    const deck_slots = user.decks_owned+1;
+    const coupons = user.coupons-deckSlotConfig.cost_additional_slot;
+    const [write] = await db.execute('UPDATE users SET decks_owned=?,coupons=? WHERE id=?',[deck_slots,coupons,user.id]);
+    if (write.affectedRows!==1) throw new Error('Deck slot update failed');
+    return {deck_slots,coupons};
+}
+
 function handler(pool, action) {
     const storage = action === buyStorage;
     return async (req, res) => {
@@ -66,7 +82,8 @@ function handler(pool, action) {
         if (!storage) res.vary('Accept-Encoding');
         const {session_id, item_id} = req.body ?? {};
         const present = value => typeof value === 'string' && value.trim().length > 0;
-        if (!present(session_id) || (!storage && !present(item_id))) {
+        if (action===buyDeckSlot && !present(session_id)) return res.status(401).json({error:{code:'FAILED'}});
+        if (!present(session_id) || (action===purchase && !present(item_id))) {
             return res.status(400).json({error: storage ? 'Missing session_id' : {code:'BAD_REQUEST'}});
         }
         let db;
@@ -78,7 +95,7 @@ function handler(pool, action) {
             const user = await lockAccount(db, session_id);
             const body = await action(db, user, item_id);
             const actions = {SpendPremium:user.coupons-body.coupons};
-            if (!storage) {
+            if (action===purchase) {
                 actions.PurchaseItemNumber = 1;
                 actions.SpendGrind = user.coins-body.coins;
             }
@@ -92,6 +109,9 @@ function handler(pool, action) {
             const known = err instanceof Rejection;
             if (!known) console.error('Purchase failed', err.code ?? err.name);
             const status = known ? err.status : 500;
+            if (action===buyDeckSlot && (!known || status===401)) {
+                return res.status(status).json({error:{code:'FAILED'}});
+            }
             if (storage) {
                 const error = status === 401 ? 'Invalid session' : known ? err.message : 'Internal server error';
                 return res.status(status).json({error});
@@ -105,7 +125,8 @@ function handler(pool, action) {
 
 function installShop(app, pool) {
     app.post('/session/buy-item', handler(pool, purchase));
+    app.post('/session/decks/slots/buy', handler(pool, buyDeckSlot));
     app.post('/session/morty/slots/buy', handler(pool, buyStorage));
 }
 
-module.exports = {installShop, lockAccount, Rejection};
+module.exports = {installShop, lockAccount, Rejection, deckSlotConfig};

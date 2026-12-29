@@ -116,6 +116,25 @@ test('storage upgrade rolls back with progress and stops credit at the slot cap'
     assert.deepEqual(events,[]);
 });
 
+test('deck expansion and weekly spend credit roll back together before a successful retry',async ()=>{
+    await seed('ChallengeSpendPremium',5,'weekly');
+    await seed('ChallengeItemPurchaseNumber',2);
+    await sql("UPDATE users SET decks_owned=3,coupons=10 WHERE player_id='p'");
+    const upgrade = ()=>post('decks/slots/buy');
+    const wallet = ()=>sql("SELECT decks_owned,coupons FROM users WHERE player_id='p'");
+    await sql("CREATE TRIGGER reject_deck_progress BEFORE UPDATE ON challenge_assignments FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try {
+        assert.deepEqual(await upgrade(),{status:500,body:{error:{code:'FAILED'}}});
+        assert.deepEqual(await wallet(),[{decks_owned:3,coupons:10}]);
+        assert.deepEqual(events,[]);
+    } finally { await sql('DROP TRIGGER reject_deck_progress'); }
+    assert.deepEqual(await upgrade(),{status:200,body:{deck_slots:4,coupons:0}});
+    assert.deepEqual(await wallet(),[{decks_owned:4,coupons:0}]);
+    assert.deepEqual(events,[['p','challenge:complete','[]']]);
+    assert.deepEqual(await sql('SELECT progress FROM challenge_assignments ORDER BY is_daily'),[{progress:15},{progress:2}]);
+    assert.equal((await upgrade()).body.error.code,'NOT_ENOUGH_COUPONS');
+});
+
 test('a full stack keeps the grant pending and a later retry credits exactly one',async ()=>{
     const id = await seed('ChallengeWildMorty',5);
     await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p','ItemSerum',10)");
