@@ -1065,3 +1065,56 @@ test('room join, peer announcement and refresh agree on active deck ownership, o
         assert.deepEqual(members.map(m=>m.is_trading_locked),[true,false]);
     }
 });
+
+test('a resumed stream receives the immediate capture replacement before any room poll',async t=>{
+    const f = await encounter(t);
+    await f.roll(0);
+    await f.ready();
+    const gate = Promise.withResolvers();
+    const execute = env.pool.execute.bind(env.pool);
+    t.mock.method(env.pool,'execute',async (sql,args)=>{
+        const result = await execute(sql,args);
+        if (sql.startsWith('SELECT room_id FROM users WHERE player_id')) await gate.promise;
+        return result;
+    });
+    try {
+        const resumed = await stream(t,session);
+        assert.equal((await f.move()).status,200);
+        await until(()=>resumed.messages.some(([name])=>name==='battle:turn-result'));
+        assert.equal((await f.record()).outcome,'CAUGHT');
+        await until(()=>resumed.messages.some(([name])=>name==='room:wild-morty-added'));
+        const changes = resumed.messages.filter(([name])=>/^room:wild-morty-(removed|added)$/.test(name));
+        assert.deepEqual(changes.map(([name])=>name),['room:wild-morty-removed','room:wild-morty-added']);
+        assert.equal(changes[0][1].wild_morty_id,f.spawn.wild_morty_id);
+        assert.equal(changes[1][1].wild_morty_id,env.world.SpawnedMorties.get(room)[0].wild_morty_id);
+    } finally { gate.resolve(); }
+});
+
+test('a room transfer during stream authentication supersedes the old room snapshot',async t=>{
+    const f = await encounter(t);
+    const [{secret}] = await query('SELECT secret FROM users WHERE player_id=?',[f.player_id]);
+    await post('/user/login',{secret});
+    const [{session_id}] = await query('SELECT session_id FROM users WHERE player_id=?',[f.player_id]);
+    await query("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('new-room','2','1')");
+    const gate = Promise.withResolvers(), sampled = Promise.withResolvers();
+    let firstRead = true;
+    const execute = env.pool.execute.bind(env.pool);
+    t.mock.method(env.pool,'execute',async (sql,args)=>{
+        const result = await execute(sql,args);
+        if (sql.startsWith('SELECT * FROM users WHERE session_id') && firstRead) {
+            firstRead = false;
+            sampled.resolve();
+            await gate.promise;
+        }
+        return result;
+    });
+    const pending = stream(t,session_id);
+    try {
+        await sampled.promise;
+        assert.equal((await post('/session/join-room',{session_id,world_id:'2'})).status,200);
+    } finally { gate.resolve(); }
+    await pending;
+    const conn = env.world.activeSseConnections.get(f.player_id);
+    await until(()=>conn.roomId==='new-room');
+    assert.ok(!env.world.activeRoomSseConnections.get(room)?.has(conn.sseSend));
+});

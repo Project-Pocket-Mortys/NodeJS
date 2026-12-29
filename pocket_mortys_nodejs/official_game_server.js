@@ -516,6 +516,7 @@ async function evictIdlePlayer({id,player_id,session_id,room_id}) {
             throw err;
         } finally { db.release(); }
 
+        invalidateOpeningRoom(session_id);
         for (const battle of expired) finishAbandonedBattle(battle,'stale');
         if (activeSseConnections.get(player_id)!==stream || stream?.roomRevision!==revision ||
             (stream?.sessionHex && stream.sessionHex!==hex) || udpPlayers.get(hex)!==udp) return;
@@ -932,6 +933,15 @@ app.post('/morty/slots/config', (req, res) => {
 // An SSE lookup that read an old row before login must not take over afterward.
 const openingStreams = new Set();
 
+// A room write can commit while a stream's authentication SELECT is in flight.
+function invalidateOpeningRoom(session) {
+    if (!session) return;
+    const hex = session.replaceAll('-','').toLowerCase();
+    for (const lookup of openingStreams) {
+        if (lookup.hex===hex) lookup.roomChanged = true;
+    }
+}
+
 async function rotateCampaignSession(user,sessionId,ip) {
     const db = await pool.getConnection();
     let previous;
@@ -1132,7 +1142,10 @@ app.get('/sse', async (req, res) => {
     openingStreams.add(lookup);
     let user;
     try {
-        user = await requireUserBySession(session_id);
+        do {
+            lookup.roomChanged = false;
+            user = await requireUserBySession(session_id);
+        } while (lookup.roomChanged && openingStreams.has(lookup) && !req.destroyed);
         if (!openingStreams.has(lookup) || user.session_id !== session_id) {
             res.status(401);
             sseSend('error',JSON.stringify({error:'Not authenticated'}));
@@ -1176,6 +1189,10 @@ app.get('/sse', async (req, res) => {
         owned_morty_limit: 750
     };
 
+    // Subscribe before session:start allows a resumed client to finish a turn.
+    const validRoom = id => id !== '' && id !== '0' && id.toLowerCase() !== 'null';
+    let room_id = String(user.room_id ?? '').trim();
+    if (validRoom(room_id)) setStreamRoom(connection,room_id);
     sseSend("session:start", JSON.stringify(sessionPayload));
     req.once("close",arena.subscribe(pool,sseSend,async (rows,now)=>{
         for (const battle of Battles.values()) {
@@ -1208,7 +1225,6 @@ app.get('/sse', async (req, res) => {
         }
     }));
 
-    let room_id = "";
     let connectionActive = true;
 
     // Wire up kick now that connectionActive is declared
@@ -1306,14 +1322,14 @@ app.get('/sse', async (req, res) => {
     });
 
     // Room entry wait-stage loop
-    while (connectionActive) {
+    while (connectionActive && !validRoom(room_id)) {
         const revision = connection.roomRevision;
         const [roomCheck] = await pool.execute("SELECT room_id FROM users WHERE player_id = ? LIMIT 1", [player_id]);
         if (revision !== connection.roomRevision) continue;
         const rawRoomId = roomCheck.length ? roomCheck[0].room_id : null;
         room_id = rawRoomId ? String(rawRoomId).trim() : "";
 
-        if (room_id !== "" && room_id.toLowerCase() !== "null" && room_id !== "0") {
+        if (validRoom(room_id)) {
             break;
         }
 
@@ -1321,7 +1337,7 @@ app.get('/sse', async (req, res) => {
     }
 
     if (!connectionActive || activeSseConnections.get(player_id) !== connection) return;
-    setStreamRoom(connection, room_id);
+    if (connection.roomId !== room_id) setStreamRoom(connection, room_id);
 
     let clientLastEventId = null;
     if (req.headers['last-event-id'] && /^\d+$/.test(req.headers['last-event-id'])) {
@@ -2320,6 +2336,7 @@ app.post('/session/join-room', async (req, res) => {
             args
         );
         if (!joined.affectedRows) return res.status(409).json({success:false});
+        invalidateOpeningRoom(session_id);
         setStreamRoom(activeSseConnections.get(String(player_id)), String(room_id));
         registerPlayerUdpSession(player_id, session_id.replaceAll("-", "").toLowerCase(), room_id);
         if (previousRoomId && previousRoomId !== "0") {
@@ -2469,6 +2486,7 @@ app.post('/session/leave-room', async (req, res) => {
                 [player_id, session_id, room_id]
             );
             if (left.affectedRows) {
+                invalidateOpeningRoom(session_id);
                 setStreamRoom(activeSseConnections.get(String(player_id)));
                 broadcastRoomSSE(String(room_id), "room:user-removed",
                     {room_id:String(room_id), player_id:String(player_id)}, player_id);

@@ -72,3 +72,19 @@ roll. It checks a single captured Morty, a CAUGHT record, one replacement
 announcement, seven unchanged wild IDs and unchanged bots and pickups on
 refresh. The guarantee applies within a running worker. A process restart
 still builds fresh in-memory rooms.
+
+## Resuming SSE during capture
+
+An authenticated stream for a player already in a room joins that room's
+broadcast list before sending `session:start`. Previously the private battle
+result could arrive while a second SQL read delayed room subscription. That
+left the captured opponent visible and its replacement missing. A successful
+join, leave or idle eviction during authentication invalidates the pending
+room snapshot. Players without a room still wait for entry.
+
+Run `node --test test/wild.test.js`. The resumed-stream test delays the old
+room poll and finishes a capture after session start. It checks the private
+turn result, persisted CAUGHT outcome and ordered removal and replacement
+IDs. The transfer test delays the authentication read across a world change
+and checks that only the destination has the new stream. This covers live
+delivery in one worker. It does not replay events sent while offline.
