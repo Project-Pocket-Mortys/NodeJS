@@ -210,9 +210,23 @@ fresh trainer, five coupons and 1,000 coins per event. The fixture controls
 room location and advances distinct two-hour schedules. Fixed midpoint
 rolls give Normal variants. The level-5 starter heals between attempts
 and uses Outburst. With those rolls Candelabra knocks it out before it can
-attack, so that case equips a generated level-5 MortyMascot from the wild
-pool and retains the starter in storage. The Android launcher still uses
-the starter with live rolls and a twelve-attempt limit.
+attack. The Candelabra journey therefore adds a level-5 MortyMascot with
+eight IVs per stat and zero EVs as a reserve. The starter leads every
+attempt. After FORCE_SWITCH the test sends READY and SWITCH, verifies the
+active ID in the private turn result and attacks with the reserve. Each
+of the 24 victories requires a switch at these rolls.
+
+The Android launcher uses live rolls with a twelve-attempt limit. Only
+`--check --events --hunt-family MortyCandelabra` adds this reserve. The
+check heals the team and restores the original deck before Fight Pit and
+raid settlement. Interactive play receives no extra party member.
+
+Run `node --test --test-name-pattern=disconnect test/moving.test.js` for
+the interruption case. Close the private stream at FORCE_SWITCH, reconnect
+and verify that a stale switch fails with HTTP 404. Reenter with the same
+pass and check that the reserve leads against the same opponent. Even if
+the counterattack defeats the reserve, the next healed party sees the
+reduced enemy HP. Retreat retains the shard and pending reward state.
 
 The test earns every donor and target through HTTP battles. It retries
 purchases, terminal turns and old absorption IDs, checks private reward

@@ -28,19 +28,11 @@ test('paid hunts through final evolution for '+root, {timeout:120000},async t=>{
     await post('user/register',{username:'Hunter',player_avatar_ids:['AvatarRickDefault']});
     const [{player_id,secret}] = await sql('SELECT player_id,secret FROM users');
     const [{owned_morty_id:starter}] = await sql('SELECT owned_morty_id FROM owned_morties');
-    let owned_morty_id=starter;
+    let switches=0;
     session_id = crypto.randomUUID();
     await sql("UPDATE users SET session_id=?,room_id='hunt',state='WORLD',coins=?,coupons=5",[session_id,count*1000]);
     await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('hunt','1','1')");
-    // At the midpoint roll the faster Candelabra knocks out the starter before it can act.
-    // Equip a level-5 wild-pool attacker instead of changing the enemy or any battle roll.
-    if (root==='MortyCandelabra') {
-        const inputs=require('../lib/growth').initial('MortyMascot');
-        const member=require('../lib/wild-combat').generate('MortyMascot','Normal',5,inputs);
-        const {row}=await require('../lib/store-morty')(env.pool,{player_id},member,inputs);
-        owned_morty_id=row.owned_morty_id;
-        await post('session/deck/edit',{deck_id:0,owned_morty_ids:[owned_morty_id]});
-    }
+    const reserve=await require('../tools/hunt-families').reserve(env.pool,player_id,root,0,starter,post);
     const events = [], foreign = [];
     env.world.activeSseConnections.set(player_id,(name,json)=>events.push([name,JSON.parse(json)]));
     env.world.activeSseConnections.set('other',name=>foreign.push(name));
@@ -57,13 +49,25 @@ test('paid hunts through final evolution for '+root, {timeout:120000},async t=>{
         for (let attempt=0;attempt<12;attempt++) {
             await post('session/heal');
             await post('moving-mortys/battle',request);
-            const {battle_id} = last('battle:start');
-            const move = {battle_id,owned_morty_id,type:'ATTACK',move_id:'AttackOutburst'};
+            const {battle_id,player} = last('battle:start');
+            assert.equal(player.active_owned_morty,starter);
+            const move = {battle_id,owned_morty_id:starter,type:'ATTACK',move_id:'AttackOutburst'};
             for (let turn=0;turn<20;turn++) {
                 await post('session/battle/ready',{battle_id});
                 await post('session/battle/move',move);
                 const result = last('battle:turn-result');
                 assert.equal(result.battle_id,battle_id);
+                if (result.outcome==='FORCE_SWITCH') {
+                    assert.ok(reserve && move.owned_morty_id===starter);
+                    ++switches;
+                    await post('session/battle/ready',{battle_id});
+                    await post('session/battle/move',{...move,type:'SWITCH',move_id:reserve});
+                    const swapped=last('battle:turn-result');
+                    assert.equal(swapped.outcome,'CONTINUE');
+                    assert.equal(swapped.player_datas.player.active_owned_morty,reserve);
+                    move.owned_morty_id=reserve;
+                    continue;
+                }
                 if (result.outcome==='CONTINUE') continue;
                 await post('session/battle/move',move,404);
                 if (result.outcome==='LOSE') break;
@@ -93,12 +97,13 @@ test('paid hunts through final evolution for '+root, {timeout:120000},async t=>{
         ids.push(reward.owned_morty_id);
         await post('moving-mortys/battle',request,409);
     }
+    if (reserve) assert.ok(switches>=count);
     assert.equal(new Set(ids).size,count);
     assert.equal(events.filter(([n])=>n==='moving-mortys:claimed-reward').length,count);
     assert.ok(!foreign.some(n=>n.startsWith('battle:') || n==='moving-mortys:claimed-reward'));
     await post('session/heal');
     const {active_deck_id} = await post('session/player-details');
-    await post('session/deck/edit',{deck_id:active_deck_id,owned_morty_ids:[owned_morty_id,ids[0]]});
+    await post('session/deck/edit',{deck_id:active_deck_id,owned_morty_ids:[starter,ids[0]]});
     async function evolve([target,...donors],species) {
         const fields = {owned_morty_id:target,absorb_owned_morty_ids:donors};
         const path = 'session/owned_morties/absorb';
@@ -124,8 +129,8 @@ test('paid hunts through final evolution for '+root, {timeout:120000},async t=>{
     await stream.close();
     const profile = await post('session/player-details');
     assert.deepEqual([profile.coins,profile.coupons],[0,5]);
-    assert.deepEqual(profile.decks.find(d=>d.deck_id===active_deck_id).owned_morty_ids,[owned_morty_id,finalId]);
-    const expectedCount=owned_morty_id===starter?2:3;
+    assert.deepEqual(profile.decks.find(d=>d.deck_id===active_deck_id).owned_morty_ids,[starter,finalId]);
+    const expectedCount=reserve?3:2;
     assert.equal(profile.owned_morties.length,expectedCount);
     assert.ok(profile.owned_morties.some(m=>m.owned_morty_id===starter));
     assert.equal(profile.owned_morties.find(m=>m.owned_morty_id===finalId).morty_id,stages.at(-1).id);

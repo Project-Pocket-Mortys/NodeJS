@@ -17,7 +17,10 @@ async function settle(pool,{session_id,player_id},post,read,reconnect,peer,peerR
     assert.equal(hunt.event_data[0].reward_morty_id,huntRoot);
     const huntRequest = {event_id:hunt.update_data.event_id,player_id};
     const rewards = [];
-    const lead = initial.decks.find(d=>d.deck_id===initial.active_deck_id).owned_morty_ids[0];
+    const deck = initial.decks.find(d=>d.deck_id===initial.active_deck_id);
+    const [lead] = deck.owned_morty_ids;
+    const reserve = await require('./hunt-families').reserve(pool,player_id,huntRoot,deck.deck_id,lead,call);
+    let switches=0;
     const passState = async ()=>{
         const [[pass]] = await pool.execute('SELECT remaining_hp,variant,reward_json FROM moving_passes WHERE shard_id=?',
             [hunt.update_data.shard_id]);
@@ -44,6 +47,18 @@ async function settle(pool,{session_id,player_id},post,read,reconnect,peer,peerR
             await call('session/battle/move',move);
             const turn = await read('battle:turn-result');
             assert.equal(turn.battle_id,battle_id);
+            if (turn.outcome==='FORCE_SWITCH') {
+                assert.ok(mode==='PvMM' && reserve && move.owned_morty_id===lead);
+                await call('session/battle/ready',{battle_id});
+                await call('session/battle/move',{...move,type:'SWITCH',move_id:reserve});
+                const swapped=await read('battle:turn-result');
+                assert.equal(swapped.battle_id,battle_id);
+                assert.equal(swapped.outcome,'CONTINUE');
+                assert.equal(swapped.player_datas.player.active_owned_morty,reserve);
+                move.owned_morty_id=reserve;
+                ++switches;
+                continue;
+            }
             if (turn.outcome==='CONTINUE') continue;
             await call('session/battle/move',move,404);
             assert.ok(['WIN','LOSE'].includes(turn.outcome),turn.outcome);
@@ -77,6 +92,14 @@ async function settle(pool,{session_id,player_id},post,read,reconnect,peer,peerR
     assert.equal((await call('moving-mortys/events/list',{player_id})).update_data.has_claimed_reward,true);
     await call('moving-mortys/battle',huntRequest,409);
     await call('session/heal');
+    if (reserve) {
+        await call('session/deck/edit',{deck_id:deck.deck_id,owned_morty_ids:deck.owned_morty_ids});
+        const restored=await profile();
+        assert.deepEqual(restored.decks,initial.decks);
+        const member=restored.owned_morties.find(m=>m.owned_morty_id===reserve);
+        assert.equal(member.hp,member.hp_stat);
+        console.log('Restored the original deck after',switches,'forced hunt switches');
+    }
     await join(1);
     const [stock] = await pool.execute("UPDATE owned_items SET quantity=1 WHERE player_id=? AND item_id='ItemMrMeeseek'",[player_id]);
     if (!stock.affectedRows) await pool.execute("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemMrMeeseek',1)",[player_id]);
