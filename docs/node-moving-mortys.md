@@ -66,3 +66,11 @@ The [combined event rehearsal](node-android-bootstrap.md#event-victory-and-claim
 Run `node --test --test-name-pattern="hardcore victory" test/moving.test.js` from pocket_mortys_nodejs for a separate endgame combat fixture. It sets the registered starter to level 100 with 1,000,000 XP and the stats for its original IVs and EVs. The fixture starts with five coupons and uses fixed combat draws. The level-100 Pulsing opponent starts at full health. After defeat, the trainer heals through the session route and resumes against the same opponent with the saved HP.
 
 Victory must yield one level-5 Pulsing MortyBacterium in storage and one private claim notification. Check that the original active deck survives, another finishing move and another encounter fail, and replaying the pass leaves the wallet at zero coupons. This test does not establish the number of battles needed with ordinary random rolls or an early-game party.
+
+## Storage recovery after a jump and new login
+
+Run `node --test --test-name-pattern="full storage at" test/moving.test.js` against the disposable MariaDB fixture. The test sets up a level-5 trainer with one occupied storage slot, both easy-mode rooms and a paid pass. After an initial retreat it sets the enemy to one remaining HP. The finishing attack fails with HTTP 409 because there is no room for a reward. The fixture advances the schedule by one jump and opens grace.
+
+A new login opens the returned SSE URL. The pass keeps its shard ID in the other dimension. The old session receives HTTP 401 and the new session cannot reopen the previous battle. The trainer spends five synthetic coupons on storage, retries the encounter at one HP and receives a single claim notification. The test repeats the last move, signs in again and compares the complete stored reward against the victory frame. It checks that both currencies are depleted exactly once and another encounter cannot start after the claim.
+
+The setup uses a synthetic capacity and clock shift. This exercises HTTP, private SSE and persistence without requiring a ten-minute wait. Unity navigation and the storage dialog remain unverified.

@@ -640,3 +640,66 @@ test('pass purchase crossing a teleport before commit returns the new location',
     assert.equal(paid.body.update_data.shard_id,live.shard_id);
     assert.deepEqual(await sql('SELECT coins FROM users'),[{coins:0}]);
 });
+
+test('full storage at the final hit survives teleport, login and one paid expansion in grace',async t=>{
+    fixed(t);
+    const {openStream,until} = require('./stream');
+    const [{secret}] = await sql('SELECT secret FROM users');
+    await sql('UPDATE users SET level=5,xp=1000,xp_lower=1000,xp_upper=1500,morty_slots=1');
+    await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('second','2','1')");
+    const paid = (await buy()).body;
+    const join = dimension=>post('session/join-room',{session_id,world_id:String(dimension)});
+    assert.equal((await join(paid.update_data.dimension)).status,200);
+    assert.equal((await start()).status,200);
+    assert.equal((await move('RUN')).status,200);
+    await sql('UPDATE moving_passes SET remaining_hp=1');
+    assert.equal((await start()).status,200);
+    assert.equal((await ready()).status,200);
+    const old = request();
+    assert.equal((await move()).status,409);
+    assert.equal(last('moving-mortys:claimed-reward'),undefined);
+    await sql('UPDATE moving_events SET active_start=active_start-600,grace_start=?',[now]);
+
+    async function login() {
+        const auth = await post('user/login',{secret,consent_identifier:randomUUID()});
+        const url = new URL(auth.body.session_url);
+        const live = await openStream(env,t,url.pathname+url.search);
+        session_id = live.messages.find(([key])=>key==='session:start')[1].session_id;
+        return live;
+    }
+    const current = await login();
+    const next = (await list({session_id})).body.update_data;
+    assert.equal(next.shard_id,paid.shard_id);
+    assert.notEqual(next.dimension,paid.update_data.dimension);
+    assert.equal(next.has_claimed_reward,false);
+    assert.equal((await join(next.dimension)).status,200);
+    assert.equal((await buy()).body.shard_id,paid.shard_id);
+    assert.equal((await post('session/battle/ready',old)).status,401);
+    assert.equal((await post('session/battle/ready',{...old,session_id})).status,404);
+    const upgrade = await post('session/morty/slots/buy',{session_id});
+    assert.deepEqual(upgrade.body,{morty_slots:101,coupons:0});
+    assert.equal((await start()).status,200);
+    await until(()=>current.messages.some(([key])=>key==='battle:start'));
+    const battle = current.messages.find(([key])=>key==='battle:start')[1];
+    assert.equal(battle.opponent.owned_morties[0].hp,1);
+    const turn = {session_id,battle_id:battle.battle_id};
+    assert.equal((await post('session/battle/ready',turn)).status,200);
+    const finish = ()=>post('session/battle/move',{...turn,owned_morty_id,type:'ATTACK',move_id:'AttackOutburst'});
+    assert.equal((await finish()).status,200);
+    assert.equal((await finish()).status,404);
+    await until(()=>current.messages.some(([key])=>key==='moving-mortys:claimed-reward'));
+    const result = current.messages.find(([key])=>key==='battle:turn-result')[1];
+    assert.equal(result.outcome,'WIN');
+    const reward = result.player_datas.player.rewards[0].owned_morty;
+    assert.equal(current.messages.filter(([key])=>key==='moving-mortys:claimed-reward').length,1);
+    await current.close();
+    await until(()=>!env.world.activeSseConnections.has(player_id));
+    const final = await login();
+    const saved = (await post('session/player-details',{session_id})).body;
+    assert.deepEqual([saved.coins,saved.coupons,saved.morty_slots,saved.owned_morties.length],[0,0,101,2]);
+    assert.deepEqual(saved.owned_morties.find(m=>m.morty_id==='MortyBacterium'),reward);
+    assert.equal((await list({session_id})).body.update_data.has_claimed_reward,true);
+    assert.equal((await start()).status,409);
+    await final.close();
+    await until(()=>!env.world.activeSseConnections.has(player_id));
+});
