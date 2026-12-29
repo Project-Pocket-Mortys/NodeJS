@@ -297,3 +297,79 @@ test('party item and heal responses retain open trade locks without persisting t
         assert.ok(received.owned_attacks.every(slot=>slot.pp===slot.pp_stat));
     }
 });
+
+test('a traded Scruffy evolves with captured donors and retains stored AP through level 9',async ()=>{
+    const room = 'trade-evolution';
+    await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES (?,'1','1')",[room]);
+    await sql("UPDATE users SET state='WORLD',room_id=?",[room]);
+    const learn = (actor,key,attack_ids)=>post('session/owned_morties/learn-attacks',{
+        session_id:actor.session_id,owned_morties:[{owned_morty_id:key,attack_ids}]});
+    const original = (await a.details()).owned_morties.find(m=>m.owned_morty_id===a.key);
+    const [slam,fix,flail] = original.owned_attacks;
+    assert.deepEqual([slam.attack_id,fix.attack_id,flail.attack_id],['AttackSlam','AttackFixerUpper','AttackFlail']);
+    assert.equal(slam.pp,slam.pp_stat-1);
+    const sparse = [null,fix.attack_id,flail.attack_id];
+    assert.equal((await learn(a,a.key,sparse)).status,200);
+    const submitted = await offer();
+    assert.equal((await decide(submitted.body.offer.trade_offer_id)).status,200);
+    const history = (await board(b)).completed_trades;
+    assert.equal(history.length,1);
+    assert.equal((await learn(a,a.key,sparse)).status,409);
+    const session_id = b.session_id;
+    const call = (path,body)=>post('session/'+path,{session_id,...body});
+    assert.equal((await call('deck/edit',{deck_id:1,owned_morty_ids:[a.key]})).status,200);
+    await sql('DELETE FROM owned_items WHERE player_id=?',[b.player_id]);
+    await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemMortyChip',3),(?,'ItemMrMeeseek',1)",
+        [b.player_id,b.player_id]);
+    async function fight(morty_id,owned_morty_id,move_id) {
+        const wild_morty_id = randomUUID();
+        env.world.SpawnedMorties.set(room,[{wild_morty_id,state:'WORLD',morty_id,is_shiny:'Normal',placement:[1,2]}]);
+        const before = events.length;
+        assert.equal((await call('battle-wild-morty',{wild_morty_id})).status,200);
+        const {battle_id} = events.slice(before).find(([who,name])=>who==='Second' && name==='battle:start')[2];
+        if (move_id==='ItemMortyChip') await sql('UPDATE wild_encounters SET next_roll=0 WHERE battle_id=?',[battle_id]);
+        assert.equal((await call('battle/ready',{battle_id})).status,200);
+        const move = {battle_id,owned_morty_id,type:'ITEM',move_id};
+        assert.equal((await call('battle/move',move)).status,200);
+        assert.equal((await call('battle/move',move)).status,404);
+        const turns = events.slice(before).filter(([,name])=>name==='battle:turn-result');
+        assert.deepEqual(turns.map(([who])=>who),['Second']);
+        return turns[0][2];
+    }
+    const donors = [];
+    for (let n=0;n<3;n++) {
+        const turn = await fight('MortyScruffy',a.key,'ItemMortyChip');
+        assert.equal(turn.outcome,'CAUGHT');
+        donors.push(turn.player_datas.player.rewards[0].owned_morty.owned_morty_id);
+    }
+    const absorb = ()=>call('owned_morties/absorb',{owned_morty_id:a.key,absorb_owned_morty_ids:donors});
+    const result = await absorb();
+    assert.equal(result.status,200);
+    const evolved = result.body.created;
+    const key = evolved.owned_morty_id;
+    assert.notEqual(key,a.key);
+    assert.deepEqual([evolved.morty_id,evolved.variant,evolved.level,evolved.hp_stat-evolved.hp],
+        ['MortyUnkempt','Shiny',8,1]);
+    assert.deepEqual(evolved.owned_attacks,[fix,flail]);
+    assert.equal((await absorb()).status,404);
+    assert.equal((await learn(b,key,[null,flail.attack_id])).status,409);
+    assert.equal((await learn(b,key,[fix.attack_id])).status,200);
+    const win = await fight('MortyMortox',key,'ItemMrMeeseek');
+    assert.equal(win.outcome,'WIN');
+    const reward = win.player_datas.player;
+    assert.deepEqual(reward.attacks_to_learn,[{owned_morty_id:key,attacks_available:[{attack_id:flail.attack_id}]}]);
+    const restored = await learn(b,key,[slam.attack_id,fix.attack_id,flail.attack_id]);
+    assert.equal(restored.status,200);
+    const saved = await b.details();
+    const member = saved.owned_morties.find(m=>m.owned_morty_id===key);
+    assert.deepEqual(member.owned_attacks,original.owned_attacks);
+    assert.deepEqual([member.level,member.xp,member.hp_stat-member.hp],[9,923,1]);
+    assert.ok(saved.owned_morties.every(m=>![a.key,...donors].includes(m.owned_morty_id)));
+    assert.deepEqual(saved.decks.find(d=>d.deck_id===saved.active_deck_id).owned_morty_ids,[key]);
+    const [row] = await sql('SELECT * FROM owned_morties WHERE id=? AND player_id=?',[a.id,b.player_id]);
+    const inputs = await growth.read(env.pool,row);
+    assert.deepEqual(inputs.ivs,a.inputs.ivs);
+    assert.deepEqual(inputs.evs,require('../lib/growth.json').MortyMortox.base);
+    assert.deepEqual((await board(b)).completed_trades,history);
+    assert.deepEqual((await board(a)).completed_trades,history);
+});
