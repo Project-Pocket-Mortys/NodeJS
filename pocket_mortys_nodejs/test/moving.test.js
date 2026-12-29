@@ -311,15 +311,20 @@ test('new pass and final hit serialize across duplicates and full storage rolls 
     assert.equal((await start()).status,200);
     assert.equal((await move('RUN')).status,200);
     await sql('UPDATE moving_passes SET remaining_hp=1');
-    await sql('UPDATE users SET morty_slots=1');
+    await require('../tools/fill-storage').fillStorage(env.pool,player_id);
     assert.equal((await start()).status,200);
     assert.equal((await ready()).status,200);
     assert.equal((await move()).status,409);
     assert.deepEqual(await sql('SELECT remaining_hp,reward_json FROM moving_passes'),[{remaining_hp:1,reward_json:null}]);
-    await sql('UPDATE users SET morty_slots=2');
+    assert.equal(last('moving-mortys:claimed-reward'),undefined);
+    const upgrade = await post('session/morty/slots/buy',{session_id});
+    assert.deepEqual(upgrade.body,{morty_slots:450,coupons:0});
     const replies = await Promise.all([move(),move()]);
     assert.equal(replies.filter(r=>r.status===200).length,1);
-    assert.equal((await sql('SELECT * FROM owned_morties')).length,2);
+    const profile = (await post('session/player-details',{session_id})).body;
+    assert.deepEqual([profile.owned_morties.length,profile.morty_slots,profile.coins,profile.coupons],[351,450,0,0]);
+    const [reward] = last('battle:turn-result').player_datas.player.rewards;
+    assert.deepEqual(profile.owned_morties.find(m=>m.owned_morty_id===reward.owned_morty.owned_morty_id),reward.owned_morty);
     assert.equal(events.filter(([name])=>name==='moving-mortys:claimed-reward').length,1);
 });
 
@@ -490,4 +495,48 @@ test('hardcore victory from full health keeps damage across losses and grants on
     assert.deepEqual(body.owned_morties.find(m=>m.morty_id==='MortyBacterium'),reward.owned_morty);
     assert.deepEqual(body.decks[0].owned_morty_ids,[owned_morty_id]);
     assert.equal(events.filter(([name])=>name==='moving-mortys:claimed-reward').length,1);
+});
+
+test('a finishing turn delayed until teleport rolls back the reward and retries at the next stop',async t=>{
+    fixed(t);
+    const {update_data} = (await buy()).body;
+    await world(update_data.dimension);
+    assert.equal((await start()).status,200);
+    assert.equal((await move('RUN')).status,200);
+    await sql('UPDATE moving_passes SET remaining_hp=1');
+    assert.equal((await start()).status,200);
+    assert.equal((await ready()).status,200);
+    const before = await sql('SELECT owned_morty_id,attacks_array FROM owned_morties');
+    const acquire = env.pool.getConnection.bind(env.pool);
+    const actual = Date.now;
+    let delayed = false;
+    const clock = t.mock.method(Date,'now',()=>delayed ? update_data.timestamp*1000 : actual());
+    const connection = t.mock.method(env.pool,'getConnection',async ()=>{
+        const db = await acquire();
+        const execute = db.execute.bind(db);
+        t.mock.method(db,'execute',async (statement,args)=>{
+            const result = await execute(statement,args);
+            if (statement.startsWith('UPDATE wild_encounters SET current_json')) delayed = true;
+            return result;
+        });
+        return db;
+    });
+    const attempt = await move();
+    clock.mock.restore();
+    connection.mock.restore();
+    assert.ok(delayed);
+    assert.equal(attempt.status,409);
+    assert.deepEqual(await sql('SELECT owned_morty_id,attacks_array FROM owned_morties'),before);
+    assert.deepEqual(await sql('SELECT remaining_hp,reward_json FROM moving_passes'),[{remaining_hp:1,reward_json:null}]);
+    assert.equal(last('moving-mortys:claimed-reward'),undefined);
+    assert.equal(last('battle:turn-result').outcome,'RUN');
+    await sql('UPDATE moving_events SET active_start=active_start-600');
+    assert.equal((await move()).status,409);
+    await world((await list({session_id})).body.update_data.dimension);
+    assert.equal((await start()).status,200);
+    assert.equal((await ready()).status,200);
+    assert.equal((await move()).status,200);
+    assert.equal(last('battle:turn-result').outcome,'WIN');
+    assert.equal(events.filter(([name])=>name==='moving-mortys:claimed-reward').length,1);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
 });

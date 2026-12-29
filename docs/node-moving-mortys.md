@@ -42,6 +42,15 @@ If the worker exits with an active hunt, admission checks the saved battle again
 
 See [event entry and private stream loss](node-integration.md#event-entry-and-private-stream-loss) for payment rollback, disconnects during commit and retry behavior.
 
+## Recovery at the end of a turn
+
+The server checks the database clock before saving pass progress. After encounter and challenge writes, it also checks the Node clock immediately before requesting commit, using the same teleport deadline as the private claim notification. Keep both clocks synchronized. A turn reaching this deadline returns HTTP 409 and rolls back its AP, damage and reward. Cleanup can still mark a stale encounter abandoned. A commit or stream delivery that finishes late can still lose the notification. Reload the authenticated event list and player details to check the saved claim and collection.
+
+Run `node --test --test-name-pattern="delayed until teleport|new pass and final" test/moving.test.js` from pocket_mortys_nodejs. The first scenario below uses the storage shop. Both use a disposable database with one opponent HP left.
+
+* Fill 350 slots and attempt a winning hit. Check the reward is pending and no claim event fires. Buy 100 slots for five coupons via `/session/morty/slots/buy`, then race two finishing moves. Expect one win, one claim notification and 351 Mortys after reload.
+* Advance the Node clock to the teleport boundary after writing the encounter. Check that the turn rolls back without a private victory. Advance the fixture schedule one stop, close the previous encounter and win with the original pass. The five coupons remain intact.
+
 ## Hardcore pass and storage reward
 
 The [combined event rehearsal](node-android-bootstrap.md#event-victory-and-claim-checks) uses the raid payout to buy the second hunt. The Fight Pit catalog has no coupon component. The raid fixture stages one remaining boss HP before the winning turn. The subsequent purchase, disconnect, payment replay and retreat use the normal server routes.

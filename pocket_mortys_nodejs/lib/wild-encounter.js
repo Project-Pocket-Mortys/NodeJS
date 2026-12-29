@@ -29,7 +29,7 @@ async function transaction(pool,session,player,room,action,beforeCommit) {
         check(user.player_id === player && user.room_id === room);
         const actions = {};
         const result = await action(db,user,actions);
-        await challenges.commit(db,user,actions,beforeCommit);
+        await challenges.commit(db,user,actions,()=>beforeCommit?.(result));
         return result;
     } catch (error) {
         try { await db.rollback(); } catch { db.destroy(); }
@@ -359,6 +359,10 @@ async function move(pool,session,battle,request,spawn,project) {
         check(saved.affectedRows === 1);
         return {active,enemies,bench,event:{battle_id,outcome,turn_datas,player_datas:{player,opponent},
             ...(outcome === 'RUN' ? {battle_abandoned:true} : {})}};
+    },result=>{
+        // Encounter and challenge writes can cross the teleport after moving.save.
+        // Expired hunts still need to commit their abandonment.
+        if (battle.battle_type==='PvMM' && !result.abandoned) check(Date.now()<battle.kickout);
     });
 }
 module.exports = {start,move,canReceiveBattle};
