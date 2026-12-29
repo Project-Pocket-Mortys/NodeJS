@@ -144,6 +144,7 @@ function installAttacks(app,pool,battles,project,{raid,trading}) {
                 check(user.state === 'WORLD');
                 attacks = await editVerified(db,row,ids);
             } else {
+                if (!growth.enabled()) await growth.requireLegacy(db,[row]);
                 attacks = await editLegacy(db,row,ids);
             }
             row.attacks_array = JSON.stringify(attacks);

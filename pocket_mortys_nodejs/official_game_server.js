@@ -5342,7 +5342,9 @@ app.post('/session/battle-bot', async (req, res) => {
 
         if (growth.enabled()) await require('./lib/account').trainerEnrolled(pool,playerRow,true);
         const {team:ownedMortiesRows,activeOwnedMorty,partyRows} = await legacyBattleParty(pool,playerId,playerRow.active_deck_id);
-        if (growth.enabled()) await growth.read(pool,ownedMortiesRows.find(row=>row.owned_morty_id===activeOwnedMorty));
+        const lead = ownedMortiesRows.find(row=>row.owned_morty_id===activeOwnedMorty);
+        if (growth.enabled()) await growth.read(pool,lead);
+        else await growth.requireLegacy(pool,[lead],playerRow.id);
         const attacksByOwnedMorty = Object.create(null);
         for (const a of ownedMortiesRows) {
             const oid = a.owned_morty_id;

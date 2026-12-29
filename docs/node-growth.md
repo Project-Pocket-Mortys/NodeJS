@@ -1,6 +1,6 @@
 # Node growth profile
 
-Use a disposable Node database with the existing schema. Apply migrations 001 through 007 from `pocket_mortys_nodejs/migrations` in order, then set `PM_NODE_GROWTH=campaign-v1` on that server process. Keep the profile enabled for that database. Running the legacy server on enrolled saves could overwrite calculated stats. No client field enables this profile. Existing saves receive no backfill.
+Use a disposable Node database with the existing schema. Apply migrations 001 through 007 from `pocket_mortys_nodejs/migrations` in order, then set `PM_NODE_GROWTH=campaign-v1` on that server process. Keep the profile enabled for that database. See the [disabled profile checks](#disabled-profile-checks) for protection against accidental legacy writes. No client field enables this profile. Existing saves receive no backfill.
 
 ## Evidence and choices
 
@@ -72,3 +72,34 @@ The three fixtures restore the original row and retry the same spawn.
 The disposable Android room check temporarily sets starter XP to the
 next level threshold and verifies both rejected starts and unchanged
 challenge progress before restoring XP and entering the same encounters.
+
+## Disabled profile checks
+
+Keep `PM_NODE_GROWTH=campaign-v1` enabled for a database with enrolled
+saves. A process started without this flag uses a different attack history
+and different bot XP rules. Previously it could re-equip an exhausted move
+with two AP, evolve a Morty without updating its recorded species or write
+legacy XP over a campaign trainer.
+
+With growth disabled, the following requests now return HTTP 409 when
+they would use an enrolled save.
+
+* Attack edits check each changed member before writing legacy AP history.
+* Absorption checks the target and every donor before deleting any row.
+* Room bot entry checks the trainer and the first living fighter. The
+  turn transaction checks the trainer and the acting fighter again,
+  including an incoming replacement. Retreat remains available.
+
+The checks look for the optional enrollment tables and match physical
+row IDs. An unmigrated database and a migrated save without the relevant
+records keep the ordinary legacy path. No flag is changed automatically,
+no saved values are inferred and no migration is required. This is limited
+to the listed operations. Running different profiles concurrently against
+one database remains unsupported.
+
+Run `node --test --test-name-pattern="disabled growth protects" test/growth.test.js`
+from the server directory. The tests switch the fixture profile, compare
+both history tables and the saved collection after rejected requests,
+restore campaign mode and verify zero AP or a successful evolution.
+Two bot scenarios also introduce enrollment between entry and the first
+turn and verify that the refused attack leaves HP, AP and XP unchanged.

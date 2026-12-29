@@ -115,8 +115,25 @@ async function read(db,row) {
     const [[receipt]] = await db.execute('SELECT * FROM morty_growth WHERE owned_row_id=? FOR UPDATE',[row.id]);
     return validateReceipt(row,receipt);
 }
-async function validateAbsorption(db,members) {
-    if (!enabled()) return;
+// A migrated database can contain both enrolled and pre-campaign saves.
+// Do not let a process started without campaign growth overwrite enrolled rows.
+async function requireLegacy(db,members,userId) {
+    const [tables] = await db.query("SELECT TABLE_NAME AS name FROM information_schema.TABLES "+
+        "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('morty_growth','trainer_growth')");
+    if (tables.some(t=>t.name==='morty_growth')) {
+        const [recorded] = await db.query('SELECT 1 FROM morty_growth WHERE owned_row_id IN (?) LIMIT 1 FOR UPDATE',
+            [members.map(row=>row.id)]);
+        check(!recorded.length);
+    }
+    if (userId!==undefined && tables.some(t=>t.name==='trainer_growth')) {
+        const [enrolled] = await db.execute('SELECT 1 FROM trainer_growth WHERE user_id=? FOR UPDATE',[userId]);
+        check(!enrolled.length);
+    }
+}
+async function validateAbsorption(db,members,evolving) {
+    if (!enabled()) return requireLegacy(db,members);
+    // The first member is the target. evolve() validates it at the threshold.
+    if (evolving) members = members.slice(1);
     const byId = new Map(members.map(row=>[row.id,row]));
     const [receipts] = await db.query('SELECT * FROM morty_growth WHERE owned_row_id IN (?) ORDER BY owned_row_id FOR UPDATE',
         [[...byId.keys()]]);
@@ -140,4 +157,4 @@ async function evolve(db,row,name) {
     await db.execute('UPDATE morty_growth SET species=? WHERE owned_row_id=?',[name,row.id]);
     Object.assign(row,next);
 }
-module.exports = {enabled,startingXp,seedLevel,levelUnlocks,attacksToLearn,initial,stats,earned,victory,record,read,validateAbsorption,evolve};
+module.exports = {enabled,startingXp,seedLevel,levelUnlocks,attacksToLearn,initial,stats,earned,victory,record,read,requireLegacy,validateAbsorption,evolve};

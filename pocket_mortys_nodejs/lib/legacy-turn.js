@@ -86,6 +86,7 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
         if (switching || (hp===0 && battle.player.owned_morties.length>1))
             await checkParty(db,user,battle);
         const mixed = battle.battle_type==='PvB' && growth.enabled();
+        if (!mixed && battle.battle_type==='PvB') await growth.requireLegacy(db,[row],user.id);
         const inputs = mixed ? await growth.read(db,row) : null;
         if (mixed) check(row.level===active.level && (row.xp ?? 0)===active.xp);
         // A switch must not spend the turn on a reserve whose saved moves no longer match.

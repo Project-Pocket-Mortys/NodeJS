@@ -1653,3 +1653,72 @@ test('absorption protects inconsistent '+subject+' growth at '+points+' points',
     assert.deepEqual(retry.body.removed,points?[ids.donor,ids.target]:[ids.donor]);
     assert.equal((await query('SELECT * FROM morty_growth')).length,2);
 });
+
+for (const operation of ['edit','evolve','consume']) test('disabled growth protects a recorded Morty during '+operation,async t=>{
+    const {session_id}=await battleFixture();
+    env.battles.clear();
+    const [{player_id}]=await query('SELECT player_id FROM users');
+    const inputs=growth.initial('MortyScruffy',()=>16);
+    const target=randomUUID(), donor=randomUUID();
+    const maxima=require('../lib/attack-ap.json');
+    const attacks=['AttackFlail','AttackSlam'].map((attack_id,position)=>({attack_id,position,pp:0,pp_stat:maxima[attack_id]}));
+    for (const id of [target,donor]) {
+        const [insert]=await env.pool.query('INSERT INTO owned_morties SET ?',{
+            player_id,owned_morty_id:id,morty_id:'MortyScruffy',variant:'Normal',level:8,...growth.startingXp(8),
+            hp:17,...growth.stats('MortyScruffy',8,inputs),evolution_points:id===target?2:0,
+            attacks_array:JSON.stringify(attacks)});
+        if (id===(operation==='consume'?donor:target)) await growth.record(env.pool,insert.insertId,player_id,'MortyScruffy',inputs);
+    }
+    const owner={session_id,owned_morty_id:target};
+    assert.equal((await learn(owner,['AttackFlail'])).status,200);
+    const snapshot=()=>Promise.all(['owned_morties','morty_growth','morty_attack_ap','legacy_attack_ap','decks','mortydex']
+        .map(table=>query('SELECT * FROM '+table+' ORDER BY 1')));
+    const prior=await snapshot();
+    const run=()=>operation==='edit'?learn(owner,['AttackSlam']):
+        post('/session/owned_morties/absorb',{...owner,absorb_owned_morty_ids:[donor]});
+    delete process.env.PM_NODE_GROWTH;
+    t.after(()=>{process.env.PM_NODE_GROWTH='campaign-v1';});
+    assert.equal((await run()).status,409);
+    assert.deepEqual(await snapshot(),prior);
+    process.env.PM_NODE_GROWTH='campaign-v1';
+    const result=await run();
+    assert.equal(result.status,200);
+    if (operation==='edit') assert.equal(result.body.owned_morties[0].owned_attacks[0].pp,0);
+    else assert.equal(result.body.created.morty_id,'MortyUnkempt');
+});
+
+for (const record of ['trainer','fighter']) test('disabled growth protects legacy bot awards for enrolled '+record,async t=>{
+    const {session_id,events}=await battleFixture();
+    env.battles.clear();
+    delete process.env.PM_NODE_GROWTH;
+    t.after(()=>{process.env.PM_NODE_GROWTH='campaign-v1';});
+    const [{player_id}]=await query('SELECT player_id FROM users');
+    const [{id}]=await query('SELECT id FROM owned_morties');
+    const [trainer]=await query('SELECT * FROM trainer_growth');
+    await query("INSERT INTO room_ids (room_id,world_id,zone_id) VALUES ('test','1','1')");
+    const bot_id=randomUUID();
+    const bot={bot_id,level:5,state:'WORLD',username:'Bot',player_avatar_id:'AvatarRickDefault',placement:[2,2],
+        owned_morties:[{owned_morty_id:randomUUID(),morty_id:'MortyDefault',level:5,hp:20}]};
+    env.world.livePlayerPositions.set(player_id,{roomId:'test',x:2,y:2});
+    env.world.SpawnedBots.set('test',[bot]);
+    const enter=()=>post('/session/battle-bot',{session_id,bot_id});
+    if (record==='trainer') await query('DELETE FROM morty_growth');
+    else await query('DELETE FROM trainer_growth');
+    assert.equal((await enter()).status,409);
+    assert.equal(bot.state,'WORLD');
+    assert.deepEqual(events,[]);
+    await query('DELETE FROM trainer_growth');
+    await query('DELETE FROM morty_growth');
+    assert.equal((await enter()).status,200);
+    const {battle_id,player}=events[0][1];
+    assert.equal((await post('/session/battle/ready',{session_id,battle_id})).status,200);
+    if (record==='trainer') await env.pool.query('INSERT INTO trainer_growth SET ?',trainer);
+    else await growth.record(env.pool,id,player_id,'MortyDefault',growth.initial('MortyDefault'));
+    const before=await query('SELECT xp,hp,attacks_array FROM owned_morties');
+    const attack=()=>post('/session/battle/move',{session_id,battle_id,type:'ATTACK',move_id:'AttackOutburst',
+        owned_morty_id:player.active_owned_morty});
+    assert.equal((await attack()).status,409);
+    assert.deepEqual(await query('SELECT xp,hp,attacks_array FROM owned_morties'),before);
+    assert.deepEqual(await query('SELECT xp FROM users'),[{xp:0}]);
+    assert.equal((await post('/session/battle/move',{session_id,battle_id,type:'RUN'})).status,200);
+});
