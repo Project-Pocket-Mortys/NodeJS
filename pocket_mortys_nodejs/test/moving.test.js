@@ -850,3 +850,42 @@ test('same-mode replay after shopping returns fresh balances without a second de
     assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:1750,coupons:10}]);
     assert.equal((await sql('SELECT * FROM moving_passes')).length,1);
 });
+
+for (const mode of [moving.easy,moving.hard]) {
+    for (const outcome of ['persisted','rollback','outage']) {
+        test('pass commit recovery '+mode.currency+' '+outcome,async t=>{
+            const template_id = mode===moving.easy ? 'ChallengeSpendGrind' : 'ChallengeSpendPremium';
+            const template = require('../lib/challenge-boards.json').weekly.templates[template_id];
+            const [{id:user_id}] = await sql('SELECT id FROM users');
+            const progress = template.target-mode.cost_of_entry;
+            const challenge_id = randomUUID();
+            await sql('INSERT INTO challenge_assignments SET ?',{...template,template_id,challenge_id,user_id,
+                progress,is_daily:0,ends_at:require('../lib/challenges').periods(now).weekly});
+            const readProgress = async ()=>(await sql('SELECT progress FROM challenge_assignments WHERE challenge_id=?',
+                [challenge_id]))[0].progress;
+            const purchase = ()=>buy(mode.mode_id);
+            require('./commit-fault')(t,outcome!=='rollback',outcome==='outage' ? env.pool : undefined);
+            const first = await purchase();
+            assert.equal(first.status,outcome==='persisted' ? 200 : 500);
+            if (outcome==='rollback') {
+                assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:1000,coupons:5}]);
+                assert.deepEqual(await sql('SELECT * FROM moving_passes'),[]);
+                assert.equal(await readProgress(),progress);
+            } else {
+                assert.equal(await readProgress(),template.target);
+            }
+            if (outcome!=='persisted') assert.deepEqual(events,[]);
+            const retry = await purchase();
+            assert.equal(retry.status,200);
+            if (outcome==='persisted') assert.deepEqual(first,retry);
+            assert.deepEqual(await sql('SELECT user_id,event_id,shard_id,mode_id,cost,currency FROM moving_passes'),
+                [{user_id,event_id,shard_id:retry.body.shard_id,mode_id:mode.mode_id,cost:mode.cost_of_entry,currency:mode.currency}]);
+            assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:1000,coupons:5,[mode.currency]:0}]);
+            assert.equal(await readProgress(),template.target);
+            assert.deepEqual(events,outcome==='outage' ? [] : [['challenge:complete',[]]]);
+            assert.deepEqual(foreign,[]);
+            assert.deepEqual((await list({session_id})).body.update_data,retry.body.update_data);
+            assert.equal((await list()).body.update_data,null);
+        });
+    }
+}

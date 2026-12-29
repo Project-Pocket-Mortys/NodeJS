@@ -4,6 +4,7 @@ const {crc32} = require('node:zlib');
 const {clock,snapshotHash} = require('./arena');
 const {lockAccount,Rejection,trainerEnrolled} = require('./account');
 const challenges = require('./challenges');
+const {readReceipt} = require('./commit-receipt');
 const {generate,check} = require('./wild-combat');
 const growth = require('./growth');
 const storeMorty = require('./store-morty');
@@ -97,7 +98,7 @@ async function purchase(db,user,body,busy,actions) {
         if (at>=(pass?event.event_end:event.grace_start)) fail('EVENT_INACTIVE');
         payload.update_data = location(event,saved,at,next);
     };
-    return {payload,beforeCommit};
+    return {payload,beforeCommit,newPass:pass ? null : saved};
 }
 
 async function admit(db,user,body,team) {
@@ -265,9 +266,20 @@ function install(app,pool,start,busy) {
                 const user = await lockAccount(db,session);
                 if (user.player_id!==player) fail('NO_SUCH_PLAYER',403);
                 const actions = {};
-                const {payload,beforeCommit} = list ? {payload:(await state(db,user.id)).list}
+                const {payload,beforeCommit,newPass} = list ? {payload:(await state(db,user.id)).list}
                     : await purchase(db,user,req.body,busy,actions);
-                await challenges.commit(db,user,actions,beforeCommit);
+                // Only a freshly generated shard proves this transaction paid for the pass.
+                const verify = async ()=>{
+                    db.destroy();
+                    db = null;
+                    const saved = await readReceipt(pool,
+                        'SELECT user_id,event_id,mode_id,currency,cost,variant,reward_morty_id FROM moving_passes WHERE shard_id=?',
+                        newPass.shard_id);
+                    return saved && saved.user_id===newPass.user_id && saved.event_id===newPass.event_id &&
+                        saved.mode_id===newPass.mode_id && saved.currency===newPass.currency && saved.cost===newPass.cost &&
+                        saved.variant===newPass.variant && saved.reward_morty_id===newPass.reward_morty_id;
+                };
+                await challenges.commit(db,user,actions,beforeCommit,newPass ? verify : undefined);
                 return res.json(payload);
             } catch (err) {
                 if (db) {

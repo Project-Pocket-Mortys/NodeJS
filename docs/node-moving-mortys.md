@@ -151,3 +151,21 @@ directory. The older account cases pay both prices, retry admission after
 retreat and use a one-HP easy opponent to verify a single level-5 storage
 grant. They check MariaDB and private event callbacks. Android playback
 remains unverified.
+
+## Uncertain pass payments
+
+Each new pass gets its own unique shard_id. If MariaDB loses the COMMIT
+acknowledgement, Node discards the connection and locks that shard on a
+fresh connection. It verifies the owner, event, difficulty, currency,
+price, species and variant before returning the original response and
+sending any newly earned challenge alert. No new migration is required.
+
+A rollback or unavailable receipt leaves HTTP 500 UNKNOWN and sends no
+alert. Reload the private event list to recover a paid pass and its current
+location. Retrying the same mode reuses the pass without charging or
+advancing spending objectives again. A different mode still fails.
+
+Run `node --test --test-name-pattern=pass.commit.recovery test/moving.test.js`
+for both prices, connection loss before and after commit, an unavailable
+second connection, wallet and challenge progress, private alerts and
+public location privacy.
