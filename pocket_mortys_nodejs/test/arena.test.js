@@ -366,3 +366,49 @@ test('a new login abandons the previous Pit entry without a fee, refund or score
     assert.deepEqual(await sql('SELECT energy FROM pit_players'),[{energy:4}]);
     assert.equal(last('battle:turn-result'),undefined);
 });
+
+for (const change of ['expires','reopens']) {
+    test('pending rewards skip a season that '+change+' before its lock',async t=>{
+        const previous = event_id;
+        assert.equal((await enter(true,true)).body.used_energy,false);
+        assert.equal((await move()).status,200);
+        await sql('UPDATE pit_events SET closes_at=?,kickout_at=?,rewards_at=?',[now-3000,now-2000,now-1000]);
+        event_id = randomUUID();
+        await sql('INSERT INTO pit_events SET ?',{event_id,visible_at:now-1000,starts_at:now-900,closes_at:now+60000,
+            kickout_at:now+90000,rewards_at:now+120000,ends_at:now+180000});
+        assert.equal(await energy(),5);
+        assert.equal((await enter(true,true)).body.energy,4);
+        assert.equal((await move()).status,200);
+        await sql('UPDATE pit_events SET closes_at=?,kickout_at=?,rewards_at=? WHERE event_id=?',[now,now,now,event_id]);
+
+        // Commit a schedule change on another connection between discovery and FOR UPDATE.
+        const acquire = env.pool.getConnection.bind(env.pool);
+        let changed = false;
+        t.mock.method(env.pool,'getConnection',async ()=>{
+            const db = await acquire();
+            const execute = db.execute.bind(db);
+            t.mock.method(db,'execute',async (statement,args)=>{
+                const result = await execute(statement,args);
+                if (!changed && statement.startsWith('SELECT p.event_id FROM pit_players')) {
+                    changed = true;
+                    assert.equal(result[0].length,2);
+                    if (change==='expires') await sql('UPDATE pit_events SET ends_at=? WHERE event_id=?',[now,previous]);
+                    else await sql('UPDATE pit_events SET closes_at=?,kickout_at=?,rewards_at=? WHERE event_id=?',
+                        [now+60000,now+90000,now+120000,previous]);
+                }
+                return result;
+            });
+            return db;
+        });
+        const pending = await post('/arena/rewards/pending/list');
+        assert.ok(changed);
+        assert.equal(pending.status,200);
+        assert.deepEqual(pending.body.result.map(r=>[r.event_id,r.rank]),[[event_id,1]]);
+        assert.deepEqual(await sql('SELECT settled_rewards,final_rank FROM pit_events JOIN pit_players USING(event_id) WHERE event_id=?',
+            [previous]),[{settled_rewards:null,final_rank:null}]);
+        assert.equal((await post('/arena/rewards/claim',{event_id:previous})).status,change==='expires'?404:409);
+        assert.equal((await post('/arena/rewards/claim')).status,200);
+        assert.equal((await post('/arena/rewards/claim')).body.error.code,'ALREADY_CLAIMED');
+        assert.deepEqual((await post('/arena/rewards/pending/list')).body.result,[]);
+    });
+}

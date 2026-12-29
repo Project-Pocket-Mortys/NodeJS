@@ -63,10 +63,12 @@ async function playable(db) {
     const now = await clock(db);
     return (await visible(db,now)).some(e=>!e.maintenance && now>=e.starts_at && now<e.closes_at);
 }
-async function lock(db,id) {
+async function lock(db,id,{pending=false}={}) {
     check(typeof id==='string' && id.length>0,'FAILED',400);
     const [[event]] = await db.execute('SELECT * FROM pit_events WHERE event_id=? FOR UPDATE',[id]);
     const now = await clock(db);
+    // Discovery is unlocked. Recheck the reward window after waiting for this event.
+    if (pending && (!event || now<event.rewards_at || now>=event.ends_at)) return null;
     check(event && event.event_id===id && event.visible_at<=now && event.ends_at>now,'FAILED',404);
     return {event,now};
 }
@@ -196,7 +198,9 @@ async function read(db,user,route,id) {
             [user.id,now,now]);
         const result = [];
         for (const row of pending) {
-            const {event,now:at} = await lock(db,row.event_id);
+            const candidate = await lock(db,row.event_id,{pending:true});
+            if (!candidate) continue;
+            const {event,now:at} = candidate;
             const rows = await standings(db,event.event_id);
             const catalog = await settle(db,event,rows);
             const rank = rows.find(r=>r.user_id===user.id)?.final_rank;

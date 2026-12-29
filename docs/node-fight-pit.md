@@ -44,4 +44,6 @@ node --test test/shop.test.js test/evolution.test.js test/growth.test.js test/wi
 
 The tests use a temporary MariaDB 10.11 instance with loopback HTTP, real SSE and synthetic accounts. They simulate a second worker by removing the local match from memory. Still verify the event panel, both tutorial payment paths, battle return, standings and full-bag retry in the Android emulator. The original matchmaking service and live defense teams remain outside the solo replacement.
 
+Pending reward discovery reads a list of candidate IDs. After locking each event, the server rechecks the database clock against that event's current reward window. Expired, removed or postponed candidates are skipped so other eligible seasons remain claimable. Direct claims for expired events still return HTTP 404. The two schedule-change tests in `test/arena.test.js` commit an update on a second connection between discovery and locking. They also verify that energy resets per event while the free tutorial remains account-wide.
+
 See [event entry and private stream loss](node-integration.md#event-entry-and-private-stream-loss) for payment rollback, disconnects during commit and retry behavior.
