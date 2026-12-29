@@ -917,7 +917,8 @@ test('a case-only room mismatch cannot refresh or fund a raid wallet',async ()=>
     assert.deepEqual(await sql('SELECT * FROM asteroid_players'),[]);
 });
 
-for (const first of ['raid','pit']) test('lost '+first+' worker blocks a second paid event across modes',async t=>{
+for (const [first,expiry] of [['raid','timeout'],['pit','timeout'],['raid','boss defeat']])
+test('lost '+first+' worker blocks a second paid event across modes until '+expiry,async t=>{
     process.env.PM_NODE_ARENA='encounter-v1';
     t.after(()=>{ delete process.env.PM_NODE_ARENA; });
     const a=await trainer('Red');
@@ -939,7 +940,16 @@ for (const first of ['raid','pit']) test('lost '+first+' worker blocks a second 
     assert.deepEqual(await sql('SELECT battle_id,outcome FROM wild_encounters'),[{battle_id:old,outcome:'ACTIVE'}]);
     assert.equal(await energy(),first==='raid' ? 5 : 4);
     assert.equal(await permits(),first==='raid' ? 49 : 50);
-    await sql('UPDATE wild_encounters SET updated_at=NOW()-INTERVAL 182 SECOND WHERE battle_id=?',[old]);
+    if (expiry==='boss defeat') {
+        await sql('UPDATE asteroid_events SET total_damage=?',[raid.health]);
+        // A failed replacement admission must roll back retirement of the old receipt.
+        await sql('UPDATE pit_events SET maintenance=1');
+        assert.equal((await retry()).status,409);
+        assert.deepEqual(await sql('SELECT outcome FROM wild_encounters'),[{outcome:'ACTIVE'}]);
+        await sql('UPDATE pit_events SET maintenance=0');
+        assert.equal(await energy(),5);
+        assert.equal(a.events.length,count);
+    } else await sql('UPDATE wild_encounters SET updated_at=NOW()-INTERVAL 182 SECOND WHERE battle_id=?',[old]);
     assert.equal((await retry()).status,200);
     assert.equal(await energy(),4);
     assert.equal(await permits(),49);
@@ -979,7 +989,7 @@ test('a lost raid worker leaves the paid hunt untouched until retry',async t=>{
     assert.deepEqual(await sql('SELECT permits FROM asteroid_players'),[{permits:49}]);
 });
 
-for (const expiry of ['timeout','cleanup'])
+for (const expiry of ['timeout','cleanup','boss defeat'])
 for (const mode of ['wild','campaign bot','legacy bot']) test('interrupted raid reserves the party against '+mode+' until '+expiry,async t=>{
     if (mode==='campaign bot') {
         process.env.PM_NODE_BOTS='campaign-v1';
@@ -1000,15 +1010,17 @@ for (const mode of ['wild','campaign bot','legacy bot']) test('interrupted raid 
     (bot ? env.world.SpawnedBots : env.world.SpawnedMorties).set('Red',[spawn]);
     const start=()=>bot ? a.call('session/battle-bot',{bot_id:id}) :
         a.call('session/battle-wild-morty',{wild_morty_id:id});
+    if (expiry==='boss defeat') await sql('UPDATE asteroid_events SET total_damage=?',[raid.health-1]);
     const count=a.events.length;
     assert.equal((await start()).status,409);
     assert.equal(a.events.length,count);
     assert.equal(spawn.state,'WORLD');
     assert.deepEqual(await sql('SELECT battle_id,outcome FROM wild_encounters'),[{battle_id:old,outcome:'ACTIVE'}]);
     if (expiry==='cleanup') await sql('UPDATE asteroid_events SET closes_at=?,cleanup_at=?',[now,now]);
+    else if (expiry==='boss defeat') await sql('UPDATE asteroid_events SET total_damage=?',[raid.health]);
     else await sql('UPDATE wild_encounters SET updated_at=NOW()-INTERVAL 182 SECOND WHERE battle_id=?',[old]);
     assert.equal((await start()).status,200);
-    if (expiry==='cleanup' && mode!=='legacy bot') assert.deepEqual(
+    if (expiry!=='timeout' && mode!=='legacy bot') assert.deepEqual(
         await sql('SELECT outcome FROM wild_encounters WHERE battle_id=?',[old]),[{outcome:'ABANDONED'}]);
     assert.equal(a.battle().battle_type,bot ? 'PvB' : 'PvWM');
     assert.equal(a.battle().player.permits,49);

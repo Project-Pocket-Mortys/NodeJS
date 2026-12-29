@@ -30,7 +30,7 @@ All requests below use POST and session_id.
 | /event/pendingRewards | result contains the score window, ladder, event_data and nested did_win. Only the reward window allows claims. |
 | /event/claimRewards | Supply event_id RaidBossKillerAsteroid_2025. Grant all base components plus bonuses on defeat. A full stack or storage leaves the entire tier pending. |
 
-A room stream projects shard:raid-boss-state-changed on connection, event check, room or state change and damage. A one-second poll emits shard:raid-boss-removed on expiry or leaving the room. Private battle turns use separate enemy instances. Losing the last stream abandons a battle. Another player's final blow closes remaining encounters on stream polling, readiness, action or timeout. Live battles require the same Node worker. A restart cannot resume a battle. A later admission can retire a stale receipt after the previous 180-second readiness window plus timestamp precision. No entry refund is issued.
+A room stream projects shard:raid-boss-state-changed on connection, event check, room or state change and damage. A one-second poll emits shard:raid-boss-removed on expiry or leaving the room. Private battle turns use separate enemy instances. Losing the last stream abandons a battle. Another player's final blow closes remaining encounters on stream polling, readiness, action or timeout. Live battles require the same Node worker. A restart cannot resume a battle. A later admission can retire a stale receipt on boss defeat, cleanup, rank freeze or after the previous 180-second readiness window plus timestamp precision. No entry refund is issued.
 
 ### Room changes during a raid refresh
 
@@ -90,6 +90,10 @@ The [paired launcher](node-android-bootstrap.md#event-victory-and-claim-checks) 
 ### Shared defeat and delayed phase updates
 
 Run `node --test test/raid.test.js` against the disposable fixture. The delayed build-up test pauses stream cleanup across the opening boundary, then spends one permit. Cleanup rechecks the live raid phase while holding the party reservation, including on retries. An active or grace-phase battle stays playable.
+
+If a worker misses the final blow, the next admission checks the damage saved for the interrupted raid's own season. With one HP left, the party stays reserved during the active window. At zero HP the player can start another battle immediately. A successful database-backed admission marks the old encounter abandoned in the same transaction. Failed admissions roll back that change. Legacy bot battles only read the reservation.
+
+Run `node --test --test-name-pattern=defeat test/raid.test.js` in the server directory. Four recovery cases simulate worker loss by dropping the timer and in-memory battle, then set shared damage directly. They cover wild, campaign bot, legacy bot and Fight Pit entry, including a maintenance rejection before the paid retry. This is a Node recovery policy.
 
 The shared victory test uses two accounts in different rooms. The first player deals damage and stays in battle. The fixture advances the shard to one remaining HP, then the second player lands the final hit. The first stream receives the defeated shard and an ABANDONED result for its own battle. Retrying the old turn cannot spend AP or change HP. Only the two actual hits count toward standings. Both players receive the base and bonus components once, even though only one delivered the final hit. This tests the isolated payout policy using HTTP, SSE and MariaDB. The Android presentation of the interrupted battle still needs verification.
 

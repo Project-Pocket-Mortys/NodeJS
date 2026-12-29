@@ -14,8 +14,11 @@ async function recent(db,player) {
     const ms='UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000';
     if (require('./arena').enabled())
         include('pit','pit_calendar.kickout_at<='+ms+' OR pit_calendar.settled_rewards IS NOT NULL');
-    if (require('./raid').enabled())
-        include('asteroid','asteroid_calendar.cleanup_at<='+ms+' OR asteroid_calendar.ranks_frozen=1');
+    const raid=require('./raid');
+    // A worker can miss the shared final blow. Match the live stream's boss_dead boundary.
+    if (raid.enabled())
+        include('asteroid','asteroid_calendar.cleanup_at<='+ms+' OR asteroid_calendar.ranks_frozen=1'+
+            ' OR asteroid_calendar.total_damage>='+raid.health);
     const moving=require('./moving');
     const hunting=moving.enabled();
     if (hunting)

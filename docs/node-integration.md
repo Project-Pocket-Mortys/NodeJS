@@ -84,7 +84,7 @@ The `crossing` tests above also cover a Fight Pit finishing item, a final raid h
 
 ### Interrupted battles across modes
 
-If a worker loses its in-memory battle, the isolated Node server reserves the party for up to 181 seconds after the last saved action. For enabled event modes, the reservation also ends at Fight Pit kickout or settlement, raid cleanup or rank freeze, or a Moving Mortys teleport or event end. Closing registration alone leaves ongoing fights protected. This is a recovery policy for the replacement server.
+If a worker loses its in-memory battle, the isolated Node server reserves the party for up to 181 seconds after the last saved action. For enabled event modes, the reservation also ends at Fight Pit kickout or settlement, raid boss defeat, cleanup or rank freeze, or a Moving Mortys teleport or event end. Closing registration alone leaves ongoing fights protected. This is a recovery policy for the replacement server.
 
 A successful database-backed entry marks the expired encounter `ABANDONED` in the same transaction as the new battle. A failed entry rolls both changes back. Buying a hunt pass and checking eligibility for a legacy bot leave the previous encounter untouched. Expiry alone grants no refund, score or reward.
 
