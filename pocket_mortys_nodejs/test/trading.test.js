@@ -217,3 +217,12 @@ test('competing bidders see only their offers and settlement releases the losing
     assert.equal((await c.details()).owned_morties.find(m=>m.owned_morty_id===c.key).is_trading_locked,false);
     assert.deepEqual(events.filter(([who])=>who==='Third'),[['Third','trade:offer-rejected',{}]]);
 });
+
+test('login without a secret cannot issue a trading cookie or replace a session',async ()=>{
+    const before = await snapshot();
+    const result = await post('user/login',{consent_identifier:randomUUID()});
+    assert.equal(result.status,400);
+    assert.equal(result.body.error.code,'SECRET_INVALID');
+    assert.equal(result.cookie,null);
+    assert.deepEqual(await snapshot(),before);
+});

@@ -1038,7 +1038,10 @@ app.post('/user/login', async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Vary', 'Accept-Encoding');
 
-    const { secret, consent_identifier } = req.body;
+    const { secret, consent_identifier } = req.body ?? {};
+    if (typeof secret !== 'string' || !secret) {
+        return res.status(400).json({error: {code: "SECRET_INVALID"}});
+    }
 
     try {
 		const ip = getUserIP(req);
