@@ -42,6 +42,11 @@ async function activeParty(db, playerId, deckId) {
     return parseIdList(rows[0]?.owned_morty_ids);
 }
 
+// Public owned IDs can survive an import that replaced the underlying row.
+function partyRows(team) {
+    return new Map(team.map(m=>[m.owned_morty_id,m.id]));
+}
+
 // Default wild and trainer battles must expose the same order as the saved deck.
 async function legacyBattleParty(db,playerId,deckId) {
     const {Rejection} = require('./account');
@@ -65,8 +70,8 @@ async function legacyBattleParty(db,playerId,deckId) {
     const lead = team.find(m=>m.hp>0);
     if (!lead) throw new Rejection(409,'FAILED');
     // Keep database identities private. A fallback lead does not prove deck membership.
-    const captureDeck = ids.length ? {row:decks[0].id,slot:deckId,rows:team.map(m=>m.id)} : null;
-    return {team,activeOwnedMorty:lead.owned_morty_id,captureDeck};
+    const captureDeck = ids.length ? {row:decks[0].id,slot:deckId} : null;
+    return {team,activeOwnedMorty:lead.owned_morty_id,captureDeck,partyRows:partyRows(team)};
 }
 
-module.exports = {parseIdList, activeParty, parseDeckArray, legacyBattleParty};
+module.exports = {parseIdList, activeParty, parseDeckArray, partyRows, legacyBattleParty};

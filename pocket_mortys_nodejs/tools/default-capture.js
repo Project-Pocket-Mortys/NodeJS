@@ -127,13 +127,26 @@ module.exports = async function verify(pool,session,post,read,login) {
     await call('battle-wild-morty',{wild_morty_id:room.wild_morties[4].wild_morty_id});
     const third = await read('battle:start');
     assert.equal(Object.hasOwn(third,'captureDeck'),false);
+    assert.equal(Object.hasOwn(third,'partyRows'),false);
     assert.equal(third.player.active_owned_morty,caught.owned_morty_id);
     const reordered = [caught.owned_morty_id,lead.owned_morty_id];
     await pool.execute('UPDATE decks SET owned_morty_ids=? WHERE player_id=? AND deck_id=?',
         [JSON.stringify(reordered),player_id,initial.active_deck_id]);
     await call('battle/ready',{battle_id:third.battle_id});
-    await call('battle/move',{battle_id:third.battle_id,owned_morty_id:caught.owned_morty_id,
-        type:'ITEM',move_id:'ItemMortyChip'});
+    const attempt = {battle_id:third.battle_id,owned_morty_id:caught.owned_morty_id,
+        type:'ITEM',move_id:'ItemMortyChip'};
+    // Change only the internal row identity and then restore it in the same ready window.
+    const [[original]] = await pool.execute('SELECT id FROM owned_morties WHERE player_id=? AND owned_morty_id=?',
+        [player_id,caught.owned_morty_id]);
+    const setRow = id=>pool.execute('UPDATE owned_morties SET id=? WHERE player_id=? AND owned_morty_id=?',
+        [id,player_id,caught.owned_morty_id]);
+    await setRow(original.id+100);
+    try {
+        await post('/session/battle/move',{session_id,...attempt},409);
+        const [[item]] = await pool.execute("SELECT quantity FROM owned_items WHERE player_id=? AND item_id='ItemMortyChip'",[player_id]);
+        assert.equal(item.quantity,1);
+    } finally { await setRow(original.id); }
+    await call('battle/move',attempt);
     const storage = await read('battle:turn-result');
     assert.equal(storage.outcome,'CAUGHT');
     const [stored] = storage.player_datas.player.rewards;
@@ -144,7 +157,7 @@ module.exports = async function verify(pool,session,post,read,login) {
     assert.deepEqual(saved.owned_morties.find(m=>m.owned_morty_id===caught.owned_morty_id),caught);
     assert.deepEqual(saved.decks.find(d=>d.deck_id===saved.active_deck_id).owned_morty_ids,reordered);
     assert.deepEqual(saved.owned_morties.filter(m=>m.owned_morty_id===stored.owned_morty.owned_morty_id),[stored.owned_morty]);
-    console.log('Verified storage capture after a deck reorder and reload');
+    console.log('Verified replacement rejection, same-turn retry, storage capture after a deck reorder and reload');
     const fainted = saved.owned_morties.find(m=>m.owned_morty_id===lead.owned_morty_id);
     assert.equal(fainted.hp,0);
     assert.deepEqual(fainted.owned_attacks,exhausted);

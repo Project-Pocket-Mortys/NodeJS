@@ -721,3 +721,30 @@ test('older actor with missing attack can debuff defence and take a stat-based h
     assert.equal(slam.effect_datas[0].damage,6);
     assert.deepEqual([(await saved()).hp,(await saved()).pp],[14,2]);
 });
+
+test('bot party identity rejects a replacement reserve before treatment or switching',async()=>{
+    await give('ItemSerum');
+    await withBench(5);
+    await ready();
+    await sql("UPDATE owned_morties SET id=id+100 WHERE owned_morty_id='bench'");
+    const before=await saved();
+    assert.equal((await use('ItemSerum','bench')).status,409);
+    assert.equal((await swap()).status,409);
+    assert.deepEqual(await saved(),before);
+    assert.equal((await bench()).hp,5);
+    assert.equal(await stock('ItemSerum'),1);
+    assert.deepEqual(turns(),[]);
+    assert.equal((await move('RUN')).status,200);
+});
+
+test('bot party identity prevents a replacement lead from receiving victory XP',async()=>{
+    spawn.owned_morties[0].hp=1;
+    await begin();
+    await ready();
+    await sql("UPDATE owned_morties SET id=id+100 WHERE owned_morty_id='lead'");
+    const before=await saved();
+    assert.equal((await move()).status,409);
+    assert.deepEqual(await saved(),before);
+    assert.deepEqual(turns(),[]);
+    assert.equal((await move('RUN')).status,200);
+});

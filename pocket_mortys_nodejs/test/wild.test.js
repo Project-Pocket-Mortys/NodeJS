@@ -1662,3 +1662,20 @@ test('reserve validation preserves the wild capture roll, chip and current ready
     assert.equal((await f.move()).status,404);
     assert.equal((await query('SELECT * FROM morty_growth')).length,2);
 });
+
+test('campaign party identity rejects identical public data from a replacement row',async t=>{
+    const f=await encounter(t);
+    assert.equal(Object.hasOwn(f.payload,'partyRows'),false);
+    await query('DELETE FROM morty_growth');
+    await query('UPDATE owned_morties SET id=id+100 WHERE owned_morty_id=?',[f.owned_morty_id]);
+    await query("DELETE FROM owned_items WHERE item_id='ItemMortyChip'");
+    await query("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemMortyChip',1)",[f.player_id]);
+    await f.roll(0);
+    await f.ready();
+    assert.equal((await f.move()).status,409);
+    assert.equal(await f.stock(),1);
+    assert.equal((await f.record()).turn_number,0);
+    assert.deepEqual(f.turns(),[]);
+    assert.equal((await f.move({type:'RUN'})).status,200);
+    assert.equal(f.turns()[0].outcome,'RUN');
+});

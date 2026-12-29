@@ -1295,3 +1295,19 @@ test('in-battle switch keeps capture placement on the unchanged ordered deck',as
     const profile=(await post('player-details')).body;
     assert.deepEqual(profile.decks[0].owned_morty_ids,['lead','bench',reward.owned_morty.owned_morty_id]);
 });
+
+test('wild party identity protects a replacement fallback lead without a configured deck',async t=>{
+    await move({type:'RUN'});
+    await sql('DELETE FROM decks');
+    frames.length=0;
+    assert.equal((await wildStart()).status,200);
+    battle_id=frames.find(([name])=>name==='battle:start')[1].battle_id;
+    await ready();
+    await sql("UPDATE owned_morties SET id=id+100 WHERE owned_morty_id='lead'");
+    t.mock.method(Math,'random',()=>0);
+    assert.equal((await move()).status,409);
+    assert.deepEqual(turns(),[]);
+    assert.equal(await stock(),2);
+    assert.equal((await sql('SELECT id FROM owned_morties')).length,1);
+    assert.equal((await move({type:'RUN'})).status,200);
+});

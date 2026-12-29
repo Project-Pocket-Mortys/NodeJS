@@ -44,8 +44,10 @@ remaining HP and AP. After the catch, the fixture puts the starter at
 1 HP and zero AP and starts another encounter. It checks that Struggle
 forces a switch to the caught reserve without a counterattack. After
 retreat, the fixture supplies a second chip and reorders the deck directly
-in the disposable database during a new encounter. The next catch must
-go to storage. After login the starter must remain fainted with no AP,
+in the disposable database during a new encounter. The fixture then temporarily changes the active fighter's
+numeric row ID. The first capture request must return 409 and leave one
+chip. After restoring the row ID, retrying in the same ready window must
+send the catch to storage. After login the starter must remain fainted with no AP,
 both catches must be present and the changed deck must keep its order.
 The emulator command uses shell HTTP and SSE
 transport. Neither command drives the Unity battle screen.
@@ -426,3 +428,31 @@ Run `node --test --test-name-pattern=reserve.validation test/wild.test.js test/g
 
 For growth-enabled wild fights on the older resolver, see
 [victory confirmation after a lost database reply](node-bots.md#victory-confirmation-after-a-lost-database-reply).
+
+## Party identity during combat
+
+A public owned_morty_id and matching stats alone cannot distinguish an
+original fighter from a replacement row. Node now records the numeric
+row ID for each party member at admission in the in-memory battle only.
+The public start payload does not include the map. This is a replacement
+server consistency check and requires no database migration.
+
+* Default wild and room bot actions verify the acting row under lock,
+  including a fallback lead without a deck. Switches, treatments and
+  checks for surviving reserves also verify the locked party members.
+  A replacement actor rejects a capture before the chip debit. A changed
+  reserve alone still allows a successful default catch to go to storage.
+* Campaign encounters check every party row alongside the existing party
+  projection before spending a turn. RUN retains the previous projection
+  check and can retire a match if only the internal row ID changed.
+* A rejected action returns HTTP 409 without consuming the ready window.
+  The existing timeout still applies. A replacement using the same numeric
+  primary key and identical visible data cannot be distinguished by this
+  check.
+
+From pocket_mortys_nodejs run the tests and the disposable emulator check.
+
+```sh
+node --test --test-name-pattern=party.identity test/legacy-bots.test.js test/legacy-capture.test.js test/wild.test.js
+node tools/android-server.js --check --default-capture --emulator "$adb" emulator-5616
+```

@@ -1,5 +1,6 @@
 'use strict';
 const mortyReward = require('./morty-reward');
+const {partyRows} = require('./party');
 const {party,validateFighter} = require('./campaign-party');
 const moving = require('./moving');
 const dimensions = require('./dimensions');
@@ -113,7 +114,7 @@ function botRoster(spawn) {
 
 async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidRequest,hunt,park}={}) {
     const scheduled = pit || raidRequest || hunt || park;
-    let admission,legacyTrainer=false;
+    let admission,admittedRows,legacyTrainer=false;
     const spawns = bot ? SpawnedBots : SpawnedMorties;
     check(!inBattle(Battles,player) && spawn.state === 'WORLD');
     // Reserve before awaiting SQL. Release on any failed start.
@@ -125,6 +126,7 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
                 legacyTrainer = !await trainerEnrolled(db,user);
             }
             const team = await party(db,user);
+            admittedRows = partyRows(team);
             const lead = team.find(m => m.hp > 0);
             check(lead);
             if (pit || raidRequest || hunt) await validateFighter(db,lead);
@@ -222,7 +224,7 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
         Battles.set(payload.battle_id,{...payload,player_id:player,room_id:room,state:'ACTIVE',
             ...(hunt ? {huntEvent:admission.update.event_id,huntUser:admission.userId,huntStop:moving.stopKey(admission.update)} : {}),
             ...(scheduled ? {eventSpawn:spawn,kickout:admission.kickout} : {}),
-            campaign:true,legacyTrainer,bot_id:bot ? spawn.bot_id : undefined,turn:0,deadline:null});
+            campaign:true,partyRows:admittedRows,legacyTrainer,bot_id:bot ? spawn.bot_id : undefined,turn:0,deadline:null});
         return scheduled ? {payload,response:admission.response} : payload;
     } catch (error) {
         spawn.state = 'WORLD';
@@ -298,6 +300,7 @@ async function move(pool,session,battle,request,spawn,project) {
         const currentId = battle.player.active_owned_morty;
         const current = team.find(m => m.owned_morty_id === currentId);
         check(current && equal(team.map(project),battle.player.owned_morties));
+        if (type!=='RUN') check(team.every(m=>battle.partyRows.get(m.owned_morty_id)===m.id));
         const switching = type === 'SWITCH';
         const forced = switching && current.hp === 0;
         const row = switching ? team.find(m => m.owned_morty_id === move_id) : current;

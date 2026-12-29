@@ -42,8 +42,8 @@ async function store(db,user,enemy,readParty,project,battle) {
     if (ids.length>=5 || ids.length!==team.length || ids.some((id,i)=>id!==team[i].owned_morty_id)) return result;
     const [members] = await db.query('SELECT id,player_id,owned_morty_id,morty_id FROM owned_morties '+
         'WHERE player_id=? AND owned_morty_id IN (?) FOR UPDATE',[user.player_id,ids]);
-    if (members.length!==ids.length || !team.every((m,i)=>members.some(row=>
-        row.id===captureDeck.rows[i] && row.player_id===user.player_id &&
+    if (members.length!==ids.length || !team.every(m=>members.some(row=>
+        row.id===battle.partyRows.get(m.owned_morty_id) && row.player_id===user.player_id &&
         row.owned_morty_id===m.owned_morty_id && row.morty_id===m.morty_id))) return result;
     const [updated] = await db.execute('UPDATE decks SET owned_morty_ids=? WHERE id=?',
         [JSON.stringify([...ids,id]),decks[0].id]);
@@ -53,13 +53,15 @@ async function store(db,user,enemy,readParty,project,battle) {
 }
 
 // A forced switch is only useful if the saved party still has the same reserves.
-async function checkParty(db,user,team) {
+async function checkParty(db,user,battle) {
+    const team = battle.player.owned_morties;
     const ids = await activeParty(db,user.player_id,user.active_deck_id);
     check(ids.length===team.length && new Set(ids).size===ids.length);
     const [rows] = await db.query('SELECT * FROM owned_morties '+
         'WHERE player_id=? AND owned_morty_id IN (?) FOR UPDATE',[user.player_id,ids]);
     check(rows.length===ids.length && team.every(m=>rows.some(row=>row.player_id===user.player_id &&
-        row.owned_morty_id===m.owned_morty_id && row.morty_id===m.morty_id && row.hp===m.hp)));
+        row.id===battle.partyRows.get(m.owned_morty_id) && row.owned_morty_id===m.owned_morty_id &&
+        row.morty_id===m.morty_id && row.hp===m.hp)));
     return rows;
 }
 
@@ -73,7 +75,8 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
         const [rows] = await db.execute('SELECT * FROM owned_morties WHERE player_id=? AND owned_morty_id=? LIMIT 2 FOR UPDATE',
             [user.player_id,active.owned_morty_id]);
         const row = rows[0];
-        check(rows.length===1 && row.player_id===user.player_id && row.owned_morty_id===active.owned_morty_id &&
+        check(rows.length===1 && row.id===battle.partyRows.get(active.owned_morty_id) &&
+            row.player_id===user.player_id && row.owned_morty_id===active.owned_morty_id &&
             row.morty_id===active.morty_id && row.hp===active.hp && row.hp>0 && row.hp<=row.hp_stat);
         if (battle.battle_type==='PvB' || (battle.battle_type==='PvWM' && !growth.enabled())) {
             check(Object.is(parseInt(row.level,10),active.level) &&
@@ -81,7 +84,7 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
                 row.attack_stat===active.attack_stat && row.defence_stat===active.defence_stat);
         }
         if (switching || (hp===0 && battle.player.owned_morties.length>1))
-            await checkParty(db,user,battle.player.owned_morties);
+            await checkParty(db,user,battle);
         const mixed = battle.battle_type==='PvB' && growth.enabled();
         const inputs = mixed ? await growth.read(db,row) : null;
         if (mixed) check(row.level===active.level && (row.xp ?? 0)===active.xp);
@@ -90,7 +93,7 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
         const actions = {};
         let result = {};
         if (item) {
-            const team = await checkParty(db,user,battle.player.owned_morties);
+            const team = await checkParty(db,user,battle);
             if (item.id==='ItemMrMeeseek') {
                 check(item.target===active);
                 result.stock = await debit(db,user.player_id,item.id);
