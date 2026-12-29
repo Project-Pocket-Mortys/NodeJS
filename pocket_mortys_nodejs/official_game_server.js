@@ -1031,6 +1031,45 @@ app.post('/morty/slots/config', (req, res) => {
 
 // -------------------- 6. COMPLAINT PRODUCTION AUTHENTICATION ROUTE --------------------
 
+// An SSE lookup that read an old row before login must not take over afterward.
+const openingStreams = new Set();
+
+async function rotateCampaignSession(user,sessionId,ip) {
+    const db = await pool.getConnection();
+    let previous;
+    try {
+        await db.beginTransaction();
+        // Read under the lock so overlapping logins each retire their immediate predecessor.
+        const [[current]] = await db.execute('SELECT session_id FROM users WHERE id=? FOR UPDATE',[user.id]);
+        previous = current.session_id;
+        await db.execute('UPDATE users SET session_id=?,last_seen=NOW(),last_seen_ip=? WHERE id=?',
+            [sessionId,ip,user.id]);
+        await db.commit();
+    } catch (error) {
+        try { await db.rollback(); } catch { db.destroy(); }
+        throw error;
+    } finally { db.release(); }
+    if (!previous) return;
+    const player = String(user.player_id);
+    const hex = previous.replaceAll('-','').toLowerCase();
+    for (const lookup of openingStreams) {
+        if (lookup.hex===hex) openingStreams.delete(lookup);
+    }
+    const stream = activeSseConnections.get(player);
+    if (stream?.sessionHex===hex) {
+        activeSseConnections.delete(player);
+        setStreamRoom(stream);
+        stream.end?.();
+    }
+    unregisterPlayerUdpSession(hex);
+    sessionHexToPlayerId.delete(hex);
+    livePlayerPositions.delete(player);
+    for (const battle of Battles.values()) {
+        if (battle.campaign && battle.player_id===player && battle.player._meta.session_id===previous)
+            await expireCampaignBattle(battle,'login');
+    }
+}
+
 app.post('/user/login', async (req, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('X-Powered-By', 'Express');
@@ -1053,9 +1092,6 @@ app.post('/user/login', async (req, res) => {
             });
         }
 		
-		// Update last seen IP
-        await pool.execute('UPDATE users SET last_seen_ip = ? WHERE player_id = ?', [ip, user.player_id]);
-
         const player_id = user.player_id;
         const username = user.username;
         const level = parseInt(user.level, 10);
@@ -1067,7 +1103,11 @@ app.post('/user/login', async (req, res) => {
         const iat = Math.floor(Date.now() / 1000); 
         const exp = iat + 60; 
 
-        await pool.execute('UPDATE users SET session_id = ?, last_seen = NOW() WHERE player_id = ?', [session_id, player_id]);
+        if (growth.enabled()) await rotateCampaignSession(user,session_id,ip);
+        else {
+            await pool.execute('UPDATE users SET last_seen_ip = ? WHERE player_id = ?', [ip,player_id]);
+            await pool.execute('UPDATE users SET session_id = ?, last_seen = NOW() WHERE player_id = ?', [session_id,player_id]);
+        }
 
         const randomBytes = crypto.randomBytes(32);
         const noshare = base64urlEncode(randomBytes);
@@ -1108,7 +1148,7 @@ app.post('/user/login', async (req, res) => {
         return res.send(responseString);
 
     } catch (error) {
-        console.error(error);
+        console.error('Login failed',error.code ?? error.name);
         return res.status(500).json({ error: { code: "SERVER_ERROR" } });
     }
 });
@@ -1191,14 +1231,21 @@ app.get('/sse', async (req, res) => {
         return res.end();
     }
 
+    const lookup = {hex:session_id.replaceAll('-','').toLowerCase()};
+    openingStreams.add(lookup);
     let user;
     try {
         user = await requireUserBySession(session_id);
+        if (!openingStreams.has(lookup) || user.session_id !== session_id) {
+            res.status(401);
+            sseSend('error',JSON.stringify({error:'Not authenticated'}));
+            return res.end();
+        }
     } catch (err) {
         res.status(err.statusCode || 500);
         sseSend("error", JSON.stringify({ error: err.message }));
         return res.end();
-    }
+    } finally { openingStreams.delete(lookup); }
 
     const player_id = String(user.player_id);
     const tags = normalizeTags(user.tags);
@@ -3283,7 +3330,7 @@ app.post('/session/battle-wild-morty', async (req, res) => {
         if (growth.enabled()) {
             const payload = await wild.start(pool,sessionId,playerId,roomId,wildPayload,projectOwnedMorty);
             broadcastRoomSSE(roomId,'room:wild-morty-state-changed',{wild_morty_id:wildMortyIdInput,state:'BATTLE'});
-            if (!deliverBattleStart(payload)) {
+            if (!deliverCampaignFrame(payload,'battle:start',payload)) {
                 await expireCampaignBattle(Battles.get(payload.battle_id),'undelivered',true);
                 return res.status(409).json({success:false});
             }
@@ -3604,9 +3651,9 @@ function finishCampaignBattle(battle,spawn,replace) {
     broadcastRoomSSE(room_id,'room:user-state-changed',{player_id,state:'WORLD'});
 }
 
-function deliverBattleStart(payload) {
-    const {player_id,_meta} = payload.player;
-    return wild.canReceiveStart(player_id,_meta.session_id) && sendPrivateSSE(player_id,'battle:start',payload);
+function deliverCampaignFrame(battle,name,data) {
+    const {player_id,_meta} = battle.player;
+    return wild.canReceiveBattle(player_id,_meta.session_id) && sendPrivateSSE(player_id,name,data);
 }
 
 async function expireCampaignBattle(battle,reason='timer',partyReserved=false) {
@@ -3632,8 +3679,8 @@ async function expireCampaignBattle(battle,reason='timer',partyReserved=false) {
         if (!result.affectedRows) return;
         const spawn = campaignSpawn(battle);
         finishCampaignBattle(battle,spawn ?? {wild_morty_id:battle.meta.wild_morty_id},false);
-        if (reason === 'undelivered') return;
-        sendPrivateSSE(player_id,'battle:turn-result',{battle_id,outcome:'ABANDONED',battle_abandoned:false,
+        if (reason === 'undelivered' || reason === 'login') return;
+        deliverCampaignFrame(battle,'battle:turn-result',{battle_id,outcome:'ABANDONED',battle_abandoned:false,
             turn_datas:[],player_datas:{player:{},opponent:{}}});
     } catch (err) {
         console.error('Wild timeout failed',err.code);
@@ -3715,7 +3762,8 @@ app.post('/session/battle/ready', async (req, res) => {
         };
 
         // 6. Broadcast the clock frame to kick off the client UI clock tracking 
-        await sendPrivateSSE(playerId, "battle:move-timer-started", battlePayload);
+        if (battle.campaign) deliverCampaignFrame(battle,'battle:move-timer-started',battlePayload);
+        else await sendPrivateSSE(playerId, "battle:move-timer-started", battlePayload);
 
         return res.json({ success: true });
 
@@ -4489,6 +4537,7 @@ app.post('/session/battle/move', async (req, res) => {
         }
 
         if (battle.campaign) {
+            if (battle.player._meta.session_id !== sessionId) return res.status(403).json({success:false});
             const spawn = campaignSpawn(battle);
             if (!spawn || roomId !== battle.room_id) return res.status(409).json({success:false});
             if ((battle.deadline ?? battle.readyBy ?? Infinity)<=Date.now()) {
@@ -4500,7 +4549,7 @@ app.post('/session/battle/move', async (req, res) => {
             const result = await wild.move(pool,sessionId,battle,req.body,spawn,projectOwnedMorty);
             if (result.abandoned) {
                 finishCampaignBattle(battle,spawn,false);
-                sendPrivateSSE(playerId,'battle:turn-result',{battle_id:battleId,outcome:'ABANDONED',battle_abandoned:false,
+                deliverCampaignFrame(battle,'battle:turn-result',{battle_id:battleId,outcome:'ABANDONED',battle_abandoned:false,
                     turn_datas:[],player_datas:{player:{},opponent:{}}});
                 return res.status(409).json({success:false});
             }
@@ -4513,9 +4562,9 @@ app.post('/session/battle/move', async (req, res) => {
             battle.player.active_owned_morty = active.owned_morty_id;
             battle.opponent.owned_morties = enemies;
             Object.assign(battle.opponent,event.player_datas.opponent);
-            sendPrivateSSE(playerId,'battle:turn-result',event);
+            deliverCampaignFrame(battle,'battle:turn-result',event);
             if (battle.huntEvent && event.outcome==='WIN' && Date.now()<battle.kickout) {
-                sendPrivateSSE(playerId,'moving-mortys:claimed-reward',{});
+                deliverCampaignFrame(battle,'moving-mortys:claimed-reward',{});
             }
             if (!['CONTINUE','FORCE_SWITCH'].includes(event.outcome)) {
                 finishCampaignBattle(battle,spawn,['WIN','CAUGHT'].includes(event.outcome));
@@ -6735,7 +6784,7 @@ app.post('/session/battle-bot', async (req, res) => {
         if (growth.enabled() && process.env.PM_NODE_BOTS === 'campaign-v1') {
             if (!Number.isFinite(botDistance)) return res.status(403).json({success:false});
             const payload = await wild.start(pool,sessionId,playerId,roomId,botPayload,projectOwnedMorty,true);
-            if (!deliverBattleStart(payload)) {
+            if (!deliverCampaignFrame(payload,'battle:start',payload)) {
                 await expireCampaignBattle(Battles.get(payload.battle_id),'undelivered',true);
                 return res.status(409).json({success:false});
             }
@@ -7524,7 +7573,7 @@ async function startEventBattle(options) {
         const {payload,response} = await wild.start(pool,session_id,player_id,room_id,spawn,projectOwnedMorty,true,options);
         const battle = Battles.get(payload.battle_id);
         waitForEventReady(battle);
-        if (!deliverBattleStart(payload)) {
+        if (!deliverCampaignFrame(payload,'battle:start',payload)) {
             // COMMIT already succeeded. Apply normal disconnect settlement.
             await expireCampaignBattle(battle,'undelivered',true);
         } else {
@@ -9271,7 +9320,7 @@ function kickPlayerBySessionHex(sessionHex) {
     const playerId = sessionHexToPlayerId.get(sessionHex);
     if (!playerId) return;
     const conn = activeSseConnections.get(playerId);
-    if (!conn) return;
+    if (!conn || (conn.sessionHex && conn.sessionHex !== sessionHex)) return;
     //console.log(`[UDP KICK] Stale session ${sessionHex} -> kicking ${playerId}`);
     if (typeof conn.kick === "function") {
         conn.kick("udp_session_invalid");
@@ -9325,7 +9374,7 @@ udpServer.on('message', (msg, rinfo) => {
             const now      = Date.now();
             const lastSeen = unknownSessionLog.get(packet.session) || 0;
             if (now - lastSeen > 10000) {
-                console.log(`[UNKNOWN SESSION] ${packet.session} from=${rinfo.address}:${rinfo.port}`);
+                console.log('[UDP] Ignored an unknown session');
                 unknownSessionLog.set(packet.session, now);
                 kickPlayerBySessionHex(packet.session);
             }

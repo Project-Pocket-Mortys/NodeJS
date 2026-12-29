@@ -592,3 +592,104 @@ test('wild start write failure frees the spawn without consuming a chip',async t
     env.world.activeSseConnections.set(f.player_id,send);
     assert.equal((await f.start()).status,200);
 });
+
+test('a replacement session cannot spend a chip in the old ready battle',async t=>{
+    const f = await encounter(t);
+    await f.roll(0);
+    assert.equal((await f.ready()).status,200);
+    const replacement = randomUUID();
+    // Simulate rotation while the old worker still has the encounter in memory.
+    await query('UPDATE users SET session_id=? WHERE player_id=?',[replacement,f.player_id]);
+    assert.equal((await f.ready({session_id:replacement})).status,403);
+    assert.equal((await f.move({session_id:replacement})).status,403);
+    assert.equal(await f.stock(),1);
+    assert.equal((await f.record()).turn_number,0);
+    assert.equal(f.turns().length,0);
+});
+
+test('login rotates the stream and releases the old encounter without replaying private turns',async t=>{
+    const f = await encounter(t);
+    env.world.activeRoomSseConnections.clear();
+    const owner = await stream(t,session);
+    const neighbor = await stream(t,other);
+    await until(()=>env.world.activeRoomSseConnections.get(room)?.size===2);
+    const [{secret}] = await query('SELECT secret FROM users WHERE player_id=?',[f.player_id]);
+    assert.equal((await post('/user/login',{secret:''})).status,400);
+    await query("CREATE TRIGGER reject_rotation BEFORE UPDATE ON users FOR EACH ROW SIGNAL SQLSTATE '45000'");
+    try {
+        assert.equal((await post('/user/login',{secret})).status,500);
+    } finally { await query('DROP TRIGGER reject_rotation'); }
+    assert.equal((await f.record()).outcome,'ACTIVE');
+    assert.equal((await f.ready()).status,200);
+    await until(()=>owner.messages.some(([name])=>name==='battle:move-timer-started'));
+    const login = await post('/user/login',{secret});
+    assert.equal(login.status,200);
+    assert.equal((await f.record()).outcome,'ABANDONED');
+    assert.equal(f.spawn.state,'WORLD');
+    await Promise.race([owner.done,delay(1500,null,{ref:false}).then(()=>assert.fail('Old login still connected'))]);
+    assert.equal((await f.move()).status,401);
+    const [{session_id}] = await query('SELECT session_id FROM users WHERE player_id=?',[f.player_id]);
+    assert.notEqual(session_id,session);
+    const current = await stream(t,session_id);
+    assert.equal((await post('/session/battle-wild-morty',{session_id,wild_morty_id:f.spawn.wild_morty_id})).status,200);
+    await until(()=>current.messages.some(([n])=>n==='battle:start'));
+    await until(()=>neighbor.messages.some(([n,m])=>n==='room:wild-morty-state-changed' && m.state==='WORLD'));
+    assert.equal(current.messages.filter(([n])=>n==='battle:start').length,1);
+    assert.ok(!current.messages.some(([n])=>n==='battle:turn-result'));
+    assert.ok(!neighbor.messages.some(([n])=>n.startsWith('battle:')));
+    assert.equal(await f.stock(),1);
+});
+
+test('a delayed stream lookup cannot replace the new login after rotation',async t=>{
+    const f = await encounter(t);
+    const [{secret}] = await query('SELECT secret FROM users WHERE player_id=?',[f.player_id]);
+    const execute = env.pool.execute.bind(env.pool);
+    const gate = Promise.withResolvers();
+    let pending = false;
+    t.mock.method(env.pool,'execute',async (statement,values)=>{
+        const rows = await execute(statement,values);
+        if (statement.startsWith('SELECT * FROM users WHERE session_id = ?') && values[0]===session) {
+            pending = true;
+            await gate.promise;
+        }
+        return rows;
+    });
+    const token = require('jsonwebtoken').sign({session_id:session},'local-fixture');
+    const controller = new AbortController();
+    t.after(()=>controller.abort());
+    const late = fetch(env.origin+'/sse?token='+encodeURIComponent(token),{signal:controller.signal});
+    try {
+        await until(()=>pending);
+        assert.equal((await post('/user/login',{secret})).status,200);
+        const [{session_id}] = await query('SELECT session_id FROM users WHERE player_id=?',[f.player_id]);
+        await stream(t,session_id);
+        gate.resolve();
+        const response = await late;
+        assert.equal(response.status,401);
+        await response.body.cancel();
+        assert.equal(env.world.activeSseConnections.get(f.player_id).sessionHex,session_id.replaceAll('-',''));
+    } finally { gate.resolve(); }
+});
+
+test('a committed turn delayed across login never reaches the replacement stream',async t=>{
+    const f = await encounter(t);
+    const [{secret}] = await query('SELECT secret FROM users WHERE player_id=?',[f.player_id]);
+    const wild = require('../lib/wild-encounter');
+    const original = wild.move;
+    let current;
+    t.mock.method(wild,'move',async (...args)=>{
+        const result = await original(...args);
+        assert.equal((await post('/user/login',{secret})).status,200);
+        const [{session_id}] = await query('SELECT session_id FROM users WHERE player_id=?',[f.player_id]);
+        current = await stream(t,session_id);
+        await until(()=>env.world.activeRoomSseConnections.get(room)?.has(env.world.activeSseConnections.get(f.player_id).sseSend));
+        return result;
+    });
+    await f.roll(0);
+    assert.equal((await f.ready()).status,200);
+    assert.equal((await f.move()).status,200);
+    await until(()=>current.messages.some(([name])=>name==='room:user-state-changed'));
+    assert.ok(!current.messages.some(([name])=>name.startsWith('battle:')));
+    assert.equal(await f.stock(),0);
+    assert.equal((await f.record()).outcome,'CAUGHT');
+});

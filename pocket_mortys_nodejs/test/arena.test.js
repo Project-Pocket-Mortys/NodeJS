@@ -355,3 +355,14 @@ test('a failed start write clears the committed encounter before the next reques
     assert.deepEqual(await sql('SELECT outcome FROM wild_encounters'),[{outcome:'ABANDONED'}]);
     assert.equal(await energy(),4);
 });
+
+test('a new login abandons the previous Pit entry without a fee, refund or score change',async ()=>{
+    assert.equal((await enter()).body.energy,4);
+    const [{secret}] = await sql('SELECT secret FROM users');
+    assert.equal((await post('/user/login',{secret})).status,200);
+    assert.equal(env.battles.size,0);
+    assert.deepEqual(await sql('SELECT outcome FROM wild_encounters'),[{outcome:'ABANDONED'}]);
+    assert.deepEqual(await sql('SELECT score_after FROM pit_matches'),[{score_after:null}]);
+    assert.deepEqual(await sql('SELECT energy FROM pit_players'),[{energy:4}]);
+    assert.equal(last('battle:turn-result'),undefined);
+});

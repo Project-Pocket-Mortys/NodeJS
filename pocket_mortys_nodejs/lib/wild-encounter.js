@@ -67,7 +67,7 @@ function botRoster(spawn) {
 
 // HTTP admission responses omit the battle ID. Resolve the current stream again
 // at delivery so a same-session reconnect can take over while SQL is pending.
-function canReceiveStart(player,session) {
+function canReceiveBattle(player,session) {
     const stream = activeSseConnections.get(String(player));
     return typeof stream==='function' || (stream?.sessionHex===session.replaceAll('-','') &&
         typeof stream.sseSend==='function' && (stream.writable?.() ?? true));
@@ -161,7 +161,7 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
                         player_avatar_id:bot ? spawn.player_avatar_id : 'NOAVATAR'}),
                     owned_morties:enemies,active_owned_morty:enemy.owned_morty_id,streak:0,shiny_if_potion:!!spawn.shiny_if_potion,
                     _meta:{isPlayerInDB:false,isControlledByAI:true,isRaidBoss:!!raidRequest}}};
-        },()=>check(canReceiveStart(player,session)));
+        },()=>check(canReceiveBattle(player,session)));
         Battles.set(payload.battle_id,{...payload,player_id:player,room_id:room,state:'ACTIVE',
             ...(hunt ? {huntEvent:admission.update.event_id,huntUser:admission.userId,huntDimension:admission.update.dimension} : {}),
             ...(scheduled ? {eventSpawn:spawn,kickout:admission.kickout} : {}),
@@ -360,4 +360,4 @@ async function move(pool,session,battle,request,spawn,project) {
             ...(outcome === 'RUN' ? {battle_abandoned:true} : {})}};
     });
 }
-module.exports = {start,move,canReceiveStart};
+module.exports = {start,move,canReceiveBattle};
