@@ -3982,7 +3982,7 @@ async function resolvePvpTurn(battleId) {
     const p1Id = String(battle.player.player_id);
     const p2Id = String(battle.opponent.player_id);
 
-    // Sort actors by the acting morty's speed — confirmed against real server data
+    // Local initiative uses the outgoing members' speed for both attacks and switches.
     const actors = [
         { side: battle.player,   opp: battle.opponent, id: p1Id, move: battle.pendingMoves[p1Id] },
         { side: battle.opponent, opp: battle.player,   id: p2Id, move: battle.pendingMoves[p2Id] }
@@ -4003,6 +4003,12 @@ async function resolvePvpTurn(battleId) {
 
         // Attacker got KO'd earlier this turn — they don't get to act
         if (!attacker || pvpMortyFainted(attacker)) continue;
+
+        if (actor.move.type==='SWITCH') {
+            const incoming = actor.side.owned_morties.find(m=>m.owned_morty_id===actor.move.moveId);
+            turnDatas.push(applyFriendSwitch(battle,actor.side,actor.opp,incoming));
+            continue;
+        }
 
         bumpPvpMoveLog(battle, actor.id, actor.move.type);
 
@@ -4122,6 +4128,16 @@ function pvpAwaitingAnyResponse(battle) {
         || Object.keys(battle.awaitingDecision || {}).length > 0;
 }
 
+function applyFriendSwitch(battle,side,other,incoming) {
+    const owned_morty_id = incoming.owned_morty_id;
+    side.active_owned_morty = owned_morty_id;
+    bumpPvpMoveLog(battle,side.player_id,'SWITCH');
+    return {type:'SWITCH',attacker_player_id:side.player_id,defender_player_id:other.player_id,
+        owned_morty_id,attacker_morty_datas:[{owned_morty_id,hp:incoming.hp,
+            is_poisoned:toBool(incoming.is_poisoned),is_paralysed:toBool(incoming.is_paralysed)}],
+        defender_morty_datas:[]};
+}
+
 // Keep the first choice private until the other trainer answers.
 function recordReplacement(battle,side,other,incoming) {
     const id = side.player_id;
@@ -4134,15 +4150,7 @@ function recordReplacement(battle,side,other,incoming) {
 
     // The paired Android capture presents the survivor's switch first.
     const actions = battle.replacements.sort((a,b)=>Number(b.optional)-Number(a.optional))
-        .map(({side,other,incoming})=>{
-            const owned_morty_id = incoming.owned_morty_id;
-            side.active_owned_morty = owned_morty_id;
-            bumpPvpMoveLog(battle,side.player_id,'SWITCH');
-            return {type:'SWITCH',attacker_player_id:side.player_id,defender_player_id:other.player_id,
-                owned_morty_id,attacker_morty_datas:[{owned_morty_id,hp:incoming.hp,
-                    is_poisoned:toBool(incoming.is_poisoned),is_paralysed:toBool(incoming.is_paralysed)}],
-                defender_morty_datas:[]};
-        });
+        .map(({side,other,incoming})=>applyFriendSwitch(battle,side,other,incoming));
     battle.replacements = [];
     battle.readyPlayers.clear();
     waitForHumanReady(battle);
@@ -4399,7 +4407,7 @@ app.post('/session/battle/move', async (req, res) => {
             if (roomId!==battle.room_id) return res.status(409).json({success:false});
             const queued = battle.pendingMoves?.[playerId];
             if (queued && type!=='RUN') {
-                if (type==='ATTACK' && req.body.move_id===queued.moveId && req.body.owned_morty_id===queued.ownedMortyId)
+                if (type===queued.type && req.body.move_id===queued.moveId && req.body.owned_morty_id===queued.ownedMortyId)
                     return res.json({success:true,waiting:true,already_submitted:true});
                 return res.status(409).json({success:false});
             }
@@ -4446,57 +4454,7 @@ app.post('/session/battle/move', async (req, res) => {
                     return res.json({success:true,battle_id:battleId,
                         active_owned_morty:incoming?.owned_morty_id ?? playerSide.active_owned_morty});
                 }
-                if (!battle.readyPlayers?.has(playerId)) return res.status(409).json({success:false});
-                const nextMorty = incoming;
-                playerSide.active_owned_morty = String(nextMorty.owned_morty_id);
-                if (battle.awaitingDecision) delete battle.awaitingDecision[String(playerId)];
-
-                if (battle.awaitingSwitch) delete battle.awaitingSwitch[String(playerId)];
-                bumpPvpMoveLog(battle, String(playerId), "SWITCH");
-
-                const switchTurnDatas = [
-                    {
-                        type:               "SWITCH",
-                        attacker_player_id: String(playerId),
-                        defender_player_id: String(opponentSide.player_id),
-                        owned_morty_id:     String(nextMorty.owned_morty_id)
-                    },
-                    {
-                        type:               "NONE",
-                        attacker_player_id: String(opponentSide.player_id),
-                        defender_player_id: String(playerId)
-                    }
-                ];
-
-                const buildSwitchPayload = (forSide, otherSide) => ({
-                    battle_id:  battleId,
-                    outcome:    "CONTINUE",
-                    turn_datas: switchTurnDatas,
-                    player_datas: {
-                        player: {
-                            active_owned_morty: forSide.active_owned_morty,
-                            owned_morties:      forSide.owned_morties,
-                            move_log:           getPvpMoveLog(battle, String(forSide.player_id))
-                        },
-                        opponent: {
-                            active_owned_morty: otherSide.active_owned_morty,
-                            move_log:           getPvpMoveLog(battle, String(otherSide.player_id))
-                        }
-                    }
-                });
-
-                sendPrivateSSE(playerId,'battle:turn-result',buildSwitchPayload(playerSide,opponentSide));
-                sendPrivateSSE(opponentSide.player_id,'battle:turn-result',buildSwitchPayload(opponentSide,playerSide));
-                clearTimeout(battle.turnTimeout);
-                battle.turnTimeout = null;
-                battle.readyPlayers.clear();
-                waitForHumanReady(battle);
-
-                return res.json({
-                    success:            true,
-                    battle_id:          battleId,
-                    active_owned_morty: playerSide.active_owned_morty
-                });
+                if (type!=='SWITCH') return res.status(409).json({success:false});
             }
 
             // ------------------------
@@ -4510,12 +4468,12 @@ app.post('/session/battle/move', async (req, res) => {
             }
 
             // ------------------------
-            // CASE D: ATTACK ACTION — buffered until BOTH players submit
+            // CASE D: ATTACK or voluntary SWITCH — buffered until BOTH players submit
             // ------------------------
-            if (type === "ATTACK") {
+            if (type==='ATTACK' || type==='SWITCH') {
                 if (!battle.readyPlayers?.has(playerId) || pvpAwaitingAnyResponse(battle) ||
                     req.body.owned_morty_id!==activeMorty.owned_morty_id ||
-                    !pvpAttackAvailable(activeMorty,req.body.move_id))
+                    (type==='ATTACK' && !pvpAttackAvailable(activeMorty,req.body.move_id)))
                     return res.status(409).json({success:false});
                 if (!battle.pendingMoves) battle.pendingMoves = {};
                 if (battle.turnNumber === undefined) battle.turnNumber = 0;
@@ -4539,7 +4497,7 @@ app.post('/session/battle/move', async (req, res) => {
                 const opponentId = String(opponentSide.player_id);
 
                 battle.pendingMoves[myId] = {
-                    type:         "ATTACK",
+                    type,
                     moveId:       moveId,
                     ownedMortyId: ownedMortyId,
                     submittedAt:  Date.now()

@@ -359,3 +359,64 @@ test('paired knockout replacement optional='+optional+' forcedFirst='+forcedFirs
     }
     for (const actor of [a,b]) await until(()=>turns(actor).length===3);
 });
+
+for (const scenario of ['attack first','switch first','both switch','timeout','knockout'])
+test('voluntary friend switch waits for paired move and resolves '+scenario,async t=>{
+    const {a,b,battle,battle_id} = await match(t);
+    const fasterAttack = ['attack first','knockout'].includes(scenario);
+    for (const actor of [a,b]) {
+        actor.side = [battle.player,battle.opponent].find(side=>side.player_id===actor.player_id);
+        actor.lead = actor.side.owned_morties[0];
+        actor.lead.speed_stat = (actor===a)===fasterAttack ? 10 : 20;
+        actor.lead.hp = actor.lead.hp_stat = scenario==='knockout'?20:30;
+        actor.bench = {...structuredClone(actor.lead),owned_morty_id:randomUUID(),hp:24,hp_stat:24};
+        actor.side.owned_morties.push(actor.bench);
+        actor.choose = (type,status=200)=>actor.call('battle/move',{battle_id,type,
+            owned_morty_id:actor.id,move_id:type==='SWITCH'?actor.bench.owned_morty_id:'AttackOutburst'},status);
+    }
+    const timer = battle.turnTimeout;
+    const timeout = timer._onTimeout;
+    if (scenario==='switch first') assert.ok((await b.choose('ATTACK')).waiting);
+    const response = await a.choose('SWITCH');
+    if (scenario!=='switch first') {
+        assert.equal(response.waiting,true);
+        assert.equal((await a.choose('SWITCH')).already_submitted,true);
+        await a.choose('ATTACK',409);
+        assert.equal(a.side.active_owned_morty,a.id);
+        assert.equal(battle.turnTimeout,timer);
+        if (scenario==='timeout') await timeout();
+        else await b.choose(scenario==='both switch'?'SWITCH':'ATTACK');
+    }
+    await timeout();
+    const dual = scenario==='both switch', ko = scenario==='knockout';
+    const order = ko?['ATTACK']:dual?['SWITCH','SWITCH']:fasterAttack?['ATTACK','SWITCH']:['SWITCH','ATTACK'];
+    for (const actor of [a,b]) {
+        const result = await actor.read('battle:turn-result');
+        assert.equal(result.outcome,ko?(actor===a?'FORCE_SWITCH':'ASK_SWITCH'):'CONTINUE');
+        assert.deepEqual(result.turn_datas.map(action=>action.type),order);
+        assert.equal(actor.messages.filter(([name])=>name==='battle:turn-result').length,1);
+        for (const action of result.turn_datas) {
+            if (action.type==='SWITCH') {
+                const bench = action.attacker_player_id===a.player_id?a.bench:b.bench;
+                assert.equal(action.owned_morty_id,bench.owned_morty_id);
+                assert.equal(action.attacker_morty_datas[0].hp,24);
+            } else {
+                const hit = action.effect_datas[0].defender_morty_datas[0];
+                assert.equal(hit.owned_morty_id,fasterAttack?a.id:a.bench.owned_morty_id);
+                assert.equal(hit.hp,ko?0:fasterAttack?10:4);
+            }
+        }
+    }
+    assert.equal(a.side.active_owned_morty,ko?a.id:a.bench.owned_morty_id);
+    assert.equal(b.side.active_owned_morty,dual?b.bench.owned_morty_id:b.id);
+    assert.equal(b.lead.owned_attacks[0].pp,dual?12:11);
+    assert.equal(a.lead.owned_attacks[0].pp,12);
+    assert.equal(battle.turnTimeout,null);
+    assert.deepEqual(battle.pendingMoves,{});
+    if (!ko) {
+        for (const actor of [a,b]) await actor.call('battle/ready',{battle_id});
+        for (const actor of [a,b]) await actor.call('battle/move',{battle_id,type:'ATTACK',
+            owned_morty_id:actor.side.active_owned_morty,move_id:'AttackOutburst'});
+        assert.equal(battle.turnNumber,2);
+    }
+});

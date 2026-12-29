@@ -13,6 +13,25 @@ async function verifyTrade(db,post,first,second,streams) {
     const room = await call(second,'session/join-room',{world_id:'1'});
     assert.ok(home.room_id);
     assert.equal(room.room_id,home.room_id);
+    await call(second,'session/battle-wild-morty',{wild_morty_id:room.wild_morties[0].wild_morty_id});
+    const {battle_id,player} = await read('battle:start');
+    await db.execute('UPDATE wild_encounters SET next_roll=0 WHERE battle_id=? AND player_id=?',[battle_id,second.player_id]);
+    await call(second,'session/battle/ready',{battle_id});
+    await call(second,'session/battle/move',{battle_id,owned_morty_id:player.active_owned_morty,type:'ITEM',move_id:'ItemMortyChip'});
+    assert.equal((await read('battle:turn-result')).outcome,'CAUGHT');
+    function spare(profile) {
+        const active = profile.decks.find(d=>d.deck_id===profile.active_deck_id);
+        return profile.owned_morties.find(m=>!active.owned_morty_ids.includes(m.owned_morty_id));
+    }
+    const a = spare(await details(first)),b = spare(await details(second));
+    const originals = new Map();
+    for (const [side,bench] of [[first,a],[second,b]]) {
+        const profile = await details(side);
+        const deck = profile.decks.find(d=>d.deck_id===profile.active_deck_id);
+        originals.set(side,deck);
+        await call(side,'session/deck/edit',{deck_id:deck.deck_id,
+            owned_morty_ids:[...deck.owned_morty_ids,bench.owned_morty_id]});
+    }
     const send = ()=>call(first,'session/battle-invite/create',{battle_type:'PvF',opponent_player_id:second.player_id});
     const canceled = await send();
     assert.equal((await read('battle-invite:received')).token,canceled.token);
@@ -31,24 +50,31 @@ async function verifyTrade(db,post,first,second,streams) {
         assert.equal(Object.hasOwn(start.opponent,'coins'),false);
     }
     for (const side of [first,second]) await call(side,'session/battle/ready',{battle_id:local.battle_id});
+    for (const [side,start,bench] of [[first,local,a],[second,remote,b]]) {
+        await call(side,'session/battle/move',{battle_id:local.battle_id,type:'SWITCH',
+            owned_morty_id:start.player.active_owned_morty,move_id:bench.owned_morty_id});
+    }
+    for (const receive of [owner,read]) {
+        const result = await receive('battle:turn-result');
+        assert.equal(result.outcome,'CONTINUE');
+        assert.deepEqual(result.turn_datas.map(action=>action.type),['SWITCH','SWITCH']);
+        assert.deepEqual(result.turn_datas.map(action=>action.owned_morty_id).sort(),
+            [a.owned_morty_id,b.owned_morty_id].sort());
+    }
+    for (const side of [first,second]) await call(side,'session/battle/ready',{battle_id:local.battle_id});
     await call(first,'session/battle/move',{battle_id:local.battle_id,type:'RUN',move_id:null,
-        owned_morty_id:local.player.active_owned_morty});
+        owned_morty_id:a.owned_morty_id});
     for (const [receive,outcome] of [[owner,'RUN'],[read,'WIN']]) {
         assert.deepEqual(await receive('battle:turn-result'),{battle_id:local.battle_id,outcome,
             battle_abandoned:outcome==='WIN',turn_datas:[],player_datas:{player:{},opponent:{}}});
     }
     console.log('Verified invite revocation, rejected replay and private friend battle through retreat');
-    await call(second,'session/battle-wild-morty',{wild_morty_id:room.wild_morties[0].wild_morty_id});
-    const {battle_id,player} = await read('battle:start');
-    await db.execute('UPDATE wild_encounters SET next_roll=0 WHERE battle_id=? AND player_id=?',[battle_id,second.player_id]);
-    await call(second,'session/battle/ready',{battle_id});
-    await call(second,'session/battle/move',{battle_id,owned_morty_id:player.active_owned_morty,type:'ITEM',move_id:'ItemMortyChip'});
-    assert.equal((await read('battle:turn-result')).outcome,'CAUGHT');
-    function spare(profile) {
-        const active = profile.decks.find(d=>d.deck_id===profile.active_deck_id);
-        return profile.owned_morties.find(m=>!active.owned_morty_ids.includes(m.owned_morty_id));
+    for (const [side,deck] of originals) {
+        await call(side,'session/deck/edit',{deck_id:deck.deck_id,owned_morty_ids:deck.owned_morty_ids});
     }
-    const a = spare(await details(first)),b = spare(await details(second));
+    assert.deepEqual(spare(await details(first)),a);
+    assert.deepEqual(spare(await details(second)),b);
+    console.log('Verified simultaneous switches to both captured benches and unchanged saved members');
     const release = (user,m,expected=200,preview=false)=>post('/session/owned_morties/'+
         (preview?'attempt-release-multiple':'release-multiple'),
         {session_id:user.session_id,owned_morty_ids:[m.owned_morty_id]},expected);

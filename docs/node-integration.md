@@ -106,13 +106,23 @@ Node accepts a player's ATTACK after that participant's READY. The actor must be
 
 The 30-second countdown is a replacement rule. It starts when both participants are ready and targets only those still choosing. The timeout uses the first usable equipped attack or Struggle on exhaustion. It cannot resolve a later turn. The test in test/battle-views.test.js exercises the two timers directly with synthetic battle slots. AP remains local to the match. Active matches remain in memory and cannot resume after a worker restart.
 
+### Voluntary friend switches
+
+The Android [two-switch capture](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/android-shared-switches.md) and [mixed attack and switch capture](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/android-shared-mixed.md) demonstrate paired choices, both mixed presentation orders and fresh READY messages. The researchers supplied the action order and damage.
+
+Send SWITCH with the current owned_morty_id and the healthy bench ID as move_id. An identical pending request is idempotent. A conflicting selection returns HTTP 409. The first choice leaves the active member and deadline unchanged until the other trainer submits or the move timer supplies an attack. Each trainer gets one private turn result.
+
+Node uses the existing speed order of the two outgoing members, with the inviting trainer first on a tie. An attack targets the member active at that step. The SWITCH action retains incoming HP at the moment of entry. A knockout before a queued switch cancels that choice and opens replacement selection. These are local rules. Human attacks still use fixed 20 damage.
+
+Run `node --test test/battle-views.test.js` for both mixed orders, simultaneous switches, a timeout and a knockout. The trading rehearsal adds two captured members to the active decks, switches to them, retreats and restores the saved decks before trade.
+
 ### Friend knockout replacements
 
 The paired Android sessions show the surviving trainer [declining](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/android-shared-replacement.md) or [switching too](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/android-shared-optional-verified.md). The [PHP action builder](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/lib/friend_battle_phase_replacement_actions.php) supplies the CONTINUE frame shape. These captures used staged damage and establish client acceptance only.
 
 After FORCE_SWITCH or ASK_SWITCH, send the outgoing active owned_morty_id and the incoming healthy bench ID as move_id. Only ASK_SWITCH allows NONE with a null move_id. Node keeps the first answer private and waits for the second. Duplicate decisions return HTTP 409. Both trainers then receive one result with their own move log, an empty opponent object and one SWITCH action per incoming Morty. Node uses the observed optional-first order regardless of request order. Neither NONE nor a second result is emitted. Both clients send READY again.
 
-Run `node --test test/battle-views.test.js` from pocket_mortys_nodejs. The paired tests inject synthetic benches into the in-memory match and exercise both arrival orders through another attack pair. Unity playback against Node, ordinary voluntary switches paired with attacks, and original damage rules remain open.
+Run `node --test test/battle-views.test.js` from pocket_mortys_nodejs. The paired tests inject synthetic benches into the in-memory match and exercise both arrival orders through another attack pair. Unity playback against Node and original damage rules remain open.
 
 ### Friend retreat and interruption
 
@@ -122,7 +132,7 @@ Send `POST /session/battle/move` with the current session_id, battle_id, type RU
 
 The [session disconnect trace](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/shared-battle-startup-contract.md) shows the client leaving the battle on stream closure. On disconnect, stream replacement or campaign login rotation, Node releases both trainers, cancels timers and clears queued actions. It broadcasts WORLD state without reporting a gameplay outcome. The still-connected peer's Unity recovery remains unverified. Campaign room transfers are blocked while a human match is active.
 
-Node also uses its existing 180-second event wait as a local cleanup deadline at startup and after each result or switch phase. Repeating READY cannot extend the deadline. Both READY signals replace it with the regular move timer. The isolated tests invoke the waiting callback directly. The trading rehearsal sends both READY requests and checks both private retreat bodies before starting a wild encounter.
+Node also uses its existing 180-second event wait as a local cleanup deadline at startup and after each result or switch phase. Repeating READY cannot extend the deadline. Both READY signals replace it with the regular move timer. The isolated tests invoke the waiting callback directly. The trading rehearsal sends both READY requests and checks both private retreat bodies before trading.
 
 ## Currency refresh during combat
 
