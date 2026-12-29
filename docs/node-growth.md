@@ -34,3 +34,20 @@ Run `node --test --test-name-pattern="one bot victory crosses" test/growth.test.
 The final hit grants 1,071 XP to each. Android receives one rewardless trainer snapshot at level 5 with 1,151 XP, following the [trainer presentation trace](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/trainer-progression.md). Morty snapshots show 216, 343, 512, 729 and 1,271 XP at levels 6 through 10. Cry, Flail and Belch become available together.
 
 The two preassigned level challenges start at 1 of 5 and 15 of 20. Both complete with one private notification. After a fresh login the test equips all three attacks, claims both rewards for 1,750 coins total and checks duplicate rejection. Bot completion and win counters each advance once. The bot roster and starting counters are synthetic. The run checks server behavior and leaves Unity animation and menu verification open.
+
+## Moving a default capture into a campaign party
+
+Run `node --test test/capture-upgrade.test.js` from pocket_mortys_nodejs.
+The test registers a trainer on the unmodified dump schema, supplies
+three chips, forces a miss and a catch and retains the resulting Scruffy
+with 11 AP. It applies migrations 001 through 026 twice to that populated
+disposable database, then signs in through a separate campaign worker.
+All subsequent requests use that worker.
+
+The original capture can lead a wild battle with its remaining AP intact.
+The test forces the next capture roll, reads the private SSE reward and
+checks both fighters against the reloaded profile. Only the campaign
+capture receives a growth row. The trainer and earlier fighters retain
+their existing progression status. This check covers the forward transition
+on a test account. Keep the original service offline when switching a
+database to campaign mode to avoid concurrent writes under different rules.

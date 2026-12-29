@@ -52,7 +52,7 @@ function setupServer({growth = false,challenges = false,parkTeams = null,beforeL
         server = require('node:http').createServer(app).listen(0, '127.0.0.1');
         await once(server, 'listening');
         origin = 'http://127.0.0.1:'+server.address().port;
-        Object.assign(env,{pool,origin,connection:database.connection});
+        Object.assign(env,{pool,origin,connection:database.connection,migrate:database.migrate});
     });
 
     after(async () => {
