@@ -92,6 +92,15 @@ It fixes opponent IVs at zero and combat draws at midpoint for a two-turn win.
 It checks both reward identities after profile reload, deck membership,
 balances, rejected replay and one private claim notification per event.
 
+After a [cold relaunch](node-android-bootstrap.md#relaunch-unity-without-discarding-the-fixture)
+on the same database, Unity rejoined Mortyland. Day Care > Storage >
+Deck A > Edit showed 3/750 slots and two owned level-5 Bacterium entries
+below the active deck. The 21 HP entry matched the Normal row. Stats on
+the 20 HP entry showed the Pulsing effect, Curl and Blink. Local storage
+and stats screenshot SHA-256 values are
+`50a604b74e349012df129ab20ea0e6bcf85c9846e97a161259a8f556505a1796`
+and `7e58eb9937ee7842e4341b47219e90501274e92bf6a7cb2af97cb959e4960ed8`.
+
 ## Recovery at the Healing Center
 
 Unity showed Surgeon Rick's completion dialogue after a hunt loss without

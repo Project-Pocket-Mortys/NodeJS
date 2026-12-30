@@ -59,18 +59,25 @@ function assets(cache,shopPreview=false) {
         const path = 'Media/Promos/GachaBackgrounds/'+id+'.png';
         files.set('/'+path,load(path));
     }
-    let probe = 0;
+    // A cold Unity launch needs exactly one offline SDK probe, even when
+    // the same isolated database and asset server survive the app process.
+    let offlinePending = true;
+    function rearmProbe() { offlinePending = true; }
     function install(app) {
         app.get('/time',(req,res)=>res.set('Cache-Control','no-store').json({utc_timestamp:Date.now()}));
         // Static PHP test profile for isolated synthetic accounts only.
         app.get('/is-gdpr',(req,res)=>res.json({countryCode:'US',GDPR:false,CCPA:false}));
-        app.get('/_research/online',(req,res)=>res.set('Cache-Control','no-store').status(probe++===0?503:204).end());
+        app.get('/_research/online',(req,res)=>{
+            const status = offlinePending ? 503 : 204;
+            offlinePending = false;
+            res.set('Cache-Control','no-store').status(status).end();
+        });
         app.use((req,res,next)=>{
             if (!['GET','HEAD'].includes(req.method) || !files.has(req.path)) return next();
             res.type(req.path.endsWith('.json')?'json':req.path.endsWith('.png')?'png':'application/octet-stream');
             return res.send(files.get(req.path));
         });
     }
-    return {install,files,manifestPath,serumOffer};
+    return {install,files,manifestPath,serumOffer,rearmProbe};
 }
 module.exports = {assets};

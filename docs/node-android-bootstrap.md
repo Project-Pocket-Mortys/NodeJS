@@ -1,5 +1,29 @@
 # Isolated Android bootstrap
 
+## Relaunch Unity without discarding the fixture
+
+The first launch gets one 503 from `/_research/online`, then 204.
+Before each subsequent cold launch, close the dedicated app. In the
+server console started with `--route-app`, type `rearm` and press Enter.
+Wait for confirmation, then repeat the Unity launch command below.
+Launch one client at a time. The next probe consumes the pending 503
+for the entire process. Use a different endpoint for health checks.
+The command leaves the database and Android files alone.
+
+Two post-hunt launches starting with 204 stalled before login. Unity
+logged OneTrust domain group exceptions. A temporary loopback listener
+served one initial 503 to select the offline SDK path described in the
+PHP research notes (docs/protocol/onetrust-startup-recovery.md).
+The original server then saw two 204 probes, manifest requests, login,
+player details, room join and event listings. This experiment predates
+the console command. It establishes no online SDK or consent behavior.
+
+Run `node tools/android-server.js --check` to verify two sequences of
+503, 204, 204. A partial console command must leave the probe at 204.
+Completing the command must reset it once.
+
+## Start the fixture
+
 Run from pocket_mortys_nodejs with Node 24, installed npm dependencies, Git and Docker running Linux containers. Interactive sessions use loopback TCP 8171 and UDP 13001. Automated --check runs use TCP 8172 and UDP 13002 on both host and participating emulators. The launcher skips dotenv, uses a temporary MariaDB 10.11 container, imports only table definitions, applies migrations 001 through 028 twice, seeds rooms and enables the seven test policies. Stop with Ctrl+C to discard the database. Use synthetic profiles only.
 
 The UDP transfer fixture raises only a new level-1 RoomPeer to level 5 before login so it can visit world 2. In shop preview the level-10 peer stays unchanged. The Froopyland check expects rejection at 14 and joins after reaching 15. When a Moving Mortys destination is above the trainer's level, the launcher advances the disposable event start by one ten-minute interval per jump and waits for the next location over SSE. The pass and trainer level stay intact.

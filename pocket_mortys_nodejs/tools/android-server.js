@@ -172,6 +172,17 @@ async function verifyBundles(content,base,label) {
     return manifest;
 }
 
+function listenForCommands(input,content) {
+    const consoleInput=require('node:readline').createInterface({input,crlfDelay:Infinity});
+    consoleInput.on('line',line=>{
+        if (line.trim()==='stop') void stop(0);
+        if (line.trim()==='rearm' && !stopping) {
+            content.rearmProbe();
+            if (!checkOnly) console.log('Next connectivity probe will return 503 once. Launch Unity now.');
+        }
+    });
+}
+
 async function verify(content,wildFixture,parkTeams) {
     const routes = new Map();
     const endpoints = [];
@@ -189,7 +200,21 @@ async function verify(content,wildFixture,parkTeams) {
         assert.equal(response.status,expected,path);
         return response.json();
     }
-    for (const expected of [503,204]) assert.equal((await fetch(origin+'/_research/online')).status,expected);
+    const commands=new (require('node:stream').PassThrough)();
+    listenForCommands(commands,content);
+    for (let launch=0;launch<2;launch++) {
+        if (launch) {
+            commands.write('re');
+            assert.equal((await fetch(origin+'/_research/online')).status,204);
+            commands.end('arm\r\n');
+        }
+        for (const expected of [503,204,204]) {
+            const probe=await fetch(origin+'/_research/online');
+            assert.equal(probe.status,expected);
+            assert.equal(probe.headers.get('cache-control'),'no-store');
+        }
+    }
+    console.log('Verified two cold starts with a console probe reset');
     for (const base of [origin,...endpoints]) {
         const start = Date.now();
         const clock = await fetch(base+'/time',{signal:AbortSignal.timeout(5000)});
@@ -495,10 +520,7 @@ async function main() {
             void stop(1);
         });
     }
-    if (routeApp) {
-        process.stdin.setEncoding('utf8');
-        process.stdin.on('data',data=>{if (data.trim()==='stop') void stop(0);});
-    }
+    if (routeApp) listenForCommands(process.stdin,content);
     if (checkOnly) {
         await verify(content,wildFixture,parkTeams);
         await stop(0);
