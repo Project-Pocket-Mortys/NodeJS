@@ -66,7 +66,7 @@ From pocket_mortys_nodejs with Node 24, Docker and dependencies installed, run
 node --test test/shop.test.js test/evolution.test.js test/growth.test.js test/wild.test.js test/effects.test.js test/items.test.js
 ```
 
-The tests cover rollback, concurrent final stock, sparse attacks, malformed AP, half rounding, no-effect rejection, cure before retaliation, damage-item victory and reserve revival followed by a switch. On Android, verify the last-item inventory merge, AP display after a partial refill, switch selection after revival and the order of cure and retaliation animations. Original multiplayer item rounding and rejection policies remain unverified.
+The tests cover rollback, concurrent final stock, sparse attacks, malformed AP, half rounding, no-effect rejection, cure before retaliation, damage-item victory and reserve revival followed by a switch. Remaining Android checks include in-battle AP restoration, switch selection after revival and the order of cure and retaliation animations. Original multiplayer item rounding and rejection policies remain unverified.
 
 See [Mega Seed evidence and reward tests](node-mega-seeds.md) for the remaining stat and level items.
 
@@ -96,3 +96,27 @@ the server directory. The tests exercise a fully fainted party, a reserve
 in storage, an unrelated trainer, malformed members and a trainer update
 between the initial lookup and the account lock. These are Node save
 compatibility decisions. No database migration is required.
+
+### Android 2.41.0 (602) world AP refill
+
+On the isolated Node server, start with a disposable level-17 trainer, 34,000 coins,
+144 coupons and zero Plutonic Rocks. Set the level-100 starter to 236/236 HP,
+Unleash 0/5 and Outburst 1/12. Buy one rock at Salesman Rick's for 200 coins.
+Check Your Items for 1/10, use it on the starter, then open Your Mortys ? Stats.
+Android displayed 2/5 and 7/12 with HP unchanged, both immediately and after
+a cold launch and multiplayer login. MariaDB recorded zero rocks, 33,800 coins
+and 144 coupons. This confirms client compatibility with the replacement
+rounding rule. The HTTP test also retries use at zero stock and expects 409.
+
+Run `node --test --test-name-pattern="MortyPad spends" test/items.test.js`
+from `pocket_mortys_nodejs`. Local emulator screenshots stay outside Git.
+
+| Check | PNG SHA-256 |
+| --- | --- |
+| Price | `b8096f728b26870c2a64760ac6c8f48d0f8f679911b41ebe9551041ce77899e6` |
+| Purchase | `7ab8b77c2384ccb857cbe72afd33f7e2376c4ba5c5a23c3957a3031e52e9ce9f` |
+| Initial AP | `177cf97eea2af66ae8fb6a4d40d807af01756872f4afc4eff16a15973079ab08` |
+| Last rock | `686aa6bdd51a53a8b1229c6cbcdf1074903c999c1c82dd334451e71db92a7ee0` |
+| Use | `61fc77b8d72d559213082e03eadc39efda917199c2bf00e62a8c38082bbd7bcc` |
+| Updated AP | `bddcb87e64d9d70732fdbbbb12a7d6818f0c3eb450f5bf577dc763d86db93a96` |
+| Cold login | `8f6500950fe745e5db3317a9aa2815338121bc43bcff071514df3dc56f61e6ec` |

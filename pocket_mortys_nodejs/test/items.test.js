@@ -43,6 +43,38 @@ test('world item use serializes last stock and returns the resulting stack inclu
     assert.equal(await balance('ItemSerum'),2);
 });
 
+test('MortyPad spends one purchased Plutonic Rock and reloads odd and even AP',async ()=>{
+    const item_id='ItemPlutonicRock';
+    const post=async (route,fields={})=>{
+        const response=await fetch(env.origin+'/session/'+route,{method:'POST',
+            headers:{'Content-Type':'application/json'},body:JSON.stringify({session_id:session,...fields})});
+        assert.equal(response.status,200);
+        return response.json();
+    };
+    await give(item_id,0);
+    await sql("UPDATE users SET state='OCCUPIED',coins=34000,coupons=144,level=17");
+    const attacks=[{attack_id:'AttackUnleash',position:0,pp:0,pp_stat:5},
+        {attack_id:'AttackOutburst',position:1,pp:1,pp_stat:12}];
+    await sql('UPDATE owned_morties SET level=100,hp=236,hp_stat=236,attacks_array=? WHERE owned_morty_id=?',
+        [JSON.stringify(attacks),target]);
+    const paid=await post('buy-item',{item_id});
+    assert.deepEqual([paid.coins,paid.coupons,paid.result.quantity],[33800,144,1]);
+    const expected=[{...attacks[0],pp:2},{...attacks[1],pp:7}];
+    const used=await use(item_id);
+    assert.equal(used.status,200);
+    assert.equal(used.body.effect_value,50);
+    assert.deepEqual(used.body.owned_items,[{item_id,quantity:0}]);
+    assert.deepEqual(used.body.owned_morties[0].owned_attacks,expected);
+    assert.equal((await use(item_id)).status,409);
+    const profile=await post('player-details');
+    assert.deepEqual([profile.coins,profile.coupons],[33800,144]);
+    assert.equal(profile.owned_items.find(m=>m.item_id===item_id)?.quantity??0,0);
+    const member=profile.owned_morties.find(m=>m.owned_morty_id===target);
+    assert.equal(member.hp,236);
+    assert.deepEqual(member.owned_attacks,expected);
+    assert.equal(await balance(item_id),0);
+});
+
 test('MortyPad restoratives work while occupied after a retreat but never during combat',async ()=>{
     await give('ItemSerum');
     const state=async state=>{
