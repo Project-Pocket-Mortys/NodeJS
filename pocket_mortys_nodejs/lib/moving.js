@@ -307,6 +307,26 @@ async function refreshResponse(db,userId,payload,list) {
     return payload;
 }
 
+// Cleanup can wait for a battle write while the calendar changes. Recheck
+// the owner, event and private stop in one snapshot only when sending frames.
+async function currentFrames(db,user,event,update) {
+    const [rows]=await db.execute(`SELECT UNIX_TIMESTAMP() AS now_sec,e.*,
+        p.shard_id,p.mode_id,p.reward_json IS NOT NULL AS claimed,
+        (SELECT MIN(active_start) FROM moving_events WHERE active_start>UNIX_TIMESTAMP()) AS upcoming
+        FROM users u LEFT JOIN moving_events e
+        ON e.active_start<=UNIX_TIMESTAMP() AND e.event_end>UNIX_TIMESTAMP()
+        LEFT JOIN moving_passes p ON p.user_id=u.id AND p.event_id=e.event_id
+        WHERE u.id=? AND u.session_id=? LIMIT 2`,[user.id,user.session_id]);
+    if (rows.length!==1) return false;
+    const [row]=rows;
+    if (!event) return row.event_id===null;
+    if (!row.event_id || JSON.stringify(wire(row,row.now_sec))!==JSON.stringify(event)) return false;
+    if (!update) return row.shard_id===null;
+    return row.shard_id===update.shard_id && row.mode_id===update.mode_id &&
+        !!row.claimed===update.has_claimed_reward && row.now_sec<update.timestamp &&
+        (row.upcoming ? iso(row.upcoming) : null)===update.next_event_active;
+}
+
 function subscribe(pool,user,send,drain,claimRevision) {
     if (!enabled()) return ()=>{};
     let closed = false,timer,old,previous;
@@ -326,9 +346,10 @@ function subscribe(pool,user,send,drain,claimRevision) {
             // Retry the poll with a fresh calendar before advancing either cursor.
             const changed = event && JSON.stringify(event)!==JSON.stringify(old);
             const teleport = update && !update.has_claimed_reward && !event.maintenance && !sameStop(update,previous);
-            if ((changed || teleport) && await needsRefresh(pool,list)) return;
+            const ended = old && old.event_id!==event?.event_id;
+            if ((changed || teleport || ended) && !await currentFrames(pool,user,event,update)) return;
             if (closed || revision!==claimRevision()) return;
-            if (old && old.event_id!==event?.event_id) {
+            if (ended) {
                 emit('end',{...old,phase:'END'});
                 old = null;
             }

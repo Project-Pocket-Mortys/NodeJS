@@ -1499,3 +1499,51 @@ test('first waypoint losing its room before commit rolls back the sale',async t=
     assert.deepEqual(await sql('SELECT * FROM challenge_assignments'),[]);
     assert.deepEqual(events,[]);
 });
+
+test('maintenance during a delayed hunt poll suppresses the obsolete waypoint until reopening',{timeout:15000},async t=>{
+    const paid=(await buy()).body;
+    const subscribe=moving.subscribe;
+    const sampled=Promise.withResolvers(), resume=Promise.withResolvers();
+    t.after(()=>resume.resolve());
+    t.mock.method(moving,'subscribe',(pool,user,send,drain,revision)=>subscribe(pool,user,send,async (event,update)=>{
+        sampled.resolve(update);
+        await resume.promise;
+        return drain(event,update);
+    },revision));
+    const live=await stream(t,session_id);
+    assert.deepEqual(await sampled.promise,paid.update_data);
+    await sql('UPDATE moving_events SET maintenance=1');
+    resume.resolve();
+    assert.equal((await live.wait('moving-mortys:maintenance')).maintenance,true);
+    assert.deepEqual(live.messages.map(([name])=>name),['moving-mortys:active','moving-mortys:maintenance']);
+    assert.equal(live.messages[0][1].maintenance,true);
+    await sql('UPDATE moving_events SET maintenance=0');
+    assert.deepEqual(await live.wait('moving-mortys:post-teleport'),paid.update_data);
+    assert.deepEqual(live.messages.slice(2).map(([name])=>name),
+        ['active','maintenance','pre-teleport','teleport','post-teleport'].map(kind=>'moving-mortys:'+kind));
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
+});
+
+test('extending a hunt during stream cleanup cancels a stale end frame',{timeout:15000},async t=>{
+    const subscribe=moving.subscribe;
+    const sampled=Promise.withResolvers(), resume=Promise.withResolvers();
+    t.after(()=>resume.resolve());
+    t.mock.method(moving,'subscribe',(pool,user,send,drain,revision)=>subscribe(pool,user,send,async (event,update)=>{
+        if (!event) {
+            sampled.resolve();
+            await resume.promise;
+        }
+        return drain(event,update);
+    },revision));
+    const live=await stream(t,session_id);
+    await live.wait('moving-mortys:active');
+    await sql('UPDATE moving_events SET grace_start=?,event_end=?',[now,now]);
+    await sampled.promise;
+    await sql('UPDATE moving_events SET event_end=?',[now+3600]);
+    resume.resolve();
+    assert.equal((await live.wait('moving-mortys:grace')).event_id,event_id);
+    assert.deepEqual(live.messages.map(([name])=>name),['moving-mortys:active','moving-mortys:grace']);
+    await sql('UPDATE moving_events SET event_end=?',[now]);
+    assert.equal((await live.wait('moving-mortys:end')).event_id,event_id);
+    assert.equal(live.messages.length,3);
+});

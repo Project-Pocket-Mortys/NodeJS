@@ -174,6 +174,23 @@ randomness and starts the event 90 seconds before a jump into grace.
 This tests a fresh battle after teleport. The interrupted turn does not
 resume. Unity recovery after a dropped response still needs device testing.
 
+### Calendar changes while a stream waits for battle cleanup
+
+A stream can sample an active stop, wait for battle cleanup and send all
+three teleport frames after maintenance has started. Checking only the
+next phase deadline misses an operator changing the calendar. Before
+publishing a change, the server now checks the session, active schedule,
+pass, claim marker and stop deadline together in MariaDB. A stale result
+leaves both stream cursors unchanged for the next poll.
+
+Run `node --test --test-name-pattern="obsolete waypoint|stale end frame" test/moving.test.js`.
+The first HTTP stream pauses after reading a paid stop. During maintenance
+it must send no location. Reopening restores the same shard once without
+another debit. The second stream pauses after reading an expired calendar.
+Extending the event into grace must suppress the obsolete end frame and
+the eventual expiry must still send one end. These checks establish Node
+stream behavior. Unity marker visibility remains unverified.
+
 ### Victory while an HTTP reply is pending
 
 The [Android list callback and teleport handler](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/moving-list-native.md)
