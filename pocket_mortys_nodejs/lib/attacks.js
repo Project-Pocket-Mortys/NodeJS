@@ -203,4 +203,16 @@ async function spend(db,row,active,moveId,options) {
     return moves;
 }
 
-module.exports = {installAttacks,slots,battleSlots,spend,decodeAttacks,positionedAttacks};
+// The caller has locked the active deck and validated ownership of every row.
+// Keep battle snapshots unchanged so the client can animate the knockout.
+async function healParty(db,rows) {
+    for (const row of rows) {
+        const verified = growth.enabled() && await growth.read(db,row);
+        const moves = slots(row,{repairMaxima:true,legacyHeal:!verified});
+        const healed = moves.map(({attack_id,pp_stat,position})=>({attack_id,pp:pp_stat,pp_stat,position}));
+        await db.execute('UPDATE owned_morties SET hp = hp_stat, attacks_array = ? WHERE id = ?',
+            [JSON.stringify(healed),row.id]);
+    }
+}
+
+module.exports = {installAttacks,healParty,slots,battleSlots,spend,decodeAttacks,positionedAttacks};

@@ -14,7 +14,7 @@ const {livePlayerPositions, activeSseConnections, activeRoomSseConnections, Spaw
 const wild = require('./lib/wild-encounter');
 const {eventPartyBusy} = require('./lib/encounter-windows');
 const {resolveAttack,legacyBotTrainerXp} = require('./lib/battle-xp');
-const {installAttacks,slots,positionedAttacks} = require('./lib/attacks');
+const {installAttacks,healParty,positionedAttacks} = require('./lib/attacks');
 const challenges = require('./lib/challenges');
 const {UnknownCommit} = require('./lib/commit-receipt');
 const moving = require('./lib/moving');
@@ -5087,25 +5087,7 @@ app.post('/session/heal', async (req, res) => {
             new Set(rowsToHeal.map(row => row.owned_morty_id)).size !== ownedIds.length) {
             throw new Rejection(409,'FAILED');
         }
-        // 3b) Update each Morty's HP to hp_stat and restore PP in attacks_array JSON array
-        for (const row of rowsToHeal) {
-            const verified = growth.enabled() && await growth.read(connection,row);
-            const attacks = slots(row,{repairMaxima:true,legacyHeal:!verified});
-            const healedAttacks = attacks.map(att => ({
-                attack_id: att.attack_id,
-                pp: att.pp_stat, // Restore PP to full
-                pp_stat: att.pp_stat,
-                position: att.position
-            }));
-
-            await connection.execute(
-                `UPDATE owned_morties 
-                 SET hp = hp_stat, attacks_array = ? 
-                 WHERE id = ?`,
-                [JSON.stringify(healedAttacks), row.id]
-            );
-        }
-
+        await healParty(connection,rowsToHeal);
 
         // 4) Fetch morties ordered by deck order
         const sqlMorties = `

@@ -268,7 +268,7 @@ test('real moving stream reconnects, abandons before teleport and sends end once
     assert.equal((await buy()).status,409);
 });
 
-test('defeat leaves pass damage intact after healing and retry',async t=>{
+test('hunt defeat restores HP and AP automatically without losing pass damage',async t=>{
     fixed(t);
     const paid = await buy();
     await world(paid.body.update_data.dimension);
@@ -281,12 +281,34 @@ test('defeat leaves pass damage intact after healing and retry',async t=>{
     assert.equal(last('battle:turn-result').outcome,'LOSE');
     const [{remaining_hp}] = await sql('SELECT remaining_hp FROM moving_passes');
     assert.ok(remaining_hp>0 && remaining_hp<initial.hp);
-    assert.deepEqual(await sql('SELECT hp FROM owned_morties'),[{hp:0}]);
-    await sql('UPDATE owned_morties SET hp=hp_stat');
+    const [lead]=(await post('session/player-details',{session_id})).body.owned_morties;
+    assert.equal(lead.hp,lead.hp_stat);
+    assert.equal(lead.owned_attacks[0].pp,12);
     assert.equal((await start()).status,200);
     assert.equal(last('battle:start').opponent.owned_morties[0].hp,remaining_hp);
     assert.equal((await move('RUN')).status,200);
     assert.equal((await buy()).body.coins,0);
+});
+
+test('hunt defeat rolls back damage and the final turn if recovery fails',async t=>{
+    fixed(t);
+    const paid=(await buy()).body;
+    await world(paid.update_data.dimension);
+    await sql('UPDATE owned_morties SET hp=1');
+    assert.equal((await start()).status,200);
+    assert.equal((await ready()).status,200);
+    const before=()=>sql('SELECT hp,attacks_array,remaining_hp,turn_number,outcome FROM owned_morties CROSS JOIN moving_passes CROSS JOIN wild_encounters');
+    const saved=await before();
+    await sql("CREATE TRIGGER reject_autoheal BEFORE UPDATE ON owned_morties FOR EACH ROW "+
+        "BEGIN IF OLD.hp=0 AND NEW.hp>0 THEN SIGNAL SQLSTATE '45000'; END IF; END");
+    try { assert.equal((await move()).status,500); }
+    finally { await sql('DROP TRIGGER reject_autoheal'); }
+    assert.deepEqual(await before(),saved);
+    assert.equal(last('battle:turn-result'),undefined);
+    assert.equal((await move()).status,200);
+    assert.equal(last('battle:turn-result').outcome,'LOSE');
+    assert.equal((await before())[0].hp,21);
+    assert.equal((await move()).status,404);
 });
 
 test('new purchases end at grace, existing pass can retry and maintenance closes readiness',async ()=>{
@@ -475,7 +497,6 @@ test('hardcore victory from full health keeps damage across losses and grants on
     await world(paid.update_data.dimension);
     let remaining,identity,reward;
     for (let attempt=0;attempt<12 && !reward;attempt++) {
-        assert.equal((await post('session/heal',{session_id})).status,200);
         assert.equal((await start()).status,200);
         const [foe] = last('battle:start').opponent.owned_morties;
         identity ??= foe.owned_morty_id;
@@ -1188,8 +1209,9 @@ test('disconnect at a forced hunt switch restores the surviving reserve without 
     assert.ok(saved.remaining_hp>0 && saved.remaining_hp<first.opponent.owned_morties[0].hp);
     assert.equal(saved.reward_json,null);
     assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
-    assert.deepEqual(await sql('SELECT hp FROM owned_morties WHERE owned_morty_id=?',[owned_morty_id]),[{hp:0}]);
-    await call('session/heal',{});
+    const restored=await sql('SELECT hp,hp_stat FROM owned_morties WHERE owned_morty_id IN (?,?)',[owned_morty_id,reserve]);
+    assert.equal(restored.length,2);
+    assert.ok(restored.every(m=>m.hp===m.hp_stat));
     assert.equal((await start()).status,200);
     const healed=await fresh.wait('battle:start',2);
     assert.equal(healed.player.active_owned_morty,owned_morty_id);

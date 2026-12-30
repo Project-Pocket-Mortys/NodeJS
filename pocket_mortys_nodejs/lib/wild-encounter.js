@@ -15,7 +15,7 @@ const crypto = require('node:crypto');
 const {isDeepStrictEqual:equal} = require('node:util');
 const {lockAccount,Rejection,trainerEnrolled} = require('./account');
 const {inBattle} = require('./evolution');
-const {slots} = require('./attacks');
+const {slots,healParty} = require('./attacks');
 const {awardMorty,awardTrainer,legacyBotTrainerXp} = require('./battle-xp');
 const {Battles,SpawnedMorties,SpawnedBots} = require('./world');
 const {canReceiveBattle} = require('./battle-stream');
@@ -434,6 +434,9 @@ async function move(pool,session,battle,request,spawn,project) {
                             [battle_id,row.id,player.xp_datas[0].xp_earned]);
                     }
                 } else if (!active.hp) outcome = reserve ? 'FORCE_SWITCH' : 'LOSE';
+                // Android returns directly to Surgeon Rick after a hunt loss
+                // and displays recovery without posting /session/heal.
+                if (hunt && outcome==='LOSE') await healParty(db,team);
             }
         }
         if (type === 'ITEM') actions.UseItemNumber = 1;

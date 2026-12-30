@@ -69,7 +69,7 @@ async function settle(pool,{session_id,player_id},post,read,reconnect,peer,peerR
 
     await join(hunt.update_data.dimension);
     for (let attempt=1;attempt<=12;attempt++) {
-        await call('session/heal');
+        if (attempt===1) await call('session/heal');
         const turn = await fight('moving-mortys/battle',huntRequest,'PvMM');
         const saved = await passState();
         assert.ok(saved.remaining_hp<=pass.remaining_hp);
@@ -77,6 +77,12 @@ async function settle(pool,{session_id,player_id},post,read,reconnect,peer,peerR
         if (turn.outcome==='LOSE') {
             assert.ok(pass.remaining_hp>0);
             assert.equal(pass.reward_json,null);
+            const recovered=await profile();
+            for (const id of [lead,reserve].filter(Boolean)) {
+                const member=recovered.owned_morties.find(m=>m.owned_morty_id===id);
+                assert.equal(member.hp,member.hp_stat);
+                assert.ok(member.owned_attacks.every(a=>a.pp===a.pp_stat));
+            }
             continue;
         }
         assert.equal(pass.remaining_hp,0);

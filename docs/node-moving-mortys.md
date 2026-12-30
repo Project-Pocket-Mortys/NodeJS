@@ -36,6 +36,22 @@ remain unverified. Run `node --test --test-name-pattern=Jerry test/moving.test.j
 The local reward screenshot has SHA-256
 `3f2df0a64014f19d0cc8a7ed4e5310a6abff58ff78e2859b6fc70afb15edff66`.
 
+## Recovery at the Healing Center
+
+Unity showed Surgeon Rick's completion dialogue after a hunt loss without
+sending a heal request. Node had persisted zero HP. On a PvMM LOSE, Node
+now applies the same full HP and equipped AP restoration as manual Heal
+to the locked active deck in the turn transaction. Full AP follows the
+existing Healing Center policy. The knockout animation still uses the
+losing turn snapshot. A forced switch, retreat or victory does not trigger
+this recovery. Other battle types remain unchanged.
+
+Run `node --test --test-name-pattern="hunt defeat|hardcore victory|forced hunt switch" test/moving.test.js`.
+A forced database failure must leave the turn, HP, AP and pass unchanged
+without sending a result. The Android shell check calls Heal only before
+the first attempt, reloads the party after each defeat and retries using
+the original pass and remaining opponent HP.
+
 ## Default server compatibility
 
 With hunt-v1 disabled, POST /moving-mortys/events/list reads the legacy events table. A calendar read previously sent moving-mortys:claimed-reward to the supplied player ID even with an empty calendar. That message clears the hunt on Android. Calendar reads now send no reward frames. The [winning turn contract](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/moving-mortys.md) still applies in hunt-v1.
@@ -169,7 +185,7 @@ Stream acceptance does not confirm Android received the message. Reload the auth
 
 The [combined event rehearsal](node-android-bootstrap.md#event-victory-and-claim-checks) uses the raid payout to buy the second hunt. The Fight Pit catalog has no coupon component. The raid fixture stages one remaining boss HP before the winning turn. The subsequent purchase, disconnect, payment replay and retreat use the normal server routes.
 
-Run `node --test --test-name-pattern="hardcore victory" test/moving.test.js` from pocket_mortys_nodejs for a separate endgame combat fixture. It sets the registered starter to level 100 with 1,000,000 XP and the stats for its original IVs and EVs. The fixture starts with five coupons and uses fixed combat draws. The level-100 Pulsing opponent starts at full health. After defeat, the trainer heals through the session route and resumes against the same opponent with the saved HP.
+Run `node --test --test-name-pattern="hardcore victory" test/moving.test.js` from pocket_mortys_nodejs for a separate endgame combat fixture. It sets the registered starter to level 100 with 1,000,000 XP and the stats for its original IVs and EVs. The fixture starts with five coupons and uses fixed combat draws. The level-100 Pulsing opponent starts at full health. After defeat, the trainer resumes against the same opponent with the saved HP without a manual heal.
 
 Victory must yield one level-5 Pulsing MortyBacterium in storage and one private claim notification. Check that the original active deck survives, another finishing move and another encounter fail, and replaying the pass leaves the wallet at zero coupons. This test does not establish the number of battles needed with ordinary random rolls or an early-game party.
 
