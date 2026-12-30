@@ -690,6 +690,29 @@ room with a single Shiny roll, and simulated room removal inside the
 purchase transaction. The last case must leave balances, passes, challenge
 assignments and private events unchanged.
 
+## Saved room and hunt admission
+
+With `PM_NODE_DIMENSIONS=quests-v1`, buying a new pass and starting a
+battle use the same room eligibility checks as joining a dimension.
+The server locks the account and reads its current room. Disconnected
+room identifiers cannot authorize payment or battle even if a matching
+row exists. A room reassigned to a higher-level dimension cannot admit
+a trainer below its minimum. The error is HTTP 409 with
+`NOT_IN_CORRECT_DIMENSION`.
+
+Retrieving a paid pass still works. Refusal leaves the stored opponent
+and the original payment intact. This does not select a different first
+stop, reroute later jumps or change an encounter already in progress.
+
+Run `node --test --test-name-pattern="saved room cannot|disconnected room cannot" test/moving.test.js`.
+In the isolated level-1 case, buy an easy pass in world 1, advance one
+stop and remap the saved room to world 2. Both join-room and battle must
+refuse entry. No enemy, match or private start frame should appear.
+At level 5 the same pass admits the trainer without another debit.
+Separate fixtures use room IDs `0`, `null` and a space, then restore a
+valid route and enter the original hunt. These simulations use HTTP,
+local event callbacks and MariaDB.
+
 ## Pass payment after a worker interruption
 
 A worker restart can leave a trainer with a recent ACTIVE encounter in

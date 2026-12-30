@@ -1152,6 +1152,59 @@ test('changed party retreat preserves Moving Mortys damage and the paid pass',as
     assert.deepEqual(await sql('SELECT outcome FROM wild_encounters'),[{outcome:'RUN'}]);
 });
 
+test('a saved room cannot admit a hunt below the join-room level after a jump',async t=>{
+    process.env.PM_NODE_DIMENSIONS='quests-v1';
+    t.after(()=>{delete process.env.PM_NODE_DIMENSIONS;});
+    const crypto=require('node:crypto');
+    t.mock.method(crypto,'randomUUID',()=>'00000000-0000-4000-8000-000000000005',{times:1});
+    const paid=await buy();
+    assert.equal(paid.status,200);
+    assert.equal(paid.body.update_data.dimension,1);
+    await sql('UPDATE moving_events SET active_start=active_start-600');
+    await world(2);
+    const join=()=>post('session/join-room',{session_id,world_id:'2'});
+    assert.equal((await join()).status,409);
+    const replay=await buy();
+    assert.equal(replay.body.shard_id,paid.body.shard_id);
+    assert.equal(replay.body.update_data.dimension,2);
+    const denied=await start();
+    assert.equal(denied.status,409);
+    assert.equal(denied.body.error.code,'NOT_IN_CORRECT_DIMENSION');
+    assert.deepEqual(await sql('SELECT enemy_json,remaining_hp FROM moving_passes'),[{enemy_json:null,remaining_hp:null}]);
+    assert.deepEqual(await sql('SELECT * FROM moving_matches'),[]);
+    assert.deepEqual(events,[]);
+    await sql('UPDATE users SET level=5,xp=1000,xp_lower=1000,xp_upper=1500');
+    assert.equal((await join()).status,200);
+    assert.equal((await start()).status,200);
+    assert.deepEqual(await sql('SELECT coins FROM users'),[{coins:0}]);
+});
+
+for (const id of ['0','null',' ']) test('disconnected room cannot sell or admit a paid hunt '+JSON.stringify(id),async t=>{
+    process.env.PM_NODE_DIMENSIONS='quests-v1';
+    t.after(()=>{delete process.env.PM_NODE_DIMENSIONS;});
+    const set=async (room,dimension)=>{
+        await sql('UPDATE room_ids SET room_id=?,world_id=?',[room,String(dimension)]);
+        await sql('UPDATE users SET room_id=?',[room]);
+    };
+    await set(id,1);
+    const denied=await buy();
+    assert.equal(denied.status,409);
+    assert.equal(denied.body.error.code,'NOT_IN_CORRECT_DIMENSION');
+    assert.deepEqual(await sql('SELECT coins FROM users'),[{coins:1000}]);
+    assert.deepEqual(await sql('SELECT * FROM moving_passes'),[]);
+    await set('hunt',1);
+    await sql('UPDATE users SET level=5,xp=1000,xp_lower=1000,xp_upper=1500');
+    const paid=await buy();
+    assert.equal(paid.status,200);
+    await set(id,paid.body.update_data.dimension);
+    assert.equal((await start()).status,409);
+    assert.equal((await buy()).body.shard_id,paid.body.shard_id);
+    assert.deepEqual(await sql('SELECT * FROM moving_matches'),[]);
+    assert.deepEqual(events,[]);
+    await set('hunt',paid.body.update_data.dimension);
+    assert.equal((await start()).status,200);
+});
+
 function gatedHunt(t) {
     const runtime=require('../lib/runtime');
     runtime.huntStartFixture=true;

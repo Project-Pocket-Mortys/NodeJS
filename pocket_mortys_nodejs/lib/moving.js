@@ -55,10 +55,16 @@ async function state(db,id,lock=false) {
     return {now,event,next,pass,list:{event_data:event?[wire(event,now)]:[],
         update_data:pass?location(event,pass,now,next):null,next_event_active:next}};
 }
-async function room(db,user) {
-    const [rows] = await db.execute('SELECT room_id,world_id FROM room_ids WHERE room_id=? FOR UPDATE',[user.room_id]);
+async function room(db,user,action) {
+    const gated=action!=='turn' && process.env.PM_NODE_DIMENSIONS==='quests-v1';
+    const {joinableRoom,minimumLevel}=require('./dimensions');
+    const [rows] = await db.execute(`SELECT room_id,world_id FROM room_ids r WHERE r.room_id=?
+        ${gated ? 'AND '+joinableRoom : ''} FOR UPDATE`,[user.room_id]);
     if (rows.length!==1 || rows[0].room_id!==user.room_id) fail('NOT_IN_CORRECT_DIMENSION');
-    return Number(rows[0].world_id);
+    // A saved room can predate the current route or the trainer's level gate.
+    const world=String(rows[0].world_id);
+    if ((gated || action==='purchase') && !(user.level>=minimumLevel(world))) fail('NOT_IN_CORRECT_DIMENSION');
+    return Number(world);
 }
 function current(event,body) {
     if (!event || event.event_id!==body.event_id) fail('EVENT_INACTIVE');
@@ -99,9 +105,7 @@ async function purchase(db,user,body,busy,actions) {
         if (now>=event.grace_start) fail('EVENT_INACTIVE');
         // All seven Android maps contain Jerry. The target's dimension
         // restricts battle entry, independently of the tracker seller.
-        sellerWorld=await room(db,user);
-        const minimum=require('./dimensions').minimumLevel(String(sellerWorld));
-        if (!(user.level>=minimum)) fail('NOT_IN_CORRECT_DIMENSION');
+        sellerWorld=await room(db,user,'purchase');
         // Unity 2.41.0 reports OCCUPIED while Jerry's tracker menu is open.
         if (!['WORLD','OCCUPIED'].includes(user.state) || busy(user.player_id)) fail('UNKNOWN');
         const encounters = await require('./encounter-windows').recent(db,user.player_id);
@@ -167,7 +171,7 @@ async function admit(db,user,body,team) {
     if (!pass || pass.reward_json) fail('EVENT_INACTIVE');
     if (user.state!=='WORLD') fail('PLAYER_ALREADY_IN_EVENT');
     const update = list.update_data;
-    if (await room(db,user)!==update.dimension) fail('NOT_IN_CORRECT_DIMENSION');
+    if (await room(db,user,'battle')!==update.dimension) fail('NOT_IN_CORRECT_DIMENSION');
     const [prior] = await db.execute("SELECT m.*,e.event_end,w.turn_number,UNIX_TIMESTAMP(w.updated_at) AS updated "+
         "FROM moving_matches m JOIN moving_events e ON e.event_id=m.event_id "+
         "JOIN wild_encounters w ON w.battle_id=m.battle_id WHERE m.user_id=? AND w.outcome='ACTIVE'",[user.id]);
@@ -234,7 +238,7 @@ async function validate(db,user,entry,enemy,battle) {
     const {event,pass,list} = await state(db,user.id,true);
     if (!currentStop(battle,event,list.update_data) || event.event_id!==match.event_id || !pass ||
         (match.stop_key!=null && match.stop_key!==battle.huntStop) ||
-        list.update_data.timestamp!==match.teleport_at || await room(db,user)!==list.update_data.dimension) return null;
+        list.update_data.timestamp!==match.teleport_at || await room(db,user,'turn')!==list.update_data.dimension) return null;
     check(pass.shard_id===entry.spawn_id && !pass.reward_json && enemy.hp===pass.remaining_hp &&
         enemy.owned_morty_id===decode(pass.enemy_json).owned_morty_id);
     return pass;
