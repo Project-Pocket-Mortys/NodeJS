@@ -321,7 +321,7 @@ With no battles left, set closes_at, cleanup_at and rewards_at to
 database time plus 2, 4 and 7 seconds. The open result panel reached
 zero without offering Collect. Closing it and rejoining Multiplayer
 after a cold restart displayed the pending victory with Collect.
-The live transition while viewing results remains unresolved.
+See [Collect after the leaderboard timer expires](#collect-after-the-leaderboard-timer-expires) for the fresh-session comparison.
 
 The earlier payout left eight Morty Manipulator Chips. Seven more
 would exceed ten. Collect kept the victory pending, recorded no new
@@ -372,3 +372,71 @@ season IDs. Neither establishes the original schedule.
 | Bonus coupon | `7cdd06b933b141a49f2dbce224746043343453791e5edf571b78ee9c625dd368` |
 | Coupon entry | `cc2eba46f6d1ef7488bc9ee37ec58b6146f67fd27f894e8945d522481d3c6153` |
 | Preview warning | `560df56c3ea46a12681b0402fdd737cb7352ce6c57c41081ee1ddc8a70f8eb12` |
+
+## Collect after the leaderboard timer expires
+
+If the timer disappears but the post-battle panel still says Keep
+Fighting, press **Back** once. In the first raid reward cycle of a fresh
+Android 2.41.0 session, this opened a new victory panel with Collect.
+Switching between Leaderboard and Rewards alone did not. If an earlier
+raid already opened a reward panel during this session, close and
+relaunch the app and rejoin Multiplayer before the claim window ends.
+The 2027 run above required that fallback. Check available item space
+and Morty storage before collection.
+
+### Device check
+
+After paying 2028, end its claim window. Start a new synthetic 2029
+season at one remaining HP, then cold launch and rejoin. Repeat the
+permit victory at (36,56). Leave Leaderboard open and accelerate the
+three deadlines by the same 2, 4 and 7 seconds as in 2027.
+Android posted /event/pendingRewards successfully while the panel was
+open. Rank one was frozen, one point was credited and 49 permits
+remained. The panel still lacked Collect after switching to Rewards.
+Pressing Back brought up Collect within the 2.3-second observation
+interval. Before collecting, verify the pending event is 2029 and
+grants is null. In the disposable fixture reduce the ten chips to three.
+Collect once. The 12 grants took the wallet from 19,500 coins and 108
+coupons to 21,500 and 144. A host replay returned 409 ALREADY_CLAIMED
+and the pending list was empty.
+
+| Local screenshot | SHA-256 |
+| --- | --- |
+| Expired leaderboard | `e7d0cf359a856dcf44fd9a14030e068dd7f7ebc0c91e7024b1192ec03cc3da31` |
+| Rewards tab | `d62768f2e99c613e3776117ac4ff811ab5205d0bd6b364c2b8d307bddba6f962` |
+| Back opened Collect | `32ac2c6e552e7e2f92139fec895b9979c842f7c7f34fe3c612ea28b7917416b1` |
+
+### Why a second session can matter
+
+REA 6.8.0 and targeted Ghidra inspection of the same ARM64 build
+found the following paths. Addresses are native RVAs.
+
+* MPRaidBossInfoState.Activate (0x15d3198) sets button visibility
+  using _showPendingResults at offset 0x120. ManualUpdate (0x15d4258)
+  updates the timer, dialogue and tutorial. It does not enable Collect.
+* MPWorldState.ShowRaidBossFTUE requests pending results at 0x1647d04
+  for state 6 after world and deep-link checks. The callback at
+  0x1646244 checks that the world is current before trying to open
+  rewards. TransitionInComplete also tries at 0x1644230.
+* TryPushRaidRewardsState (0x1644514) requires pending data and a
+  clear MPRaidBossDefs.pushedEventRewardsForSession flag. It sets
+  pending mode, requests the panel and sets that flag. The guard
+  explains why a second season in one process can behave differently.
+  Its value was not sampled at runtime. No repeat SSE or automatic
+  grant was added.
+
+In the PHP research checkout in default WSL, with the ARM64 split and
+method map prepared, run the following commands.
+
+```bash
+bash tools/research/rea.sh --version
+bash tools/research/rea.sh inspect-artifact .research/android/split_config.arm64_v8a/lib/arm64-v8a/libil2cpp.so --format json > .research/rea-raid-panel.json
+bash tools/research/ghidra-targeted.sh "$PWD/.research/raid-panel.json" ".*(MPRaidBossInfoState..(Activate|ManualUpdate|AddEvents|UIBackHandler)|MPWorldState..(TryPushRaidRewardsState|OnRecievedClaimableRaidRewardsInformation|NetRoomRaidBoss.*Handler|ShowRaidBossFTUE|TransitionInComplete)).*"
+```
+
+From the Node server directory run
+`node --test --test-name-pattern="a reward arriving" test/raid.test.js`.
+The test follows boss_dead through reward on a real stream, returns
+from OCCUPIED to WORLD, reconnects and checks that the same unpaid
+result survives until a single successful claim. It covers server
+persistence independently of the Android session flag.

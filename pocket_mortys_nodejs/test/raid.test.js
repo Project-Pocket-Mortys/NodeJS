@@ -321,6 +321,41 @@ async function stream(t,session_id) {
     return {wait,messages,close};
 }
 
+test('a reward arriving in the raid panel survives returning to WORLD and reconnecting',async t=>{
+    deterministic(t);
+    const a=await trainer('Panel');
+    await sql('UPDATE asteroid_events SET total_damage=?',[raid.health-1]);
+    assert.equal((await a.start()).status,200);
+    assert.equal((await a.ready()).status,200);
+    assert.equal((await a.move()).status,200);
+    assert.equal(a.last('battle:turn-result').outcome,'WIN');
+    const state=async state=>assert.deepEqual((await a.call('session/state',{state})).body,{state});
+    const pending=async()=> (await a.call('event/pendingRewards')).body.result;
+    await state('OCCUPIED');
+    const changed='shard:raid-boss-state-changed';
+    const panel=await stream(t,a.session_id);
+    assert.equal((await panel.wait(changed)).current_state,'boss_dead');
+    assert.deepEqual(await pending(),[]);
+    await rewardPhase();
+    const reward=await panel.wait(changed,2);
+    assert.equal(reward.current_state,'reward');
+    const results=await pending();
+    assert.deepEqual(results.map(r=>[r.event_id,r.did_win.did_win,r.scores.results[0].score]),[[event_id,true,1]]);
+    await state('WORLD');
+    assert.deepEqual(await pending(),results);
+    await panel.close();
+    const world=await stream(t,a.session_id);
+    assert.deepEqual(await world.wait(changed),reward);
+    await world.close();
+    assert.deepEqual(await pending(),results);
+    assert.deepEqual(await sql('SELECT grants,permits FROM asteroid_players'),[{grants:null,permits:49}]);
+    await state('OCCUPIED');
+    assert.equal((await a.claim()).status,200);
+    assert.deepEqual(await pending(),[]);
+    assert.equal((await a.claim()).body.error.code,'ALREADY_CLAIMED');
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:2000,coupons:39}]);
+});
+
 test('real stream projects shared health, refreshes privately, reconnects and removes expired events',async t=>{
     deterministic(t);
     const a = await trainer('Red'), b = await trainer('Blue');
