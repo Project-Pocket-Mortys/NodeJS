@@ -160,9 +160,38 @@ This verifies compatibility with the replacement inheritance policy.
 | Evolution | `5837bf4f8657af8cb18486d1d0ef845cd5eb91315a9155723a40b778aade1e89` |
 | Stats | `9c105da91002b18c823a8a8eb08a4dae16896f2654edf43daab844a277ca608d` |
 
+### Wild XP after Day Care evolution
+
+Continue with the level 5 Pulsing Land Fish above. In Storage > Deck A >
+Edit, add it from Owned, exit Day Care and use Your Mortys > Switch to
+move it ahead of the level 14 starter. Confirm the saved order. From the
+isolated host, use the current session's room-details to select a wild
+MortyScruffy and POST its wild_morty_id and session_id to
+/session/battle-wild-morty. This exercises Android battle playback but
+does not test walking into the encounter.
+
+The first attempt ended at attack selection (ABANDONED, zero turns). We reopened the encounter
+and chose Curl three times in Android. Level 5 Scruffy started at 19 HP and
+fell to 10, then 1, then zero. The evolved row had one wild XP award of 32.
+XP rose from 125 to 157 with the next level at 216. Android showed roughly
+35% progress and Curl 7/10, Blink 12/12 both immediately and after restarting
+Multiplayer. MariaDB retained the evolved ID and IVs. The new EVs were
+45 HP, 35 attack, 40 defence and 40 speed. Trainer XP stayed at 14,582.
+
+The Day Care regression above fixes enemy IVs and combat rolls for a
+three-turn win. It checks battle:turn-result against the reloaded profile,
+rejects a repeated final attack and verifies one award on the retained row.
+The replay uses its own damage rolls. The device run stayed at level 5.
+
+| Check | Local PNG SHA-256 |
+| --- | --- |
+| Lead | `25f0ccff38f8fec861176ee39d75af520c7a8d425457f2fdc375c58b98f7c874` |
+| After victory | `a385663fa46550cbbff5615e079b6f354ee61506395b7025d8af28321d7a2b50` |
+| Cold login | `17c74d023ac6f4f5e66a34206a478128bb6423828e747e8c868c5d9fce2556ea` |
+
 ## Evolved fighter progression
 
-Run `node tools/android-server.js --check` from pocket_mortys_nodejs. The [emulator option](node-android-bootstrap.md) carries the same HTTP and SSE sequence through an Android shell. This is a scripted transport check. The Day Care run above verifies Unity playback for one stored family. Post-evolution battle XP still needs a Unity run.
+Run `node tools/android-server.js --check` from pocket_mortys_nodejs. The [emulator option](node-android-bootstrap.md) carries the same HTTP and SSE sequence through an Android shell. This is a scripted transport check. The Day Care run above verifies Unity playback for one stored family. The Android XP check above covers a wild win and cold login.
 
 The disposable fixture provisions four normal level-5 Scruffy specimens with verified inputs and one battle item. The target starts at 215 XP with four HP missing and 7 of 12 Slam AP. The check uses the live deck editor, absorbs one donor then two, retries the transformation and verifies that only the new Unkempt ID remains on the active deck. Its HP is 18 of 22. Learning Fixer Upper early must fail.
 

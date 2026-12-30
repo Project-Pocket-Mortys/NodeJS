@@ -152,8 +152,8 @@ test('verified evolution changes bases, keeps the damage deficit and never reviv
     }
 });
 
-test('Day Care preserves Pulsing Bacterium through two partial points and a final Normal donor',async ()=>{
-    const {session_id}=await battleFixture();
+test('Day Care preserves Pulsing Bacterium through two partial points and a final Normal donor',async t=>{
+    const {session_id,events,foreign,owned_morty_id:starter}=await battleFixture();
     env.battles.clear();
     await query("UPDATE users SET state='OCCUPIED'");
     const [user]=await query('SELECT player_id FROM users');
@@ -187,6 +187,36 @@ test('Day Care preserves Pulsing Bacterium through two partial points and a fina
     assert.deepEqual(await growth.read(env.pool,saved),inputs);
     assert.deepEqual(await query("SELECT operation FROM collection_receipts WHERE operation='absorb'"),
         [{operation:'absorb'},{operation:'absorb'}]);
+
+    // Fix Scruffy's IVs and battle rolls so exactly three Curls win.
+    const initial=growth.initial;
+    t.mock.method(growth,'initial',name=>initial(name,()=>8));
+    t.mock.method(require('node:crypto'),'randomInt',n=>Math.floor(n/2));
+    await query("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('test','1','1')");
+    const owned_morty_id=m.owned_morty_id;
+    assert.equal((await post('/session/deck/edit',{session_id,deck_id:0,owned_morty_ids:[owned_morty_id,starter]})).status,200);
+    await query("UPDATE users SET state='WORLD'");
+    const wild_morty_id=randomUUID();
+    env.world.SpawnedMorties.set('test',[{wild_morty_id,morty_id:'MortyScruffy',is_shiny:'Normal',placement:[1,1],state:'WORLD'}]);
+    assert.equal((await post('/session/battle-wild-morty',{session_id,wild_morty_id})).status,200);
+    const {battle_id}=events.find(([name])=>name==='battle:start')[1];
+    const curl=()=>post('/session/battle/move',{session_id,battle_id,owned_morty_id,type:'ATTACK',move_id:'AttackCurl'});
+    for(let i=0;i<3;i++) {
+        assert.equal((await post('/session/battle/ready',{session_id,battle_id})).status,200);
+        assert.equal((await curl()).status,200);
+    }
+    const reward=events.filter(([name])=>name==='battle:turn-result').at(-1)[1].player_datas.player;
+    assert.equal(reward.xp_datas[0].xp_earned,32);
+    const snapshot=reward.xp_datas[0].owned_morty_datas.at(-1);
+    assert.deepEqual([snapshot.owned_morty_id,snapshot.xp,snapshot.xp_lower,snapshot.xp_upper],[owned_morty_id,157,125,216]);
+    assert.deepEqual(snapshot.owned_attacks.map(a=>a.pp),[7,12]);
+    assert.equal((await curl()).status,404);
+    assert.deepEqual(await query('SELECT owned_row_id,xp_earned FROM wild_xp_awards'),[{owned_row_id:id,xp_earned:32}]);
+    assert.deepEqual(await query('SELECT evs FROM morty_growth WHERE owned_row_id=?',[id]),[{evs:{hp:45,attack:35,defence:40,speed:40}}]);
+    const reload=(await post('/session/player-details',{session_id})).body;
+    assert.deepEqual(reload.owned_morties[0],snapshot);
+    assert.equal(reload.xp,0);
+    assert.ok(!foreign.includes('battle:turn-result'));
 });
 
 async function assign(kind,...ids) {
