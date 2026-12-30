@@ -869,3 +869,38 @@ and unclaimed reward state remained unchanged. No schedule edits were used.
 
 * Teleport message PNG SHA-256 `636c11801944a9e70d5ce637aa8d66cdaec29e81e0b0a552a435a921fe12b764`
 * Returned map PNG SHA-256 `bd5e7df1bc9ee5bda2fd666516b9ef05e3c0ce41055e175df0ab07988d44b3a7`
+
+### Following the Easy target into Plumbubo Prime 51b
+
+After the scheduled jump above, travel through the portal to world 2.
+The tracker returned on arrival. From (21,72), walk south to the path,
+west to x=17, south to z=45 and east to the stairs at x=25. Descend
+to z=38 and walk west past Club Rick. At (17,38) face west toward
+(16,38) and press A. These coordinates apply to this stop only.
+
+Android opened the same level-100 Normal Bacterium at 164/224 HP with
+117/236 HP on the starter. Mutate left 6 HP. Unleash won the battle.
+Android showed a level-5 Bacterium sent to Day Care and Jerry's victory
+dialogue. The receipt's owned ID matched one new Normal level-5 row
+outside all decks. After cold login the same receipt still matched that
+row, the authenticated list reported has_claimed_reward true, and balances
+remained at 33,000 coins and 144 coupons. Jerry showed the event timer
+without another purchase offer. The tracker disappeared on victory but
+a question mark returned on cold login. Its intended visibility after
+completion remains unresolved. No second grant was observed.
+
+Run `node --test --test-name-pattern="Easy hunt carries" test/moving.test.js`.
+The test advances the isolated schedule by one stop and uses deterministic
+Unleash hits in both worlds. It checks rejection in the old world, entry
+after join-room, opponent identity and HP, one private claim event, a
+single stored reward matching the receipt, unchanged decks and balances,
+and rejection of duplicate moves and battle entry after completion.
+
+| Check | Local PNG SHA-256 |
+| --- | --- |
+| Facing west | `42fcbe3bad875840deee56a2b198167df5ae83414ec16ab76584e01f3d9da002` |
+| Saved opponent HP | `3f2797540004e25d7b3c17df0bd02e5575be4f2aa2e227599c8b829cc25ce0db` |
+| Knockout | `dced6ffd3b21aac7956bde8574d48dceb2e096c3613723060dc0e063afed8d2a` |
+| Day Care | `b26f47b6d537914d0eb6b8a2e80f0a57577c6977fc08fdacc700d2983ee55de6` |
+| Victory | `c3f54c093f77b110d2c2012b4a6d3588b4323f937495abab958854574c670d3b` |
+| Cold login | `f0eb88c417ac6118e9b023be630476b7bb9840762231ee48447210e1a0b04646` |

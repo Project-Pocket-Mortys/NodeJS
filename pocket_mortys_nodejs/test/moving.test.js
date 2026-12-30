@@ -531,6 +531,64 @@ async function level100Starter() {
         {...stats,level:100,hp:stats.hp_stat,xp:1000000,xp_lower:1000000,xp_upper:1030301},owned_morty_id]);
 }
 
+async function prepareUnleashAgainstZeroIvTarget(t) {
+    // Growth captures randomInt at import time, independently of combat draws.
+    const growth=require('../lib/growth'),initial=growth.initial;
+    t.mock.method(growth,'initial',id=>initial(id,()=>0),{times:1});
+    const attacks=['AttackUnleash','AttackOutburst'].map((attack_id,position)=>{
+        const pp=require('../lib/attack-ap.json')[attack_id];
+        return {attack_id,position,pp,pp_stat:pp};
+    });
+    await sql('UPDATE owned_morties SET attacks_array=? WHERE owned_morty_id=?',[JSON.stringify(attacks),owned_morty_id]);
+}
+
+test('Easy hunt carries a hit into world two and grants one storage reward after portal travel',async t=>{
+    const runtime=require('../lib/runtime');
+    runtime.pickHuntShard=require('../tools/android-events').swapStopShard;
+    t.after(()=>{delete runtime.pickHuntShard;});
+    fixed(t);
+    await level100Starter();
+    await sql('UPDATE users SET level=17,xp=14581,xp_lower=13600,xp_upper=15300');
+    await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('second','2','1')");
+    const before=await sql('SELECT owned_morty_ids FROM decks');
+    const paid=(await buy()).body;
+    assert.equal(paid.update_data.dimension,1);
+    await prepareUnleashAgainstZeroIvTarget(t);
+    assert.equal((await start()).status,200);
+    const original=last('battle:start').opponent;
+    assert.equal((await ready()).status,200);
+    assert.equal((await move('ATTACK','AttackUnleash')).status,200);
+    assert.equal(last('battle:turn-result').outcome,'CONTINUE');
+    assert.equal((await move('RUN')).status,200);
+    const [{remaining_hp}]=await sql('SELECT remaining_hp FROM moving_passes');
+    assert.ok(remaining_hp>0 && remaining_hp<original.owned_morties[0].hp);
+    await sql('UPDATE moving_events SET active_start=active_start-600');
+    const next=(await list({session_id})).body.update_data;
+    assert.equal(next.dimension,2);
+    assert.equal(next.shard_id,paid.shard_id);
+    assert.equal((await start()).body.error.code,'NOT_IN_CORRECT_DIMENSION');
+    assert.equal((await post('session/join-room',{session_id,world_id:'2'})).status,200);
+    assert.equal((await start()).status,200);
+    const retry=last('battle:start').opponent;
+    assert.equal(retry.active_owned_morty,original.active_owned_morty);
+    assert.equal(retry.owned_morties[0].hp,remaining_hp);
+    assert.equal((await ready()).status,200);
+    const finish=()=>move('ATTACK','AttackUnleash');
+    assert.equal((await finish()).status,200);
+    assert.equal(last('battle:turn-result').outcome,'WIN');
+    assert.equal((await finish()).status,404);
+    assert.equal((await start()).status,409);
+    assert.equal((await list({session_id})).body.update_data.has_claimed_reward,true);
+    const [{reward_json}]=await sql('SELECT reward_json FROM moving_passes');
+    assert.equal(reward_json.added_to_active_deck,false);
+    assert.deepEqual(await sql('SELECT level,variant,owned_morty_id FROM owned_morties WHERE morty_id=?',['MortyBacterium']),
+        [{level:5,variant:'Normal',owned_morty_id:reward_json.owned_morty.owned_morty_id}]);
+    assert.deepEqual(await sql('SELECT owned_morty_ids FROM decks'),before);
+    assert.equal(events.filter(([key])=>key==='moving-mortys:claimed-reward').length,1);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
+    assert.deepEqual(foreign,[]);
+});
+
 test('hardcore victory from full health keeps damage across losses and grants one Pulsing storage Morty',async t=>{
     await level100Starter();
     fixed(t);
@@ -592,14 +650,7 @@ test('Hard Unleash victory stores a separate Pulsing copy beside an earlier Norm
     const hard=(await buy(moving.hard.mode_id)).body;
     await world(hard.update_data.dimension);
     await level100Starter();
-    // Growth captures randomInt at import time, independently of combat draws.
-    const growth=require('../lib/growth'),initial=growth.initial;
-    t.mock.method(growth,'initial',id=>initial(id,()=>0),{times:1});
-    const attacks=['AttackUnleash','AttackOutburst'].map((attack_id,position)=>{
-        const pp=require('../lib/attack-ap.json')[attack_id];
-        return {attack_id,position,pp,pp_stat:pp};
-    });
-    await sql('UPDATE owned_morties SET attacks_array=? WHERE owned_morty_id=?',[JSON.stringify(attacks),owned_morty_id]);
+    await prepareUnleashAgainstZeroIvTarget(t);
     assert.equal((await start()).status,200);
     for (const outcome of ['CONTINUE','WIN']) {
         assert.equal((await ready()).status,200);
