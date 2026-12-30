@@ -18,7 +18,7 @@ Use JSON POST with a string session_id. Android sends integer dimension numbers.
 * /session/dimensions/dispense-dimension-ftue-rewards accepts dimension_id. Only this request records completion. Check the room, WORLD state, trainer level, absence of active battles and ordered progress under the account lock. The rewards array contains one AVATAR grant or is empty on replay or prior ownership. The selected avatar stays unchanged. No SSE event is required.
 * /session/player-details exposes the resulting items and avatars. Malformed or ambiguous ownership records reject the mutation. A completion failure rolls back the avatar write.
 
-Run `node --test test/dimensions.test.js` from pocket_mortys_nodejs with Docker running. The isolated MariaDB fixtures exercise all worlds, duplicate requests, wrong levels and rooms, saves, concurrent completion, foreign accounts and rollback. Device verification still needs the three quest dialogues, reload and avatar selection. The server has no independent evidence of Android-only dialogue or navigation steps, particularly in world 6.
+Run `node --test test/dimensions.test.js` from pocket_mortys_nodejs with Docker running. The isolated MariaDB fixtures exercise all worlds, duplicate requests, wrong levels and rooms, saves, concurrent completion, foreign accounts and rollback. See the world 5 device check below. Park and Froopyland dialogue still need device checks. The server has no independent evidence of Android-only dialogue or navigation steps, particularly in world 6.
 
 ## Room changes during entry
 
@@ -148,7 +148,7 @@ bash tools/research/ghidra-targeted.sh "$PWD/.research/ghidra-node-avatars.json"
 * MPSalesmanRickCustomizationUI.AddCell at 0x15e1d28 checks local council eligibility, ownership and cost. A zero cost can produce cell state OWNED even without multiplayer ownership. UIUseHandler at 0x15e111c calls BuyAvatar when the multiplayer list lacks the ID and UseAvatar otherwise. A zero-cost row alone does not prove visibility. The server has no independent local council progress and preserves Node's free selection policy for ordinary catalog IDs.
 * UnityPy identified PlayerAvatarInfo at offset 1161848, length 52985 in the pinned uncompressed Android mpdata. All 202 entries specify coins and zero cost. The exporter verifies both SHA-256 digests before reading IDs. No campaign prices are merged.
 
-From pocket_mortys_nodejs run `node tools/export-avatars.js` to compare the catalog or append `--write` to regenerate it. Run `node tools/android-server.js --check --shop-preview` to exercise the grant, selection, profile reload and replay sequence. After a level-10 rejection in world 7, the launcher sets the disposable trainer to level 14 with 10,499 XP. The first quest item must still fail. The trainer returns to world 1 and beats a room bot with one fixture Mr. Meeseeks per opponent. The winning turn must supply the level-15 snapshot with the earned XP and bounds 10,500 through 12,000. A replay must fail. After a stream reconnect the profile must match that snapshot before the trainer can complete Froopyland and select the reward. Adding --emulator as described in [Android bootstrap](node-android-bootstrap.md) carries those requests through the shell. Unity menu visibility and quest dialogue remain open.
+From pocket_mortys_nodejs run `node tools/export-avatars.js` to compare the catalog or append `--write` to regenerate it. Run `node tools/android-server.js --check --shop-preview` to exercise the grant, selection, profile reload and replay sequence. After a level-10 rejection in world 7, the launcher sets the disposable trainer to level 14 with 10,499 XP. The first quest item must still fail. The trainer returns to world 1 and beats a room bot with one fixture Mr. Meeseeks per opponent. The winning turn must supply the level-15 snapshot with the earned XP and bounds 10,500 through 12,000. A replay must fail. After a stream reconnect the profile must match that snapshot before the trainer can complete Froopyland and select the reward. Adding --emulator as described in [Android bootstrap](node-android-bootstrap.md) carries those requests through the shell. The shell alone does not exercise Unity menus or quest dialogue.
 
 
 ## Quest eligibility from trainer victories
@@ -410,8 +410,8 @@ separately checks AVATAR and player_avatar_id for ownership. Cast at
 See [reward initialization](node-gacha.md#applying-a-pack-in-order).
 Node now reports both counts as one for a newly stored avatar. An
 existing owner or repeated completion still gets an empty array.
-This describes the stored grant. The original count values and the
-quantity display in Unity remain unverified.
+This describes the stored grant. The original count values remain unknown. Unity showed a Frank avatar
+without a numerical quantity in the world 5 check below.
 
 Optional MariaDB migration 027 follows 012. It adds a nullable, unique
 completion_receipt to dimension_progress. Existing completions remain
@@ -445,3 +445,43 @@ Run `node --test test/event-inventory.test.js` in pocket_mortys_nodejs.
 The world 5 cases verify rollback of the new checkpoint, no inventory
 or avatar changes, and a single grant after shared boss defeat and retry.
 The compatibility path without a checkpoint table is unchanged.
+
+
+## Anime Dimension in Unity 2.41.0 (602)
+
+Use the interactive Android bootstrap with `--route-app --shop-preview
+--events --hunt-swap-stop --hunt-text-preview --trading --park-peer-fixture`
+and a fresh disposable account. The English hunt preview was active on
+the API 30 test device. No quest progress was seeded. Enter the portal
+in Mortyland at trainer level 10 and select Anime Dimension (minimum 5).
+Check the world through the unique room_ids row matching users.room_id.
+The legacy users.world_id stayed at 1 even in the world 5 room.
+
+1. Talk to Anime Rick, follow Elle northwest of the portal, cross east
+   past Day Care and Salesman Rick's, then descend the city stairs and
+   walk east to the witness. Follow Elle north. No checkpoint existed yet.
+2. Approach the dragon marker and finish Elle's dialogue. Unity showed
+   Dragon's Tear x1. MariaDB showed step 1 and one ItemDragonsTear.
+3. Go west across the bridge to the purple Anime Citizen. Follow the
+   paper marker northeast. During the conversation with Anime Rick
+   after Frank's note, step 2 held one of each dragon item. Completion,
+   avatar and receipt were still null.
+4. Finish the dialogue and wait for Anime Rick to leave. Unity displayed
+   the Frank avatar. The completion now had a timestamp, AvatarFrank
+   and a receipt. Ownership contained AvatarRickDefault and AvatarFrank.
+   The active avatar stayed AvatarRickDefault with 1,000 coins and five
+   coupons. Both items remained at one each.
+5. Force-stop the test client, rearm the offline probe and launch again
+   without clearing data. Multiplayer returned to the world 5 portal.
+   After the running tutorial, no Anime Rick introduction or quest
+   marker reappeared. The same completion timestamp, receipt, avatar
+   list, balances and item counts survived login. This checks a returning
+   local save. A fresh installation and selecting Frank in the avatar
+   menu still need separate checks.
+
+| Local screenshot | SHA-256 |
+| --- | --- |
+| Tear quantity | `822e62bbabf4458cb9009ba64a84814ab419d797328494674f71174dee6de7f6` |
+| Dialogue at step 2 | `86e7722adde03a00405d0ba9b27bba84cc1488b848eab78c3f992f1999d3cfaa` |
+| Frank grant | `5acec456e50975047734b2b53154583453997ac7e9bcdb90216a6be07ee2a916` |
+| Cold return | `482d2eade6e08a9cad28da7e270fde6de97d085235ca96fff9d87b9581f87782` |
