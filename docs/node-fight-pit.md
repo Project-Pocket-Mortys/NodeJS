@@ -353,7 +353,7 @@ returned 409 ALREADY_CLAIMED and pending/list returned no results.
 
 With both team members dazed, the server returned to WORLD but Unity
 displayed a blank Rick dialogue for over a minute. Tapping and attempting
-to walk did not restore control. The cause remains open. Cold launch
+to walk did not restore control. See the [running tutorial check](#blank-rick-dialogue-after-a-fight-pit-defeat) below. Cold launch
 and rejoin Multiplayer on the same save without editing the database.
 The duplicate claim still failed and all six payout rows persisted.
 Your Items showed three Club Rick Credits and two Pure Serums. Use the
@@ -378,3 +378,100 @@ dialogue requires separate client testing.
 | Blank return | `dd37195f26cd3bbeb16498c74c747e9ae9df968d04b328c6f94e3402701b6164` |
 | Reload | `211f0193e14b7a6f3fd9c227aba786cc2cd8d95cd4b765d7fa8a0c814a0a2b6d` |
 | Revival | `117c1c698cc2405cafbce959f80b7734610fc731215869963c174d16daa1c7d8` |
+
+## Blank Rick dialogue after a Fight Pit defeat
+
+On Android 2.41.0 build 602, **run a few steps while holding A and
+a direction together** after the running tutorial. Do this in the
+world before entering the Pit. If the blank dialogue is already on
+screen, cold launch the same save, rejoin Multiplayer, dismiss the
+running hint, then run. Walk to Surgeon Rick and select Heal. The
+dazed party can still move. No revival item or server-side reset
+was required.
+
+### Reproduction on the isolated server
+
+Use a disposable Android save that still shows the running hint, an
+open season and a level-100 starter with a level-5 Bacterium reserve.
+In Mortyland walk south from the portal to y=31, east to x=54 and
+north to the entrance at (54,34). Press A. Entering and leaving the
+menu with a healthy team worked normally. For the defeat, use
+Outburst until the starter falls, switch to Bacterium and use Blink.
+After both fall, press Back from the leaderboard while the event
+is still active. This removes reward collection from the scenario.
+
+| Before entry | Result after Back | Remaining energy |
+| --- | --- | ---: |
+| Dismiss running hint | Blank Rick dialogue | 4 |
+| Rejoin, dismiss hint, hold A for 2.1 seconds while stationary, heal | Blank Rick dialogue | 3 |
+| Rejoin, dismiss hint, hold A and move south, heal | Movement restored at the entrance | 2 |
+
+The first two attempts required a cold relaunch for recovery. On
+the third, walk directly from (54,34) via y=31 to the Healing Center
+at (43,34). Both HP values were still zero after returning to WORLD.
+The manual /session/heal returned 200 and restored 236/236 and 20/20.
+All three matches recorded LOSE, no payout and no coupon debit.
+The player retained 21,500 coins and 144 coupons. After another cold
+launch the running hint no longer appeared. Without dismissing any
+dialogue, the trainer walked south from the portal to (30,31).
+Both party members retained full HP.
+
+On the isolated 1280?720 emulator with orientation 1, the following
+PowerShell input at the portal held A, added Down and released both
+touches. The raw coordinates assume 0?32767 axes and the default
+control layout. Set $adb to the local platform-tools executable and
+substitute the isolated port and emulator serial for your setup.
+
+```powershell
+$emu=@('-P','5038','-s','emulator-5620','emu','event','send')
+try {
+ & $adb @emu '3:47:0' '3:57:901' '3:53:8600' '3:54:26900' '3:58:100' '0:0:0'
+ Start-Sleep -Milliseconds 550
+ & $adb @emu '3:47:1' '3:57:902' '3:53:4700' '3:54:5800' '3:58:100' '0:0:0'
+ Start-Sleep -Milliseconds 430
+} finally { & $adb @emu '3:47:1' '3:57:-1' '3:47:0' '3:57:-1' '0:0:0' }
+```
+
+### Evidence and limits
+
+The ARM64 methods below support the running tutorial explanation.
+The exact dialogue which stopped advancing was not captured in
+memory. The comparison establishes a workaround on the test save.
+It does not establish automatic healing after Pit losses.
+
+* PlayerDefs.CanShowFastShoesFtue (0x173ff58) checks the local
+  hasPlayerCompletedFastShoesFtue flag at offset 0x13b.
+* MPWorldState.TransitionInComplete (0x16441e4) calls
+  AttemptToShowOnWorldEnteredFTUEs (0x160e880), which can start
+  the FAST_SHOES_BRAZE speech. FastShoesReturningPlayerDialogueFinished
+  (0x160f508) subscribes to the run event. FastShoesReturningPlayerRan
+  (0x160fc50) sets the flag and calls SaveDataController.Save.
+* UIBackHandler (0x156831c) returns via SetBack. WORLD alone does
+  not confirm that Unity has released the input controls.
+
+Repeat with REA 6.8.0 and Ghidra in default WSL from the PHP research
+checkout with the Android split and method map prepared.
+
+```bash
+bash tools/research/rea.sh inspect-artifact .research/android/split_config.arm64_v8a/lib/arm64-v8a/libil2cpp.so --format json > .research/rea-pit-shoes.json
+bash tools/research/ghidra-targeted.sh "$PWD/.research/pit-shoes.json" ".*(MPWorldFtueController..(FastShoes.*|.*WorldEntered.*)|PlayerDefs..CanShowFastShoesFtue|MPWorldState..TransitionInComplete|MPArenaModeInfoState..UIBackHandler).*"
+```
+
+From the Node server directory run
+`node --test --test-name-pattern="Pit forced switch" test/arena.test.js`.
+The regression uses two one-HP fighters. It checks forced switching,
+loss, a stale move, rejected admission with no living fighter, manual
+healing and paid re-entry with the same ordered team and full HP and
+AP. The test checks battle frames and database effects. It cannot
+simulate the local running tutorial.
+
+| Local screenshot | SHA-256 |
+| --- | --- |
+| Active leaderboard | `3a1d96747351ad819a9f50d2fdcf934ca0a571e54c2cf6afa437b2b4219d555e` |
+| Before rewards | `84af36c05dfc0162a7b51037072244a28e71f7ae80d3488acad442d36326d28e` |
+| Stationary hold | `f4b4839b6fe37e9fc5e014671c5ad40ad2dc76d43d4dcae11446921939366624` |
+| Third defeat | `aa7b75fbaec5da05327de9ad5811ef183157491ca1ecaf1ef415b807d9cf8b08` |
+| Controls restored | `a07588c63234907cebf20cf6e558ca3610523355385ab4f6948f3a080285d622` |
+| Walk to Surgeon Rick | `8dda9e733f6f42bc6f80eb064075638ffd45a662d68b5c7fd0bfd4617a8d8b0b` |
+| Manual healing | `4708b772bb1080653cb0a6f0a5b28afa4be671d86dba09d75bac3ab802bedc5e` |
+| Cold launch and walk | `024e8bb09b48286b019900b579b27d6998ab38f50caf2083cfff4c52ba689671` |

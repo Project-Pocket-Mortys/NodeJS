@@ -87,6 +87,46 @@ test('Android Fight Pit menu admits OCCUPIED once and rejects other busy states'
     assert.deepEqual(foreign,[]);
 });
 
+test('Pit forced switch and defeat allow Healing Center recovery and paid re-entry',async t=>{
+    t.mock.method(require('node:crypto'),'randomInt',n=>Math.floor(n/2));
+    const inputs=require('../lib/growth').initial('MortyBacterium',()=>8);
+    const fighter=require('../lib/wild-combat').generate('MortyBacterium','Normal',5,inputs);
+    const {row}=await require('../lib/store-morty')(env.pool,{player_id},fighter,inputs);
+    const reserve=row.owned_morty_id;
+    assert.equal((await post('/session/deck/edit',{deck_id:0,owned_morty_ids:[owned_morty_id,reserve]})).status,200);
+    await sql('UPDATE owned_morties SET hp=1');
+    const state=async state=>assert.equal((await post('/session/state',{state})).status,200);
+    await state('OCCUPIED');
+    assert.equal((await enter()).status,200);
+    assert.equal((await ready()).status,200);
+    assert.equal((await move('ATTACK','AttackOutburst')).status,200);
+    assert.equal(last('battle:turn-result').outcome,'FORCE_SWITCH');
+    assert.equal((await ready()).status,200);
+    assert.equal((await move('SWITCH',reserve)).status,200);
+    assert.equal((await ready()).status,200);
+    const attack=()=>post('/session/battle/move',{battle_id:last('battle:start').battle_id,
+        owned_morty_id:reserve,type:'ATTACK',move_id:fighter.owned_attacks[0].attack_id});
+    assert.equal((await attack()).status,200);
+    assert.equal(last('battle:turn-result').outcome,'LOSE');
+    await state('WORLD');
+    assert.equal((await attack()).status,404);
+    assert.equal((await enter()).status,409);
+    assert.equal(await energy(),4);
+    assert.equal((await post('/session/heal')).status,200);
+    await state('OCCUPIED');
+    assert.equal((await enter()).status,200);
+    const team=last('battle:start').player.owned_morties;
+    assert.deepEqual(team.map(m=>m.owned_morty_id),[owned_morty_id,reserve]);
+    for (const m of team) {
+        assert.equal(m.hp,m.hp_stat);
+        assert.ok(m.owned_attacks.length && m.owned_attacks.every(a=>a.pp===a.pp_stat));
+    }
+    assert.equal((await move()).status,200);
+    assert.equal(await energy(),3);
+    assert.deepEqual(await sql('SELECT payment FROM pit_matches'),[{payment:'ENERGY'},{payment:'ENERGY'}]);
+    assert.deepEqual(foreign,[]);
+});
+
 test('concurrent admission, one free tutorial, retreat and timed abandonment',async ()=>{
     const replies = await Promise.all([enter(true,true),enter(true,true)]);
     assert.deepEqual(replies.map(r=>r.status).sort(),[200,409]);
