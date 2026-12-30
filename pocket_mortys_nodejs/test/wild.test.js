@@ -497,6 +497,33 @@ test('revive a fainted reserve during a battle and switch to its updated snapsho
     assert.equal(f.turns().at(-1).turn_datas[0].attacker_morty_datas[0].hp,revived.hp);
 });
 
+test('wild partial AP refill survives retreat and an empty-stack retry',async t=>{
+    const slots=[{attack_id:'AttackUnleash',position:0,pp:0,pp_stat:5},
+        {attack_id:'AttackOutburst',position:1,pp:1,pp_stat:12}];
+    const f=await encounter(t,null,async player=>{
+        const [lead]=await query('SELECT owned_morty_id FROM owned_morties WHERE player_id=?',[player]);
+        await query('UPDATE owned_morties SET attacks_array=? WHERE player_id=?',[JSON.stringify(slots),player]);
+        return lead.owned_morty_id;
+    });
+    const item_id='ItemPlutonicRock';
+    await query('INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,?,1)',[f.player_id,item_id]);
+    await f.ready();
+    const use=()=>f.move({move_id:item_id});
+    assert.equal((await use()).status,200);
+    const turn=f.turns().at(-1);
+    const expected=[{...slots[0],pp:2},{...slots[1],pp:7}];
+    assert.deepEqual(turn.turn_datas[0].attacker_morty_datas[0].owned_attacks,expected);
+    assert.equal(turn.player_datas.player.owned_items.find(i=>i.item_id===item_id).quantity,0);
+    await f.ready();
+    assert.equal((await use()).status,409);
+    assert.equal(f.turns().length,1);
+    assert.equal((await f.move({type:'RUN'})).status,200);
+    const profile=await post('/session/player-details',{});
+    assert.equal(profile.status,200);
+    assert.deepEqual(profile.body.owned_morties.find(m=>m.owned_morty_id===f.owned_morty_id).owned_attacks,expected);
+    assert.deepEqual(await query('SELECT quantity FROM owned_items WHERE player_id=? AND item_id=?',[f.player_id,item_id]),[{quantity:0}]);
+});
+
 test('wild AP restoration returns the post-use slots and rejects stale or out-of-party use',async t => {
     const f = await encounter(t);
     await query("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemPlutonicRock',2)",[f.player_id]);

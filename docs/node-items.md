@@ -66,7 +66,7 @@ From pocket_mortys_nodejs with Node 24, Docker and dependencies installed, run
 node --test test/shop.test.js test/evolution.test.js test/growth.test.js test/wild.test.js test/effects.test.js test/items.test.js
 ```
 
-The tests cover rollback, concurrent final stock, sparse attacks, malformed AP, half rounding, no-effect rejection, cure before retaliation, damage-item victory and reserve revival followed by a switch. Remaining Android checks include in-battle AP restoration, switch selection after revival and the order of cure and retaliation animations. Original multiplayer item rounding and rejection policies remain unverified.
+The tests cover rollback, concurrent final stock, sparse attacks, malformed AP, half rounding, no-effect rejection, cure before retaliation, damage-item victory and reserve revival followed by a switch. Remaining Android checks include switch selection after revival and the order of cure and retaliation animations. Original multiplayer item rounding and rejection policies remain unverified.
 
 See [Mega Seed evidence and reward tests](node-mega-seeds.md) for the remaining stat and level items.
 
@@ -120,3 +120,25 @@ from `pocket_mortys_nodejs`. Local emulator screenshots stay outside Git.
 | Use | `61fc77b8d72d559213082e03eadc39efda917199c2bf00e62a8c38082bbd7bcc` |
 | Updated AP | `bddcb87e64d9d70732fdbbbb12a7d6818f0c3eb450f5bf577dc763d86db93a96` |
 | Cold login | `8f6500950fe745e5db3317a9aa2815338121bc43bcff071514df3dc56f61e6ec` |
+
+### Android 2.41.0 (602) wild battle AP refill
+
+Use the same starter and depleted AP as above with nine rocks. Start a wild
+battle via the isolated room's battle-wild-morty endpoint. In Android, choose
+Item ? Plutonic Rock ? Morty. After the opponent responds, open Attack.
+Against level-100 Birdosaur Morty, Android displayed 2/5 and 7/12 AP and
+121/236 HP. Back out of Attack and confirm Run. MortyPad Stats retained
+the same values and Your Items showed 8/10 rocks, matching MariaDB.
+Damage is encounter-specific.
+
+Run `node --test --test-name-pattern="wild partial AP" test/wild.test.js`.
+The automated case uses a single rock to also check zero stock in the private
+turn result, rejection without a second turn and profile persistence after Run.
+
+| Check | Local PNG SHA-256 |
+| --- | --- |
+| Stock | `f464e0827668f1a464423d4d0fe6dac75f54266d378db053ec0ba948ccbb3324` |
+| Item use | `c39af464fb585b9236b5011164622921cfc9633dc59331fb6e8fccf258e3decf` |
+| Attack menu | `dd8af0839a20288e2ee3f2418e997d7e21d780321605d3a80b134cdacb1c4431` |
+| After Run | `bf796e8f070ccf7434bd3de5236c76d3a4193d72261e74247d7adce61dbd1fcc` |
+| Remaining stock | `dd43c9e50f00cf3126b6550559e4e7a3ad0e5959ba00ccc27be8a7cb6a0d72ba` |
