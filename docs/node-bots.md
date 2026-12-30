@@ -18,7 +18,7 @@ Use Node's one to three preview species and trainer level capped at 100. Generat
 
 Run the [full isolated suite](node-challenges.md) or run `node --test test/growth.test.js` from pocket_mortys_nodejs with Docker running. The HTTP fixtures check trainer-shaped starts, competing players, duplicate moves, team switching, chip refusal, item debits, timeout, retreat, defeat and a failed victory write followed by retry. The tests inspect private event callbacks and persisted rows.
 
-The [Froopyland run](#android-trainer-win-in-froopyland) covers Android entry, an automatic opponent switch and the returning room. Forced player switches and timed disconnects remain open on device. The paired shell check below covers live bot streams through two emulator transports. Original multiplayer AI, respawn schedule and item payouts remain unknown.
+The [Froopyland run](#android-trainer-win-in-froopyland) covers Android entry, an automatic opponent switch and the returning room. The defeat run below covers forced player switching. Timed disconnects remain open on device. The paired shell check below covers live bot streams through two emulator transports. Original multiplayer AI, respawn schedule and item payouts remain unknown.
 
 ## Weekly win and claim
 
@@ -485,3 +485,23 @@ Local PNG evidence, SHA-256. Raw captures stay outside Git.
 | Automatic switch | `8757654134b3dd0181850e1458484ad463472992dfa5fc0b6173d877220ccca9` |
 | Zero XP | `a5090b7373f8bfe62df532aa985c4e6b5e08647744158f48a697a0840331f893` |
 | Updated HP | `478ee3be75494109e34f35cab8e6dbafdcc474b4dd6781de268a0bef37968569` |
+
+## Android campaign defeat and forced switch
+
+On Android 2.41.0 (602), use a disposable Mortyland account with campaign bots enabled. Put level-5 No Dinos and Bacterium in the active deck at one HP each. Move in the room, then use the same test session to POST /session/room-details and POST /session/battle-bot with a nearby bot_id. The host requested entry and Android handled the private battle stream and all turns.
+
+Use Cry, switch to Bacterium when prompted, then use Blink. In the original fixture a level-3 Survivor knocked out No Dinos. Bacterium entered with its one HP intact and used Blink before the last knockout. The three-turn loss returned to Surgeon Rick without a separate /session/heal request. Despite the recovery dialogue, Your Mortys and MariaDB still showed 0/25 and 0/20 HP. Cry and Blink had 17/18 and 11/12 AP.
+
+For campaign PvB only, apply the existing Healing Center policy to the active deck inside the terminal loss transaction. Full equipped AP is a replacement rule. The final turn still reports the knockout. A forced switch alone grants no recovery. Run `node --test --test-name-pattern="campaign bot loss|forced bot" test/growth.test.js` to verify rollback on a failed heal, one completion on retry, no victory XP and rejection of a duplicate move.
+
+The repeat against a level-1 Survivor left Bacterium at 1/20 after switching. Following Blink and defeat, Android fetched player details and showed 25/25 and 20/20 without relaunching. MariaDB showed 18/18 and 12/12 AP and unchanged trainer XP of 14581.
+
+Local screenshot SHA-256 digests follow. Raw captures stay outside Git.
+
+| Screen | Digest |
+| --- | --- |
+| Forced switch | `0784cfa6f35175c6492a697faf163f60b622d47071ed401a74779e602227ce81` |
+| Recovery dialogue | `8c849fffc2cd47e9eb73d88147870ff4559f2878cc2fc63a80776dd531b33154` |
+| Before fix | `0f694fc8528870705f9d746bc7de0f26c7d8151f963c687024e46971fdd265f0` |
+| Reserve on replay | `f789223f08f247245ad5142b454f7c8f8207faebf576af210f2dac3692a643a5` |
+| After fix | `0b74fd4d05cab7f200450c95fac364507de75e868d58009461f2215749427fa1` |

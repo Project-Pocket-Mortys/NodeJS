@@ -753,6 +753,51 @@ test('campaign bot switches once, rejects chips and retries a rolled back final 
     assert.equal((await query('SELECT outcome FROM wild_encounters'))[0].outcome,'WIN');
 });
 
+test('forced bot switch delays recovery until defeat and retries a failed heal atomically',async t=>{
+    let reserve;
+    const f=await campaignBot(t,[100],async()=>{
+        const [lead]=await query('SELECT * FROM owned_morties');
+        const inputs=require('../lib/growth').initial('MortyDefault',()=>8);
+        const fighter=require('../lib/wild-combat').generate('MortyDefault','Normal',5,inputs);
+        const {row}=await require('../lib/store-morty')(env.pool,lead,fighter,inputs);
+        reserve=row.owned_morty_id;
+        await query('UPDATE owned_morties SET hp=1');
+        await query('UPDATE decks SET owned_morty_ids=?',[JSON.stringify([lead.owned_morty_id,reserve])]);
+    });
+    await assign('weekly','ChallengePvPComplete50');
+    const party=()=>query('SELECT hp,hp_stat,attacks_array FROM owned_morties ORDER BY id');
+    assert.equal((await f.ready()).status,200);
+    assert.equal((await f.move()).status,200);
+    assert.equal(f.turns().at(-1).outcome,'FORCE_SWITCH');
+    assert.equal((await f.ready()).status,200);
+    const move=(type,owned_morty_id,move_id)=>post('/session/battle/move',{
+        session_id:f.session_id,battle_id:f.battle_id,type,owned_morty_id,move_id});
+    assert.equal((await move('SWITCH',f.owned_morty_id,reserve)).status,200);
+    const before=await party();
+    assert.deepEqual(before.map(m=>m.hp),[0,1]);
+    assert.equal((await f.ready()).status,200);
+    const attack=()=>move('ATTACK',reserve,'AttackOutburst');
+    await query("CREATE TRIGGER reject_bot_heal BEFORE UPDATE ON owned_morties FOR EACH ROW BEGIN IF OLD.hp=0 AND NEW.hp>0 THEN SIGNAL SQLSTATE '45000'; END IF; END");
+    try {
+        assert.equal((await attack()).status,500);
+        assert.deepEqual(await party(),before);
+        assert.equal(f.turns().length,2);
+        assert.deepEqual(await credits(),{});
+    } finally {
+        await query('DROP TRIGGER reject_bot_heal');
+    }
+    assert.equal((await attack()).status,200);
+    const last=f.turns().at(-1);
+    assert.equal(last.outcome,'LOSE');
+    assert.equal(last.turn_datas.at(-1).effect_datas[0].defender_morty_datas[0].hp,0);
+    assert.equal((await attack()).status,404);
+    assert.deepEqual(await credits(),{BattleCompletePvP:1});
+    for (const m of await party()) {
+        assert.equal(m.hp,m.hp_stat);
+        assert.equal(JSON.parse(m.attacks_array)[0].pp,12);
+    }
+});
+
 for (const enrolled of [true,false]) test('campaign bot loss records completion without a win, enrolled '+enrolled,async t=>{
     const f = await campaignBot(t,[100],async()=>{
         if (!enrolled) await query('DELETE FROM trainer_growth');
@@ -765,7 +810,11 @@ for (const enrolled of [true,false]) test('campaign bot loss records completion 
     }
     assert.equal(f.turns().at(-1).outcome,'LOSE');
     assert.deepEqual(await credits(),{BattleCompletePvP:1});
-    assert.deepEqual(await query('SELECT hp,xp FROM owned_morties'),[{hp:0,xp:200}]);
+    const [member]=await query('SELECT hp,hp_stat,xp FROM owned_morties');
+    assert.equal(member.hp,member.hp_stat);
+    assert.ok(member.hp>0);
+    assert.equal(member.xp,200);
+    assert.equal((await persistedAttacks())[0].pp,12);
     assert.deepEqual(await query('SELECT * FROM bot_xp_awards'),[]);
     assert.equal(f.spawn.state,'WORLD');
 });
