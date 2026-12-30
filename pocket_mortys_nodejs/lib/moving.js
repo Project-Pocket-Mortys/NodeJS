@@ -326,7 +326,7 @@ async function currentFrames(db,user,event,update) {
 const menuStops = new WeakMap();
 function subscribe(pool,user,send,drain,claimRevision) {
     if (!enabled()) return ()=>{};
-    let closed = false,timer,old,previous;
+    let closed = false,timer,old,previous,pendingClaimShard;
     const emit = (kind,value)=>send('moving-mortys:'+kind,JSON.stringify(value));
     async function poll() {
         try {
@@ -355,11 +355,15 @@ function subscribe(pool,user,send,drain,claimRevision) {
                 if (event.maintenance || old?.maintenance) emit('maintenance',event);
             }
             const menuStop=menuStops.get(send);
-            // Android reloads the public list without a session. On a fresh
-            // stream restore the saved claim flag without moving a target
-            // or replaying the unkeyed victory notification.
-            if (!old && revision===0 && update?.has_claimed_reward && !event.maintenance) {
+            // Android reloads the public list without a session. Remember only
+            // a completed pass seen at stream startup. Maintenance defers its
+            // private status until reopening, without replaying victory.
+            if (!old && revision===0 && update?.has_claimed_reward) pendingClaimShard=update.shard_id;
+            if (pendingClaimShard && (revision!==0 || !update?.has_claimed_reward ||
+                pendingClaimShard!==update.shard_id)) pendingClaimShard=undefined;
+            if (pendingClaimShard && !event.maintenance) {
                 emit('post-teleport',update);
+                pendingClaimShard=undefined;
             } else if (teleport && menuStop && sameStop(update,menuStop.update)) {
                 if (update.dimension===menuStop.sellerWorld) emit('teleport',update);
             } else if (teleport) {

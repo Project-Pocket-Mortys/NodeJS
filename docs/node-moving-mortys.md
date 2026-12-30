@@ -942,3 +942,33 @@ wallet stayed at 33,000 coins and 144 coupons.
 | Before update | `b9e90076d558a91e95e19be5e71891df52655eb1e95b5397a2f109f3db9733e1` |
 | After isolated update | `d7772e8f92d97b6cb717502230f62fc9141973da7c37daf7dd5ba64a2d23a2af` |
 | Cold login with fix | `13cde2bf748eeafdc6f92ccecfc6331b87282df516a9e2108797645407d7afd8` |
+
+### Completed hunt login during maintenance
+
+Reproduce on Android 2.41.0 (602) with a disposable completed Easy pass
+and an active calendar. Set maintenance to 1 for that event, cold launch
+and sign into Multiplayer. While the calendar is offline the question mark
+can still appear. Set maintenance back to 0 without changing the session.
+Previously the tracker stayed on screen after reopening. The first poll
+had already consumed the stream startup check.
+
+Node now remembers the completed shard on that private connection until
+the event reopens. It uses the current validated update, so a jump during
+maintenance cannot restore the old coordinates. A changed shard, missing
+completion or an intervening claim cancels the pending status. Subsequent
+maintenance cycles on the same stream do not repeat it.
+
+Run `node --test --test-name-pattern="completed hunt reconnecting" test/moving.test.js`.
+The fixture wins, reconnects during maintenance, changes stops, reopens
+twice and enters grace. It requires one current post-teleport update, no
+movement or claim replay, unchanged balances and one storage grant.
+
+In Plumbubo Prime 51b the question mark disappeared within the 3.25-second
+observation window after reopening. The same claimed Normal pass remained
+at zero HP with 33,000 coins and 144 coupons.
+
+| Check | Local PNG SHA-256 |
+| --- | --- |
+| Reopened before fix | `f74eaa9e2e4edaf4f6dff7d48bc143956606b559a89ca9cebd4a5690d426ad8f` |
+| Maintenance with fix | `e483d0fe4d1d27eecae681a6f7d5b524a6701e0a754a28ccce41fe17f15277a9` |
+| Reopened with fix | `29361a30e3c1658f391db43a6cf6e9c8b00c96bf00067e5dc5ef49601cf557df` |

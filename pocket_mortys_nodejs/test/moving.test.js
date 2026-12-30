@@ -1858,6 +1858,43 @@ test('first waypoint losing its room before commit rolls back the sale',async t=
     assert.deepEqual(events,[]);
 });
 
+test('a completed hunt reconnecting during maintenance restores status once on reopening',{timeout:20000},async t=>{
+    fixed(t);
+    const paid=(await buy()).body;
+    await world(paid.update_data.dimension);
+    assert.equal((await start()).status,200);
+    assert.equal((await move('RUN')).status,200);
+    await sql('UPDATE moving_passes SET remaining_hp=1');
+    assert.equal((await start()).status,200);
+    assert.equal((await ready()).status,200);
+    assert.equal((await move()).status,200);
+    assert.equal(last('battle:turn-result').outcome,'WIN');
+    const completed=(await list({session_id})).body.update_data;
+    assert.equal(completed.has_claimed_reward,true);
+    await sql('UPDATE moving_events SET maintenance=1');
+    const live=await stream(t,session_id);
+    assert.equal((await live.wait('moving-mortys:maintenance')).maintenance,true);
+    const status=()=>live.messages.filter(([name])=>name.endsWith('teleport') || name==='moving-mortys:claimed-reward');
+    assert.deepEqual(status(),[]);
+    await sql('UPDATE moving_events SET active_start=active_start-600,maintenance=0');
+    const reopened=(await list({session_id})).body.update_data;
+    assert.equal(reopened.shard_id,completed.shard_id);
+    assert.notEqual(reopened.dimension,completed.dimension);
+    assert.equal((await live.wait('moving-mortys:maintenance',2)).maintenance,false);
+    assert.deepEqual(await live.wait('moving-mortys:post-teleport'),reopened);
+    await sql('UPDATE moving_events SET maintenance=1');
+    await live.wait('moving-mortys:maintenance',3);
+    await sql('UPDATE moving_events SET maintenance=0');
+    await live.wait('moving-mortys:maintenance',4);
+    await sql('UPDATE moving_events SET grace_start=UNIX_TIMESTAMP()');
+    await live.wait('moving-mortys:grace');
+    assert.deepEqual(status(),[['moving-mortys:post-teleport',reopened]]);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
+    assert.equal((await sql("SELECT * FROM owned_morties WHERE morty_id='MortyBacterium'")).length,1);
+    await live.close();
+    await require('./stream').until(()=>!env.world.activeSseConnections.has(player_id));
+});
+
 test('maintenance during a delayed hunt poll suppresses the obsolete waypoint until reopening',{timeout:15000},async t=>{
     const paid=(await buy()).body;
     const subscribe=moving.subscribe;
