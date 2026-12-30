@@ -824,8 +824,8 @@ Run `node --test --test-name-pattern="easy hunt disconnect" test/moving.test.js`
 This variant closes the private stream after the next ready request and
 opens a new stream in the same session. It checks the saved turn, both
 fighters, a stale move rejection, payment replay and private retreat.
-The device run interrupted an acknowledged turn. Recovery from a missing
-response and walking to the marker after restart remain separate checks.
+The device run interrupted an acknowledged turn. The walk after another cold login is covered below. Recovery from a
+missing response still needs device testing.
 
 | Check | Local PNG SHA-256 |
 | --- | --- |
@@ -833,3 +833,39 @@ response and walking to the marker after restart remain separate checks.
 | After Outburst | `4056b4916f6dca068837598e38b2e3e9cf9aa7a36a2ff9c5f4bab6ebb48ee869` |
 | Tracker after login | `fc597d6a91cf4a4f814f80306b9f848fa65f18f8f4cd268c8b8fee9187acc825` |
 | Retry attack menu | `5ab4dbc625c338ee3617f358a4923299b5397e6a6b26b2be03939c7ef1315a38` |
+
+### Walking back to a damaged target after cold login
+
+On the same Easy pass, repeat the cold launch before the ten-minute jump.
+This time skip host purchase and battle requests entirely. From the
+Mortyland portal, walk south off the platform, east to the northbound path
+at x=38 and north to z=58. Walk west to (11,58), face north toward the
+Swap Stop waypoint (11,59) and press A. The Normal Bacterium is tiny on
+this terrain. The tracker appeared on login and A started the encounter.
+Android sent events/list, battle, ready and move, all HTTP 200. No new
+purchase was requested. Bacterium started at 164/224 HP. Run retained
+the same shard, 164 HP, 117 starter HP, 11 Outburst AP, 33,000 coins,
+144 coupons and no reward. The server checks the dimension. This run
+establishes one usable interaction tile. The exact proximity rule remains unknown.
+
+Run `node --test --test-name-pattern="cold login restores a damaged" test/moving.test.js`.
+The Swap Stop fixture buys once, damages the target and retreats. A new
+login rotates the session. Its private stream must deliver all three
+teleport frames in order for the paid stop. Admission in the saved room
+must retain the target's HP without replaying the purchase.
+
+| Check | Local PNG SHA-256 |
+| --- | --- |
+| Facing the target | `2174796244f2784fd9b93a99b15ac5889e12c6d66713de8f5fb26d26d8733c1e` |
+| Android battle entry | `cff172660a1e02c8da7d6bc07cd24a76d7276b1f1b9c0b70e93bde315263b1e7` |
+
+Face the target again and press A just before the ten-minute jump.
+At Unix 1798671260 the battle introduction was still playing. MariaDB
+recorded ABANDONED at turn zero at that second. The English text preview
+displayed ?The Morty teleported away!? for the Normal target. Dismissing
+it restored WORLD and the tracker showed a question mark. The authenticated
+list moved the same shard to world 2 (16,38). Both HP values, AP, wallet
+and unclaimed reward state remained unchanged. No schedule edits were used.
+
+* Teleport message PNG SHA-256 `636c11801944a9e70d5ce637aa8d66cdaec29e81e0b0a552a435a921fe12b764`
+* Returned map PNG SHA-256 `bd5e7df1bc9ee5bda2fd666516b9ef05e3c0ce41055e175df0ab07988d44b3a7`

@@ -1319,6 +1319,48 @@ test('oversized party cannot buy either pass or start a paid hunt until repaired
     assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
 });
 
+test('cold login restores a damaged easy target without another purchase or room transfer',async t=>{
+    const runtime=require('../lib/runtime');
+    runtime.pickHuntShard=require('../tools/android-events').swapStopShard;
+    t.after(()=>{delete runtime.pickHuntShard;});
+    fixed(t);
+    const {openStream,until}=require('./stream');
+    const [{secret}]=await sql('SELECT secret FROM users');
+    const paid=(await buy()).body;
+    assert.equal(paid.update_data.dimension,1);
+    assert.equal((await start()).status,200);
+    assert.equal((await ready()).status,200);
+    assert.equal((await move()).status,200);
+    const old=request();
+    assert.equal((await ready()).status,200);
+    assert.equal((await move('RUN')).status,200);
+    const [pass]=await sql('SELECT shard_id,remaining_hp FROM moving_passes');
+    assert.ok(pass.remaining_hp>0 && pass.remaining_hp<last('battle:start').opponent.owned_morties[0].hp);
+    env.world.activeSseConnections.delete(player_id);
+    const auth=await post('user/login',{secret,consent_identifier:randomUUID()});
+    const url=new URL(auth.body.session_url);
+    const live=await openStream(env,t,url.pathname+url.search);
+    const frames=name=>live.messages.filter(([key])=>key===name).map(([,body])=>body);
+    session_id=frames('session:start')[0].session_id;
+    assert.notEqual(session_id,old.session_id);
+    await until(()=>frames('moving-mortys:post-teleport').length>0);
+    const stops=live.messages.filter(([key])=>key.endsWith('teleport'));
+    assert.deepEqual(stops.map(([key])=>key),['moving-mortys:pre-teleport','moving-mortys:teleport','moving-mortys:post-teleport']);
+    for (const [,data] of stops) assert.deepEqual(data,paid.update_data);
+    assert.equal((await start()).status,200);
+    await until(()=>frames('battle:start').length>0);
+    const [retry]=frames('battle:start');
+    assert.notEqual(retry.battle_id,old.battle_id);
+    assert.equal(retry.opponent.owned_morties[0].hp,pass.remaining_hp);
+    const fields={session_id,battle_id:retry.battle_id};
+    assert.equal((await post('session/battle/ready',fields)).status,200);
+    assert.equal((await post('session/battle/move',{...fields,owned_morty_id,type:'RUN'})).status,200);
+    assert.deepEqual(await sql('SELECT shard_id,remaining_hp FROM moving_passes'),[pass]);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
+    await live.close();
+    await until(()=>!env.world.activeSseConnections.has(player_id));
+});
+
 test('easy hunt disconnect after damage preserves both fighters and one payment on retry',async t=>{
     fixed(t);
     await sql('UPDATE users SET coins=34000,coupons=144');
