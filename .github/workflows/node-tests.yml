@@ -2,6 +2,9 @@ name: Node tests
 
 on:
   pull_request:
+    paths:
+      - '.github/workflows/node-tests.yml'
+      - 'pocket_mortys_nodejs/**'
   push:
     branches: [main]
   workflow_dispatch:
