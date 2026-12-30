@@ -413,3 +413,30 @@ move. HTTP 409 leaves the turn pending without damage, XP, challenge
 progress or a private result. Restoring the original enrollment allows
 a retry within the turn window. The default bot awards 68 legacy or
 53 campaign trainer XP in the level-five victory fixture.
+
+## Roaming trainers in Android 2.41.0
+
+The room placement is a starting point. On ARM64, MPBotNode.LateUpdate
+(0x161879c) advances MPBotData.IncrementPath and starts a local
+MPNode.StartForceMove coroutine. UpdateRandomStopCountdown (0x1618850)
+can stop movement and UpdateReverseCountdown (0x1618968) calls
+MPBotData.ReversePath. The inspected loop has no direct position upload.
+HandleInteractionRequest (0x1618ab4) opens the challenge box.
+SendInviteBot (0x178b760) identifies the bot by ID without sending
+the sprite's current coordinates. This does not rule out other telemetry.
+
+Reproduce from the PHP research checkout in default WSL with REA 6.8.0
+and the extracted build 602 ARM64 library (SHA-256
+`ff773be7d3718ee307f6342358268748e8fa2487460e7b3857715478cb8e4326`).
+
+```sh
+bash tools/research/rea.sh inspect-artifact .research/android/split_config.arm64_v8a/lib/arm64-v8a/libil2cpp.so --format json > .research/rea-bot-patrol.json
+bash tools/research/ghidra-targeted.sh "$PWD/.research/bot-patrol.json" '.*(MPBotNode|CreateBotNode|NetRoomBotAddedHandler|SendInviteBot).*'
+```
+
+Node compares the last room position of the player against the stored
+placement with a 60-tile radius in /session/battle-bot. A visible bot
+near the player could be farther than that from its spawn. To diagnose
+a rejection, compare the room ID, placement, player coordinates and
+proximity log for the same invitation. No radius change or client
+position override was made.
