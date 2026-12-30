@@ -10,7 +10,8 @@ rejected Hard with HTTP 409 even with five coupons. Both states now
 allow purchases in any unlocked world while preserving battle and payment checks.
 Easy appeared as x100 on the card. Confirmation showed 1000 beside a
 coupon icon with the coin balance above. The approved Easy charge took
-1,000 coins and left five coupons. The label discrepancy remains open.
+1,000 coins and left five coupons. The English preview below adds the
+correct price to the surrounding text. The stock controls remain unchanged.
 Unity displayed 10% and 100% chances and a five-coupon Hard confirmation.
 
 The first Easy purchase showed a tracker and highlighted map areas.
@@ -35,6 +36,64 @@ Care and MariaDB recorded one grant. The full-party message appeared
 even with a single starter. Run `node --test --test-name-pattern=Jerry test/moving.test.js`.
 The local reward screenshot has SHA-256
 `3f2df0a64014f19d0cc8a7ed4e5310a6abff58ff78e2859b6fc70afb15edff66`.
+
+## Optional English text preview
+
+Use only on a disposable installation. From the Node repository root,
+run these commands in Bash with Python 3.11 or newer, UnityPy 1.25.0,
+Node 24 and Docker. Keep generated bundles under the ignored .research
+directory. The builder uses exclusive creation, so use a fresh output path.
+
+```bash
+mkdir -p .research
+git show 3c3709ccc1097bc4bf8d1301d201a07e59c11bb9:sub-domain/assets/AssetBundles/AssetBundle-android_1011-ios_1011__7b175320/Android/text.assetbundle > .research/hunt-original.bundle
+cd pocket_mortys_nodejs
+python3 tools/hunt-text-preview.py ../.research/hunt-original.bundle ../.research/hunt-en-v2.bundle
+node tools/android-server.js --check --events --shop-preview --hunt-text-preview
+```
+
+For Unity add `--hunt-text-preview` to the interactive launcher with
+`--events`. With the shop preview it serves manifest 1020, otherwise
+1019. Both use text 1006. The default launcher still serves text 1004.
+Use a separate emulator snapshot for the original cache. The preview
+changes no APK, tracked asset, production route or price.
+
+The builder pins the source and verifies that all eleven objects outside
+EN stay byte-identical. It decodes the generated EN and checks all values
+against the expected five edits. The launcher checks the output SHA-256
+and both pass prices before serving the file. The mode footer and Jerry's
+Easy confirmation now specify 1,000 coins. The announcement and teleport
+message avoid assuming a Pulsing variant. The shared storage message
+retains the Morty name without assuming that the party was full. That
+last change affects other rewards using the same English label too.
+
+REA 6.8.0 in default WSL identified the Android ARM64 library with SHA-256
+`ff773be7d3718ee307f6342358268748e8fa2487460e7b3857715478cb8e4326`.
+In its disassembly, MPMovingMortysModeButton.SetUp loads EntryCost at
+0x15c2abc and calls Format at 0x15c2aec. CreateModeDecisionData reads
+EntryCost at 0x15c4284. The observed card shows x100 and the confirmation
+uses a coupon icon. These two controls still need client-side investigation.
+Do not change the amount charged to match the shortened label.
+
+### Unity 2.41.0 verification
+
+The first draft cut off the second price, so the final footer covers
+Easy only. The Hard card showed five coupons. The Easy confirmation
+showed the coin charge and explicitly said no coupons were needed.
+The synthetic account went from 2,000 coins and zero coupons to 1,000
+coins and zero coupons. After defeat, the Normal opponent retained 33
+of 222 HP. At the next battle's natural deadline Unity displayed
+“The Morty teleported away!” and the pass retained 33 HP. Moving only
+the disposable event clock back one cycle let the same trainer finish
+the encounter. The level-5 grant showed “Bacterium Morty was sent to
+Day Care.” The earlier Normal and Pulsing copies were still present.
+
+| Local screenshot | SHA-256 |
+| --- | --- |
+| Mode menu | `f9fe000f7a21a08d54a051424db7c5f982ba3aa60194c4acdb88ea8b5b36b912` |
+| Confirmation | `05ee2d71fc90fc6d0ed36ebc27abb9f3b79bad19a267604d2d483413dfff6144` |
+| Teleport | `cf87a38d2c9e356910d79999fd30b3d478e6fff0ad9af3380b2e821359e76252` |
+| Storage | `016d7a3ef7081dfdb325325527b4cb7438ae41ae1aa7d7fc6e3dca0c3915414a` |
 
 ## Reproduce a first encounter in the seller's dimension
 

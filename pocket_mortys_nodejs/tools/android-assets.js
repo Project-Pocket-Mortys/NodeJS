@@ -11,7 +11,7 @@ const manifestPath = 'Aliases/rat/Android/manifest.json';
 const git = (...args)=>execFileSync('git',args,{cwd:root,windowsHide:true,maxBuffer:64000000});
 const hash = data=>createHash('sha1').update('blob '+data.length+'\0').update(data).digest('hex');
 
-function assets(cache,shopPreview=false) {
+function assets(cache,shopPreview=false,huntText=false) {
     const base = 'sub-domain/assets/';
     const tree = new Map(git('ls-tree','-r',baseline,base).toString().trim().split('\n').map(line=>{
         const [details,name] = line.split('\t');
@@ -52,6 +52,17 @@ function assets(cache,shopPreview=false) {
         serumOffer = require('./shop-preview').serumOffer(files.get(path));
         manifest.version = '1016';
         manifest.mpdata.version = '1054';
+    }
+    if (huntText) {
+        const {easy,hard}=require('../lib/moving');
+        assert.deepEqual([easy.currency,easy.cost_of_entry,hard.currency,hard.cost_of_entry],
+            ['coins',1000,'coupons',5],'Hunt prices changed. Review the preview labels.');
+        const bytes=readFileSync(join(root,'.research/hunt-en-v2.bundle'));
+        assert.equal(createHash('sha256').update(bytes).digest('hex'),
+            '235f463663f6613a4493dc23d1452dc212ff3b73c1a8c44ddd4b561c710c7314','Unexpected hunt preview');
+        files.set(new URL(manifest.text.url).pathname,bytes);
+        manifest.version=shopPreview?'1020':'1019';
+        manifest.text.version='1006';
     }
     files.set('/'+manifestPath,Buffer.from(JSON.stringify(manifest)));
     files.set('/Status/rat.json',load('Status/rat.json'));

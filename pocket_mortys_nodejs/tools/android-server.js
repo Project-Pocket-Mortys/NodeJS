@@ -14,6 +14,7 @@ const routeApp = process.argv.includes('--route-app');
 const events = process.argv.includes('--events') ? require('./android-events') : null;
 const huntRoot = require('./hunt-families').select(process.argv.slice(2));
 const preview = process.argv.includes('--shop-preview') ? require('./shop-preview') : null;
+const huntText = process.argv.includes('--hunt-text-preview');
 const trading = process.argv.includes('--trading');
 const {port,udpPort} = require('./emulator-movement').fixturePorts(checkOnly);
 const origin = 'http://127.0.0.1:'+port;
@@ -149,7 +150,8 @@ async function verifyBundles(content,base,label) {
     const path = '/'+content.manifestPath;
     const {bytes,etag} = await download(path);
     const manifest = JSON.parse(bytes);
-    assert.equal(manifest.version,preview?'1016':'1015');
+    assert.equal(manifest.version,huntText ? (preview?'1020':'1019') : (preview?'1016':'1015'));
+    assert.equal(manifest.text.version,huntText?'1006':'1004');
     assert.equal(manifest.mpdata.version,preview?'1054':'1053');
     assert.equal(manifest.spdata.version,'1047');
     const paths = new Set();
@@ -467,7 +469,8 @@ async function main() {
         peer:process.argv.includes('--park-peer-fixture')
     });
     if (parkTeams) console.log('Anatomy Park fixture enabled:',process.argv.includes('--park-peer-fixture')?'peer':'synthetic');
-    const content = assets(resolve(__dirname,'../../../pocket-mortys-php-server'),!!preview);
+    if (huntText) assert.ok(events,'Use --hunt-text-preview with --events');
+    const content = assets(resolve(__dirname,'../../../pocket-mortys-php-server'),!!preview,huntText);
     database = await createDatabase(!defaultCapture,{raidSeasons:!!(events && checkOnly)});
     let launching;
     for (const signal of ['SIGINT','SIGTERM']) process.once(signal,async ()=>{
