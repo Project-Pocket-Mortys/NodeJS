@@ -72,7 +72,7 @@ REA 6.8.0 in default WSL identified the Android ARM64 library with SHA-256
 In its disassembly, MPMovingMortysModeButton.SetUp loads EntryCost at
 0x15c2abc and calls Format at 0x15c2aec. CreateModeDecisionData reads
 EntryCost at 0x15c4284. The observed card shows x100 and the confirmation
-uses a coupon icon. These two controls still need client-side investigation.
+uses a coupon icon. The optional layout preview below addresses both controls.
 Do not change the amount charged to match the shortened label.
 
 ### Unity 2.41.0 verification
@@ -94,6 +94,53 @@ Day Care.” The earlier Normal and Pulsing copies were still present.
 | Confirmation | `05ee2d71fc90fc6d0ed36ebc27abb9f3b79bad19a267604d2d483413dfff6144` |
 | Teleport | `cf87a38d2c9e356910d79999fd30b3d478e6fff0ad9af3380b2e821359e76252` |
 | Storage | `016d7a3ef7081dfdb325325527b4cb7438ae41ae1aa7d7fc6e3dca0c3915414a` |
+
+## Optional diagnostic layout preview
+
+The cost controls are inside the base APK. An asset manifest alone cannot
+replace them. This local experiment uses the existing unsigned, localhost
+diagnostic build with SHA-256
+`f9855fda86171a8aa314557f79d3240e1c203e6ba10fb1bc1e9997631b55b7ef`.
+The builder rejects other inputs, including stock or already signed APKs.
+Run from pocket_mortys_nodejs with the existing sibling PHP research
+workspace and an unused output directory under .research.
+
+```bash
+src=../../pocket-mortys-php-server/.research/emulator/research-client/base.apk
+mkdir -p ../.research/hunt-layout
+python3 tools/hunt-layout-preview.py "$src" ../.research/hunt-layout/base.apk
+python3 tools/hunt-layout-preview.py "$src" ../.research/hunt-layout/base.apk --check
+```
+
+Both commands compare every decompressed APK entry. Only the Unity
+resource at assets/bin/Data/d09c893732bb448128bdb7b1bd1107a6 changes.
+ResourceManager maps ui/multiplayer/mpmovingmortys/mpmovingmortyspopup
+to GameObject 42 there. In UnityPy 1.25.0, Training/Cost/Text uses
+RectTransform 140 and Text 269. Its fixed width increases from 60 to 84
+and the font size decreases from 30 to 26. PurchaseBtn/MiscCurrency
+uses RectTransform 135. Its image is hidden for both modes. The amount
+on NumberBacking is centered by changing RectTransform 170 and Text 272.
+The preview does not select an icon dynamically or replace game logic.
+
+On the dedicated API 30 Node emulator, the locally debug-signed preview
+was tested with the original ARM32 split and English text 1006. The
+Easy card showed x1000 with the coin symbol. Hard kept x5 with the
+coupon symbol. The shared confirmation showed 1000 or 5 respectively
+with the appropriate currency balance at the top. Canceling each mode
+left 1,000 coins, five coupons and no pass. This check covers the
+confirmation screens at 1280 by 720. Other resolutions and languages
+remain unverified.
+
+The preview was removed by reinstalling the original diagnostic pair
+in place. The standard Unity preflight still requires that original
+pair. Its hash checks passed and the same account rejoined Mortyland
+with all four owned Mortys. No APK is distributed with this change.
+
+| Local screenshot | SHA-256 |
+| --- | --- |
+| Mode cards | `cffbfc15eb850039b7b4f6c255e014016aad8911cfb3a18f45c92a5474745475` |
+| Easy | `bd8a35cbb1e57dc3306fa7cbf18645883c87397ea40864c043427c0e3f327de0` |
+| Hard | `49bc1ba68da715b4a0ac5ec7db20ed41abf96e979bf8c45a5bc75969b0275c2b` |
 
 ## Reproduce a first encounter in the seller's dimension
 
