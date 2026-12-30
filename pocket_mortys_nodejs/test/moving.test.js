@@ -529,6 +529,56 @@ test('hardcore victory from full health keeps damage across losses and grants on
     assert.equal(events.filter(([name])=>name==='moving-mortys:claimed-reward').length,1);
 });
 
+test('Hard Unleash victory stores a separate Pulsing copy beside an earlier Normal reward',async t=>{
+    fixed(t);
+    const easy=(await buy()).body;
+    await world(easy.update_data.dimension);
+    assert.equal((await start()).status,200);
+    assert.equal((await move('RUN')).status,200);
+    await sql('UPDATE moving_passes SET remaining_hp=1');
+    assert.equal((await start()).status,200);
+    assert.equal((await ready()).status,200);
+    assert.equal((await move()).status,200);
+    const normal=last('battle:turn-result').player_datas.player.rewards[0].owned_morty;
+    assert.equal(normal.variant,'Normal');
+
+    await sql('UPDATE moving_events SET active_start=?,grace_start=?,event_end=?',[now-3600,now-60,now-30]);
+    event_id=randomUUID();
+    await sql('INSERT INTO moving_events SET ?',{event_id,reward_morty_id:normal.morty_id,
+        active_start:now-10,grace_start:now+3600,event_end:now+7200});
+    await world(1);
+    const hard=(await buy(moving.hard.mode_id)).body;
+    await world(hard.update_data.dimension);
+    await level100Starter();
+    // Growth captures randomInt at import time, independently of combat draws.
+    const growth=require('../lib/growth'),initial=growth.initial;
+    t.mock.method(growth,'initial',id=>initial(id,()=>0),{times:1});
+    const attacks=['AttackUnleash','AttackOutburst'].map((attack_id,position)=>{
+        const pp=require('../lib/attack-ap.json')[attack_id];
+        return {attack_id,position,pp,pp_stat:pp};
+    });
+    await sql('UPDATE owned_morties SET attacks_array=? WHERE owned_morty_id=?',[JSON.stringify(attacks),owned_morty_id]);
+    assert.equal((await start()).status,200);
+    for (const outcome of ['CONTINUE','WIN']) {
+        assert.equal((await ready()).status,200);
+        assert.equal((await move('ATTACK','AttackUnleash')).status,200);
+        assert.equal(last('battle:turn-result').outcome,outcome);
+    }
+    const [reward]=last('battle:turn-result').player_datas.player.rewards;
+    const pulsing=reward.owned_morty;
+    assert.deepEqual([reward.added_to_active_deck,reward.owned_morty_limit_reached],[false,false]);
+    assert.deepEqual([pulsing.morty_id,pulsing.variant,pulsing.level],[normal.morty_id,'Pulsing',5]);
+    assert.notEqual(normal.owned_morty_id,pulsing.owned_morty_id);
+    assert.equal((await start()).status,409);
+    const profile=(await post('session/player-details',{session_id})).body;
+    assert.deepEqual([profile.coupons,profile.owned_morties.length],[0,3]);
+    for (const copy of [normal,pulsing])
+        assert.deepEqual(profile.owned_morties.find(m=>m.owned_morty_id===copy.owned_morty_id),copy);
+    assert.deepEqual(profile.decks[0].owned_morty_ids,[owned_morty_id]);
+    assert.equal(events.filter(([key])=>key==='moving-mortys:claimed-reward').length,2);
+    assert.deepEqual(foreign,[]);
+});
+
 test('a finishing turn delayed until teleport rolls back the reward and retries at the next stop',async t=>{
     fixed(t);
     const {update_data} = (await buy()).body;

@@ -31,7 +31,7 @@ The level-8 Bacterium started at 26 HP and retained 13 after retreat and
 dialogue left the starter at zero HP and manual Heal restored 21.
 The third encounter won. Unity showed a level-5 Bacterium sent to Day
 Care and MariaDB recorded one grant. The full-party message appeared
-even with a single starter. Hard victory still needs a Unity playthrough. Run `node --test --test-name-pattern=Jerry test/moving.test.js`.
+even with a single starter. Run `node --test --test-name-pattern=Jerry test/moving.test.js`.
 The local reward screenshot has SHA-256
 `3f2df0a64014f19d0cc8a7ed4e5310a6abff58ff78e2859b6fc70afb15edff66`.
 
@@ -63,6 +63,34 @@ timer expiry in combat remains to be checked. Local screenshot SHA-256
 values for the retry menu and teleport message respectively are
 `171293157998fe1072469249353c2c88847078ddbbb5abf24d53ab69d35fe8e2`
 and `54346a0bcddf5402c7322a262cec226f7d4fc22d6224a5e8af81289ae37d1bc3`.
+
+## Hardcore victory with an earlier Easy reward
+
+On the same isolated account, move the active start to ten seconds
+before the database clock to revisit the first waypoint. Outside combat,
+stage the starter at level 100 using the campaign growth fixture (16 IVs,
+zero EVs, 1,000,000 XP, 232 HP, 127 attack and defence, 117 speed).
+Equip Unleash at 5 AP and Outburst at 12 AP. This skips leveling for
+the test. Leave the original five-coupon pass and opponent untouched.
+
+Unity started at 232 vs 230 HP. After the first Unleash the screen and
+MariaDB agreed on 118 vs 57 HP. The second Unleash won with 118 HP and
+3 AP remaining. The pass reached zero opponent HP and its reward pointed
+to a new level-5 Pulsing Bacterium. The previous Normal Bacterium stayed
+in storage and the starter remained alone in the deck. Unity showed the
+Pulsing animation and Day Care grant but repeated the full-party message.
+Both added_to_active_deck and owned_morty_limit_reached were false.
+No change to storage policy or capacity flags follows from that wording.
+
+Local SHA-256 values for the turn and victory screenshots are
+`615c8be111ce24d1c894c0c0b43a0f7f86b415102a7fa2dd96219d80fb394905`
+and `1242870b2328df2f74c140de27c5ebb17a7f29cd26db4497a224e469123a56c9`.
+
+Run `node --test --test-name-pattern="Hard Unleash" test/moving.test.js`.
+The test shortens the earlier Easy encounter and starts Hard at full HP.
+It fixes opponent IVs at zero and combat draws at midpoint for a two-turn win.
+It checks both reward identities after profile reload, deck membership,
+balances, rejected replay and one private claim notification per event.
 
 ## Recovery at the Healing Center
 
