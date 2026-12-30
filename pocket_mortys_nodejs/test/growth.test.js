@@ -842,6 +842,44 @@ test('a changed trainer receipt rolls back a bot loss and permits a clean retry,
     assert.deepEqual(await credits(),{BattleCompletePvP:1});
 });
 
+test('full attack slots offer Swing at level 14 and preserve partial AP through replacement',async t=>{
+    const attacks=['AttackOutburst','AttackCry','AttackFlail','AttackBelch'].map((attack_id,position)=>({
+        attack_id,position,pp:[10,7,5,12][position],pp_stat:[12,18,10,18][position]
+    }));
+    const f=await campaignBot(t,[1],async()=>{
+        await env.pool.query('UPDATE owned_morties SET ?',[{
+            ...growth.stats('MortyDefault',13,growth.initial('MortyDefault')),level:13,hp:38,
+            xp:2743,xp_lower:2197,xp_upper:2744,attacks_array:JSON.stringify(attacks)
+        }]);
+    });
+    const {session_id,owned_morty_id}=f;
+    const edit=attack_ids=>post('/session/owned_morties/learn-attacks',{session_id,morty_labs:false,
+        owned_morties:[{owned_morty_id,attack_ids}]});
+    const ids=attacks.map(a=>a.attack_id);
+    ids[1]='AttackSwing';
+    await query("UPDATE users SET state='OCCUPIED'");
+    assert.equal((await f.ready()).status,200);
+    assert.equal((await edit(attacks.map(a=>a.attack_id))).status,409);
+    assert.equal((await f.move()).status,200);
+    const win=f.turns().at(-1);
+    assert.equal(win.outcome,'WIN');
+    assert.deepEqual(win.player_datas.player.attacks_to_learn,
+        [{owned_morty_id,attacks_available:[{attack_id:'AttackSwing'}]}]);
+    attacks[0].pp--;
+    assert.deepEqual(await persistedAttacks(),attacks);
+    await query("UPDATE users SET state='OCCUPIED'");
+    const result=await edit(ids);
+    assert.equal(result.status,200);
+    attacks[1]={attack_id:'AttackSwing',position:1,pp:8,pp_stat:8};
+    assert.deepEqual(result.body.owned_morties[0].owned_attacks,attacks);
+    assert.equal((await edit(ids)).status,200);
+    const profile=(await post('/session/player-details',{session_id})).body;
+    assert.equal(profile.owned_morties[0].level,14);
+    assert.deepEqual(profile.owned_morties[0].owned_attacks,attacks);
+    assert.deepEqual(await query('SELECT attack_id,pp FROM morty_attack_ap'),[{attack_id:'AttackCry',pp:7}]);
+    assert.deepEqual(f.foreign,[]);
+});
+
 test('campaign bot disconnect after ready releases the same trainer for a new stream',async t=>{
     const f=await campaignBot(t,[5]);
     const {session_id,bot_id}=f;

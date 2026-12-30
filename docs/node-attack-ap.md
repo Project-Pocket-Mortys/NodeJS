@@ -7,7 +7,7 @@ The [Android 2.41.0 slot trace](https://github.com/Project-Pocket-Mortys/PHP/blo
 ## Operations
 
 * POST /session/owned_morties/learn-attacks takes session_id and owned_morties entries containing owned_morty_id and attack_ids. Retain the first four slots. Null holes keep their positions. All-null entries leave the instance untouched. Response owned_morties contains updated instances. No lab fee is charged. Missing inputs give 400 BAD_REQUEST and unknown sessions give 401 NOT_AUTHENTICATED. Rejected batches return 409 FAILED and roll back together.
-* For the [growth profile](node-growth.md), verified instances require WORLD state and distinct moves. New selections must be available to the current species at its level. An inherited move can stay in its existing slot. New moves start full. Equipped moves use attacks_array. Migration 005 stores unequipped balances against the numeric growth row. Re-equipping preserves spent AP including zero. Evolution retains this row and consuming a donor deletes its balances through cascading foreign keys.
+* For the [growth profile](node-growth.md), verified instances require WORLD or OCCUPIED outside battle and distinct moves. New selections must be available to the current species at its level. An inherited move can stay in its existing slot. New moves start full. Equipped moves use attacks_array. Migration 005 stores unequipped balances against the numeric growth row. Re-equipping preserves spent AP including zero. Evolution retains this row and consuming a donor deletes its balances through cascading foreign keys.
 * POST /session/battle/move on verified wild and bot attacks checks the active identity and compares live slots with the locked database row. One AP is spent per executed attack. On victory the debit, XP and EVs commit together. The private battle:turn-result attacker_morty_datas carries the remaining pp. AttackStruggle requires all slots at zero and returns no slot change. This covers AP handling only. See [wild combat](node-wild.md) for damage, recoil and enemy AP. PvP and other modes still need verification.
 * POST /session/heal restores equipped AP and HP for the active deck only. It leaves unequipped balances intact. Active battles block healing and attack edits.
 * Legacy edits preserve current AP by attack ID across sparse slot changes, including zero. Moves without history start at two AP capped at the Android maximum. Default wild battles spend saved AP even without growth records. Other legacy battle modes retain their earlier AP behavior. No old attack rows are rewritten on startup.
@@ -47,7 +47,7 @@ npm ci --ignore-scripts
 node --test test/shop.test.js test/evolution.test.js test/growth.test.js
 ```
 
-The disposable fixtures exercise database rollback, sparse edits, a three-turn wild victory, bot victory, foreign ownership, stale AP, exhaustion, healing and reload. They inspect private SSE callbacks. Android UI playback and network reconnection remain open. A repeated nonterminal request after the first commit is indistinguishable from a new attack without a verified turn identifier. The live battle is still process-local.
+The disposable fixtures exercise database rollback, sparse edits, a three-turn wild victory, bot victory, foreign ownership, stale AP, exhaustion, healing and reload. They inspect private SSE callbacks. The full-slot level-up check below covers Android playback and cold login. Sparse slot editing still needs device verification. A repeated nonterminal request after the first commit is indistinguishable from a new attack without a verified turn identifier. The live battle is still process-local.
 
 On an isolated Android client, start at level 5, win enough XP to unlock AttackCry, then place it in slot two and AttackOutburst in slot four. Check the gaps and AP after a reload, swap Outburst out and back, then heal. Confirm an exhausted attack stays at zero until restored and a second account receives no private turn result.
 
@@ -80,7 +80,7 @@ The learn-attacks response includes a wallet and the changed Mortys. Under excha
 
 With isolated raids enabled, edits return the active event permit count, including zero, using the same lookup as player details. On expiry the saved account balance becomes visible again. The edit does not grant or spend permits. These projection rules keep the replacement server consistent across requests.
 
-Run `node --test --test-name-pattern="attack edit snapshots" test/raid.test.js test/trading.test.js` from the server directory. The [Android check](node-android-bootstrap.md) with `--events --trading` resubmits both trainers' existing slots before settling a trade. It compares the private balances and full returned members against the pre-edit profiles. The same check later reconnects after an evolved Morty levels up and equips AttackFixerUpper. Rendering in the Unity attack editor still needs verification.
+Run `node --test --test-name-pattern="attack edit snapshots" test/raid.test.js test/trading.test.js` from the server directory. The [Android check](node-android-bootstrap.md) with `--events --trading` resubmits both trainers' existing slots before settling a trade. It compares the private balances and full returned members against the pre-edit profiles. The same check later reconnects after an evolved Morty levels up and equips AttackFixerUpper. The level-up editor is verified below. The evolution scenario still needs Unity editor verification.
 
 ### Full healing and trade reservations
 
@@ -168,3 +168,42 @@ The restart test interrupts one batch after commit, signs in again and
 checks the starter's new position and the evolved fighter's exhausted
 Slam. The Android transport check above counts the successful edits
 around the rejected recovery request and verifies the restored balance.
+
+### Level-up replacement with four occupied attack slots
+
+Android 2.41.0 (602) submits the choice while the player is still in the
+post-battle UI. With a verified starter, the old WORLD-only check returned
+409 even after the bot battle ended. Unity said the Morty forgot Cry,
+then MortyPad Stats and the saved row still showed Cry. Allow OCCUPIED
+alongside WORLD for verified attack edits. Keep the live battle and
+event reservation checks, ownership and level eligibility checks in place.
+The victory still offers the new move without changing any slot itself.
+
+In the isolated campaign fixture, stage a verified level-13 MortyDefault
+at 2,743 XP, one point short of level 14. Set the four moves to Outburst
+10/12, Cry 7/18, Flail 5/10 and Belch 12/18. Use the test session to start
+a level-1 trainer via /session/battle-bot in Plumbubo Prime 51b. In Unity
+use Outburst to win, then choose Cry when the Learn Move screen offers Swing.
+
+Run `node --test --test-name-pattern="full attack slots" test/growth.test.js`.
+The test uses one opponent. It rejects a live edit, checks the private
+unlock, submits the level-up choice twice, verifies the profile and checks
+the remembered balance for Cry.
+
+In the second Android run, the campaign bot had two opponents. Three
+Outbursts including one miss left 7/12 AP. The starter reached level 14
+at 2,744 XP with 36/41 HP. MariaDB showed OCCUPIED on the choice screen.
+After advancing past ?Morty learned Swing?, learn-attacks returned 200.
+The second slot held Swing at 8/8 and morty_attack_ap remembered Cry at
+7 AP. MortyPad Stats after cold login showed Outburst 7/12, Swing 8/8,
+Flail 5/10 and Belch 12/18. The wallet stayed at 33,000 coins and 144 coupons.
+
+| Check | Local PNG SHA-256 |
+| --- | --- |
+| Initial AP | `01e5485a83fae510edf954fb26902bf2f6ca0708a28b1416677150aae05d4257` |
+| Original offer | `09623cef2b686b9ff11b445a3e42b49f0b49d5e0cbfc9cdee97edaf46652971e` |
+| Cry after 409 | `ac1a8522c28235f6fc0645782b935a867227b96d0fbda678070b3694a5fd5a51` |
+| Level 14 | `81c3ecbdb0dbd879ed8083e6b042682034ee04b18f6a11df896bfdabb9b6eaa6` |
+| Offer after fix | `df522975e469846099e8537663d43c88af04152e98d537e8dfb93f0f55439e8e` |
+| Choice | `53b953c32e15c5e77d240fc7fc0e5a4eb193101a246486a03f5c43e90f39e97f` |
+| Cold login | `9bebc7d54330e1ebf8fad7fe3fd40b8b749ef584297f6ba4712081fae6b81f91` |

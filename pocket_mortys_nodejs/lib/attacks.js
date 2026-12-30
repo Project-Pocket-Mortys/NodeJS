@@ -150,7 +150,8 @@ function installAttacks(app,pool,battles,project,{raid,trading}) {
             const verified = growth.enabled() && await growth.read(db,row);
             let attacks;
             if (verified) {
-                check(user.state === 'WORLD');
+                // Unity submits the level-up choice before leaving the battle UI.
+                check(user.state === 'WORLD' || user.state === 'OCCUPIED');
                 attacks = await editVerified(db,row,ids);
             } else {
                 if (!growth.enabled()) await growth.requireLegacy(db,[row]);
