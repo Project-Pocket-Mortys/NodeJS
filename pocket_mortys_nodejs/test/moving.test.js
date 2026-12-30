@@ -1563,3 +1563,40 @@ test('first waypoint and join-room skip ambiguous and disconnected room IDs',asy
     assert.equal((await join()).status,400);
     assert.equal((await start()).status,200);
 });
+
+for (const mode of [moving.easy,moving.hard]) test('Jerry menu admits one pass while occupied '+mode.mode_id,async ()=>{
+    const state=state=>post('session/state',{session_id,state});
+    assert.equal((await state('BATTLE')).status,200);
+    assert.equal((await buy(mode.mode_id)).status,409);
+    assert.equal((await state('OCCUPIED')).status,200);
+    await world(2);
+    assert.equal((await buy(mode.mode_id)).status,409);
+    await world(1);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:1000,coupons:5}]);
+    const paid=await buy(mode.mode_id);
+    assert.equal(paid.status,200);
+    assert.equal((await buy(mode.mode_id)).body.shard_id,paid.body.shard_id);
+    assert.deepEqual(await sql('SELECT state,coins,coupons FROM users'),
+        [{state:'OCCUPIED',coins:mode===moving.easy?0:1000,coupons:mode===moving.hard?0:5}]);
+    assert.equal((await list({session_id})).body.update_data.shard_id,paid.body.shard_id);
+});
+
+test('Jerry menu supplies the first stop once and the next real jump still reaches the stream',{timeout:15000},async t=>{
+    const live=await stream(t,session_id);
+    await live.wait('moving-mortys:active');
+    assert.equal((await post('session/state',{session_id,state:'OCCUPIED'})).status,200);
+    const paid=(await buy()).body;
+    assert.ok(paid.update_data);
+    await sql('UPDATE moving_events SET grace_start=?',[now]);
+    await live.wait('moving-mortys:grace');
+    assert.equal((await post('session/state',{session_id,state:'WORLD'})).status,200);
+    await sql('UPDATE moving_events SET active_start=active_start-600');
+    const next=(await list({session_id})).body.update_data;
+    assert.notEqual(next.dimension,paid.update_data.dimension);
+    await live.wait('moving-mortys:post-teleport');
+    assert.deepEqual(live.messages.filter(([name])=>name.includes('teleport')),
+        ['pre-teleport','teleport','post-teleport'].map(kind=>['moving-mortys:'+kind,next]));
+    await live.close();
+    const fresh=await stream(t,session_id);
+    assert.deepEqual(await fresh.wait('moving-mortys:post-teleport'),next);
+});

@@ -98,7 +98,8 @@ async function purchase(db,user,body,busy,actions) {
     if (!pass) {
         if (now>=event.grace_start) fail('EVENT_INACTIVE');
         if (await room(db,user)!==1) fail('NOT_IN_CORRECT_DIMENSION');
-        if (user.state!=='WORLD' || busy(user.player_id)) fail('UNKNOWN');
+        // Unity 2.41.0 reports OCCUPIED while Jerry's tracker menu is open.
+        if (!['WORLD','OCCUPIED'].includes(user.state) || busy(user.player_id)) fail('UNKNOWN');
         const encounters = await require('./encounter-windows').recent(db,user.player_id);
         if (encounters.some(row=>row.owner!==user.id || !row.expired)) fail('PLAYER_ALREADY_IN_EVENT');
         const team = await admissionParty(db,user);
@@ -327,6 +328,10 @@ async function currentFrames(db,user,event,update) {
         (row.upcoming ? iso(row.upcoming) : null)===update.next_event_active;
 }
 
+// The purchase callback creates the node. Replaying post-teleport on the
+// same stream flips the new node's battleEnabled flag off (ARM64 0x1619ae0).
+// Bind only this first stop to the current stream, never to a later login.
+const menuStops = new WeakMap();
 function subscribe(pool,user,send,drain,claimRevision) {
     if (!enabled()) return ()=>{};
     let closed = false,timer,old,previous;
@@ -357,9 +362,11 @@ function subscribe(pool,user,send,drain,claimRevision) {
                 emit(event.phase.toLowerCase(),event);
                 if (event.maintenance || old?.maintenance) emit('maintenance',event);
             }
-            if (teleport) {
+            const menuStop=menuStops.get(send);
+            if (teleport && !sameStop(update,menuStop)) {
                 for (const part of ['pre-teleport','teleport','post-teleport']) emit(part,update);
             }
+            if (update && menuStop) menuStops.delete(send);
             old = event;
             previous = event?.maintenance ? null : update;
         } catch (err) { if (!closed) console.error('Moving stream',err.code ?? err.name); }
@@ -403,7 +410,19 @@ function install(app,pool,start,busy) {
                         saved.mode_id===newPass.mode_id && saved.currency===newPass.currency && saved.cost===newPass.cost &&
                         saved.variant===newPass.variant && saved.reward_morty_id===newPass.reward_morty_id;
                 };
-                await challenges.commit(db,user,actions,beforeCommit,newPass ? verify : undefined);
+                let prepare=beforeCommit;
+                if (newPass && user.state==='OCCUPIED') {
+                    const stream=require('./world').activeSseConnections.get(player);
+                    if (stream?.sseSend && stream.sessionHex===session.replaceAll('-','')) {
+                        prepare=async ()=>{
+                            await beforeCommit();
+                            // Mark before COMMIT makes the row visible to the poller.
+                            // A rollback leaves no pass matching this random shard.
+                            menuStops.set(stream.sseSend,payload.update_data);
+                        };
+                    }
+                }
+                await challenges.commit(db,user,actions,prepare,newPass ? verify : undefined);
                 return res.json(await refreshResponse(db ?? pool,user.id,payload,list));
             } catch (err) {
                 if (db) {

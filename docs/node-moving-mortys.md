@@ -2,6 +2,40 @@
 
 Use migrations 001 through 011 on a disposable database with PM_NODE_GROWTH=campaign-v1 and PM_NODE_MOVING=hunt-v1. Both new and older trainers can enter. PM_NODE_CHALLENGES=rotate-v1 optionally counts pass payments. No event is installed by default.
 
+## Android 2.41.0 Unity playthrough on December 30
+
+Walk down and right from Mortyland's portal to Jerry by the sign.
+Unity enters OCCUPIED during the tracker dialogue. Requiring WORLD
+rejected Hard with HTTP 409 even with five coupons. Both states now
+allow purchases in world 1 while preserving battle and payment checks.
+Easy appeared as x100 on the card. Confirmation showed 1000 beside a
+coupon icon with the coin balance above. The approved Easy charge took
+1,000 coins and left five coupons. The label discrepancy remains open.
+Unity displayed 10% and 100% chances and a five-coupon Hard confirmation.
+
+The first Easy purchase showed a tracker and highlighted map areas.
+At (44,87) Rick gave the too-late dialogue with over 40 active minutes
+left. No battle request reached Node. Restarting allowed the same pass
+to start a Shiny battle. In the REA 6.8.0 ARM64 analysis, the node starts
+enabled at 0x1619c6c, subscribes at 0x1619548, toggles its flag at
+0x1619ae0 and checks it before requesting battle at 0x1619af0.
+The purchase callback already installs the stop. Node now skips the
+duplicate teleport sequence on the buying stream for that menu purchase
+only. Reconnect and actual jumps retain their notifications.
+
+On a second fixture event after this change, Unity bought Easy, entered
+Plumbubo Prime 51b through the portal and started combat at (25,61)
+without restarting. This cross-world run leaves same-world retesting open.
+The level-8 Bacterium started at 26 HP and retained 13 after retreat and
+6 after defeat. In-battle Serum worked. Surgeon Rick's automatic recovery
+dialogue left the starter at zero HP and manual Heal restored 21.
+The third encounter won. Unity showed a level-5 Bacterium sent to Day
+Care and MariaDB recorded one grant. The full-party message appeared
+even with a single starter. Hard combat and a live mid-battle jump
+remain unverified. Run `node --test --test-name-pattern=Jerry test/moving.test.js`.
+The local reward screenshot has SHA-256
+`3f2df0a64014f19d0cc8a7ed4e5310a6abff58ff78e2859b6fc70afb15edff66`.
+
 ## Default server compatibility
 
 With hunt-v1 disabled, POST /moving-mortys/events/list reads the legacy events table. A calendar read previously sent moving-mortys:claimed-reward to the supplied player ID even with an empty calendar. That message clears the hunt on Android. Calendar reads now send no reward frames. The [winning turn contract](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/moving-mortys.md) still applies in hunt-v1.
