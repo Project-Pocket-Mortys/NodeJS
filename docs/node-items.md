@@ -66,7 +66,7 @@ From pocket_mortys_nodejs with Node 24, Docker and dependencies installed, run
 node --test test/shop.test.js test/evolution.test.js test/growth.test.js test/wild.test.js test/effects.test.js test/items.test.js
 ```
 
-The tests cover rollback, concurrent final stock, sparse attacks, malformed AP, half rounding, no-effect rejection, cure before retaliation, damage-item victory and reserve revival followed by a switch. Remaining Android checks include switch selection after revival and the order of cure and retaliation animations. Original multiplayer item rounding and rejection policies remain unverified.
+The tests cover rollback, concurrent final stock, sparse attacks, malformed AP, half rounding, no-effect rejection, cure before retaliation, damage-item victory and reserve revival followed by a switch. The order of cure and retaliation animations still needs Android verification. Original multiplayer item rounding and rejection policies remain unverified.
 
 See [Mega Seed evidence and reward tests](node-mega-seeds.md) for the remaining stat and level items.
 
@@ -142,3 +142,30 @@ turn result, rejection without a second turn and profile persistence after Run.
 | Attack menu | `dd8af0839a20288e2ee3f2418e997d7e21d780321605d3a80b134cdacb1c4431` |
 | After Run | `bf796e8f070ccf7434bd3de5236c76d3a4193d72261e74247d7adce61dbd1fcc` |
 | Remaining stock | `dd43c9e50f00cf3126b6550559e4e7a3ad0e5959ba00ccc27be8a7cb6a0d72ba` |
+
+### Android 2.41.0 (602) reserve revival and forced switch
+
+Start a disposable wild encounter via the isolated battle-wild-morty endpoint
+with a level-100 starter at 236/236 HP, level-5 Bacterium Morty at 0/20 HP
+and ten Halzingers. In Android choose Item ? Halzinger ? Bacterium Morty.
+After Birdosaur Morty retaliated, Switch showed the starter at 138/236 and
+Bacterium at 10/20. MariaDB showed nine Halzingers. Switch to Bacterium.
+In this run the next hit knocked it out. Android required a replacement.
+Switch back to the starter, confirm 138 HP and Run. MariaDB retained
+138 and 0 HP respectively, nine Halzingers and WORLD state. Damage varies.
+
+Run `node --test --test-name-pattern="revive a fainted reserve" test/wild.test.js`.
+The tests cover a captured reserve and a legacy reserve with low defence to
+force the second knockout. The Node switch request uses the outgoing
+`owned_morty_id` and the incoming ID as `move_id`. Sending the incoming
+ID in both fields returns 409. A corrected forced switch produces one
+SWITCH action without another hit. The HTTP fixture starts with one item
+to check that the private turn event includes the empty stack.
+
+| Check | Local PNG SHA-256 |
+| --- | --- |
+| Target | `001049d02b3ec08bb3e92b62e6556ce52a2a4aeeec158dc6edcf1ff3b2ef34cd` |
+| Revived reserve | `0733b5f5e102379b94818de80a78b9ed8c9126158083f6dad3c53d90ddcf9d57` |
+| Knockout | `abab5c2494d9c3cff2067420df76318aed7f33877c558b3aa288ff87b6006bac` |
+| Replacement prompt | `4f03a18b57305f2984560a6dd12f5e3ee7982cbf29ba284c6f9e685493b24c80` |
+| Starter restored to active slot | `c1449d181258d0b956294db840062f3473eac2e47569a8b44d6d4cc4f2eb640a` |

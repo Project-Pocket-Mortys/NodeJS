@@ -469,13 +469,18 @@ test('battle-only damage item commits victory once with no retaliation and no tr
     assert.equal(win.player_datas.player.player_xp_datas,undefined);
     assert.equal((await f.move({move_id:'ItemMrMeeseek'})).status,404);
 });
-test('revive a fainted reserve during a battle and switch to its updated snapshot',async t => {
+for (const legacy of [false,true]) test('revive a fainted reserve and switch to it with '+(legacy?'a forced knockout':'verified growth'),async t => {
     const f = await encounter(t);
     await f.roll(0);
     await f.ready();
     await f.move();
     const [reserve] = await query("SELECT * FROM owned_morties WHERE morty_id='MortyScruffy'");
     await query('UPDATE decks SET owned_morty_ids=?',[JSON.stringify([f.owned_morty_id,reserve.owned_morty_id])]);
+    // Legacy reserve with low defence to force a knockout on the switch.
+    if (legacy) {
+        await query('DELETE FROM morty_growth WHERE owned_row_id=?',[reserve.id]);
+        await query('UPDATE owned_morties SET defence_stat=1 WHERE id=?',[reserve.id]);
+    }
     await query('UPDATE owned_morties SET hp=0 WHERE id=?',[reserve.id]);
     await query("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemHalzinger',1)",[f.player_id]);
     const wild_morty_id = randomUUID();
@@ -492,9 +497,27 @@ test('revive a fainted reserve during a battle and switch to its updated snapsho
     const revived = f.turns().at(-1).turn_datas[0].attacker_morty_datas[0];
     assert.equal(revived.hp,Math.floor(reserve.hp_stat/2));
     assert.equal(revived.owned_morty_id,reserve.owned_morty_id);
+    const hp=async id=>(await query('SELECT hp FROM owned_morties WHERE owned_morty_id=?',[id]))[0].hp;
+    const leadHp=await hp(f.owned_morty_id);
+    assert.equal(await hp(reserve.owned_morty_id),revived.hp);
+    assert.equal(f.turns().at(-1).player_datas.player.owned_items.find(i=>i.item_id==='ItemHalzinger').quantity,0);
     await f.ready({battle_id});
     assert.equal((await f.move({battle_id,type:'SWITCH',move_id:reserve.owned_morty_id})).status,200);
     assert.equal(f.turns().at(-1).turn_datas[0].attacker_morty_datas[0].hp,revived.hp);
+    if (!legacy) return;
+    assert.equal(f.turns().at(-1).outcome,'FORCE_SWITCH');
+    assert.equal(await hp(reserve.owned_morty_id),0);
+    await f.ready({battle_id});
+    const back={battle_id,type:'SWITCH',move_id:f.owned_morty_id};
+    assert.equal((await f.move(back)).status,409);
+    assert.equal((await f.move({...back,owned_morty_id:reserve.owned_morty_id})).status,200);
+    assert.deepEqual(f.turns().at(-1).turn_datas.map(row=>row.type),['SWITCH']);
+    assert.equal(f.turns().at(-1).player_datas.player.active_owned_morty,f.owned_morty_id);
+    await f.ready({battle_id});
+    assert.equal((await f.move({battle_id,type:'RUN'})).status,200);
+    assert.equal(await hp(f.owned_morty_id),leadHp);
+    assert.equal(await hp(reserve.owned_morty_id),0);
+    assert.deepEqual(await query("SELECT quantity FROM owned_items WHERE player_id=? AND item_id='ItemHalzinger'",[f.player_id]),[{quantity:0}]);
 });
 
 test('wild partial AP refill survives retreat and an empty-stack retry',async t=>{
