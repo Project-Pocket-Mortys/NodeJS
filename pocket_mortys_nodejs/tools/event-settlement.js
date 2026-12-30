@@ -389,11 +389,19 @@ async function verifyPitPayments(pool,call,read,reconnect,event,saved,peer) {
 // Close the completed easy hunt and spend only coupons already in the settled profile.
 async function verifyHardcorePass(pool,call,read,reconnect,previous,saved,player_id,huntRoot) {
     const now = Math.floor(await clock(pool)/1000);
-    const next = {event_id:require('node:crypto').randomUUID(),player_id};
+    const calendar = require('./hunt-calendar');
+    const config = {start:new Date(now*1000).toISOString().replace('.000Z','Z'),
+        activeMinutes:60,graceMinutes:60,intervalMinutes:120,count:2,rewards:[huntRoot,'MortyBaby']};
+    const [current,upcoming] = calendar.plan(config);
+    const next = {event_id:current.event_id,player_id};
     assert.equal((await read('moving-mortys:active')).event_id,previous.event_id);
     await pool.execute('UPDATE moving_events SET grace_start=?,event_end=? WHERE event_id=?',[now,now,previous.event_id]);
-    await pool.query('INSERT INTO moving_events SET ?',{event_id:next.event_id,reward_morty_id:huntRoot,
-        active_start:now,grace_start:now+3600,event_end:now+7200});
+    assert.deepEqual(await calendar.install(pool,config),{inserted:2,unchanged:0});
+    assert.deepEqual(await calendar.install(pool,config),{inserted:0,unchanged:2});
+    const listing = await call('moving-mortys/events/list',{player_id});
+    assert.equal(listing.next_event_active,new Date(upcoming.active_start*1000).toISOString());
+    assert.equal(listing.update_data,null);
+    console.log('Verified repeatable Moving Mortys calendar and next event after victory');
     assert.equal((await read('moving-mortys:end')).event_id,previous.event_id);
     const event = await read('moving-mortys:active');
     assert.equal(event.event_id,next.event_id);

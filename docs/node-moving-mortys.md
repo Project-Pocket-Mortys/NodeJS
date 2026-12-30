@@ -25,6 +25,53 @@ This is a replacement convention pending Android display verification.
 
 Run `node --test test/moving-calendar.test.js test/moving.test.js test/moving-restart.test.js` from pocket_mortys_nodejs. The default fixture checks repeated calendar reads against an open SSE connection, active and upcoming events and pass lookup without campaign migrations. The campaign tests check the separate winning notification, stored damage and recovery after interruption.
 
+## Schedule a rotation on an isolated server
+
+From `pocket_mortys_nodejs`, save a JSON file such as `calendar.json`
+outside tracked source. This example schedules four weekly events, alternating
+between two featured species. Each opens for 24 hours followed by one hour
+of grace. These example dates and rewards are operator choices.
+
+```json
+{
+  "start": "2027-01-01T00:00:00Z",
+  "activeMinutes": 1440,
+  "graceMinutes": 60,
+  "intervalMinutes": 10080,
+  "count": 4,
+  "rewards": ["MortyBacterium", "MortyBaby"]
+}
+```
+
+Preview offline with `node tools/hunt-calendar.js calendar.json`.
+Check the UTC start, reward, grace boundary and end in each row. The output
+uses Unix seconds. Interval measures start to start and must include grace.
+An event may start exactly when the prior event ends. Count is limited to
+1 through 1,000 events per plan. Rewards use the same species and attack
+checks as pass purchase. This does not change encounter rates or room gates.
+
+For the isolated MariaDB instance with migration 011, set
+`PM_HUNT_DB_PORT`, `PM_HUNT_DB_NAME`, `PM_HUNT_DB_USER` and
+`PM_HUNT_DB_PASSWORD` in the current process environment. The tool uses
+127.0.0.1 and does not load the game server's .env. Run
+`node tools/hunt-calendar.js calendar.json --apply` to insert the schedule.
+Use the server switches above to expose it. The server reads upcoming
+events from MariaDB without a recurring job or a restart.
+
+The ID is derived from the UTC start. Increase count to extend a schedule.
+An identical replay leaves maintenance, existing passes and grants intact.
+Conflicting dates, IDs or rewards abort the entire insertion. The tool
+never edits or removes an existing row. If a commit reply is lost, rerun
+the identical plan and inspect the inserted and unchanged counts. Manually
+inserted events with different IDs count as conflicts even if dates match.
+
+Run `node --test test/hunt-calendar.test.js test/moving.test.js` to check
+preview, concurrent writers, rollback, grace, old pass rejection, reward
+retention and the next paid encounter. The Android shell check with
+`--check --events` also installs the follow-up calendar twice after a win,
+checks the upcoming date and verifies private hard-mode entry and reconnect.
+No schedule is installed by default.
+
 ## Isolated hunt schedule
 
 This SQL starts a local event immediately, opens grace after an hour and ends after two hours. All times are UTC Unix seconds. Supply unique IDs and avoid overlapping windows.

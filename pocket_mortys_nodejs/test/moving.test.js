@@ -1381,3 +1381,55 @@ test('delayed '+mode.currency+' hunt '+stage+' follows later shop debits',async 
     assert.equal(calendar.body.update_data.shard_id,shard_id);
     for (const key of ['coins','coupons']) assert.ok(!Object.hasOwn(calendar.body,key));
 });
+
+test('scheduled hunt rollover preserves a won Morty and charges only the new pass',async t=>{
+    const calendar=require('../tools/hunt-calendar');
+    const config={start:new Date((now-30)*1000).toISOString().replace('.000Z','Z'),
+        activeMinutes:60,graceMinutes:60,intervalMinutes:120,count:2,rewards:['MortyBacterium','MortyBaby']};
+    await sql('DELETE FROM moving_events');
+    await calendar.install(env.pool,config);
+    const [first,second]=calendar.plan(config);
+    event_id=first.event_id;
+    fixed(t);
+    const paid=(await buy()).body;
+    await world(paid.update_data.dimension);
+    assert.equal((await start()).status,200);
+    assert.equal((await move('RUN')).status,200);
+    await sql('UPDATE moving_passes SET remaining_hp=1');
+    assert.equal((await start()).status,200);
+    assert.equal((await ready()).status,200);
+    assert.equal((await move()).status,200);
+    const won=last('battle:turn-result').player_datas.player.rewards[0].owned_morty;
+    const stored=await sql('SELECT * FROM moving_passes');
+    assert.equal(won.morty_id,first.reward_morty_id);
+    assert.deepEqual(await calendar.install(env.pool,config),{inserted:0,unchanged:2});
+    await world(1);
+    // Advance a single MariaDB connection across both boundaries without
+    // editing the calendar or changing the host clock.
+    const db=await env.pool.getConnection();
+    t.mock.method(env.pool,'getConnection',async ()=>db);
+    t.mock.method(db,'release',()=>{});
+    try {
+        await db.query('SET timestamp=?',[first.grace_start]);
+        const grace=(await list({session_id})).body;
+        assert.equal(grace.event_data[0].phase,'GRACE');
+        assert.equal(grace.update_data.has_claimed_reward,true);
+        assert.equal(grace.next_event_active,new Date(second.active_start*1000).toISOString());
+        await db.query('SET timestamp=?',[second.active_start]);
+        const current=(await list({session_id})).body;
+        assert.equal(current.event_data[0].reward_morty_id,second.reward_morty_id);
+        assert.equal(current.update_data,null);
+        assert.equal((await buy()).body.error.code,'EVENT_INACTIVE');
+        event_id=second.event_id;
+        const next=await buy(moving.hard.mode_id);
+        assert.equal(next.status,200);
+        assert.notEqual(next.body.shard_id,paid.shard_id);
+        assert.deepEqual(await buy(moving.hard.mode_id),next);
+        assert.deepEqual(await sql('SELECT * FROM moving_passes WHERE event_id=?',[first.event_id]),stored);
+        const profile=(await post('session/player-details',{session_id})).body;
+        assert.deepEqual([profile.coins,profile.coupons],[0,0]);
+        assert.deepEqual(profile.owned_morties.filter(m=>m.morty_id===first.reward_morty_id),[won]);
+        assert.equal(events.filter(([key])=>key==='moving-mortys:claimed-reward').length,1);
+        assert.deepEqual(foreign,[]);
+    } finally { db.destroy(); }
+});

@@ -69,6 +69,13 @@ function needsUnlockedStop(user,update) {
         !(user.level>=require('./dimensions').minimumLevel(String(update.dimension)));
 }
 
+function validateReward(id) {
+    const species = require('./growth.json')[id];
+    if (!species?.learnset?.some(a=>a.level<=4) || !Object.hasOwn(require('./single-hits.json').species,id) ||
+        !species.learnset.every(a=>require('./attack-ap.json')[a.attack_id])) fail('EVENT_MAINTENANCE');
+    generate(id,'Normal',5,growth.initial(id));
+}
+
 async function purchase(db,user,body,busy,actions) {
     // Match battle admission before taking payment, including on older saves.
     await trainerEnrolled(db,user);
@@ -87,10 +94,7 @@ async function purchase(db,user,body,busy,actions) {
         const team = await admissionParty(db,user);
         await validateFighter(db,team.find(m=>m.hp>0));
         const id = event.reward_morty_id;
-        const species = require('./growth.json')[id];
-        if (!species?.learnset?.some(a=>a.level<=4) || !Object.hasOwn(require('./single-hits.json').species,id) ||
-            !species.learnset.every(a=>require('./attack-ap.json')[a.attack_id])) fail('EVENT_MAINTENANCE');
-        generate(id,'Normal',5,growth.initial(id));
+        validateReward(id);
         const {currency,cost_of_entry:cost,mode_id} = mode;
         const [paid] = await db.execute('UPDATE users SET '+currency+'='+currency+'-? WHERE id=? AND '+currency+'>=?',
             [cost,user.id,cost]);
@@ -379,4 +383,4 @@ function install(app,pool,start,busy) {
         });
     }
 }
-module.exports = {correctedStop,stopKey,currentStop,currentClaim,stillHere,subscribe,install,enabled,state,admit,receipt,validate,save,variant,easy,hard,cycle};
+module.exports = {validateReward,correctedStop,stopKey,currentStop,currentClaim,stillHere,subscribe,install,enabled,state,admit,receipt,validate,save,variant,easy,hard,cycle};
