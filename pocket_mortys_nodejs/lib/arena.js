@@ -217,10 +217,11 @@ function rewardBrackets(catalog) {
 }
 
 function scores(event,now,rows,user,catalog) {
+    // Android iterates every leaderboard team, including missing previews.
     const results = rows.map((row,index)=>({event_id:event.event_id,player_id:row.player_id,is_player:row.user_id===user.id,
         rank_id:row.final_rank ?? index+1,reward_rank:row.final_rank ?? index+1,index:(row.final_rank ?? index+1)-1,shard_id:1,username:row.username ?? '',
         avatar:row.player_avatar_id ?? 'AvatarRickDefault',level:row.level,score:row.score,streak:row.streak,
-        team:decode(row.team),last_battle_time:iso(row.last_battle_at),current_time:iso(now)}));
+        team:decode(row.team) ?? [],last_battle_time:iso(row.last_battle_at),current_time:iso(now)}));
     const mine = results.find(r=>r.is_player);
     check(mine,'ARENA_UNREGISTERED_PLAYER_ERROR',404);
     const [band] = tier(catalog,mine.rank_id);

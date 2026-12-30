@@ -1292,6 +1292,53 @@ test('postponed settlement cannot strand a lost worker match across seasons',asy
     assert.equal((await move()).status,200);
 });
 
+test('ranked Pit entries with missing team previews return an empty list without changing the save',async ()=>{
+    await energy();
+    const team=[{id:'MortyDefault',variant:'Normal'}];
+    for (const [raw,expected] of [[null,[]],['null',[]],['[]',[]],[JSON.stringify(team),team]]) {
+        await sql('UPDATE pit_players SET score=35,achieved_at=?,streak=2,team=?',[now,raw]);
+        const board=await post('/arena/scores/list');
+        assert.equal(board.status,200);
+        const [row]=board.body.results;
+        assert.deepEqual([row.score,row.streak,row.rank_id],[35,2,1]);
+        assert.deepEqual(row.team,expected);
+        assert.deepEqual(await sql('SELECT CAST(team AS CHAR) AS team FROM pit_players'),[{team:raw}]);
+    }
+});
+
+for (const useEnergy of [true,false]) test('rejected Pit attack keeps one entry charge on timeout, energy '+useEnergy,async t=>{
+    await energy();
+    await sql('UPDATE pit_players SET score=35,achieved_at=?,streak=2,energy=?,due=?',
+        [now,useEnergy?5:0,useEnergy?null:now+1800000]);
+    assert.equal((await enter(useEnergy)).status,200);
+    const battle=env.battles.get(last('battle:start').battle_id);
+    const schedule=globalThis.setTimeout;
+    let expire;
+    t.mock.method(globalThis,'setTimeout',(callback,delay,...args)=>{
+        if (callback.name==='expireCampaignBattle' && args[0]===battle) expire=()=>callback(...args);
+        return schedule(callback,delay,...args);
+    });
+    assert.equal((await ready()).status,200);
+    const {deadline,timeoutId}=battle;
+    await sql('UPDATE owned_morties SET hp=hp-1');
+    const party=()=>sql('SELECT hp,attacks_array FROM owned_morties');
+    const before=await party();
+    assert.equal((await move('ATTACK','AttackOutburst')).status,409);
+    assert.equal(battle.deadline,deadline);
+    assert.equal(battle.timeoutId,timeoutId);
+    assert.equal(last('battle:turn-result'),undefined);
+    battle.deadline=Date.now()-1;
+    await expire();
+    await expire();
+    assert.equal((await move()).status,404);
+    assert.deepEqual(events.filter(([n])=>n==='battle:turn-result').map(([,m])=>m.outcome),['ABANDONED']);
+    assert.deepEqual(await sql('SELECT payment FROM pit_matches'),[{payment:useEnergy?'ENERGY':'COUPONS'}]);
+    assert.equal(await energy(),useEnergy?4:0);
+    assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:useEnergy?3:1}]);
+    assert.deepEqual(await party(),before);
+    assert.deepEqual(foreign,[]);
+});
+
 test('changed party retreat before ready settles the Fight Pit penalty exactly once',async()=>{
     await energy();
     await sql('UPDATE pit_players SET score=35');

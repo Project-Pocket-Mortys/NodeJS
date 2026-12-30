@@ -526,3 +526,51 @@ still returns FAILED and rolls back settlement.
 | Full stack | `83f0975f80c63e14e471c1745468482f249cc291d5ae25d1c0290f13fe64bc9a` |
 | After revival | `7bcfaeb079cccb2cbfd615fc15eb89a6a03870ce4fdb78df9f166c165cb886ab` |
 | Payout | `fe1c48bfc273a755e628b009e5b6abeb26f269d78381cc81e8433d0480e5ef14` |
+
+## Missing team previews and a rejected attack on Android
+
+On the isolated server, stage a ranked player with 35 trophies, streak
+two and a non-null achieved_at. Leave team and last_battle_at SQL NULL.
+This synthetic row exercises the nullable schema. A normal completed
+match writes a team. Enter at (54,34) in Mortyland on Android 2.41.0
+build 602. Before the fix, /arena/scores/list returned 200 but the menu
+reported a connection failure. Unity logged a null reference in
+MPArenaLeaderboardEntry.SetFromDict under UILeaderboardHandler.
+
+Changing only team to `[]` let Unity render rank one and five blank
+slots. Node now sends an empty array for SQL NULL and JSON null without
+rewriting the saved preview. Existing lists pass through unchanged. After restoring the SQL NULL and
+restarting with the fix, Unity rendered 35 trophies and four energy.
+The database still held SQL NULL.
+
+### Timeout after an inconsistent party snapshot
+
+Select Battle with five energy, 144 coupons and a level-100 starter.
+After entry reduce the disposable Bacterium reserve from 20 HP to 19 in
+MariaDB and choose Outburst on the starter. The move returned 409.
+Unity displayed ?Waiting for opponent...? without a visible Run button
+until the selection window expired. The match became ABANDONED at turn
+zero with one ENERGY receipt and no score_after. Four energy, 144
+coupons, 35 trophies, streak two, 236 starter HP and 12 Outburst AP
+remained. The reserve retained 19 HP.
+
+Unity briefly showed a loss of ten and a separate defensive gain of ten,
+then returned to 35 on the leaderboard without reconnecting. No defense
+battle occurred. The [signed fame calculation](#signed-fame-in-the-activity-log) explains
+how Unity attributes the difference. The scoring rule for this case
+is pending review. The preview fix leaves scoring and entry charges unchanged.
+
+Run `node --test --test-name-pattern="missing team previews|rejected Pit attack" test/arena.test.js`.
+HTTP fixtures cover both null representations, empty and populated lists,
+plus energy and coupon entries with a changed lead. They fire the timer
+twice and check for a single charge, one private result and no party
+change. Only the energy case was played through Unity.
+
+| Local screenshot | SHA-256 |
+| --- | --- |
+| Connection error | `2fc89bbbee04b1ef87a50bce58656f6d2b5f7b8d45f4e3f92e56f722c60367c3` |
+| Empty list control | `836e1420c4a75f2bd8862e1383fd7e875be1b7862b057243a4832928876a97e8` |
+| Rejected turn | `de0c30e6ad0412ee39b55625dc7119db75db2fa7ae8177838e3f9ffdbf75f677` |
+| Activity log | `d8d708dcc1bc52b79957c978f1a4377aa339a45f1d06e26e1b5c1a1287533cfd` |
+| Returned leaderboard | `93b950c933ce8697b594230d0d408f34c71b06fe7ac0b5b1a6c01c1ea0afbf64` |
+| SQL NULL after fix | `9c7c4d51e4046c52c1dba234f0b439c6e58041e2a823aedd90a2892624fd747c` |
