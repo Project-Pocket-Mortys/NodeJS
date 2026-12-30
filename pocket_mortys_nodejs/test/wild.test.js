@@ -1712,6 +1712,57 @@ test('campaign party identity rejects identical public data from a replacement r
     assert.equal(f.turns()[0].outcome,'RUN');
 });
 
+test('rejected wild attack times out privately and a rematch loads the changed reserve',async t=>{
+    let reserve;
+    const f=await encounter(t,null,async player_id=>{
+        const [lead]=await query('SELECT owned_morty_id FROM owned_morties');
+        const inputs=growth.initial('MortyBacterium',()=>8);
+        const fighter=combat.generate('MortyBacterium','Normal',5,inputs);
+        const {row}=await require('../lib/store-morty')(env.pool,{player_id},fighter,inputs);
+        reserve=row.owned_morty_id;
+        await query('UPDATE decks SET owned_morty_ids=? WHERE player_id=?',
+            [JSON.stringify([lead.owned_morty_id,reserve]),player_id]);
+        return lead.owned_morty_id;
+    });
+    env.world.activeRoomSseConnections.clear();
+    const owner=await stream(t,session);
+    const neighbor=await stream(t,other);
+    const battle=env.battles.get(f.battle_id);
+    const schedule=globalThis.setTimeout;
+    let expire;
+    t.mock.method(globalThis,'setTimeout',(callback,delay,...args)=>{
+        if (callback.name==='expireCampaignBattle' && args[0]===battle) expire=()=>callback(...args);
+        return schedule(callback,delay,...args);
+    });
+    assert.equal((await f.ready()).status,200);
+    const {deadline,timeoutId}=battle;
+    await query('UPDATE owned_morties SET hp=hp-1 WHERE owned_morty_id=?',[reserve]);
+    const party=()=>query('SELECT owned_morty_id,hp,attacks_array FROM owned_morties ORDER BY id');
+    const saved=await party();
+    assert.equal((await f.move({type:'ATTACK',move_id:'AttackOutburst'})).status,409);
+    assert.equal(battle.deadline,deadline);
+    assert.equal(battle.timeoutId,timeoutId);
+    assert.equal((await f.record()).outcome,'ACTIVE');
+    battle.deadline=Date.now()-1;
+    await expire();
+    await expire();
+    await until(()=>owner.messages.some(([n])=>n==='battle:turn-result') &&
+        neighbor.messages.some(([n,m])=>n==='room:wild-morty-state-changed' && m.state==='WORLD'));
+    assert.deepEqual(owner.messages.filter(([n])=>n==='battle:turn-result').map(([,m])=>[m.battle_id,m.outcome]),
+        [[f.battle_id,'ABANDONED']]);
+    assert.equal(neighbor.messages.some(([n])=>n.startsWith('battle:')),false);
+    const record=await f.record();
+    assert.deepEqual([record.outcome,record.turn_number],['ABANDONED',0]);
+    assert.deepEqual(await party(),saved);
+    assert.equal((await f.start()).status,200);
+    await until(()=>owner.messages.some(([n])=>n==='battle:start'));
+    const [,rematch]=owner.messages.find(([n])=>n==='battle:start');
+    assert.notEqual(rematch.battle_id,f.battle_id);
+    assert.equal(rematch.player.owned_morties.find(m=>m.owned_morty_id===reserve).hp,
+        saved.find(m=>m.owned_morty_id===reserve).hp);
+    assert.equal((await f.move({battle_id:rematch.battle_id,type:'RUN'})).status,200);
+});
+
 test('changed party retreat releases the spawn and preserves the altered fighter',async t=>{
     const f=await encounter(t);
     await f.ready();

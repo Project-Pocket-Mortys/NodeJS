@@ -346,8 +346,9 @@ blocked RUN along with attacks. The owner could be left waiting for
 timeout. Campaign retreat now uses the original battle snapshot and
 leaves saved fighters and decks untouched. Session ownership, room,
 opponent, event status, encounter turn and deadlines still apply.
-This is a Node recovery policy. The Android UI after a rejected action
-has yet to be verified.
+This is a Node recovery policy. The [Android wild encounter check](#android-wild-attack-rejection)
+below covers changed reserve HP. Rejected actions in paid events still
+need separate UI checks.
 
 * Wild retreat releases the spawn and leaves changed HP intact.
 * A Fight Pit retreat costs ten points down to zero, even before ready.
@@ -398,3 +399,46 @@ node tools/android-server.js --check --events --shop-preview --emulator "$adb" e
 The event check compares the private hunt turn and raid HTTP claim with
 the reloaded collection by owned ID, including the two grant amounts
 in each response. It also checks that the original deck is unchanged.
+
+## Android wild attack rejection
+
+Unity 2.41.0 (602) on emulator-5620 used the isolated Node campaign
+server started at bda6a76. In Mortyland the party was a level-100
+starter with 236 HP and 12 Outburst AP plus level-5 Bacterium with
+20 HP. On the host, use the test session to select a room spawn from
+/session/room-details and POST /session/battle-wild-morty. The two runs
+here used the Rookie at (13, 62).
+
+1. After battle:start, change only the disposable reserve's saved HP
+   from 20 to 19. Choose Attack and Outburst in Unity. The move returned
+   HTTP 409. The game displayed ?Waiting for opponent...? without a
+   visible retry or Run button. Let the original 30-second selection
+   window expire. The encounter became ABANDONED at turn zero.
+2. Unity returned to Mortyland without another login. Your Mortys showed
+   236/236 and 19/20. MariaDB still held 12 Outburst AP. Start another
+   fight against the released spawn. Restore Bacterium to 20 after
+   admission and choose Outburst again.
+3. After the second 409, send RUN from the host using the same session,
+   battle ID and active owned ID before the deadline. The move returned
+   200 and Unity displayed ?You ran away from the wild Morty!? before
+   returning to WORLD. The second encounter recorded RUN at turn one.
+   The party retained 236 and 20 HP with 12 Outburst AP.
+
+The second run verifies protocol recovery. The host supplied RUN.
+A player in the first run could simply wait for the timer. These are
+replacement-server observations and do not establish original error
+handling. No server timeout or automatic retreat rule changed.
+
+Run `node --test --test-name-pattern="rejected wild attack times out|changed party retreat" test/wild.test.js`.
+The HTTP regression expires the scheduled callback after a rejected
+move and repeats it to check duplicate suppression. Two SSE clients
+verify the private result and public release. A rematch must reload
+the changed reserve.
+
+| Local screenshot | SHA-256 |
+| --- | --- |
+| Rookie | `46de655e7ae9e6dd53d596d7eb7287393fbe198953c11d89c546e44910c41cdc` |
+| After 409 | `1db63bba7438beaade183c2892bf5d0890437b4d293d1da8c107eb3bdd63c781` |
+| After timeout | `cefc217031d963ec13baa166e79c5aa3a7306c3c3b0b77f0d102dcac4d032deb` |
+| Saved party | `c6f7d08b41c3cc2e10255943974503ad5fb7f6c6c00fdf641a3d44c95047f623` |
+| Host retreat | `7c0d121a13c5ebe13dac794100e1c11e504bc262c7123b771727a871ab993aff` |
