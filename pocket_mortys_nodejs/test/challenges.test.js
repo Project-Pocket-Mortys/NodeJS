@@ -1034,3 +1034,50 @@ test('challenge list discards private rows if login replaces the session during 
     assert.equal((await claim(id,'S')).status,200);
     assert.deepEqual(events,[]);
 });
+
+for (const recovered of [false,true]) test('delayed challenge claim follows spending and next claim, recovery='+recovered,async t=>{
+    const first=await seed('ChallengeItemPurchaseNumber',3);
+    const next=await seed('ChallengeWildMorty',5);
+    const replies=[];
+    require('./commit-fault').afterPayout(t,async ()=>{
+        replies.push(await buy(),await claim(next));
+    },recovered);
+    const paid=await claim(first);
+    assert.deepEqual(replies.map(r=>r.status),[200,200]);
+    assert.equal(paid.status,200);
+    assert.deepEqual(paid.body.reward,{type:'COIN',amount:200,amount_received:200,quantity:950});
+    assert.equal(paid.body.challenge_reward,false);
+    assert.equal((await claim(first)).status,409);
+    assert.equal((await claim(next)).status,409);
+    const profile=(await post('player-details')).body;
+    assert.equal(profile.coins,950);
+    assert.equal(profile.challenge_reward,false);
+    assert.equal(profile.owned_items.find(i=>i.item_id==='ItemSerum').quantity,2);
+    assert.deepEqual(events,[]);
+});
+
+for (const change of ['rotation','outage','ambiguous stock'])
+test('confirmed challenge stays successful on payout refresh '+change,async t=>{
+    const id=await seed('ChallengeWildMorty',5);
+    let checked=false;
+    require('./commit-fault').afterPayout(t,async ()=>{
+        if (change==='outage') {
+            t.mock.method(env.pool,'query',async ()=>{
+                checked=true;
+                throw new Error('Synthetic payout refresh failure');
+            },{times:1});
+        } else {
+            await sql("UPDATE owned_items SET quantity=3 WHERE player_id='p'");
+            if (change==='rotation') await sql("UPDATE users SET session_id='new' WHERE player_id='p'");
+            else await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p','ItemSerum',4)");
+            checked=true;
+        }
+    });
+    const paid=await claim(id);
+    assert.ok(checked);
+    assert.equal(paid.status,200);
+    assert.deepEqual(paid.body.reward,{type:'ITEM',item_id:'ItemSerum',quantity:1,amount:1,amount_received:1});
+    assert.equal((await claim(id,change==='rotation'?'new':'s')).status,409);
+    assert.deepEqual(await sql('SELECT user_id,event_id FROM ranked_payout_receipts'),[{user_id,event_id:id}]);
+    assert.deepEqual(events,[]);
+});

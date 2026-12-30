@@ -34,3 +34,18 @@ module.exports.payout = function interruptPayout(t,mode,pool) {
         return finish(source,db,staged);
     },{times:1});
 };
+
+// Release the account lock but delay the payout acknowledgement until another action finishes.
+module.exports.afterPayout = function afterPayout(t,action,recover=false) {
+    const grant=require('../lib/grant');
+    const finish=grant.commitPayout;
+    t.mock.method(grant,'commitPayout',async (pool,db,staged)=>{
+        const commit=db.commit.bind(db);
+        t.mock.method(db,'commit',async ()=>{
+            await commit();
+            await action();
+            if (recover) throw Object.assign(new Error('Lost payout acknowledgement'),{code:'ECONNRESET'});
+        },{times:1});
+        return finish(pool,db,staged);
+    },{times:1});
+};

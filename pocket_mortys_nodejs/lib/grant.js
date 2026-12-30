@@ -30,7 +30,7 @@ module.exports.rankedPayout = async function rankedPayout(db,user,kind,eventId,p
     await db.query('SAVEPOINT ranked_payout');
     try {
         const receipt = await stageReceipt(db,user,kind,eventId);
-        return {receipt,payload:await pay()};
+        return {receipt,user,payload:await pay()};
     } catch (err) {
         if (!(err instanceof Rejection) || err.message!=='NOT_ENOUGH_SPACE') throw err;
         await db.query('ROLLBACK TO SAVEPOINT ranked_payout');
@@ -38,9 +38,52 @@ module.exports.rankedPayout = async function rankedPayout(db,user,kind,eventId,p
     }
 };
 
+// The claim has committed. Another action may already have spent part of
+// the grant. Sample all displayed totals together without rewriting history.
+async function refreshPayout(pool,user,payload) {
+    try {
+        const challenge = Object.hasOwn(payload,'reward');
+        const rewards = challenge ? [payload.reward] : payload.result;
+        const ids = [...new Set(rewards.filter(r=>r.type==='ITEM').map(r=>r.item_id))];
+        const [rows] = await pool.query('SELECT u.player_id,u.session_id,u.coins,u.coupons'+
+            (challenge ? ',EXISTS(SELECT 1 FROM challenge_assignments WHERE user_id=u.id AND ends_at>UNIX_TIMESTAMP() '+
+                'AND claimed_at IS NULL AND progress=target) AS pending' : '')+
+            (ids.length ? ',i.player_id AS owner,i.item_id,i.quantity FROM users u LEFT JOIN owned_items i '+
+                'ON i.player_id=u.player_id AND i.item_id IN (?)' : ' FROM users u')+
+            ' WHERE u.id=?',ids.length ? [ids,user.id] : [user.id]);
+        const [account] = rows;
+        if (!account || account.player_id!==user.player_id || account.session_id!==user.session_id) return payload;
+        const stock = new Map();
+        for (const row of rows) if (row.item_id!=null) {
+            if (row.owner!==user.player_id || stock.has(row.item_id) || !ids.includes(row.item_id)) return payload;
+            stock.set(row.item_id,row.quantity);
+        }
+        // Android applies components in order. Keep intermediate entries
+        // intact and refresh only the last assignment to each balance.
+        const result = rewards.slice();
+        const seen = new Set();
+        for (let i=result.length-1;i>=0;i--) {
+            const reward=result[i];
+            if (!['COIN','COUPON','ITEM'].includes(reward.type)) continue;
+            const key=reward.type==='ITEM' ? 'ITEM:'+reward.item_id : reward.type;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const quantity=reward.type==='ITEM' ? stock.get(reward.item_id) :
+                reward.type==='COIN' ? account.coins : account.coupons;
+            if (!Number.isInteger(quantity) || quantity<0 || quantity>(reward.type==='ITEM'?10:2147483647))
+                return payload;
+            result[i]={...reward,quantity};
+        }
+        return challenge ? {...payload,reward:result[0],challenge_reward:!!account.pending} : {...payload,result};
+    } catch (error) {
+        console.error('Payout refresh failed',error.code ?? error.name);
+        return payload;
+    }
+}
+
 // Takes ownership of the connection only for a complete payout. A competing
 // retry can pay the same player, so verify this attempt's UUID.
-module.exports.commitPayout = async function commitPayout(pool,db,{receipt,payload}) {
+module.exports.commitPayout = async function commitPayout(pool,db,{receipt,user,payload}) {
     try {
         await db.commit();
     } catch (error) {
@@ -50,10 +93,10 @@ module.exports.commitPayout = async function commitPayout(pool,db,{receipt,paylo
             'SELECT user_id,kind,event_id FROM ranked_payout_receipts WHERE receipt_id=?',receipt.receipt_id);
         if (saved?.user_id!==receipt.user_id || saved.kind!==receipt.kind || saved.event_id!==receipt.event_id)
             throw error;
-        return payload;
+        return refreshPayout(pool,user,payload);
     }
     db.release();
-    return payload;
+    return refreshPayout(pool,user,payload);
 };
 
 // World pickups allow a capped receipt. Event and challenge grants stay all-or-nothing.

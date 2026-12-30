@@ -1335,3 +1335,21 @@ test('a changed trainer receipt rolls back a Pit loss and preserves the paid ent
     assert.deepEqual(await sql('SELECT hp FROM owned_morties'),[{hp:0}]);
     assert.deepEqual(foreign,[]);
 });
+
+test('delayed Fight Pit payout reflects spending without changing the saved grant',async t=>{
+    await cooldownBoard();
+    let shop;
+    require('./commit-fault').afterPayout(t,async ()=>{
+        shop=await post('/session/buy-item',{item_id:'ItemSerum'});
+    });
+    const paid=await post('/arena/rewards/claim');
+    assert.equal(shop.status,200);
+    assert.equal(paid.status,200);
+    const [{grants}]=await sql('SELECT grants FROM pit_players WHERE grants IS NOT NULL');
+    const original=typeof grants==='string'?JSON.parse(grants):grants;
+    const coins=original.find(r=>r.type==='COIN');
+    assert.equal(coins.quantity,11500);
+    assert.deepEqual(paid.body.result.find(r=>r.type==='COIN'),{...coins,quantity:11250});
+    assert.equal((await post('/session/player-details')).body.coins,11250);
+    assert.equal((await post('/arena/rewards/claim')).status,409);
+});

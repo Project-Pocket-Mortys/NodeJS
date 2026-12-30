@@ -1464,3 +1464,35 @@ test('heal sees a shared defeat committed between session lookup and the account
     const [{hp,hp_stat}]=await sql('SELECT hp,hp_stat FROM owned_morties');
     assert.equal(hp,hp_stat);
 });
+
+test('delayed raid payout follows shop stock and coupon debits without replacing the stored Morty',async t=>{
+    deterministic(t);
+    const a=await trainer('First');
+    await sql('UPDATE users SET coins=500,level=4,xp=600,xp_lower=600,xp_upper=1000');
+    await sql('UPDATE asteroid_events SET total_damage=?',[raid.health-1]);
+    assert.equal((await a.start()).status,200);
+    assert.equal((await a.ready()).status,200);
+    assert.equal((await a.move()).status,200);
+    await rewardPhase();
+    const replies=[];
+    require('./commit-fault').afterPayout(t,async ()=>{
+        for (const item_id of ['ItemGreatSerum','ItemShinyPotion']) replies.push(await a.call('session/buy-item',{item_id}));
+    },true);
+    const paid=await a.claim();
+    assert.deepEqual(replies.map(r=>r.status),[200,200]);
+    assert.equal(paid.status,200);
+    const [{grants}]=await sql('SELECT grants FROM asteroid_players');
+    const original=typeof grants==='string'?JSON.parse(grants):grants;
+    const profile=(await a.call('session/player-details')).body;
+    const expected=original.map((r,index)=>{
+        if (original.slice(index+1).some(next=>next.type===r.type && next.item_id===r.item_id)) return r;
+        if (r.type==='COIN') return {...r,quantity:profile.coins};
+        if (r.type==='COUPON') return {...r,quantity:profile.coupons};
+        if (r.type==='ITEM') return {...r,quantity:profile.owned_items.find(i=>i.item_id===r.item_id).quantity};
+        return r;
+    });
+    assert.notDeepEqual(expected,original);
+    assert.deepEqual(paid.body.result,expected);
+    assert.equal(profile.owned_morties.filter(m=>m.morty_id==='MortyNoDinos').length,1);
+    assert.equal((await a.claim()).status,409);
+});

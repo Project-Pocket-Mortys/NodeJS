@@ -263,6 +263,26 @@ Default wild entry checks that the session still has a recipient and the spawn r
 
 Run `node --test test/legacy-capture.test.js test/legacy-bots.test.js` with Docker. Fixtures cover reversed collection order, a fainted first slot, a missing deck, ambiguous teams, a replacement login during inventory loading and a disconnect after the sighting insert. These are HTTP, SSE and database checks. Unity party rendering remains open.
 
+## Delayed challenge, Fight Pit and raid claims
+
+The [Android reward handler](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/challenge-rewards-native.md)
+at ARM64 RVA `0x1592464` assigns `quantity` to the wallet or item stack.
+A delayed claim could reverse a later shop debit on screen. After a successful
+commit or confirmed receipt recovery, Node samples balances, relevant stock
+and, for challenges, pending assignments in one read for the same account
+and session. Only the last assignment to each total is refreshed. A raid
+can award coupons twice in one result. Earlier components, grant amounts,
+the stored award, and Morty data are preserved.
+
+Run `node --test test/challenges.test.js test/arena.test.js test/raid.test.js`
+from the server directory. The fixtures delay acknowledgement while a shop
+purchase or another claim completes. They check the saved grants, current
+totals, duplicate rejection, pending challenge flag and single Morty grant.
+A rotated session, ambiguous inventory or unavailable refresh leaves the
+original successful response intact. Never retry a grant to refresh its
+display. Later network reordering remains possible. Reload player details
+for current totals. Unity presentation remains unverified.
+
 ## Ranked payout recovery
 
 Migration `021-ranked-payout-receipts.sql` creates an optional InnoDB table
