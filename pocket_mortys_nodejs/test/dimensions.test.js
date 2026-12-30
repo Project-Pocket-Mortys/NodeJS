@@ -79,6 +79,34 @@ for (const [id,level,items,avatar] of [
     assert.deepEqual(profile.owned_items.map(r=>[r.item_id,r.quantity]).sort(),items.map(name=>[name,1]).sort());
 });
 
+for (const [id,invalid,items] of [
+    [5,'0',['ItemDragonsTear','ItemDragonsSweat']],
+    [6,'null',[]],
+    [7,' ',['ItemSentientSwitchblade','ItemWristMountedMatterScanner']]
+]) test('disconnected room cannot grant world '+id+' quest items or first-visit rewards',async ()=>{
+    const place=async room=>{
+        await sql('UPDATE users SET room_id=? WHERE player_id=?',[room,'p']);
+        await sql('UPDATE room_ids SET room_id=?,world_id=?',[room,String(id)]);
+    };
+    await place(invalid);
+    if (items.length) {
+        assert.equal((await item(items[0])).status,409);
+        assert.deepEqual(await sql('SELECT item_id FROM owned_items'),[]);
+        await place('room');
+        for (const name of items) assert.equal((await item(name)).status,200);
+        await place(invalid);
+    }
+    assert.equal((await complete(id)).status,409);
+    assert.equal(await check(id),false);
+    const profile=(await post('player-details')).body;
+    assert.deepEqual(profile.owned_avatars.map(a=>a.player_avatar_id),['AvatarRickDefault']);
+    await place('room');
+    assert.equal((await complete(id)).body.rewards.length,1);
+    assert.equal(await check(id),true);
+    await place(invalid);
+    assert.deepEqual((await complete(id)).body,{rewards:[]});
+});
+
 test('existing items recover a prefix and prior avatar ownership still needs completion',async ()=>{
     await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p','ItemDragonsTear',3)");
     await sql('UPDATE owned_avatars SET player_avatar_id=?',[JSON.stringify(['AvatarRickDefault','AvatarFrank'])]);

@@ -140,9 +140,8 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
             }
             let enemies,inputs;
             if (park) {
-                const [rooms] = await db.execute('SELECT world_id FROM room_ids WHERE room_id=? FOR UPDATE',[room]);
                 check(user.state==='WORLD' && user.level>=dimensions.minimumLevel('6') &&
-                    rooms.length===1 && String(rooms[0].world_id)==='6');
+                    await dimensions.lockedWorld(db,user)==='6');
                 await dimensions.checkParkStage(db,user,park.stage);
                 // Only server-injected rehearsal rosters can select opponents from the locked party.
                 const roster = typeof park.team==='function' ? park.team(team) : park.team;

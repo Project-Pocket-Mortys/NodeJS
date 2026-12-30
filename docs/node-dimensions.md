@@ -41,6 +41,25 @@ and wallet, then restore the target and retry. The hunt test supplies
 only ambiguous or disconnected rooms in world 2 and verifies admission
 in world 1 instead.
 
+## Saved rooms at quest checkpoints
+
+A valid room at join time can become stale before an item or reward
+request. While holding the account lock, the tracked item handler, first
+reward grant and Anatomy Park battle entry now require one connected
+room matching the saved identifier exactly. The lookup shares the
+join-room filter with Moving Mortys. A case-insensitive match alone
+cannot start a Park battle. The original untracked item path remains
+unchanged.
+
+Run `node --test --test-name-pattern="disconnected room cannot grant|Park entry requires" test/dimensions.test.js test/park.test.js`.
+The HTTP tests stage disconnected room identifiers in worlds 5, 6 and
+7. Each new grant must return 409 without adding stock, an avatar or a
+completion flag. Repairing the room allows a single grant. A later
+retry after disconnect still returns an empty rewards list. The Park
+test checks a case mismatch and a disconnect, then restores the exact
+room, waits for the private start frame and retreats without a win.
+These are replacement-server checks on disposable accounts.
+
 ## Baseline rewards and migration
 
 The default server now authenticates dimension ownership and reward

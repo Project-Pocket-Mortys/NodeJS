@@ -16,6 +16,15 @@ const minimumLevel = id=>worlds.find(w=>w.world_id===id)?.player_level.min;
 const joinableRoom = `TRIM(r.room_id) NOT IN ('','0','null') AND
     NOT EXISTS (SELECT 1 FROM room_ids other WHERE other.room_id=r.room_id AND other.id<>r.id)`;
 
+// Callers hold the account lock. Match the saved ID exactly even when the
+// database collation considers two different room names equivalent.
+async function lockedWorld(db,user,{joinable=true}={}) {
+    const [rows]=await db.execute(`SELECT room_id,world_id FROM room_ids r WHERE r.room_id=?
+        ${joinable ? 'AND '+joinableRoom : ''} LIMIT 2 FOR UPDATE`,[user.room_id]);
+    if (rows.length!==1 || rows[0].room_id!==user.room_id) return null;
+    return String(rows[0].world_id);
+}
+
 const quests = new Map([
     [5,{items:['ItemDragonsTear','ItemDragonsSweat'],avatar:'AvatarFrank'}],
     [6,{items:[],avatar:'AvatarDrXenonBloom'}],
@@ -128,8 +137,7 @@ async function advance(db,user,id,item,battles,parkEnabled,onUncertainCommit) {
     }
     check(user.state==='WORLD' && user.level>=minimumLevel(String(id)) && !inBattle(battles,player));
     await checkEventParty(db,player);
-    const [rooms] = await db.execute('SELECT room_id,world_id FROM room_ids WHERE room_id=? LIMIT 2 FOR UPDATE',[user.room_id]);
-    check(rooms.length===1 && rooms[0].room_id===user.room_id && String(rooms[0].world_id)===String(id));
+    check(await lockedWorld(db,user)===String(id));
 
     // Restore only a consecutive prefix. A consumed checkpoint never grants another copy.
     let step = row.step;
@@ -198,4 +206,4 @@ function install(app,pool,battles,parkEnabled=false) {
         return dispense(req,res);
     });
 }
-module.exports = {joinableRoom,install,worlds,minimumLevel,checkParkStage,recordParkWin};
+module.exports = {joinableRoom,lockedWorld,install,worlds,minimumLevel,checkParkStage,recordParkWin};

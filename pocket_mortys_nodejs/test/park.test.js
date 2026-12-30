@@ -41,6 +41,25 @@ async function trainer(name) {
     return {player_id,session_id,call,start,claim};
 }
 
+test('Park entry requires an exact connected room before the first battle frame',async t=>{
+    const a=await trainer('ParkRoom');
+    const live=await stream(env,t,a.session_id);
+    for (const room of ['PARK','null']) {
+        await sql('UPDATE users SET room_id=? WHERE player_id=?',[room,a.player_id]);
+        if (room==='null') await sql("UPDATE room_ids SET room_id='null'");
+        await a.start(1,409);
+        assert.deepEqual(await sql('SELECT * FROM wild_encounters'),[]);
+        assert.equal(live.messages.some(([name])=>name==='battle:start'),false);
+    }
+    await sql("UPDATE room_ids SET room_id='park'");
+    await sql("UPDATE users SET room_id='park' WHERE player_id=?",[a.player_id]);
+    await a.start(1);
+    await until(()=>live.messages.some(([name])=>name==='battle:start'));
+    const [,start]=live.messages.find(([name])=>name==='battle:start');
+    await a.call('session/battle/move',{battle_id:start.battle_id,type:'RUN',owned_morty_id:start.player.active_owned_morty});
+    assert.deepEqual(await sql('SELECT * FROM park_wins'),[]);
+});
+
 for (const legacy of [false,true]) test('park checkpoints survive reconnect, rollback and replay, legacy trainer '+legacy,async t=>{
     const a = await trainer(legacy?'OldOne':'ParkOne'), b = await trainer(legacy?'OldTwo':'ParkTwo');
     if (legacy) {

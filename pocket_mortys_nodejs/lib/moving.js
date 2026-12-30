@@ -57,12 +57,10 @@ async function state(db,id,lock=false) {
 }
 async function room(db,user,action) {
     const gated=action!=='turn' && process.env.PM_NODE_DIMENSIONS==='quests-v1';
-    const {joinableRoom,minimumLevel}=require('./dimensions');
-    const [rows] = await db.execute(`SELECT room_id,world_id FROM room_ids r WHERE r.room_id=?
-        ${gated ? 'AND '+joinableRoom : ''} FOR UPDATE`,[user.room_id]);
-    if (rows.length!==1 || rows[0].room_id!==user.room_id) fail('NOT_IN_CORRECT_DIMENSION');
+    const {lockedWorld,minimumLevel}=require('./dimensions');
+    const world=await lockedWorld(db,user,{joinable:gated});
+    if (world===null) fail('NOT_IN_CORRECT_DIMENSION');
     // A saved room can predate the current route or the trainer's level gate.
-    const world=String(rows[0].world_id);
     if ((gated || action==='purchase') && !(user.level>=minimumLevel(world))) fail('NOT_IN_CORRECT_DIMENSION');
     return Number(world);
 }
