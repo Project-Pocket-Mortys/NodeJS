@@ -129,6 +129,7 @@ test('failed park start delivery leaves stage one retryable without reporting su
     await a.start(1);
     const [,start]=frames.find(([name])=>name==='battle:start');
     assert.equal(start.battle_type,'PvCB');
+    assert.equal(start.opponent.username,'Anatomy Park');
     await a.call('session/battle/move',{battle_id:start.battle_id,type:'RUN'});
 });
 

@@ -476,12 +476,57 @@ The legacy users.world_id stayed at 1 even in the world 5 room.
    After the running tutorial, no Anime Rick introduction or quest
    marker reappeared. The same completion timestamp, receipt, avatar
    list, balances and item counts survived login. This checks a returning
-   local save. A fresh installation and selecting Frank in the avatar
-   menu still need separate checks.
+   local save. A fresh installation still needs a separate check.
 
 | Local screenshot | SHA-256 |
 | --- | --- |
 | Tear quantity | `822e62bbabf4458cb9009ba64a84814ab419d797328494674f71174dee6de7f6` |
 | Dialogue at step 2 | `86e7722adde03a00405d0ba9b27bba84cc1488b848eab78c3f992f1999d3cfaa` |
 | Frank grant | `5acec456e50975047734b2b53154583453997ac7e9bcdb90216a6be07ee2a916` |
+| Use Frank | `238bf2e3aeb3762bc77f4e0f4cd033580f99989fc090da507e00d32ce6d23739` |
+| Active Frank | `608b53573246c02d86777361f752e68a16f8fef0a45bf9acadf3d9105685d074` |
 | Cold return | `482d2eade6e08a9cad28da7e270fde6de97d085235ca96fff9d87b9581f87782` |
+
+After the cold return, open Salesman Rick's from the Morty Pad. Choose
+Customize, scroll to Frank and press Use. POST /session/player-avatar/set-active
+returned 200 without a purchase. Unity marked Frank active and rendered his
+world sprite. Only the selection changed in MariaDB. The menu also marked
+Beth the Destroyer and Dr. Xenon Bloom owned while the database held only
+Rick and Frank. The menu checkmarks alone do not prove ownership.
+
+## Haunted Liver in Unity 2.41.0 (602)
+
+Continue with the same trainer, Frank active and the peer Park fixture.
+Enter world 6, walk through the central turnstiles and follow the marker
+west around the tables and north through the Haunted Liver arch.
+The custom battle invitation and ready requests returned 200. Against
+a single level-100 starter, Unity displayed level-99 Hepatitis A Morty
+with 261 HP. The injured starter lost after two turns. The ledger recorded
+LOSE with no Park win. The client returned to the Healing Center with
+zero HP. Interact with Surgeon Rick and choose Heal. POST /session/heal
+restored 232 HP and both moves to full AP.
+
+The original Node fixture omitted opponent.username. Android 1011 English
+TextDefs BATTLE_START_TRAINER and MP_BATTLE_FINISHED_TRAINER_LOST each
+have one name placeholder. Unity left it blank in both messages.
+The fixture now supplies Anatomy Park as the team name. This English
+display choice is local to PvCB and does not establish an original
+trainer identity or avatar. Individual names still use shipped labels.
+
+After restoring the disposable account to a fresh fixture with the same
+options and a new world 6 room, Unity replayed Rick's introduction.
+The retry showed ?You are challenged by Anatomy Park!? and the name in
+the HUD. The opponent portrait was still a white rectangle. A second
+defeat message has not been checked with the new label. Two Unleash
+attacks defeated the level-99 opponent. Unity returned to Dr. Xenon
+Bloom's dialogue. MariaDB recorded one stage 1 win, no dimension 6
+completion and no new avatar. The wallet and Frank selection were intact.
+Stages 2 and 3 still need device verification.
+
+| Local screenshot | SHA-256 |
+| --- | --- |
+| First opponent | `bee6dc1a180e7bcb65fc240be15786eae018b7eb9b3df970b12a61c8fb76d802` |
+| Blank defeat message | `1757453e114f8da9d749d6c3d415a6662758eeaeb90505cb0be69d80b16be975` |
+| Retry introduction | `fc06c1acc7aab7f3e71bd021966b41a4dada32e6af0dd8c1225af6e16e07be2c` |
+| Knockout | `143dc6cb279f7583dff23019fc49e27bec15894110cc9fde94005d7ec6a86791` |
+| After victory | `edc0d087b5c41e4612855bfd96f906e9f418bcfcbf2b75baf65eab93c3420f5e` |

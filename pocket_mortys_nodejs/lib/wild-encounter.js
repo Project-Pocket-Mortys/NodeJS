@@ -216,7 +216,7 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
                 player:{...profile,owned_morties:team.map(project),owned_items,tags:[],active_owned_morty:lead.owned_morty_id,
                     move_log:{cooldown:{},count:{},cooldown_next:{ITEM:1},last_move_type:{}},
                     _meta:{session_id:session,isPlayerInDB:true,isControlledByAI:false,isRaidBoss:false}},
-                opponent:{...(park ? {type:8,state:'BATTLE',owned_items:[]} : hunt ? {morty_id:enemy.morty_id,level:enemy.level,state:'BATTLE',owned_items:[]} :
+                opponent:{...(park ? {type:8,username:'Anatomy Park',state:'BATTLE',owned_items:[]} : hunt ? {morty_id:enemy.morty_id,level:enemy.level,state:'BATTLE',owned_items:[]} :
                     raidRequest ? {...admission.wire,state:'BATTLE',owned_items:[]} : pit ? {level:lead.level,state:'BATTLE',owned_items:[]} : bot ? botFields(spawn) : {}),
                     player_id:bot ? spawn.bot_id : crypto.randomUUID(),
                     ...(raidRequest || hunt || park ? {} : {username:bot ? spawn.username : 'AWILDMORTY',

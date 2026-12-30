@@ -73,6 +73,7 @@ test('Park uses the strongest reserve and matches Android labels through all thr
         await until(()=>live.messages.some(([name])=>name==='battle:start'));
         const {battle_id,player,opponent} = live.messages.find(([name])=>name==='battle:start')[1];
         assert.equal(player.active_owned_morty,owned_morty_id);
+        assert.equal(opponent.username,'Anatomy Park');
         assert.deepEqual(opponent.owned_morties.map(m=>[m.morty_id,m.level,m.custom_morty_name_localisation_id]),
             team.map(([id,level,label])=>[id,level,'DimensionFTUEQuests | label | ANATOMYPARK_DIMENSION_FTUE_DISEASEDMORTY'+label]));
         const turns = ()=>live.messages.filter(([name])=>name==='battle:turn-result');
