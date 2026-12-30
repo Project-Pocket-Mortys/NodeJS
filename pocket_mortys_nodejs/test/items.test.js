@@ -43,6 +43,29 @@ test('world item use serializes last stock and returns the resulting stack inclu
     assert.equal(await balance('ItemSerum'),2);
 });
 
+test('MortyPad restoratives work while occupied after a retreat but never during combat',async ()=>{
+    await give('ItemSerum');
+    const state=async state=>{
+        const response=await fetch(env.origin+'/session/state',{method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({session_id:session,state})});
+        assert.equal(response.status,200);
+    };
+    await state('BATTLE');
+    assert.equal((await use('ItemSerum')).status,409);
+    await state('OCCUPIED');
+    env.battles.set('hunt',{player_id:owner,state:'ACTIVE'});
+    assert.equal((await use('ItemSerum')).status,409);
+    env.battles.clear();
+    assert.equal((await use('ItemSerum',{owned_morty_id:foreign})).status,404);
+    assert.equal(await balance('ItemSerum'),1);
+    const result=await use('ItemSerum');
+    assert.equal(result.status,200);
+    assert.equal(result.body.effect_value,18);
+    assert.equal((await load()).hp,21);
+    assert.equal(await balance('ItemSerum'),0);
+    assert.equal((await use('ItemSerum')).status,409);
+});
+
 test('world items reject invalid sessions, foreign ownership, battles and duplicate stacks',async () => {
     await give('ItemSerum');
     assert.equal((await use('ItemSerum',{session_id:randomUUID()})).status,401);

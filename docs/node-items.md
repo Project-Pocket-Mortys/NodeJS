@@ -4,7 +4,18 @@ The Node world route and default wild battles use the existing tables. Campaign 
 
 ## Android interfaces
 
-* [World item contract](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/use-item-contract.md). POST /session/use-item accepts session_id, owned_morty_id and item_id. Success supplies both IDs, is_success, effect_value, one full updated instance in owned_morties, the absolute stack in owned_items and an empty attacks_to_learn array for restorative items. The [Level Up seed rehearsal](node-mega-seeds.md#level-up-seed-rehearsal) checks attack unlocks on a disposable server. The last use returns quantity zero. The caller must be in WORLD and outside any live battle. This route has no battle event.
+On December 30, Unity 2.41.0 sent a Serum request from Your Items
+after retreating from Moving Mortys. The account was OCCUPIED, so the
+previous WORLD check returned 409. With the fix, the same menu used a
+Sensational Serum after combat. The server returned 200, the starter
+went from 10 to 21 HP and Unity removed the depleted stack. The synthetic
+trainer was restored on the updated disposable launcher before retesting.
+Local confirmation screenshot SHA-256 is
+`38cd02c6486fbc6c75b518c7c5deba9afc570b1fa53cc83751b607d054236615`.
+Run `node --test --test-name-pattern=MortyPad test/items.test.js` for
+combat, ownership and stock checks.
+
+* [World item contract](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/use-item-contract.md). POST /session/use-item accepts session_id, owned_morty_id and item_id. Success supplies both IDs, is_success, effect_value, one full updated instance in owned_morties, the absolute stack in owned_items and an empty attacks_to_learn array for restorative items. The [Level Up seed rehearsal](node-mega-seeds.md#level-up-seed-rehearsal) checks attack unlocks on a disposable server. The last use returns quantity zero. Restoratives accept WORLD and the MortyPad menu state OCCUPIED outside combat. The seed rehearsal still requires WORLD. This route has no battle event.
 * [Battle item contract](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/battle-item-contract.md). POST /session/battle/move takes type ITEM, move_id for the item and owned_morty_id for a party target. A living active actor can treat a reserve. The private turn result includes the target snapshot immediately after use and the remaining stack. Retaliation hits the active instance. An immediate repeat requires a new ready window. ItemMrMeeseek targets the opponent through the active actor and grants wild victory progression in the campaign profile. ItemMortyChip follows the separate [capture path](node-wild.md).
 
 ## Default wild battles
