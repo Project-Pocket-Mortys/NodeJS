@@ -183,3 +183,31 @@ test('release deck integrity rejects an alias in an inactive slot before preview
     await sql('UPDATE decks SET owned_morty_ids=? WHERE deck_id=2',[JSON.stringify([b,a])]);
     assert.deepEqual(await request([b]),{status:200,body:profile([[c],[c,a],[a]])});
 });
+
+test('Android Stats locks one party member then releases it directly while occupied',async ()=>{
+    await sql("UPDATE users SET state='OCCUPIED',coins=33000,coupons=144");
+    const post=async (path,fields={})=>{
+        const response=await fetch(env.origin+'/session/'+path,{method:'POST',
+            headers:{'Content-Type':'application/json'},body:JSON.stringify({session_id:session,...fields})});
+        assert.equal(response.status,200);
+        return response.json();
+    };
+    const lock=is_locked=>post('owned_morties/lock',{owned_morty_id:b,is_locked});
+    const read=()=>post('player-details');
+    const receipt=()=>sql("SELECT operation FROM collection_receipts WHERE operation='release'");
+    const before=await read();
+    await lock(true);
+    assert.equal((await request([b])).status,409);
+    assert.deepEqual(await receipt(),[]);
+    await lock(false);
+    const unlocked=await read();
+    assert.deepEqual(unlocked.owned_morties,before.owned_morties);
+    assert.deepEqual(unlocked.decks,before.decks);
+    assert.deepEqual(await request([b]),{status:200,body:profile([[c],[c,a],[a]])});
+    assert.equal((await request([b])).status,404);
+    const saved=await read();
+    assert.deepEqual(saved.owned_morties,before.owned_morties.filter(m=>m.owned_morty_id!==b));
+    assert.deepEqual(saved.decks,profile([[c],[c,a],[a]]).decks);
+    assert.deepEqual([saved.coins,saved.coupons],[33000,144]);
+    assert.deepEqual(await receipt(),[{operation:'release'}]);
+});

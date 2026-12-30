@@ -58,7 +58,37 @@ REA 6.8.0 in default WSL verified the Android 2.41.0 ARM64 library SHA-256 ff773
 
 Node rejects the whole selection for either lock flag, Fight Pit assignment, pending listing or offer, ongoing battle, ambiguous identity or unsafe deck. Active members must resolve to the owner. Keep at least one active member and at least one living member if any were alive. Invalid lists and missing or foreign IDs use OWNED_MORTY_ID_INVALID. Session and state failures use FAILED. These protections and status choices are replacement policy.
 
-Run `node --test test/release.test.js` for concurrent confirmation, late rollback, listing races and invalid selections. Run `node tools/android-server.js --check --trading` for capture, preview, reservation, exchange, former-owner rejection, release by the new owner and profile reload. This uses disposable trainers. Android storage and stats screen refresh still need device verification.
+Run `node --test test/release.test.js` for concurrent confirmation, late rollback, listing races and invalid selections. Run `node tools/android-server.js --check --trading` for capture, preview, reservation, exchange, former-owner rejection, release by the new owner and profile reload. This uses disposable trainers. The Android party check below covers Stats. Storage bulk release still needs device verification.
+
+### Android party release
+
+On Android 2.41.0 (602) against isolated Node, open MortyPad > Your Mortys
+with a living starter and a disposable second member. The fixture had four
+Bacterium Mortys among nine owned instances. Select the second member and
+open Stats while the trainer is OCCUPIED.
+
+1. Lock the level 5 Bacterium Morty. The padlock appeared, Release became
+   unavailable and only the selected database row acquired the lock.
+2. Unlock it, select Release and cancel. All nine instances remained,
+   the active party still had two members and no release receipt existed.
+3. Repeat and confirm. The server logged two lock requests across these
+   steps and one release-multiple, all HTTP 200. No attempt-release-multiple
+   appeared in this Stats flow. Keep direct confirmation independently validated.
+4. The party immediately showed just the level 14 starter at 36/41 HP.
+   Restart Multiplayer and reopen Your Mortys. The same party appeared.
+   MariaDB retained eight instances including the other three Bacterium
+   Mortys, one release receipt, four completed Moving Mortys passes,
+   33,000 coins and 144 coupons.
+
+The Android Stats regression in test/release.test.js also submits a locked
+release and repeats the confirmation. Those are synthetic server checks.
+
+| Check | Local PNG SHA-256 |
+| --- | --- |
+| Lock | `40bbaaed7c36ed217542f6771deccd5641469da8ac73adcd843e0594750d1335` |
+| Confirmation | `88a946393de21c27f4a8379928dedd5ba5247f513180cd47be03c6e5dbf90042` |
+| Party | `9edd7854c12accd99ee8a7fb8ed7617ab61a26b20c43c5d4e0ac82e8a8477fd8` |
+| Cold login | `5a4e8ac757c45e8fdf79c97917ca647033270454df3b7d0fe6bc15cc560752d0` |
 
 ## Evolved fighter progression
 
