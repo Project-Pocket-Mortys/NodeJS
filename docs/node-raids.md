@@ -35,7 +35,10 @@ A room stream projects shard:raid-boss-state-changed on connection, event check,
 ### Room changes during a raid refresh
 
 A stale account room ID can survive removal of its room. The Node stream
-checks for an exact match in room_ids on each poll. When the match disappears,
+checks for a unique, connected room with the exact saved ID on each poll.
+The same filter applies to /event/check and battle admission. A duplicate
+ID in another world makes the route ambiguous even when the first row
+is in Mortyland. When the match disappears,
 the stream removes a previously shown boss once. Restoring the room sends
 current HP even if the player never reconnected. The event/check route
 also requires an exact room match before opening or refreshing the wallet.
@@ -44,6 +47,15 @@ This preserves cross-room discovery and keeps entry restricted to world 1.
 Run `node --test --test-name-pattern="stale room|case-only room" test/raid.test.js`
 from the server directory to exercise the HTTP and MariaDB checks and the
 live stream across room deletion and restoration.
+
+Run `node --test --test-name-pattern="ambiguous raid room|raid stream removes ambiguous" test/raid.test.js`
+to exercise the duplicate case. The disposable rooms Red in world 1
+and RED in world 2 compare equal under the schema collation. A new
+battle must return 409 before any permit or coupon debit, receipt or
+battle frame. A rejected refresh must leave the permit wallet and its
+revision untouched. After the alias is removed a retry charges once.
+A separate live SSE test checks one removal and restoration with fresh
+boss HP after the room is repaired.
 
 The stream reads session membership, the private event/check revision, the event and the database clock in one MariaDB statement. If the connection changed rooms during that read, the server discards the snapshot and polls again. The room revision is part of the internal comparison so a fast exit and return to the same map still sends the current shard. A retired session stops polling. Neither revision is sent to the client.
 

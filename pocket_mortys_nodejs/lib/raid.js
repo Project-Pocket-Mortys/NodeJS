@@ -63,9 +63,8 @@ async function admit(db,user,request,actions) {
     const {currency,raid_boss_id} = request;
     if (!['permits','coupons'].includes(currency) || typeof raid_boss_id!=='string' || !raid_boss_id) fail('FAILED',400);
     check(raid_boss_id==='killer_asteroid');
-    check(user.state==='WORLD' && user.room_id && user.room_id!=='0');
-    const [rooms] = await db.execute("SELECT room_id FROM room_ids WHERE room_id=? AND world_id='1' FOR UPDATE",[user.room_id]);
-    check(rooms.length===1 && rooms[0].room_id===user.room_id);
+    // Resolve the room before checking the world so aliases in other worlds count.
+    check(user.state==='WORLD' && await require('./dimensions').lockedWorld(db,user)==='1');
     const [active] = await db.execute("SELECT w.battle_id,w.turn_number,e.cleanup_at,UNIX_TIMESTAMP(w.updated_at)*1000 AS touched "+
         "FROM asteroid_matches m JOIN wild_encounters w USING(battle_id) JOIN asteroid_events e USING(event_id) WHERE m.user_id=? AND w.outcome='ACTIVE'",[user.id]);
     for (const old of active) {
@@ -178,11 +177,11 @@ async function claim(db,user,tier,won,rank,projectOwned,eventId) {
     return {result};
 }
 async function handle(db,user,route,body,projectOwned,busy) {
+    // Match admission's room-before-event lock order.
+    if (route==='event/check') check(await require('./dimensions').lockedWorld(db,user)!==null);
     const {row,wire} = await event(db,true);
     const eventId = wire?.raid_event_id;
     if (route==='event/check') {
-        const [rooms] = await db.execute('SELECT room_id FROM room_ids WHERE room_id=?',[user.room_id]);
-        check(rooms.length===1 && rooms[0].room_id===user.room_id && user.room_id!=='0');
         if (wire) await wallet(db,user,eventId,true);
         return {success:true};
     }
@@ -224,13 +223,14 @@ async function handle(db,user,route,body,projectOwned,busy) {
 function subscribe(pool,user,connection,expire) {
     if (!enabled()) return ()=>{};
     const {sseSend} = connection;
+    const {joinableRoom} = require('./dimensions');
     let closed = false,timer,previous,previousId;
     async function poll() {
         try {
             const revision = connection.roomRevision;
             // Membership, the private refresh counter and shared HP belong to one snapshot.
             const [members] = await pool.execute('SELECT u.room_id,p.revision,e.*,EXISTS(SELECT 1 FROM room_ids r WHERE r.room_id=u.room_id '+
-                'AND BINARY r.room_id=BINARY u.room_id) AS valid_room,'+
+                `AND BINARY r.room_id=BINARY u.room_id AND ${joinableRoom}) AS valid_room,`+
                 'CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000 AS UNSIGNED) AS sampled_at '+
                 'FROM users u LEFT JOIN asteroid_events e ON '+visible+' '+
                 'LEFT JOIN asteroid_players p ON p.user_id=u.id AND p.event_id=e.event_id '+

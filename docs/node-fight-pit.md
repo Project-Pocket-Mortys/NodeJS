@@ -30,6 +30,13 @@ Every route uses POST and session_id. All except events/list and rewards/pending
 
 The room stays free of synthetic opponents. A private PvA battle uses a normal MortyGunk at the lead's level. Use /session/battle/ready and /session/battle/move. Allow 180 seconds to ready and 30 seconds to select, capped at kickout. Closed events allow ongoing battles to finish until kickout. Party HP, AP and item debits persist. Capture is disabled. A win awards 25 trophies and grants trainer XP to enrolled accounts. A loss or retreat deducts ten down to zero. Wins and losses count as arena completions. Enrolled accounts also receive trainer completion credit. Retreat and abandonment give no challenge completion. No Morty XP or immediate prize is paid.
 
+A new entry requires one connected room with an exact match to the
+saved room ID. A room table row named `null` or containing only spaces
+does not establish membership. Run `node --test --test-name-pattern="disconnected Pit room" test/arena.test.js`
+to check both energy and coupon entry. Each refusal must preserve the
+energy amount, refill deadline and coupons without a battle frame or
+receipt. Restoring a valid room allows one paid entry.
+
 A match receipt binds admission to its original opponent, room and growth data. Normal timeouts and disconnects abandon without refunds. A match lost to a process restart cannot resume. The next successful admission can retire an orphan after the last persisted turn's 180-second readiness window plus one second of timestamp precision, or at kickout. Live turns and SSE still require the same Node worker. Once a match ends, a new identical entry request is indistinguishable from an intentional rematch.
 
 Ties use earliest achievement of the current score, then player ID. The first cooldown standings or payout read freezes the ranks and catalog under the event lock. Players outside the first 5,000 have no tier. Claims expire at event end.

@@ -1292,6 +1292,28 @@ test('postponed settlement cannot strand a lost worker match across seasons',asy
     assert.equal((await move()).status,200);
 });
 
+for (const useEnergy of [true,false]) test('disconnected Pit room protects payment, energy '+useEnergy,async ()=>{
+    assert.equal(await energy(),5);
+    if (!useEnergy) await sql('UPDATE pit_players SET energy=0,due=?',[now+1800000]);
+    const before=await sql('SELECT energy,due FROM pit_players');
+    for (const room of ['null',' ']) {
+        await sql('UPDATE users SET room_id=?',[room]);
+        await sql('UPDATE room_ids SET room_id=?',[room]);
+        assert.equal((await enter(useEnergy)).status,409);
+        assert.deepEqual(await sql('SELECT energy,due FROM pit_players'),before);
+        assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:3}]);
+        assert.deepEqual(await sql('SELECT * FROM pit_matches'),[]);
+        assert.deepEqual(await sql('SELECT * FROM wild_encounters'),[]);
+        assert.equal(last('battle:start'),undefined);
+    }
+    await sql("UPDATE users SET room_id='pit'");
+    await sql("UPDATE room_ids SET room_id='pit'");
+    assert.equal((await enter(useEnergy)).status,200);
+    assert.equal(await energy(),useEnergy?4:0);
+    assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:useEnergy?3:1}]);
+    assert.equal((await move()).status,200);
+});
+
 test('ranked Pit entries with missing team previews return an empty list without changing the save',async ()=>{
     await energy();
     const team=[{id:'MortyDefault',variant:'Normal'}];

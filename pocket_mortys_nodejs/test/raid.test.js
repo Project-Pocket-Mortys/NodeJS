@@ -960,6 +960,48 @@ test('changed party retreat leaves the raid permit spent without dealing damage'
     assert.deepEqual(await sql('SELECT outcome FROM wild_encounters'),[{outcome:'RUN'}]);
 });
 
+for (const currency of ['permits','coupons']) test('ambiguous raid room protects '+currency+' before admission',async ()=>{
+    const a=await trainer('Red');
+    if (currency==='coupons') {
+        assert.equal((await a.call('event/check')).status,200);
+        await sql('UPDATE asteroid_players SET permits=0');
+    }
+    const before=await sql('SELECT permits,revision FROM asteroid_players');
+    await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('RED','2','1')");
+    assert.equal((await a.start(currency)).status,409);
+    assert.equal((await a.call('event/check')).status,409);
+    assert.deepEqual(await sql('SELECT permits,revision FROM asteroid_players'),before);
+    assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:3}]);
+    assert.deepEqual(await sql('SELECT * FROM asteroid_matches'),[]);
+    assert.deepEqual(await sql('SELECT * FROM wild_encounters'),[]);
+    assert.equal(a.battle(),undefined);
+    await sql("DELETE FROM room_ids WHERE world_id='2'");
+    assert.equal((await a.start(currency)).status,200);
+    assert.deepEqual(await sql('SELECT permits FROM asteroid_players'),[{permits:currency==='permits'?49:0}]);
+    assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:currency==='permits'?3:1}]);
+    assert.equal((await a.move('RUN')).status,200);
+});
+
+test('raid stream removes ambiguous rooms and resumes only for a connected ID',async t=>{
+    const a=await trainer('Red');
+    const live=await stream(t,a.session_id);
+    const changed='shard:raid-boss-state-changed',removed='shard:raid-boss-removed';
+    assert.equal((await live.wait(changed)).current_health,raid.health);
+    await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('RED','2','1')");
+    assert.deepEqual(await live.wait(removed),{raid_event_id:event_id});
+    await sql("UPDATE users SET room_id='null'");
+    await sql("DELETE FROM room_ids WHERE world_id='2'");
+    await sql("UPDATE room_ids SET room_id='null'");
+    assert.equal((await a.call('event/check')).status,409);
+    assert.equal((await a.start()).status,409);
+    assert.deepEqual(await sql('SELECT * FROM asteroid_players'),[]);
+    await sql('UPDATE asteroid_events SET total_damage=75');
+    await sql("UPDATE room_ids SET room_id='Red'");
+    await sql("UPDATE users SET room_id='Red'");
+    assert.equal((await live.wait(changed,2)).current_health,raid.health-75);
+    assert.deepEqual(live.messages.map(([name])=>name),[changed,removed,changed]);
+});
+
 test('a stale room reference removes the shard until membership is valid again',async t=>{
     const a = await trainer('Red');
     const live = await stream(t,a.session_id);

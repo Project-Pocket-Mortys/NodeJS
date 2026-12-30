@@ -113,9 +113,8 @@ async function admit(db,user,request,battle,actions) {
     const {event_id:id,use_energy,is_tutorial} = request;
     check(typeof use_energy==='boolean' && typeof is_tutorial==='boolean','FAILED',400);
     // Android 2.41.0 stays OCCUPIED while the Fight Pit menu is open.
-    check(['WORLD','OCCUPIED'].includes(user.state) && user.room_id && user.room_id!=='0');
-    const [rooms] = await db.execute('SELECT room_id FROM room_ids WHERE room_id=? FOR UPDATE',[user.room_id]);
-    check(rooms.length===1 && rooms[0].room_id===user.room_id);
+    check(['WORLD','OCCUPIED'].includes(user.state));
+    check(await require('./dimensions').lockedWorld(db,user)!==null);
     // lockAccount serializes all admissions, including those from a second worker.
     const [active] = await db.execute("SELECT w.battle_id,w.turn_number,e.kickout_at,e.settled_rewards IS NOT NULL AS settled,"+
         "UNIX_TIMESTAMP(w.updated_at)*1000 AS touched FROM pit_matches m JOIN wild_encounters w USING(battle_id) "+
