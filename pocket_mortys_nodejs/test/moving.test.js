@@ -1451,6 +1451,47 @@ test('hunt victory during delayed '+route+' response keeps the claimed marker',a
     assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
 });
 
+for (const rollover of [false,true])
+test('delayed hunt reply keeps its own shard and refreshes balances after '+(rollover?'rollover':'expiry'),async t=>{
+    await sql('UPDATE users SET coins=3000,coupons=15');
+    const first=rollover ? (await buy()).body : null;
+    const acquire=env.pool.getConnection.bind(env.pool);
+    let shop,next;
+    t.mock.method(env.pool,'getConnection',async ()=>{
+        const db=await acquire();
+        const commit=db.commit.bind(db);
+        t.mock.method(db,'commit',async ()=>{
+            await commit();
+            await sql('UPDATE moving_events SET grace_start=?,event_end=?',[now,now]);
+            shop=await post('session/buy-item',{session_id,item_id:'ItemSerum'});
+            if (rollover) {
+                const id=randomUUID();
+                await sql('INSERT INTO moving_events SET ?',{event_id:id,reward_morty_id:'MortyBacterium',
+                    active_start:now,grace_start:now+3600,event_end:now+7200});
+                next=await post('moving-mortys/purchase-pass',{session_id,player_id,event_id:id,mode_id:moving.hard.mode_id});
+            }
+        },{times:1});
+        return db;
+    },{times:1});
+    const delayed=await buy();
+    assert.equal(shop.status,200);
+    assert.equal(delayed.status,200);
+    const calendar=(await list({session_id})).body;
+    const {coins,coupons,shard_id,update_data}=delayed.body;
+    assert.equal(update_data.event_id,event_id);
+    assert.equal(update_data.shard_id,shard_id);
+    if (rollover) {
+        assert.equal(next.status,200);
+        assert.equal(shard_id,first.shard_id);
+        assert.notEqual(shard_id,next.body.shard_id);
+        assert.equal(calendar.update_data.shard_id,next.body.shard_id);
+    } else assert.equal(calendar.update_data,null);
+    assert.deepEqual(await sql('SELECT shard_id FROM moving_passes WHERE event_id=?',[event_id]),[{shard_id}]);
+    const wallet={coins:1750,coupons:rollover?10:15};
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[wallet]);
+    assert.deepEqual({coins,coupons},wallet);
+});
+
 for (const mode of [moving.easy,moving.hard]) for (const stage of ['purchase','replay','claimed'])
 test('delayed '+mode.currency+' hunt '+stage+' follows later shop debits',async t=>{
     await sql('UPDATE users SET coins=3000,coupons=15');

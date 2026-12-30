@@ -494,7 +494,8 @@ The Android pass callback at 0x17a0b48 and 0x17a0b9c assigns absolute
 balances. A delayed pass response could undo the displayed effect of a
 later shop purchase even though both debits were correct in MariaDB.
 Node now reads the wallet and claim marker together after commit, matching
-the account, event and shard. Only purchase-pass returns the balances.
+the account and session for balances and the paid event and shard for
+location. Only purchase-pass returns the balances.
 A retry after victory keeps the claimed waypoint and the original shard.
 
 Run `node --test --test-name-pattern=debits test/moving.test.js` from
@@ -503,6 +504,15 @@ pauses after the pass transaction and buys Serum and Shiny Potion over
 HTTP. The initial purchase, replay and post-victory replay must all agree
 with the saved wallet. Easy ends at 1,750 coins and ten coupons. Hardcore
 ends at 2,750 coins and five coupons. Each account has one paid pass.
+
+Run `node --test --test-name-pattern="delayed hunt reply" test/moving.test.js`
+to cross the event boundary. A delayed easy purchase followed by expiry
+and a Serum purchase previously returned 2,000 coins instead of 1,750.
+A delayed easy retry followed by a new hardcore purchase also returned
+15 coupons instead of ten. The tests compare the response to MariaDB,
+verify that the original event keeps its own shard, and check that the
+calendar returns only the current hunt. These are isolated HTTP races.
+The emulator network rehearsal covers ordinary pass payment and replay.
 
 The refresh reflects commits visible at that read. Later network delivery
 can still reorder messages. If the refresh fails, the successful purchase
@@ -734,8 +744,10 @@ battle cleanup before sending frames. A changed stop leaves the stream
 cursors untouched until the next poll.
 
 The purchase debit and pass are already durable at this point. If the
-snapshot read fails or the hunt has ended, the purchase still returns
-its committed balances and last known location. Reload the calendar to
+snapshot read fails, the purchase still returns its committed balances
+and last known location. If the hunt ended and the read succeeds, the
+reply retains the paid shard and location with current balances, even
+when a subsequent hunt has its own paid pass. Reload the calendar to
 check current availability. This check cannot prevent a jump during
 network delivery or make a later stop accessible to a low-level trainer.
 

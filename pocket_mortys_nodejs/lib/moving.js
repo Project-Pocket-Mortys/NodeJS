@@ -295,11 +295,11 @@ async function refreshResponse(db,user,payload,list) {
     try {
         const {coins,coupons,event,update,next,now}=await currentSnapshot(db,user);
         if (list) return {event_data:event?[event]:[],update_data:update,next_event_active:next};
-        // Payment already committed. Never attach a different season's pass.
-        if (update?.event_id===payload.update_data.event_id && update.shard_id===payload.shard_id)
-            // A clock rollback must not send a buyer back before the paid stop.
-            return {...payload,coins,coupons,update_data:now<payload.update_data.previous_timestamp ?
-                payload.update_data : update};
+        // The wallet belongs to the trainer across seasons. Only refresh the
+        // waypoint for the paid shard, without rewinding it on a clock rollback.
+        const samePass=update?.event_id===payload.update_data.event_id && update.shard_id===payload.shard_id;
+        return {...payload,coins,coupons,update_data:samePass && now>=payload.update_data.previous_timestamp ?
+            update : payload.update_data};
     } catch (error) {
         if (list) throw error;
         console.error('Moving pass refresh',error.code ?? error.name);
