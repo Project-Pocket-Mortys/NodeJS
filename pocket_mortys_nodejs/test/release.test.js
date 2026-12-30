@@ -211,3 +211,28 @@ test('Android Stats locks one party member then releases it directly while occup
     assert.deepEqual([saved.coins,saved.coupons],[33000,144]);
     assert.deepEqual(await receipt(),[{operation:'release'}]);
 });
+
+test('Day Care previews two stored copies and commits one release without touching decks',async ()=>{
+    await sql("UPDATE users SET state='OCCUPIED',coins=33000,coupons=144");
+    const copies=[];
+    for (let i=0;i<4;i++){
+        const inputs=growth.initial('MortyNoDinos');
+        const member=require('../lib/wild-combat').generate('MortyNoDinos','Normal',5,inputs);
+        const {row}=await require('../lib/store-morty')(env.pool,{player_id:player},member,inputs);
+        copies.push(row.owned_morty_id);
+    }
+    const selected=copies.slice(2);
+    const receipts=()=>sql("SELECT operation FROM collection_receipts WHERE operation='release'");
+    const before=await snapshot();
+    const response={status:200,body:profile(decks)};
+    assert.deepEqual(await request(selected,true),response);
+    assert.deepEqual(await snapshot(),before);
+    assert.deepEqual(await receipts(),[]);
+    assert.deepEqual(await request(selected),response);
+    assert.equal((await request(selected)).status,404);
+    const after=await snapshot();
+    assert.deepEqual(after[0],before[0]);
+    assert.deepEqual(after[1],before[1].filter(row=>!selected.includes(row.owned_morty_id)));
+    assert.deepEqual(after[2],before[2]);
+    assert.deepEqual(await receipts(),[{operation:'release'}]);
+});

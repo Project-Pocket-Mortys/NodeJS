@@ -58,7 +58,7 @@ REA 6.8.0 in default WSL verified the Android 2.41.0 ARM64 library SHA-256 ff773
 
 Node rejects the whole selection for either lock flag, Fight Pit assignment, pending listing or offer, ongoing battle, ambiguous identity or unsafe deck. Active members must resolve to the owner. Keep at least one active member and at least one living member if any were alive. Invalid lists and missing or foreign IDs use OWNED_MORTY_ID_INVALID. Session and state failures use FAILED. These protections and status choices are replacement policy.
 
-Run `node --test test/release.test.js` for concurrent confirmation, late rollback, listing races and invalid selections. Run `node tools/android-server.js --check --trading` for capture, preview, reservation, exchange, former-owner rejection, release by the new owner and profile reload. This uses disposable trainers. The Android party check below covers Stats. Storage bulk release still needs device verification.
+Run `node --test test/release.test.js` for concurrent confirmation, late rollback, listing races and invalid selections. Run `node tools/android-server.js --check --trading` for capture, preview, reservation, exchange, former-owner rejection, release by the new owner and profile reload. This uses disposable trainers. The Android party check below covers Stats. The Day Care check covers bulk selection and storage refresh.
 
 ### Android party release
 
@@ -89,6 +89,39 @@ release and repeats the confirmation. Those are synthetic server checks.
 | Confirmation | `88a946393de21c27f4a8379928dedd5ba5247f513180cd47be03c6e5dbf90042` |
 | Party | `9edd7854c12accd99ee8a7fb8ed7617ab61a26b20c43c5d4e0ac82e8a8477fd8` |
 | Cold login | `5a4e8ac757c45e8fdf79c97917ca647033270454df3b7d0fe6bc15cc560752d0` |
+
+### Android Day Care bulk release
+
+On the disposable Android 2.41.0 (602) account above, enter Day Care in
+Plumbubo Prime 51b at (25,52). Choose Storage, Deck A, Edit and scroll
+down past the party to Owned. Four level 5 No Dinos Mortys from isolated
+raid payouts were in storage. The counter read 8/750.
+
+1. Hold an owned row for about a second until the background turns pink.
+   Select two No Dinos rows and press Release. Check the selected rows
+   before accepting the first prompt.
+2. Accepting the first prompt sent POST attempt-release-multiple (200).
+   Android displayed a second confirmation with the count of two.
+   The eight owned rows and prior release receipt count were unchanged.
+3. Accepting the second prompt sent POST release-multiple (200). Two No
+   Dinos copies remained. The counter changed to 6/750 immediately and
+   stayed there on reopening Edit. The active starter, four raid grant
+   records, four completed hunt passes, 33,000 coins and 144 coupons
+   remained. MariaDB recorded one additional release for the batch.
+
+Both paths use the /session/owned_morties/ prefix. Run
+`node --test --test-name-pattern="Day Care previews" test/release.test.js`
+to check the read-only preview, instance selection, unchanged decks and
+rejected duplicate confirmation. The duplicate is a synthetic request.
+
+| Check | Local PNG SHA-256 |
+| --- | --- |
+| Owned | `592c82c5b1d00125cfb93bad9bd906326de4595d65393a90928a0213db526438` |
+| Two selected | `71c193a582fa784f58b6d13893e0ac2dede222472c77da842e9fdc133c5b7f28` |
+| First prompt | `125476a8ea99cd64d0a187ff5025c3777ca6c919a29f2f000afe5b32e04a6445` |
+| Count prompt | `0967b8f0c67f0b6a87b56086b1af24306020a374da1a3c8a8edfc2d1a21f7b19` |
+| Remaining copies | `c37c391ab0dd8f86e1a624cc2a3bdaba7d3904a3165922473bc98f13b81f5d88` |
+| Reopened Edit | `3bb22e619e1919eda3dda5d1b6aca0889134c6bdb06a99b446a1e01e7a720eef` |
 
 ## Evolved fighter progression
 
