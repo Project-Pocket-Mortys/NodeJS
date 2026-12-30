@@ -1739,3 +1739,52 @@ for (const [index,level] of [1,5,15,30,5,10,15].entries()) {
         assert.equal((await start()).body.error.code,'NOT_IN_CORRECT_DIMENSION');
     });
 }
+
+for (const route of ['list','purchase','repeat'])
+test('calendar correction before '+route+' reply updates the stop without moving its deadline',async t=>{
+    if (route!=='purchase') assert.equal((await buy()).status,200);
+    const acquire=env.pool.getConnection.bind(env.pool);
+    t.mock.method(env.pool,'getConnection',async ()=>{
+        const db=await acquire();
+        const commit=db.commit.bind(db);
+        t.mock.method(db,'commit',async ()=>{
+            await commit();
+            // A whole cycle changes the path index without changing the next jump.
+            await sql('UPDATE moving_events SET active_start=active_start-600');
+        },{times:1});
+        return db;
+    },{times:1});
+    const reply=await (route==='list'?list({session_id}):buy());
+    assert.equal(reply.status,200);
+    const fresh=await list({session_id});
+    assert.equal(fresh.status,200);
+    assert.equal(reply.body.update_data.timestamp,now+570);
+    assert.deepEqual(reply.body.update_data,fresh.body.update_data);
+    if (route==='list') assert.deepEqual(reply.body,fresh.body);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
+    assert.deepEqual(await sql('SELECT shard_id FROM moving_passes'),[{shard_id:fresh.body.update_data.shard_id}]);
+});
+
+test('calendar correction during cleanup suppresses the old tile at the same deadline',{timeout:15000},async t=>{
+    const paid=(await buy()).body;
+    const [user]=await sql('SELECT id,session_id FROM users');
+    const frames=[];
+    const posted=Promise.withResolvers();
+    let corrected=false;
+    const close=moving.subscribe(env.pool,user,(name,json)=>{
+        if (name.includes('teleport')) frames.push([name,JSON.parse(json)]);
+        if (name==='moving-mortys:post-teleport') posted.resolve();
+    },async ()=>{
+        if (!corrected) {
+            corrected=true;
+            await sql('UPDATE moving_events SET active_start=active_start-600');
+        }
+        return true;
+    },()=>0);
+    t.after(close);
+    await posted.promise;
+    const next=(await list({session_id})).body.update_data;
+    assert.equal(next.timestamp,paid.update_data.timestamp);
+    assert.notEqual(next.dimension,paid.update_data.dimension);
+    assert.deepEqual(frames,['pre-teleport','teleport','post-teleport'].map(name=>['moving-mortys:'+name,next]));
+});

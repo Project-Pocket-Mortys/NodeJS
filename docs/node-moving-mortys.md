@@ -719,17 +719,20 @@ This is Node recovery behavior, independent of the original server's rules.
 
 ## Private locations across a ten-minute jump
 
-A pass purchase and an authenticated calendar read can finish after
-their sampled waypoint expires. After commit, Node compares MariaDB
-time with the response deadline. A calendar read refreshes the schedule
-when a jump, phase change or scheduled event start has elapsed. A paid
-response refreshes the waypoint only for the same event and shard.
-The private SSE poll also checks the deadline after battle cleanup.
-If the snapshot has expired, it leaves its cursors unchanged and retries
-from the current calendar before sending any teleport frames.
+After commit, authenticated list and pass replies read the session,
+wallet, active event, next start and private pass together. Moving the
+start by a full ten-minute cycle can change the dimension and tile
+without changing either waypoint timestamp. Node now derives the
+location again even when the deadline still appears valid.
+
+A purchase can refresh only its own event and shard. If the database
+clock moves back before the paid stop began, the reply retains the
+committed waypoint. The private stream checks the same snapshot after
+battle cleanup before sending frames. A changed stop leaves the stream
+cursors untouched until the next poll.
 
 The purchase debit and pass are already durable at this point. If the
-new clock read fails or the hunt has ended, the purchase still returns
+snapshot read fails or the hunt has ended, the purchase still returns
 its committed balances and last known location. Reload the calendar to
 check current availability. This check cannot prevent a jump during
 network delivery or make a later stop accessible to a low-level trainer.
@@ -740,6 +743,15 @@ purchase, a calendar read and stream cleanup. The stream should deliver
 one ordered set of pre-teleport, teleport and post-teleport frames at
 the new waypoint. A failed clock read after a hardcore purchase still
 leaves exactly one five-coupon pass.
+
+Run `node --test --test-name-pattern="calendar correction before|calendar correction during cleanup" test/moving.test.js`
+for the four same-deadline cases. The tests shift the calendar after
+commit but before the list, purchase or retry reply, and during SSE
+cleanup. Before the fix all three HTTP cases returned the previous
+dimension. The checks require one debit, one shard and agreement with
+a fresh list. The stream must send exactly one ordered sequence for
+the corrected stop. This is isolated Node evidence. Unity rendering
+during a live schedule edit has not been verified.
 
 ## Party changes before and after the first encounter
 

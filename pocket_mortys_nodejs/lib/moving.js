@@ -28,7 +28,7 @@ function wire(event,now) {
         reward_morty_id:event.reward_morty_id,active_start:iso(event.active_start),grace_start:iso(event.grace_start),
         event_end:iso(event.event_end),cycle_duration:cycle,easy_mode:easy,hard_mode:hard};
 }
-function location(event,pass,now,next) {
+function location(event,pass,now,next,claimed=pass.reward_json!==null) {
     const {event_id,mode_id,shard_id} = pass;
     const count = Math.floor((now-event.active_start)/cycle);
     const previous_timestamp = event.active_start+cycle*count;
@@ -36,7 +36,7 @@ function location(event,pass,now,next) {
     const points = tiles[dimension];
     const [x,z] = points[crc32(shard_id+':'+count)%points.length];
     return {event_id,mode_id,shard_id,dimension,location:{x,z},previous_timestamp,
-        timestamp:Math.min(previous_timestamp+cycle,event.event_end),has_claimed_reward:pass.reward_json!==null,
+        timestamp:Math.min(previous_timestamp+cycle,event.event_end),has_claimed_reward:claimed,
         next_event_active:next};
 }
 async function state(db,id,lock=false) {
@@ -272,41 +272,34 @@ function sameStop(a,b) {
         a.timestamp===b.timestamp && stopKey(a)===stopKey(b);
 }
 
-// Calendar phases use ISO dates, while private waypoint timestamps are seconds.
-function refreshDeadline(payload) {
-    const event = payload.event_data?.[0];
-    const phaseEnd = event && (event.phase==='ACTIVE' ? event.grace_start : event.event_end);
-    return Math.min(payload.update_data?.timestamp ?? Infinity,
-        phaseEnd ? Date.parse(phaseEnd)/1000 : Infinity,
-        payload.next_event_active ? Date.parse(payload.next_event_active)/1000 : Infinity);
+// A whole-cycle schedule correction can move a stop without changing its
+// deadline. Read calendar, wallet and pass in the same MariaDB snapshot.
+async function currentSnapshot(db,user) {
+    const [rows]=await db.query(`SELECT UNIX_TIMESTAMP() AS now_sec,e.*,u.coins,u.coupons,
+        p.shard_id,p.mode_id,p.reward_morty_id AS pass_reward,p.reward_json IS NOT NULL AS claimed,
+        (SELECT MIN(active_start) FROM moving_events WHERE active_start>UNIX_TIMESTAMP()) AS upcoming
+        FROM users u LEFT JOIN moving_events e
+        ON e.active_start<=UNIX_TIMESTAMP() AND e.event_end>UNIX_TIMESTAMP()
+        LEFT JOIN moving_passes p ON p.user_id=u.id AND p.event_id=e.event_id
+        WHERE u.id=? AND u.session_id=? LIMIT 2`,[user.id,user.session_id]);
+    if (!rows.length) fail('NO_SUCH_PLAYER',401);
+    const [row]=rows;
+    if (rows.length!==1 || (row.shard_id && row.pass_reward!==row.reward_morty_id)) fail('EVENT_MAINTENANCE');
+    const next = row.upcoming ? iso(row.upcoming) : null;
+    const event = row.event_id ? wire(row,row.now_sec) : null;
+    const update = row.shard_id ? location(row,row,row.now_sec,next,!!row.claimed) : null;
+    return {coins:row.coins,coupons:row.coupons,event,update,next,now:row.now_sec};
 }
 
-async function needsRefresh(db,payload) {
-    const until = refreshDeadline(payload);
-    return Number.isFinite(until) && await timestamp(db)>=until;
-}
-
-async function refreshResponse(db,userId,payload,list) {
+async function refreshResponse(db,user,payload,list) {
     try {
-        const stop = payload.update_data;
-        if (stop) {
-            // A shop debit or hunt victory can finish after commit releases
-            // the account lock. Read the wallet and claim marker together.
-            const [[pass]] = await db.query('SELECT UNIX_TIMESTAMP() AS now_sec,p.reward_json IS NOT NULL AS claimed,'+
-                'u.coins,u.coupons FROM moving_passes p JOIN users u ON u.id=p.user_id '+
-                'WHERE p.user_id=? AND p.event_id=? AND p.shard_id=?',
-                [userId,stop.event_id,stop.shard_id]);
-            if (pass) {
-                if (!list) payload = {...payload,coins:pass.coins,coupons:pass.coupons};
-                if (!!pass.claimed===stop.has_claimed_reward && pass.now_sec<refreshDeadline(payload)) return payload;
-            }
-        } else if (!await needsRefresh(db,payload)) return payload;
-        const {list:current} = await state(db,userId);
-        if (list) return current;
+        const {coins,coupons,event,update,next,now}=await currentSnapshot(db,user);
+        if (list) return {event_data:event?[event]:[],update_data:update,next_event_active:next};
         // Payment already committed. Never attach a different season's pass.
-        const update = current.update_data;
         if (update?.event_id===payload.update_data.event_id && update.shard_id===payload.shard_id)
-            return {...payload,update_data:update};
+            // A clock rollback must not send a buyer back before the paid stop.
+            return {...payload,coins,coupons,update_data:now<payload.update_data.previous_timestamp ?
+                payload.update_data : update};
     } catch (error) {
         if (list) throw error;
         console.error('Moving pass refresh',error.code ?? error.name);
@@ -314,24 +307,15 @@ async function refreshResponse(db,userId,payload,list) {
     return payload;
 }
 
-// Cleanup can wait for a battle write while the calendar changes. Recheck
-// the owner, event and private stop in one snapshot only when sending frames.
+// Cleanup can wait for a battle write while the calendar changes.
 async function currentFrames(db,user,event,update) {
-    const [rows]=await db.execute(`SELECT UNIX_TIMESTAMP() AS now_sec,e.*,
-        p.shard_id,p.mode_id,p.reward_json IS NOT NULL AS claimed,
-        (SELECT MIN(active_start) FROM moving_events WHERE active_start>UNIX_TIMESTAMP()) AS upcoming
-        FROM users u LEFT JOIN moving_events e
-        ON e.active_start<=UNIX_TIMESTAMP() AND e.event_end>UNIX_TIMESTAMP()
-        LEFT JOIN moving_passes p ON p.user_id=u.id AND p.event_id=e.event_id
-        WHERE u.id=? AND u.session_id=? LIMIT 2`,[user.id,user.session_id]);
-    if (rows.length!==1) return false;
-    const [row]=rows;
-    if (!event) return row.event_id===null;
-    if (!row.event_id || JSON.stringify(wire(row,row.now_sec))!==JSON.stringify(event)) return false;
-    if (!update) return row.shard_id===null;
-    return row.shard_id===update.shard_id && row.mode_id===update.mode_id &&
-        !!row.claimed===update.has_claimed_reward && row.now_sec<update.timestamp &&
-        (row.upcoming ? iso(row.upcoming) : null)===update.next_event_active;
+    const current=await currentSnapshot(db,user);
+    if (!event) return !current.event;
+    if (JSON.stringify(current.event)!==JSON.stringify(event)) return false;
+    if (!update) return !current.update;
+    return sameStop(update,current.update) && current.update.mode_id===update.mode_id &&
+        current.update.has_claimed_reward===update.has_claimed_reward &&
+        current.next===update.next_event_active;
 }
 
 // The purchase callback sets the tracker. Replaying post-teleport on the
@@ -431,7 +415,7 @@ function install(app,pool,start,busy) {
                     }
                 }
                 await challenges.commit(db,user,actions,prepare,newPass ? verify : undefined);
-                return res.json(await refreshResponse(db ?? pool,user.id,payload,list));
+                return res.json(await refreshResponse(db ?? pool,user,payload,list));
             } catch (err) {
                 if (db) {
                     try { await db.rollback(); } catch { db.destroy(); db=null; }
