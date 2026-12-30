@@ -361,6 +361,7 @@ for (const enrolled of [true,false]) test('mixed bot loss checks trainer enrollm
     assert.equal((await f.move()).status,200);
     assert.equal(f.events.at(-1)[1].outcome,'LOSE');
     assert.deepEqual(await credits(),{BattleCompletePvP:1});
+    assert.deepEqual(await query('SELECT hp FROM owned_morties'),[{hp:21}]);
 });
 
 test('a legacy lead knockout with a living reserve leaves trainer completion pending',async()=>{
@@ -400,8 +401,8 @@ test('legacy fighter loss completes the enrolled trainer objective once after ro
     assert.equal((await f.move()).status,200);
     assert.equal((await f.move()).status,404);
     assert.deepEqual(await templateProgress(),{ChallengePvPComplete:1,ChallengePvPComplete50:50,ChallengePvPWin:0});
-    assert.deepEqual(await query('SELECT hp,xp FROM owned_morties'),[{hp:0,xp:200}]);
-    assert.equal((await persistedAttacks())[0].pp,11);
+    assert.deepEqual(await query('SELECT hp,xp FROM owned_morties'),[{hp:21,xp:200}]);
+    assert.equal((await persistedAttacks())[0].pp,12);
     assert.deepEqual(await query('SELECT * FROM bot_xp_awards'),[]);
     assert.equal(f.events.filter(([name])=>name==='challenge:complete').length,1);
     assert.equal(f.events.at(-1)[1].outcome,'LOSE');

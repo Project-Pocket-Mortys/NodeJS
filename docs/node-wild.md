@@ -106,7 +106,7 @@ Run `node --test test/legacy-capture.test.js` for replacement, reorder,
 missing reserve, fallback, switch and duplicate request checks. The
 `--default-capture` rehearsal above covers both placement outcomes.
 
-The default wild resolver now saves retaliation damage with the chip or attack cost. It locks the living lead and checks its saved HP against the battle snapshot. Attacks also check the equipped slot and AP, consume one point and send the remaining AP in the private action. Struggle requires all equipped moves to be exhausted. A winning attack receives no counterattack. A knockout leaves zero HP until revival or healing. A failed write leaves the same ready turn available and sends no result.
+The default wild resolver now saves retaliation damage with the chip or attack cost. It locks the living lead and checks its saved HP against the battle snapshot. Attacks also check the equipped slot and AP, consume one point and send the remaining AP in the private action. Struggle requires all equipped moves to be exhausted. A winning attack receives no counterattack. A knockout with a living reserve leaves the fighter at zero HP. Terminal defeat restores the battle party at the Healing Center. A failed write leaves the same ready turn available and sends no result.
 
 For moves composed entirely of Hit and Absorb effects, the default
 resolver uses the campaign calculation in lib/wild-combat.js. This
@@ -507,7 +507,7 @@ On the isolated campaign server, put a single level-5 No Dinos with 1/25 HP and 
 
 Against a level-5 Greaser, Cry lowered defence and Slam ended the encounter. Android fetched player details and returned to Surgeon Rick without POST /session/heal. The dialogue promised recovery but Your Mortys showed 0/25 and MariaDB retained 17/18 Cry AP.
 
-Campaign PvWM now heals the active deck inside the loss transaction using the same policy as campaign PvB. Restoring equipped AP to catalog maxima follows the replacement Healing Center rule, including older slots. The private result still reports zero HP for the knockout. A living reserve prompts a switch without recovery. This change leaves default non-campaign battles untouched.
+Campaign PvWM now heals the active deck inside the loss transaction using the same policy as campaign PvB. Restoring equipped AP to catalog maxima follows the replacement Healing Center rule, including older slots. The private result still reports zero HP for the knockout. A living reserve prompts a switch without recovery. The default resolver follows the same recovery policy below.
 
 Run `node --test --test-name-pattern="wild defeat after|wild knockout before|faster wild knockout" test/wild.test.js`. A failed heal after a missed chip must roll back the chip, HP and turn together without emitting a result. Retry once to consume one chip, release the spawn and publish one loss without XP. A duplicate must fail.
 
@@ -521,3 +521,9 @@ On repeat against a level-5 Scruffy, the game showed defeat followed by Surgeon 
 | Scruffy | `8e5e0ad2e2e7f32d3298948062e9469874c22ef9ea937c55561f3d075c52b890` |
 | Defeat | `5fd852a3c375206cd3569c6cbd4915a210cba2a35be2081aec27e48731f5a8e1` |
 | After fix | `eca0ced61598140a9443f9bf7e00903b17b839da9dfd297045da5d090f0e8f5f` |
+
+## Recovery on the original schema
+
+The default PvWM and room PvB handlers use the campaign recovery policy established by the Android wild and [bot](node-bots.md#android-campaign-defeat-and-forced-switch) runs. This is a replacement policy. A terminal loss restores HP and equipped AP in the same transaction as the move, item or chip and any trainer completion. A revived bench member can still take over. A double knockout with a living reserve wins without healing. Stored Mortys are outside the recovery transaction.
+
+Run `node --test test/legacy-capture.test.js test/legacy-bots.test.js test/growth.test.js`. The fixtures include a failed heal on the second party member, rollback and retry, a duplicate move, an untouched storage member, earlier knockouts and challenge rollback. For the original schema over the emulator network use the `--check --default-capture` command above. The disposable checks stage a one-HP Cry user against Scruffy and compare the zero-HP knockout in the private stream with full HP and Cry AP on the next player-details request. This exercises HTTP and SSE through the emulator. Unity menu playback used the campaign server.

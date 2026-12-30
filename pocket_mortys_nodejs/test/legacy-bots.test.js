@@ -113,6 +113,8 @@ test('a knockout releases the bot for a different trainer',async()=>{
     assert.equal((await ready()).status,200);
     assert.equal((await move()).status,200);
     assert.deepEqual(turns().map(t=>t.outcome),['LOSE']);
+    const {hp,pp}=await saved();
+    assert.deepEqual([hp,pp],[20,12]);
     assert.equal(spawn.state,'WORLD');
     assert.equal((await start('t')).status,200);
 });
@@ -589,13 +591,13 @@ test('room bot exchanges use actual stats and commit both moves once before awar
     assert.ok((await saved()).xp>125);
 });
 
-test('faster room bot knockout leaves slower player AP untouched',async t=>{
+test('faster room bot knockout skips the queued move before recovery',async t=>{
     await generatedBattle(t,8,3);
     assert.equal((await move()).status,200);
     assert.equal(turns()[0].outcome,'LOSE');
     assert.deepEqual(turns()[0].turn_datas.map(a=>a.attack_id),['AttackSlam']);
     const row = await saved();
-    assert.deepEqual([row.hp,row.pp],[0,2]);
+    assert.deepEqual([row.hp,row.pp],[20,12]);
 });
 
 test('room bot checks locked stats and counters the restored HP after a successful heal',async t=>{

@@ -6,7 +6,7 @@ const {settleBot,confirmAward} = require('./battle-xp');
 const {randomUUID} = require('node:crypto');
 const {lockAccount,Rejection,trainerEnrolled} = require('./account');
 const {activeParty,maxPartySize} = require('./party');
-const {battleSlots,spend} = require('./attacks');
+const {battleSlots,spend,healParty} = require('./attacks');
 const {spendChip,apply,debit} = require('./items');
 const {markCaught,decodeDeck} = require('./evolution');
 const {Battles,SpawnedMorties,SpawnedBots} = require('./world');
@@ -83,8 +83,8 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
                 row.hp_stat===active.hp_stat && row.speed_stat===active.speed_stat &&
                 row.attack_stat===active.attack_stat && row.defence_stat===active.defence_stat);
         }
-        if (switching || (hp===0 && battle.player.owned_morties.length>1))
-            await checkParty(db,user,battle);
+        const team = switching || item || (hp===0 && battle.player.owned_morties.length>1)
+            ? await checkParty(db,user,battle) : [row];
         const mixed = battle.battle_type==='PvB' && growth.enabled();
         if (!mixed) await growth.requireLegacy(db,[row],user.id);
         const inputs = mixed ? await growth.read(db,row) : null;
@@ -94,7 +94,6 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
         const actions = {};
         let result = {};
         if (item) {
-            const team = await checkParty(db,user,battle);
             if (item.id==='ItemMrMeeseek') {
                 check(item.target===active);
                 result.stock = await debit(db,user.player_id,item.id);
@@ -139,14 +138,14 @@ module.exports = async function resolve(pool,session,battle,spawn,active,{hp,chi
                 const moves = growth.levelUnlocks(row.morty_id,row.level,final.level);
                 result.reward.attacks_to_learn = growth.attacksToLearn(row.owned_morty_id,active.owned_attacks,moves);
             }
-        } else if (mixed && hp===0) {
-            // Completion belongs to the trainer even when the last fighter predates growth records.
-            const reserve = battle.player.owned_morties.some(m=>m!==active &&
-                (m===item?.target ? result.snapshot.hp : m.hp)>0);
-            if (!reserve) {
+        } else if (hp===0 && !team.some(m=>m.id!==row.id && m.hp>0)) {
+            // apply() already updated any revived reserve in the locked party.
+            // Keep the knockout in the turn frame while restoring the saved party.
+            if (mixed) {
                 check(await trainerEnrolled(db,user)===!battle.legacyTrainer);
                 actions.BattleCompletePvP = 1;
-            }
+            } else if (team.length>1) await growth.requireLegacy(db,team);
+            await healParty(db,team);
         }
         const validate = ()=>{
             const spawns = battle.battle_type==='PvB' ? SpawnedBots : SpawnedMorties;

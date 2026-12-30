@@ -246,10 +246,10 @@ test('default wild attacks accept a missing saved maximum but reject stale AP an
     await set(1,2);
     assert.equal((await attack()).status,200);
     assert.equal(turns().at(-1).outcome,'LOSE');
-    assert.deepEqual(await savedLead(),[0,1]);
+    assert.deepEqual(await savedLead(),[20,12]);
     const [lead] = (await post('player-details')).body.owned_morties;
-    assert.equal(lead.hp,0);
-    assert.deepEqual(lead.owned_attacks,[{attack_id:'AttackOutburst',position:3,pp:1,pp_stat:12}]);
+    assert.equal(lead.hp,20);
+    assert.deepEqual(lead.owned_attacks,[{attack_id:'AttackOutburst',position:3,pp:12,pp_stat:12}]);
     assert.equal((await post('heal')).status,200);
     assert.deepEqual(await savedLead(),[20,12]);
 });
@@ -363,11 +363,26 @@ test('a fainted reserve leaves the final knockout terminal',async t=>{
     t.mock.method(Math,'random',()=>0.99);
     await ready();
     assert.equal((await swap()).status,409);
+    await sql("INSERT INTO owned_morties (player_id,owned_morty_id,morty_id,level,hp,hp_stat,attacks_array) "+
+        "VALUES ('p','storage','MortyDefault',5,0,20,'[]')");
+    await sql("CREATE TRIGGER reject_recovery BEFORE UPDATE ON owned_morties FOR EACH ROW BEGIN IF OLD.owned_morty_id='bench' AND NEW.hp>0 THEN SIGNAL SQLSTATE '45000'; END IF; END");
+    try {
+        assert.equal((await move()).status,500);
+        assert.deepEqual(turns(),[]);
+        assert.equal(await stock(),2);
+        assert.deepEqual(await savedLead(),[1,2]);
+        assert.equal(await benchHp(),0);
+    } finally {
+        await sql('DROP TRIGGER reject_recovery');
+    }
     assert.equal((await move()).status,200);
     assert.equal(turns()[0].outcome,'LOSE');
     assert.equal(env.battles.has(battle_id),false);
     assert.equal(spawn.state,'WORLD');
-    assert.deepEqual(await savedLead(),[0,2]);
+    assert.equal((await move()).status,404);
+    assert.deepEqual(await savedLead(),[20,12]);
+    assert.equal(await benchHp(),20);
+    assert.deepEqual(await sql("SELECT hp FROM owned_morties WHERE owned_morty_id='storage'"),[{hp:0}]);
     assert.equal(await stock(),1);
 });
 
@@ -991,7 +1006,7 @@ for (const reserve of [false,true]) test('default double knockout with living re
     assert.deepEqual(frames.map(x=>x.outcome),[reserve?'WIN':'LOSE']);
     assert.equal(frames[0].turn_datas.length,1);
     assert.deepEqual(frames[0].turn_datas[0].effect_datas.map(e=>[e.to_self,e.damage]),[[false,19],[true,20]]);
-    assert.deepEqual(await savedLead(),[0,0]);
+    assert.deepEqual(await savedLead(),reserve?[0,0]:[20,require('../lib/attack-ap.json').AttackAntiMatterBomb]);
     assert.equal(env.battles.has(battle_id),false);
     if (reserve) assert.equal(await benchHp(),12);
 });
@@ -1058,7 +1073,7 @@ test('wild self buff survives a switch, affects retaliation and never leaks from
         [{attack_stat:40,defence_stat:10,hp:12}]);
 });
 
-test('speed debuff takes effect next turn and a faster knockout preserves the queued AP',async t=>{
+test('speed debuff takes effect next turn and a faster knockout skips the queued attack before recovery',async t=>{
     const enemy = await startStatBattle(t,'AttackBrotherhood',5,'AttackOutburst');
     t.mock.method(Math,'random',()=>0.5);
     enemy.owned_attacks = [{attack_id:'AttackLick',position:0,pp:18,pp_stat:18}];
@@ -1077,8 +1092,8 @@ test('speed debuff takes effect next turn and a faster knockout preserves the qu
     assert.equal(last.outcome,'LOSE');
     assert.deepEqual(last.turn_datas.map(a=>a.attack_id),['AttackSlam']);
     const lead = (await post('player-details')).body.owned_morties[0];
-    assert.equal(lead.hp,0);
-    assert.deepEqual(lead.owned_attacks.map(a=>a.pp),[0,1]);
+    assert.equal(lead.hp,20);
+    assert.deepEqual(lead.owned_attacks.map(a=>a.pp),[require('../lib/attack-ap.json').AttackBrotherhood,12]);
     assert.equal(enemy.hp,19);
 });
 

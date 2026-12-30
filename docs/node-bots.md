@@ -505,3 +505,5 @@ Local screenshot SHA-256 digests follow. Raw captures stay outside Git.
 | Before fix | `0f694fc8528870705f9d746bc7de0f26c7d8151f963c687024e46971fdd265f0` |
 | Reserve on replay | `f789223f08f247245ad5142b454f7c8f8207faebf576af210f2dac3692a643a5` |
 | After fix | `0b74fd4d05cab7f200450c95fac364507de75e868d58009461f2215749427fa1` |
+
+Default room bots and older fighters on growth-enabled servers share the [original schema recovery](node-wild.md#recovery-on-the-original-schema) transaction. A failed challenge write also rolls back the heal. A successful retry completes the trainer objective once without awarding victory XP.

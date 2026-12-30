@@ -41,6 +41,29 @@ module.exports = async function verify(pool,session,post,read,login) {
     assert.equal(cry.attacker_morty_datas[0].owned_attacks[0].pp,pp-1);
     await call('battle/move',{...selection,type:'RUN'});
     assert.equal((await read('battle:turn-result')).outcome,'RUN');
+    // Repeat with a deterministic attacker and no living reserve on the original schema.
+    const wild = require('../lib/world').SpawnedMorties.get(room.room_id);
+    const opponentSlot = wild.find(m=>m.wild_morty_id===room.wild_morties[2].wild_morty_id);
+    const previous = opponentSlot.morty_id;
+    opponentSlot.morty_id = 'MortyScruffy';
+    try {
+        await pool.execute('UPDATE owned_morties SET hp=1 WHERE player_id=? AND owned_morty_id=?',
+            [player_id,lead.owned_morty_id]);
+        await call('battle-wild-morty',{wild_morty_id:opponentSlot.wild_morty_id});
+        const start = await read('battle:start');
+        await call('battle/ready',{battle_id:start.battle_id});
+        await call('battle/move',{...selection,battle_id:start.battle_id,type:'ATTACK',move_id:'AttackCry'});
+        const loss = await read('battle:turn-result');
+        assert.equal(loss.battle_id,start.battle_id);
+        assert.equal(loss.outcome,'LOSE');
+        assert.equal(loss.turn_datas[1].effect_datas[0].defender_morty_datas[0].hp,0);
+        const saved = (await call('player-details')).owned_morties.find(m=>m.owned_morty_id===lead.owned_morty_id);
+        assert.equal(saved.hp,lead.hp_stat);
+        assert.equal(saved.owned_attacks.find(a=>a.attack_id==='AttackCry').pp,pp);
+        console.log('Verified original schema wild defeat, knockout frame and full party recovery');
+    } finally {
+        opponentSlot.morty_id = previous;
+    }
     // Stage one synthetic poison slot on the disposable fighter. Exercise
     // a separate spawn so that the earlier debuff cannot affect this check.
     const poisonId = 'AttackNoxiousFumes';
@@ -251,6 +274,29 @@ async function verifyBot(pool,player_id,room,lead,call,read) {
         }
         await call('battle/move',{...fields,type:'RUN'});
         assert.equal((await read('battle:turn-result')).outcome,'RUN');
+    }
+    // Pin the preview to a single learned Slam so the last counter always lands.
+    const spawn = require('../lib/world').SpawnedBots.get(room.room_id).find(m=>m.bot_id===bot.bot_id);
+    const {level,owned_morties} = spawn;
+    spawn.level = 1;
+    spawn.owned_morties = [{...bot.owned_morties[0],morty_id:'MortyScruffy',level:1}];
+    try {
+        await pool.execute('UPDATE owned_morties SET hp=1 WHERE player_id=? AND owned_morty_id=?',
+            [player_id,lead.owned_morty_id]);
+        await call('battle-bot',{bot_id:bot.bot_id});
+        const {battle_id} = await read('battle:start');
+        await call('battle/ready',{battle_id});
+        await call('battle/move',{battle_id,owned_morty_id:lead.owned_morty_id,type:'ATTACK',move_id:'AttackCry'});
+        const defeat = await read('battle:turn-result');
+        assert.equal(defeat.battle_id,battle_id);
+        assert.equal(defeat.outcome,'LOSE');
+        assert.equal(defeat.turn_datas[1].effect_datas[0].defender_morty_datas[0].hp,0);
+        const [saved] = (await call('player-details')).owned_morties;
+        assert.equal(saved.hp,lead.hp_stat);
+        assert.equal(saved.owned_attacks[0].pp,require('../lib/attack-ap.json').AttackCry);
+        console.log('Verified original schema bot defeat, knockout frame and full party recovery');
+    } finally {
+        Object.assign(spawn,{level,owned_morties});
     }
     await pool.execute('UPDATE owned_morties SET attack_stat=? WHERE player_id=? AND owned_morty_id=?',
         [lead.attack_stat,player_id,lead.owned_morty_id]);
