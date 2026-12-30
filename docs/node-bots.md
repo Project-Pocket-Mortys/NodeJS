@@ -18,7 +18,7 @@ Use Node's one to three preview species and trainer level capped at 100. Generat
 
 Run the [full isolated suite](node-challenges.md) or run `node --test test/growth.test.js` from pocket_mortys_nodejs with Docker running. The HTTP fixtures check trainer-shaped starts, competing players, duplicate moves, team switching, chip refusal, item debits, timeout, retreat, defeat and a failed victory write followed by retry. The tests inspect private event callbacks and persisted rows.
 
-The [Froopyland run](#android-trainer-win-in-froopyland) covers Android entry, an automatic opponent switch and the returning room. The defeat run below covers forced player switching. Timed disconnects remain open on device. The paired shell check below covers live bot streams through two emulator transports. Original multiplayer AI, respawn schedule and item payouts remain unknown.
+The [Froopyland run](#android-trainer-win-in-froopyland) covers Android entry, an automatic opponent switch and the returning room. The defeat run below covers forced player switching. [Interrupted trainer selection](#android-2410-602-interrupted-trainer-selection) covers a force-stop and a connected timeout. The paired shell check below covers live bot streams through two emulator transports. Original multiplayer AI, respawn schedule and item payouts remain unknown.
 
 ## Weekly win and claim
 
@@ -507,3 +507,37 @@ Local screenshot SHA-256 digests follow. Raw captures stay outside Git.
 | After fix | `0b74fd4d05cab7f200450c95fac364507de75e868d58009461f2215749427fa1` |
 
 Default room bots and older fighters on growth-enabled servers share the [original schema recovery](node-wild.md#recovery-on-the-original-schema) transaction. A failed challenge write also rolls back the heal. A successful retry completes the trainer objective once without awarding victory XP.
+
+### Android 2.41.0 (602) interrupted trainer selection
+
+Use campaign bots in isolated Mortyland. Pick a bot from /session/room-details
+and use the test session to POST /session/battle-bot. The host requested entry.
+Unity rendered the battle and sent ready. At the first move menu, force-stop
+the package with `adb shell am force-stop com.turner.pocketmorties` while
+the timer is running. Within two seconds MariaDB showed ABANDONED at turn
+zero. The offline user row still said OCCUPIED. Cold launch, choose
+Multiplayer and walk south from the portal. The account returned to WORLD.
+The same bot ID accepted another battle against level-1 Fawn Morty.
+Run ended the new encounter at turn one and left the abandoned row intact.
+
+Run `node --test --test-name-pattern="campaign bot disconnect" test/growth.test.js`.
+The automated variant closes the private SSE connection and opens a new
+one in the same session. It checks release, no challenge credit or XP
+receipt, a fresh battle ID, rejection of a stale move and a single private
+RUN result on the new stream.
+
+In a third encounter, stay connected and let the first action timer expire.
+The server recorded ABANDONED at turn zero. Android displayed ?Bot has left
+the game!? even though the player timed out. Dismissing the message returned
+the player to WORLD. The message is misleading. No alternative timeout
+outcome has been verified. All three runs preserved 14,581 trainer XP,
+34,000 coins, 144 coupons, 236 HP, 5 and 12 AP and three prior bot XP receipts.
+
+| Check | Local PNG SHA-256 |
+| --- | --- |
+| Before force-stop | `53744c982cfd51dfd69891cdd9131019380b8dd6f15c7aaa2dc079d56c0b5cca` |
+| Cold login and movement | `41fceb88e310321e40f31e934de2de7340aa1a9838956082c98d8cf48906672f` |
+| Same trainer | `6691cb7dfa7b2712ed2566bcb736e1d87c95903dbfb7ad358e7d330a848d54c3` |
+| Retreat | `41de3d30b3459fc2d709f2dd72bf03d7a9e77aa08d52e7459e63e84a668280c7` |
+| Timeout | `ecccaab3afc1f9e6be04389c935564898d51a22788b1d5864cb176c254d62e58` |
+| After dismissal | `3bb1e2d02b305a328bd51790d3d01deee32ce8bc919507994445eb85a678bfa4` |

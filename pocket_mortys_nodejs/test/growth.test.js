@@ -842,6 +842,38 @@ test('a changed trainer receipt rolls back a bot loss and permits a clean retry,
     assert.deepEqual(await credits(),{BattleCompletePvP:1});
 });
 
+test('campaign bot disconnect after ready releases the same trainer for a new stream',async t=>{
+    const f=await campaignBot(t,[5]);
+    const {session_id,bot_id}=f;
+    const {stream}=require('./stream');
+    const live=await stream(env,t,session_id);
+    await assign('weekly','ChallengePvPWin','ChallengePvPComplete50');
+    const snapshot=async()=>query('SELECT hp,attacks_array,xp FROM owned_morties');
+    const before=await snapshot();
+    assert.equal((await f.ready()).status,200);
+    await live.close();
+    await until(()=>!env.battles.has(f.battle_id) && f.spawn.state==='WORLD');
+    assert.deepEqual(await query('SELECT outcome,turn_number FROM wild_encounters WHERE battle_id=?',[f.battle_id]),
+        [{outcome:'ABANDONED',turn_number:0}]);
+    assert.deepEqual(await snapshot(),before);
+    assert.deepEqual(await credits(),{});
+    assert.deepEqual(await query('SELECT * FROM bot_xp_awards'),[]);
+    const next=await stream(env,t,session_id);
+    assert.equal((await post('/session/battle-bot',{session_id,bot_id})).status,200);
+    await until(()=>next.messages.some(([name])=>name==='battle:start'));
+    const {battle_id}=next.messages.find(([name])=>name==='battle:start')[1];
+    assert.notEqual(battle_id,f.battle_id);
+    assert.equal((await f.move()).status,404);
+    assert.equal((await post('/session/battle/ready',{session_id,battle_id})).status,200);
+    assert.equal((await post('/session/battle/move',{session_id,battle_id,type:'RUN',owned_morty_id:f.owned_morty_id})).status,200);
+    await until(()=>next.messages.some(([name])=>name==='battle:turn-result'));
+    assert.deepEqual(next.messages.filter(([name])=>name==='battle:turn-result').map(([,turn])=>turn.outcome),['RUN']);
+    assert.deepEqual(await snapshot(),before);
+    assert.deepEqual(await credits(),{});
+    assert.deepEqual(f.foreign,[]);
+    await next.close();
+});
+
 test('campaign bot timeout releases the bot with no progress or damage',async t=>{
     const f = await campaignBot(t,[5]);
     assert.equal((await f.ready()).status,200);
