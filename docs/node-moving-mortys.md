@@ -48,24 +48,26 @@ directory. The builder uses exclusive creation, so use a fresh output path.
 mkdir -p .research
 git show 3c3709ccc1097bc4bf8d1301d201a07e59c11bb9:sub-domain/assets/AssetBundles/AssetBundle-android_1011-ios_1011__7b175320/Android/text.assetbundle > .research/hunt-original.bundle
 cd pocket_mortys_nodejs
-python3 tools/hunt-text-preview.py ../.research/hunt-original.bundle ../.research/hunt-en-v2.bundle
+python3 tools/hunt-text-preview.py ../.research/hunt-original.bundle ../.research/hunt-en-v3.bundle
 node tools/android-server.js --check --events --shop-preview --hunt-text-preview
 ```
 
 For Unity add `--hunt-text-preview` to the interactive launcher with
-`--events`. With the shop preview it serves manifest 1020, otherwise
-1019. Both use text 1006. The default launcher still serves text 1004.
+`--events`. With the shop preview it serves manifest 1022, otherwise
+1021. Both use text 1007. The default launcher still serves text 1004.
 Use a separate emulator snapshot for the original cache. The preview
 changes no APK, tracked asset, production route or price.
 
 The builder pins the source and verifies that all eleven objects outside
 EN stay byte-identical. It decodes the generated EN and checks all values
-against the expected five edits. The launcher checks the output SHA-256
-and both pass prices before serving the file. The mode footer and Jerry's
+against the expected six edits, including the shared storage warning.
+The launcher checks the output SHA-256 and both pass prices before serving the file. The mode footer and Jerry's
 Easy confirmation now specify 1,000 coins. The announcement and teleport
 message avoid assuming a Pulsing variant. The shared storage message
 retains the Morty name without assuming that the party was full. That
 last change affects other rewards using the same English label too.
+The [raid capacity warning](node-raids.md#victory-item-capacity-and-retry-on-android-2410)
+mentions both item limits and Morty storage wherever that label occurs.
 
 REA 6.8.0 in default WSL identified the Android ARM64 library with SHA-256
 `ff773be7d3718ee307f6342358268748e8fa2487460e7b3857715478cb8e4326`.

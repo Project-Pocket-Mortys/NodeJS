@@ -150,8 +150,8 @@ async function verifyBundles(content,base,label) {
     const path = '/'+content.manifestPath;
     const {bytes,etag} = await download(path);
     const manifest = JSON.parse(bytes);
-    assert.equal(manifest.version,huntText ? (preview?'1020':'1019') : (preview?'1016':'1015'));
-    assert.equal(manifest.text.version,huntText?'1006':'1004');
+    assert.equal(manifest.version,huntText ? (preview?'1022':'1021') : (preview?'1016':'1015'));
+    assert.equal(manifest.text.version,huntText?'1007':'1004');
     assert.equal(manifest.mpdata.version,preview?'1054':'1053');
     assert.equal(manifest.spdata.version,'1047');
     const paths = new Set();

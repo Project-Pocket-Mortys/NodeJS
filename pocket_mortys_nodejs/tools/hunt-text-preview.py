@@ -8,6 +8,7 @@ import UnityPy
 
 SOURCE = 'bbe4b3036a907354dd7cad8122c0f557491e3259b6f4f349eda27caa913bc7a8'
 LABELS = {
+    'WARNING_CANNOT_COLLECT_MORTY_LIST_FULL': 'Not enough room for your rewards. Check your item limits and Morty storage, then try again.',
     'MOVING_MORTYS_MODE_SELECT': 'Easy costs 1,000 coins.',
     'MOVING_MORTYS_PURCHASE_EASY': 'Play Easy for 1,000 coins? No coupons needed.',
     'MOVING_MORTYS_TELEPORT': 'The Morty teleported away!',

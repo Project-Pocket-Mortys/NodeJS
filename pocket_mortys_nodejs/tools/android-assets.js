@@ -57,12 +57,12 @@ function assets(cache,shopPreview=false,huntText=false) {
         const {easy,hard}=require('../lib/moving');
         assert.deepEqual([easy.currency,easy.cost_of_entry,hard.currency,hard.cost_of_entry],
             ['coins',1000,'coupons',5],'Hunt prices changed. Review the preview labels.');
-        const bytes=readFileSync(join(root,'.research/hunt-en-v2.bundle'));
+        const bytes=readFileSync(join(root,'.research/hunt-en-v3.bundle'));
         assert.equal(createHash('sha256').update(bytes).digest('hex'),
-            '235f463663f6613a4493dc23d1452dc212ff3b73c1a8c44ddd4b561c710c7314','Unexpected hunt preview');
+            'da8bcfb86efa997292b756f71780eee1c0f2730aade146cb7d7e7ffe474d3d62','Unexpected hunt preview');
         files.set(new URL(manifest.text.url).pathname,bytes);
-        manifest.version=shopPreview?'1020':'1019';
-        manifest.text.version='1006';
+        manifest.version=shopPreview?'1022':'1021';
+        manifest.text.version='1007';
     }
     files.set('/'+manifestPath,Buffer.from(JSON.stringify(manifest)));
     files.set('/Status/rat.json',load('Status/rat.json'));

@@ -1096,7 +1096,10 @@ test('a second raid on the same account starts fresh and isolates both payouts',
     };
     await play(event_id);
     assert.equal((await a.claim()).status,200);
-    await sql('UPDATE owned_items SET quantity=0');
+    // Preserve the first payout. Its seven chips leave too little space for another seven.
+    const inventory=()=>sql('SELECT item_id,quantity FROM owned_items ORDER BY item_id');
+    const previous=await inventory();
+    assert.equal(previous.find(r=>r.item_id==='ItemMortyChip').quantity,7);
     const [prior]=await sql('SELECT * FROM asteroid_players');
     await sql('UPDATE asteroid_events SET ends_at=?',[now+1]);
     await sql('INSERT INTO asteroid_events SET ?',{event_id:next,shard_id:randomUUID(),visible_at:now-20000,
@@ -1107,8 +1110,22 @@ test('a second raid on the same account starts fresh and isolates both payouts',
     await play(next);
     assert.equal((await a.claim()).body.error.code,'NO_REWARDS_PENDING');
     const claim=()=>a.call('event/claimRewards',{event_id:next});
-    assert.equal((await claim()).status,200);
+    assert.equal((await claim()).body.error.code,'NOT_ENOUGH_SPACE');
+    assert.deepEqual(await inventory(),previous);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:2000,coupons:39}]);
+    const pending=(await a.call('event/pendingRewards')).body.result;
+    assert.deepEqual(pending.map(r=>[r.event_id,r.did_win.did_win]),[[next,true]]);
+    await sql("UPDATE owned_items SET quantity=3 WHERE item_id='ItemMortyChip'");
+    const paid=await claim();
+    assert.equal(paid.status,200);
+    assert.equal(paid.body.result.length,12);
     assert.equal((await claim()).body.error.code,'ALREADY_CLAIMED');
+    assert.deepEqual((await a.call('event/pendingRewards')).body.result,[]);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:4000,coupons:75}]);
+    const stock=Object.fromEntries((await inventory()).map(r=>[r.item_id,r.quantity]));
+    assert.equal(stock.ItemMortyChip,10);
+    for (const stat of ['Attack','Defence','Speed']) assert.equal(stock['ItemMegaSeed'+stat],2);
+    assert.equal((await sql("SELECT id FROM owned_morties WHERE morty_id='MortyNoDinos'")).length,2);
     assert.deepEqual(await sql('SELECT * FROM asteroid_players WHERE event_id=?',[event_id]),[prior]);
     assert.deepEqual(await sql("SELECT event_id FROM ranked_payout_receipts WHERE kind='raid' ORDER BY event_id"),
         [{event_id},{event_id:next}]);

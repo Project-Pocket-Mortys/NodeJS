@@ -291,7 +291,7 @@ enabled Collect for rank one. The base awards included 2,000 coins,
 confirmed Day Care delivery. The wallet moved from 13,500 coins and
 three coupons to 15,500 and 38. Replaying /event/claimRewards for
 this event returned 409 ALREADY_CLAIMED. /event/pendingRewards had
-zero entries. Boss defeat and victory bonuses still need Android checks.
+zero entries. The next run covers victory bonuses.
 
 | Local screenshot | SHA-256 |
 | --- | --- |
@@ -306,3 +306,69 @@ zero entries. Boss defeat and victory bonuses still need Android checks.
 | After repair | `c27fb5dafba05117b11cefa5571e7753c4c8b48541164bc12519ffddfd77522f` |
 | Collection | `6dc29c5a7c5f6db4d7c8c7ba7b397d2a4e1d1fb5c3c283810cfb2a850055d64a` |
 | Day Care | `87a6db5c8982cd8657ae0fb51f92d03d504ce141d1dbe761c623e1249f9818a0` |
+
+## Victory, item capacity and retry on Android 2.41.0
+
+Keep the paid 2026 season above and its inventory. End its claim
+window after collection. In the numeric suffix fixture start 2027 with
+total_damage set to 30,860,799 to simulate the rest of the shard's
+damage. Only the final point was earned in this run. At (36,56) pay
+one permit and use Outburst. The first permit of the new season left
+49. Android showed VICTORY and a leaderboard score of one. The
+previous season retained 48 permits and its existing payout.
+
+With no battles left, set closes_at, cleanup_at and rewards_at to
+database time plus 2, 4 and 7 seconds. The open result panel reached
+zero without offering Collect. Closing it and rejoining Multiplayer
+after a cold restart displayed the pending victory with Collect.
+The live transition while viewing results remains unresolved.
+
+The earlier payout left eight Morty Manipulator Chips. Seven more
+would exceed ten. Collect kept the victory pending, recorded no new
+receipt and left balances at 15,500 coins and 38 coupons. Unity's
+English warning blamed Morty storage despite only five of 350 slots
+being occupied. The [claim callback](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/raid-rewards-native.md#collection)
+at 0x15d54cc handles NOT_ENOUGH_SPACE for both capacity limits.
+
+Dismiss the warning, set just the disposable chip stack to three and
+press Collect again. The twelve grants included all eight base entries
+and the victory bonus of one coupon and one Mega Seed each for
+Attack, Defence and Speed. Unity displayed 35 credits and one extra.
+The save held 17,500 coins, 74 coupons, ten chips and two distinct
+level-5 Normal MortyNoDinos across the two payouts. Replay returned
+409 ALREADY_CLAIMED and pendingRewards was empty.
+
+Run `node --test --test-name-pattern="a second raid on" test/raid.test.js`.
+The regression uses two victories and retains the first seven chips
+to test overflow, rollback, retry at exact capacity and both receipts.
+
+### Coupon entry and English capacity warning
+
+Build the [optional preview](node-moving-mortys.md#optional-english-text-preview)
+and run it with the shop preview (manifest 1022, text 1007). On another
+copy of the paid save, end the 2027 window and repeat the one-HP setup
+for 2028. Before login seed only the new season's asteroid_players row
+with zero permits to simulate exhaustion. Guard Rick offered a permit
+for two credits and admission changed 74 credits to 72. Outburst won
+and scored one. The immediate panel still showed Keep Fighting in the
+sampled frames. Close it before accelerating the same three deadlines.
+This time Unity opened victory collection automatically from the world.
+
+With ten chips in inventory, Collect left the reward pending and showed
+the revised English text for WARNING_CANNOT_COLLECT_MORTY_LIST_FULL.
+It fits in two lines and mentions both item limits and Morty storage.
+The preview affects every use of that shared English label. It cannot
+identify the exact item. The original client text and default launcher
+remain unchanged. Both runs used accelerated clocks and synthetic
+season IDs. Neither establishes the original schedule.
+
+| Local screenshot | SHA-256 |
+| --- | --- |
+| Final bar | `f5660b3f82daaddcd146afb53521b37e18e6e643a6e82b1889b626f73767fd13` |
+| Victory | `ccbadc1c51655809b71e60ef8f2bcab0e4cf1a1f00141ac7025e7ab30a99849a` |
+| One point | `5314953d5345ae0277c48cc23bf003d82ed5b7ca3b845b286cc116a03b1f714a` |
+| Rejoin | `fcee63e2c83e712ee9ca6f00e9b2a29f1bf4f98b195d3408b7354fb46ed4b105` |
+| Original warning | `272f21fde1876d0dbcb66b02c35db6d0d3d6a23da0f0ad3912a4fcff4175f22d` |
+| Bonus coupon | `7cdd06b933b141a49f2dbce224746043343453791e5edf571b78ee9c625dd368` |
+| Coupon entry | `cc2eba46f6d1ef7488bc9ee37ec58b6146f67fd27f894e8945d522481d3c6153` |
+| Preview warning | `560df56c3ea46a12681b0402fdd737cb7352ce6c57c41081ee1ddc8a70f8eb12` |
