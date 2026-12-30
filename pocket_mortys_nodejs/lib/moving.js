@@ -94,12 +94,13 @@ async function purchase(db,user,body,busy,actions) {
     if (pass && pass.mode_id!==mode.mode_id) fail('PLAYER_ALREADY_IN_EVENT');
     const checkStart = !pass && require('./runtime').huntStartFixture===true &&
         process.env.PM_NODE_DIMENSIONS==='quests-v1';
-    let saved = pass;
+    let saved = pass,sellerWorld;
     if (!pass) {
         if (now>=event.grace_start) fail('EVENT_INACTIVE');
         // All seven Android maps contain Jerry. The target's dimension
         // restricts battle entry, independently of the tracker seller.
-        const minimum=require('./dimensions').minimumLevel(String(await room(db,user)));
+        sellerWorld=await room(db,user);
+        const minimum=require('./dimensions').minimumLevel(String(sellerWorld));
         if (!(user.level>=minimum)) fail('NOT_IN_CORRECT_DIMENSION');
         // Unity 2.41.0 reports OCCUPIED while Jerry's tracker menu is open.
         if (!['WORLD','OCCUPIED'].includes(user.state) || busy(user.player_id)) fail('UNKNOWN');
@@ -118,6 +119,8 @@ async function purchase(db,user,body,busy,actions) {
         saved = {event_id:event.event_id,user_id:user.id,shard_id:crypto.randomUUID(),mode_id,currency,cost,
             reward_morty_id:id,variant:variant(mode,crypto.randomInt(10000)),reward_json:null};
         // Rehearse an accessible first stop without changing rotation, variant or saved passes.
+        const pickShard=require('./runtime').pickHuntShard;
+        if (pickShard) saved.shard_id=pickShard(shard_id=>location(event,{...saved,shard_id},now,next));
         const worlds = checkStart ? await reachableWorlds(db,user) : null;
         for (let attempt=1; worlds && !worlds.has(location(event,saved,now,next).dimension); attempt++) {
             if (attempt>=64) fail('NOT_IN_CORRECT_DIMENSION');
@@ -135,7 +138,7 @@ async function purchase(db,user,body,busy,actions) {
         payload.update_data = location(event,saved,at,next);
         if (worlds && !worlds.has(payload.update_data.dimension)) fail('NOT_IN_CORRECT_DIMENSION');
     };
-    return {payload,beforeCommit,newPass:pass ? null : saved};
+    return {payload,beforeCommit,newPass:pass ? null : saved,sellerWorld};
 }
 
 // A whole-cycle calendar edit can change the tile without changing the deadline.
@@ -331,7 +334,7 @@ async function currentFrames(db,user,event,update) {
         (row.upcoming ? iso(row.upcoming) : null)===update.next_event_active;
 }
 
-// The purchase callback creates the node. Replaying post-teleport on the
+// The purchase callback sets the tracker. Replaying post-teleport on the
 // same stream flips the new node's battleEnabled flag off (ARM64 0x1619ae0).
 // Bind only this first stop to the current stream, never to a later login.
 const menuStops = new WeakMap();
@@ -366,7 +369,9 @@ function subscribe(pool,user,send,drain,claimRevision) {
                 if (event.maintenance || old?.maintenance) emit('maintenance',event);
             }
             const menuStop=menuStops.get(send);
-            if (teleport && !sameStop(update,menuStop)) {
+            if (teleport && menuStop && sameStop(update,menuStop.update)) {
+                if (update.dimension===menuStop.sellerWorld) emit('teleport',update);
+            } else if (teleport) {
                 for (const part of ['pre-teleport','teleport','post-teleport']) emit(part,update);
             }
             if (update && menuStop) menuStops.delete(send);
@@ -400,7 +405,7 @@ function install(app,pool,start,busy) {
                 const user = await lockAccount(db,session);
                 if (user.player_id!==player) fail('NO_SUCH_PLAYER',403);
                 const actions = {};
-                const {payload,beforeCommit,newPass} = list ? {payload:(await state(db,user.id)).list}
+                const {payload,beforeCommit,newPass,sellerWorld} = list ? {payload:(await state(db,user.id)).list}
                     : await purchase(db,user,req.body,busy,actions);
                 // Only a freshly generated shard proves this transaction paid for the pass.
                 const verify = async ()=>{
@@ -421,7 +426,7 @@ function install(app,pool,start,busy) {
                             await beforeCommit();
                             // Mark before COMMIT makes the row visible to the poller.
                             // A rollback leaves no pass matching this random shard.
-                            menuStops.set(stream.sseSend,payload.update_data);
+                            menuStops.set(stream.sseSend,{update:payload.update_data,sellerWorld});
                         };
                     }
                 }

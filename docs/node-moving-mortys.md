@@ -19,13 +19,14 @@ left. No battle request reached Node. Restarting allowed the same pass
 to start a Shiny battle. In the REA 6.8.0 ARM64 analysis, the node starts
 enabled at 0x1619c6c, subscribes at 0x1619548, toggles its flag at
 0x1619ae0 and checks it before requesting battle at 0x1619af0.
-The purchase callback already installs the stop. Node now skips the
-duplicate teleport sequence on the buying stream for that menu purchase
-only. Reconnect and actual jumps retain their notifications.
+The purchase callback sets the tracker. For this menu purchase only,
+the buying stream sends a single teleport frame when the target is in
+the seller's dimension. A target elsewhere gets no first-stop frames on
+that stream. Reconnects and actual jumps retain the full sequence.
 
 On a second fixture event after this change, Unity bought Easy, entered
 Plumbubo Prime 51b through the portal and started combat at (25,61)
-without restarting. This cross-world run leaves same-world retesting open.
+without restarting.
 The level-8 Bacterium started at 26 HP and retained 13 after retreat and
 6 after defeat. In-battle Serum worked. Surgeon Rick's automatic recovery
 dialogue left the starter at zero HP and manual Heal restored 21.
@@ -34,6 +35,61 @@ Care and MariaDB recorded one grant. The full-party message appeared
 even with a single starter. Run `node --test --test-name-pattern=Jerry test/moving.test.js`.
 The local reward screenshot has SHA-256
 `3f2df0a64014f19d0cc8a7ed4e5310a6abff58ff78e2859b6fc70afb15edff66`.
+
+## Reproduce a first encounter in the seller's dimension
+
+Add `--hunt-swap-stop` to the interactive `--route-app --events`
+[Android launcher](node-android-bootstrap.md). Buy a fresh Easy tracker
+from Jerry beside the Mortyland portal. The fixture selects a new random
+shard whose current waypoint is (11,59). It keeps the ordinary pass price,
+variant draw, calendar and later rotation. A jump during checkout can
+still change the waypoint. Existing passes keep their original shards.
+
+Stay in Mortyland. Walk north between the portal and Healing Center,
+then west to Swap Stop. The Bacterium is one tile left of the entrance
+arrow and two tiles south. Approach from the south, face up and press A.
+
+With the first-stop frames suppressed, the tracker appeared but that
+tile stayed empty. On the same paid pass the Bacterium appeared when
+the fixture moved the target away and back. ARM64 Teleport at 0x1619a24
+compares the dimension and reads both coordinates. Sending just
+`moving-mortys:teleport` on the buying stream placed the Shiny Bacterium
+without a portal trip or restart. The balance went from 3,000 to 2,000
+coins. Battle and ready both returned 200. The opponent had 238 HP.
+This is Node compatibility behavior, not a capture of the original server.
+
+Local SHA-256 values for the missing target, visible target after the fix
+and Shiny encounter respectively are
+`9d27603cf05bba54c95ef00c544cd8d0c72511e418b90bda8524f89cfac606a2`,
+`eb5e5017fd3e6ebf8f00683af93f09908db38cdb2f446f3f4fe8bc381124a01c`
+and `07f2a694a203be8db37883e6c29b04caecc6cbc24870fe9253e8632d43f17030`.
+
+Run `node --test --test-name-pattern="Swap Stop rehearsal|Jerry menu" test/moving.test.js`.
+The test sets the event start 588 seconds in the past before purchase.
+It waits for the actual deadline without editing the paid schedule,
+checks abandonment before pre-teleport and verifies the original shard
+in world 2. A separate test buys from world 2 and checks the reconnect.
+
+### Natural timer in Unity
+
+Enter with about 20 seconds left on the stop. The ready handler caps
+each move at 30 seconds, so entering earlier and waiting can exercise
+inactivity instead. An earlier rehearsal ended six seconds before its
+scheduled jump and was excluded.
+
+On the Shiny pass above, a second encounter started at Unix 1798655709
+without changing the event schedule. The saved stop key was
+`1798655127:1:11:59`. Both moving_matches.teleport_at and the Unix
+timestamp of wild_encounters.updated_at were 1798655727, exactly 600
+seconds after the stop began. The encounter ended ABANDONED at turn
+zero. Unity returned to the map. The next stop was world 2 (46,70).
+The pass retained 238 HP, no grant and the 2,000 coin balance. The
+teleport message referred to a Pulsing Morty even though the pass was
+Shiny. The variant was unchanged in MariaDB.
+
+Local SHA-256 values immediately before and after the jump are
+`e8ee8aa395c1828f14a8acf4840be85708fee17bae7cc9a2a672d28926062749`
+and `fa26dd7fc8b268dab499df238e8703c1d16233a37e75e5bcd7a614c1480e1d7b`.
 
 ## Hard tracker, defeat and teleport on Android 2.41.0
 
@@ -58,8 +114,8 @@ With the retry attack menu open we restored the original active_start.
 This forced a change to world 2 at (46,70) without waiting ten minutes.
 Unity displayed ?The Pulsing Morty teleported away!? and returned to
 the map. The retry became ABANDONED with 230 HP on the same pass and
-zero coupons. This tests a schedule correction during combat. A natural
-timer expiry in combat remains to be checked. Local screenshot SHA-256
+zero coupons. This tests a schedule correction during combat. The Easy
+run above covers natural expiry. Local screenshot SHA-256
 values for the retry menu and teleport message respectively are
 `171293157998fe1072469249353c2c88847078ddbbb5abf24d53ab69d35fe8e2`
 and `54346a0bcddf5402c7322a262cec226f7d4fc22d6224a5e8af81289ae37d1bc3`.

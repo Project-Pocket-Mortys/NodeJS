@@ -244,6 +244,48 @@ test('future hunt scheduling leaves combat alone until a real jump preserves dam
     await require('./stream').until(()=>!env.world.activeSseConnections.has(player_id));
 });
 
+test('Swap Stop rehearsal starts directly from Jerry and rotates the paid pass normally',{timeout:25000},async t=>{
+    const runtime=require('../lib/runtime');
+    runtime.pickHuntShard=require('../tools/android-events').swapStopShard;
+    t.after(()=>{delete runtime.pickHuntShard;});
+    const live=await stream(t,session_id);
+    await live.wait('moving-mortys:active');
+    const state=state=>post('session/state',{session_id,state});
+    assert.equal((await state('OCCUPIED')).status,200);
+    // Set the fixture clock window before payment. Never rewrite a paid
+    // stop to simulate its expiry. The 30-second move timeout must lose.
+    await sql('UPDATE moving_events SET active_start=UNIX_TIMESTAMP()-588');
+    const paid=(await buy()).body;
+    assert.equal(paid.update_data.dimension,1);
+    assert.deepEqual(paid.update_data.location,{x:11,z:59});
+    assert.deepEqual(await live.wait('moving-mortys:teleport'),paid.update_data);
+    assert.deepEqual(live.messages.filter(([name])=>name.includes('teleport')),
+        [['moving-mortys:teleport',paid.update_data]]);
+    assert.equal((await state('WORLD')).status,200);
+    assert.equal((await start()).status,200);
+    const battle=await live.wait('battle:start');
+    assert.equal((await post('session/battle/ready',{session_id,battle_id:battle.battle_id})).status,200);
+    const deadline=paid.update_data.timestamp*1000;
+    assert.equal(env.battles.get(battle.battle_id).deadline,deadline);
+    assert.ok(deadline>Date.now());
+    await new Promise(resolve=>setTimeout(resolve,deadline-Date.now()));
+    const next=await live.wait('moving-mortys:post-teleport');
+    assert.equal(next.dimension,2);
+    assert.equal(next.shard_id,paid.shard_id);
+    assert.equal((await live.wait('battle:turn-result')).outcome,'ABANDONED');
+    assert.deepEqual(live.messages.filter(([name])=>name==='battle:turn-result' || name.endsWith(':pre-teleport'))
+        .map(([name])=>name),['battle:turn-result','moving-mortys:pre-teleport']);
+    assert.equal((await post('session/battle/ready',{session_id,battle_id:battle.battle_id})).status,404);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
+    assert.deepEqual((await buy()).body.update_data,next);
+    assert.deepEqual(live.messages.filter(([name])=>name.includes('teleport')),[
+        ['moving-mortys:teleport',paid.update_data],
+        ...['pre-teleport','teleport','post-teleport'].map(kind=>['moving-mortys:'+kind,next])
+    ]);
+    assert.deepEqual(foreign,[]);
+    await live.close();
+});
+
 test('real moving stream reconnects, abandons before teleport and sends end once',async t=>{
     const paid = await buy();
     await world(paid.body.update_data.dimension);
@@ -1653,7 +1695,12 @@ for (const mode of [moving.easy,moving.hard]) test('Jerry menu admits one pass w
     assert.equal((await list({session_id})).body.update_data.shard_id,paid.body.shard_id);
 });
 
-test('Jerry menu supplies the first stop once and the next real jump still reaches the stream',{timeout:15000},async t=>{
+test('Jerry menu skips the first cross-world stop and the next real jump still reaches the stream',{timeout:15000},async t=>{
+    const runtime=require('../lib/runtime');
+    runtime.pickHuntShard=require('../tools/android-events').swapStopShard;
+    t.after(()=>{delete runtime.pickHuntShard;});
+    await sql('UPDATE users SET level=5,xp=1000,xp_lower=1000,xp_upper=1500');
+    await world(2);
     const live=await stream(t,session_id);
     await live.wait('moving-mortys:active');
     assert.equal((await post('session/state',{session_id,state:'OCCUPIED'})).status,200);

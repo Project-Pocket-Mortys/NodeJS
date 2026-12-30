@@ -436,6 +436,11 @@ async function main() {
     if (storageFixture) assert.ok(checkOnly && process.argv.includes('--craft-journey'),
         'Use --storage-tutorial-fixture only with --check --craft-journey');
     if (routeApp) assert.ok(serials.length && !checkOnly,'Use --route-app with --emulator in interactive mode');
+    if (process.argv.includes('--hunt-swap-stop')) {
+        assert.ok(routeApp && events,'Use --hunt-swap-stop only with --route-app --events');
+        runtime.pickHuntShard=events.swapStopShard;
+        console.log('New tracker purchases target Mortyland Swap Stop for this stop only.');
+    }
     if (checkOnly && events) {
         runtime.huntStartFixture = true;
         runtime.potionFixture = true;

@@ -171,4 +171,14 @@ async function verifyEvents(db,session,post,read,reconnect) {
     assert.deepEqual([profile.permits,profile.coins,profile.coupons],[49,0,5]);
     console.log('Verified Fight Pit, raid and Moving Mortys listings, live events, entries, retreats and persisted balances');
 }
-module.exports = {prepare,verifyEvents};
+// Rehearse a fresh purchase on the tile verified in Unity. Use ordinary
+// shard IDs so subsequent stops and reconnects need no fixture logic.
+function swapStopShard(project) {
+    for (let i=0;i<16384;i++) {
+        const id=randomUUID();
+        const {dimension,location}=project(id);
+        if (dimension===1 && location.x===11 && location.z===59) return id;
+    }
+    throw new Error('No Swap Stop waypoint found');
+}
+module.exports = {prepare,verifyEvents,swapStopShard};
