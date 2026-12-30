@@ -94,6 +94,58 @@ Decline the optional Play Games install for this test. Leave the terms decision 
 
 On a cold start the app requested /time and /is-gdpr/ and received 404s before the fix. The isolated launcher now mirrors the PHP time/index.php epoch in milliseconds and the is-gdpr/index.php synthetic US profile. The latter is a fixed test value only. Neither response establishes original server policy. On retest, both returned 200, as did the account storage period, active promos, preview manifest and all 155 distinct bundles including mpdata and spdata. The connectivity probe changed from 503 to 204 as configured. Unity displayed the terms screen. After force-stopping and relaunching the app against the same running server, it fetched the manifest again and reached the same screen with zero further bundle requests. No terms were accepted or shop prices verified.
 
+## Fresh Android profile for a second quest run
+
+Use a second Android user on the dedicated Node AVD to keep a completed
+Froopyland save available for comparison. This isolates app storage.
+The APK, reverse mappings, connectivity probe and server are shared.
+Use a distinct synthetic trainer for the second run. Never clear the
+retained app's data to repeat the quest.
+
+With the isolated listener already attached, record the current Android
+user. Stop only its game process. Create the second user once and use the
+ID printed by Android in place of 10. If the user exists, reuse it.
+Run from pocket_mortys_nodejs with the adb variable above.
+
+```powershell
+$device = @('-P','5038','-s','emulator-5620')
+$original = (& $adb @device shell am get-current-user).Trim()
+node tools/unity-preflight.js $adb emulator-5620 --attached --user $original
+if ($LASTEXITCODE) { throw 'Check the original profile and mappings' }
+& $adb @device shell am force-stop --user $original com.turner.pocketmorties
+& $adb @device shell pm create-user FroopyQA
+```
+
+```powershell
+$qa = '10'
+& $adb @device shell cmd package install-existing --user $qa com.turner.pocketmorties
+& $adb @device shell am switch-user $qa
+```
+
+Wait until Android reports RUNNING_UNLOCKED for that user in
+`adb shell dumpsys activity users`. Enter `rearm` in the server console
+before launching. Leave any terms decision to the operator.
+
+```powershell
+node tools/unity-preflight.js $adb emulator-5620 --launch --user $qa
+```
+
+The optional user argument checks the foreground ID before package
+inspection and scopes the APK paths and launch to that ID. It never
+switches users. On emulator-5620 user 10 reached the terms screen after
+bundle loading. The attached check accepted 10 and rejected 0 while 10
+was active. The previous trainer still had all three quest completions.
+Run `node --test test/unity-preflight.test.js` for the simulated launch,
+invalid IDs and foreground mismatch.
+
+To return after testing, stop only the secondary app, switch back and
+repeat the normal rearm and launch procedure with the original ID.
+
+```powershell
+& $adb @device shell am force-stop --user $qa com.turner.pocketmorties
+& $adb @device shell am switch-user $original
+```
+
 ## Android asset transport check
 
 Each `--check` run fetches the manifest from host loopback and again through every requested emulator. Each connection must return the exact prepared manifest bytes with the expected manifest, mpdata and spdata versions. The driver verifies the localhost origin, rejects duplicate bundle paths and compares every response with the prepared bundle bytes. It then repeats the manifest request with the returned ETag in If-None-Match and requires HTTP 304 with no body. A per-device summary includes the serial and total bundle bytes.

@@ -28,7 +28,7 @@ function fixture(overrides={}) {
         assert.ok(Object.hasOwn(replies,command),command);
         return replies[command];
     }
-    return {calls,check:mode=>preflight('adb','emulator-5620',mode,run)};
+    return {calls,check:(mode,user)=>preflight('adb','emulator-5620',mode,run,user)};
 }
 
 test('Unity preflight only starts the app on explicit launch after both mappings',()=>{
@@ -57,5 +57,23 @@ test('Unity preflight rejects wrong devices, builds and mixed routes before laun
         const device = fixture(Array.isArray(overrides) ? Object.fromEntries([overrides]) : overrides);
         assert.throws(()=>device.check('--launch'));
         assert.ok(!device.calls.some(command=>command.startsWith('shell am ')));
+    }
+});
+
+test('Unity checks and launches the requested foreground Android user only',()=>{
+    const launch='shell am start --user 10 -W -n '+pkg+'/com.braze.unity.prime31compatible.BrazeUnityPlayerActivity';
+    const device=fixture({
+        'shell am get-current-user':'10',
+        ['shell pm path --user 10 '+pkg]:paths.join('\n'),
+        [launch]:'Status: ok'
+    });
+    device.check('--launch','10');
+    assert.ok(device.calls.includes('shell pm path --user 10 '+pkg));
+    assert.equal(device.calls.at(-1),launch);
+    const owner=fixture({'shell am get-current-user':'0'});
+    assert.throws(()=>owner.check('--launch','10'),/foreground Android user/);
+    assert.ok(!owner.calls.some(command=>command.startsWith('shell am start')));
+    for (const invalid of ['','-1','10x','10 0','all','current']) {
+        assert.throws(()=>owner.check('--launch',invalid),/Android user ID/);
     }
 });
