@@ -1093,6 +1093,7 @@ test('unlocked hunt starts preserve a higher world and fail safely on exhausted 
     assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:5}]);
     assert.deepEqual(await sql('SELECT * FROM moving_passes'),[]);
     await sql('UPDATE users SET level=30');
+    await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('four','4','1')");
     const paid=await buy(moving.hard.mode_id);
     assert.equal(paid.status,200);
     assert.equal(paid.body.update_data.dimension,4);
@@ -1432,4 +1433,69 @@ test('scheduled hunt rollover preserves a won Morty and charges only the new pas
         assert.equal(events.filter(([key])=>key==='moving-mortys:claimed-reward').length,1);
         assert.deepEqual(foreign,[]);
     } finally { db.destroy(); }
+});
+
+for (const [level,destination] of [[1,1],[4,1],[5,2],[14,2],[15,3],[29,3],[30,4]]) {
+    test('first hardcore waypoint at trainer level '+level+' admits the trainer through join-room',async t=>{
+        gatedHunt(t);
+        await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('two','2','1'),('three','3','1'),('four','4','1')");
+        await sql('UPDATE users SET level=?,xp=?,xp_lower=?,xp_upper=?',
+            [level,50*level*(level-1),50*level*(level-1),50*level*(level+1)]);
+        // Each draw proposes the next lower world, beginning at world 4.
+        const draws=[0,4,1,5].map(i=>'00000000-0000-4000-8000-00000000000'+i);
+        const crypto=require('node:crypto');
+        const real=crypto.randomUUID;
+        t.mock.method(crypto,'randomUUID',()=>draws.shift()??real());
+        const paid=await buy(moving.hard.mode_id);
+        assert.equal(paid.status,200);
+        assert.equal(paid.body.update_data.dimension,destination);
+        const join=world_id=>post('session/join-room',{session_id,world_id:String(world_id)});
+        if (destination<4) assert.equal((await join(destination+1)).status,409);
+        assert.equal((await join(destination)).status,200);
+        assert.equal((await start()).status,200);
+        const [enemy]=last('battle:start').opponent.owned_morties;
+        assert.deepEqual([enemy.level,enemy.variant],[100,'Pulsing']);
+        assert.equal((await move('RUN')).status,200);
+        assert.deepEqual(await buy(moving.hard.mode_id),paid);
+        assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:1000,coupons:0}]);
+    });
+}
+
+test('first waypoint skips unlocked dimensions without a room and keeps the original variant',async t=>{
+    gatedHunt(t);
+    await sql('UPDATE users SET level=5,xp=1000,xp_lower=1000,xp_upper=1500');
+    const draws=['00000000-0000-4000-8000-000000000000','00000000-0000-4000-8000-000000000005'];
+    const crypto=require('node:crypto');
+    const real=crypto.randomUUID;
+    t.mock.method(crypto,'randomUUID',()=>draws.shift()??real());
+    let variants=0;
+    const roll=crypto.randomInt;
+    t.mock.method(crypto,'randomInt',n=>n===10000 ? (variants++===0 ? 0 : 9999) : roll(n));
+    const paid=await buy();
+    assert.equal(paid.status,200);
+    assert.equal(paid.body.update_data.dimension,1);
+    assert.equal(variants,1);
+    assert.deepEqual(await sql('SELECT variant,cost FROM moving_passes'),[{variant:'Shiny',cost:1000}]);
+    assert.equal((await start()).status,200);
+    assert.equal(last('battle:start').opponent.owned_morties[0].variant,'Shiny');
+});
+
+test('first waypoint losing its room before commit rolls back the sale',async t=>{
+    gatedHunt(t);
+    await sql('UPDATE users SET level=5,xp=1000,xp_lower=1000,xp_upper=1500');
+    await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('two','2','1')");
+    t.mock.method(require('node:crypto'),'randomUUID',()=>'00000000-0000-4000-8000-000000000000',{times:1});
+    const challenges=require('../lib/challenges');
+    const commit=challenges.commit;
+    t.mock.method(challenges,'commit',async (...args)=>{
+        await args[0].query("DELETE FROM room_ids WHERE room_id='two'");
+        return commit(...args);
+    },{times:1});
+    const failed=await buy();
+    assert.equal(failed.status,409);
+    assert.equal(failed.body.error.code,'NOT_IN_CORRECT_DIMENSION');
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:1000,coupons:5}]);
+    assert.deepEqual(await sql('SELECT * FROM moving_passes'),[]);
+    assert.deepEqual(await sql('SELECT * FROM challenge_assignments'),[]);
+    assert.deepEqual(events,[]);
 });

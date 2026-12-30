@@ -366,7 +366,8 @@ checks moved the schedule until the trainer could join.
 
 The disposable `node tools/android-server.js --check --events` run rehearses
 a replacement policy. It tries up to 64 shard IDs for an unlocked first
-world using the locked trainer level. This leaves the reward variant and
+world using the locked trainer level. A world must also have a configured
+room. The server checks both conditions again before committing payment. This leaves the reward variant and
 the ten-minute rotation unchanged. Exhausted draws or a jump into a locked
 world before commit roll back the sale. Existing pass requests return the
 same shard even when a later stop needs a higher level. The easy and
@@ -377,6 +378,11 @@ This policy is pending review. Ordinary and interactive servers keep the
 original Node selection and can still sell an unreachable final stop.
 The tests in `test/moving.test.js` cover final stops, payment rollback,
 retries, subsequent jumps and a level-30 trainer starting in world 4.
+Run `node --test --test-name-pattern=waypoint test/moving.test.js` to
+check room entry at levels 1, 4, 5, 14, 15, 29 and 30, a missing world-2
+room with a single Shiny roll, and simulated room removal inside the
+purchase transaction. The last case must leave balances, passes, challenge
+assignments and private events unchanged.
 
 ## Pass payment after a worker interruption
 

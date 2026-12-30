@@ -64,9 +64,17 @@ function current(event,body) {
     if (!event || event.event_id!==body.event_id) fail('EVENT_INACTIVE');
     if (event.maintenance) fail('EVENT_MAINTENANCE');
 }
-function needsUnlockedStop(user,update) {
-    return require('./runtime').huntStartFixture===true && process.env.PM_NODE_DIMENSIONS==='quests-v1' &&
-        !(user.level>=require('./dimensions').minimumLevel(String(update.dimension)));
+// A trainer can meet a world's level gate while that world has no room
+// on this installation. Check the same world IDs used by join-room.
+async function reachableWorlds(db,user) {
+    const {minimumLevel}=require('./dimensions');
+    const [rooms]=await db.query("SELECT room_id,world_id FROM room_ids WHERE world_id IN ('1','2','3','4')");
+    const eligible=new Set();
+    for (const {room_id,world_id} of rooms) {
+        if (room_id && room_id!=='0' && user.level>=minimumLevel(String(world_id)))
+            eligible.add(Number(world_id));
+    }
+    return eligible;
 }
 
 function validateReward(id) {
@@ -84,6 +92,8 @@ async function purchase(db,user,body,busy,actions) {
     const mode = [easy,hard].find(m=>m.mode_id===body.mode_id);
     if (!mode) fail('INVALID_MODE',400);
     if (pass && pass.mode_id!==mode.mode_id) fail('PLAYER_ALREADY_IN_EVENT');
+    const checkStart = !pass && require('./runtime').huntStartFixture===true &&
+        process.env.PM_NODE_DIMENSIONS==='quests-v1';
     let saved = pass;
     if (!pass) {
         if (now>=event.grace_start) fail('EVENT_INACTIVE');
@@ -104,7 +114,8 @@ async function purchase(db,user,body,busy,actions) {
         saved = {event_id:event.event_id,user_id:user.id,shard_id:crypto.randomUUID(),mode_id,currency,cost,
             reward_morty_id:id,variant:variant(mode,crypto.randomInt(10000)),reward_json:null};
         // Rehearse an accessible first stop without changing rotation, variant or saved passes.
-        for (let attempt=1; needsUnlockedStop(user,location(event,saved,now,next)); attempt++) {
+        const worlds = checkStart ? await reachableWorlds(db,user) : null;
+        for (let attempt=1; worlds && !worlds.has(location(event,saved,now,next).dimension); attempt++) {
             if (attempt>=64) fail('NOT_IN_CORRECT_DIMENSION');
             saved.shard_id = crypto.randomUUID();
         }
@@ -114,10 +125,11 @@ async function purchase(db,user,body,busy,actions) {
     // teleport during payment. Existing pass holders may still retry in grace.
     const payload = {coins:user.coins,coupons:user.coupons,shard_id:saved.shard_id};
     const beforeCommit = async ()=>{
+        const worlds = checkStart ? await reachableWorlds(db,user) : null;
         const at = await timestamp(db);
         if (at>=(pass?event.event_end:event.grace_start)) fail('EVENT_INACTIVE');
         payload.update_data = location(event,saved,at,next);
-        if (!pass && needsUnlockedStop(user,payload.update_data)) fail('NOT_IN_CORRECT_DIMENSION');
+        if (worlds && !worlds.has(payload.update_data.dimension)) fail('NOT_IN_CORRECT_DIMENSION');
     };
     return {payload,beforeCommit,newPass:pass ? null : saved};
 }
