@@ -432,6 +432,40 @@ test('foreign party effects and out-of-range stages abort before spending a chip
     assert.equal((await f.move()).status,200);
 });
 
+test('Pure Curum heals before a wild hit and prevents the poison tick through retreat',async t=>{
+    const f=await encounter(t);
+    const item_id='ItemFullRecover';
+    await query('INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,?,1)',[f.player_id,item_id]);
+    const state=await effectState(f.battle_id);
+    state.party[f.owned_morty_id].is_poisoned=true;
+    await setEffects(f.battle_id,state);
+    await f.ready();
+    assert.equal((await f.move({type:'ATTACK',move_id:'AttackOutburst'})).status,200);
+    const first=f.turns().at(-1);
+    assert.equal(first.turn_datas.at(-1).type,'POISONED');
+    const hp=async ()=>(await query('SELECT hp FROM owned_morties WHERE owned_morty_id=?',[f.owned_morty_id]))[0].hp;
+    assert.ok(await hp()<21);
+    await f.ready();
+    assert.equal((await f.move({move_id:item_id})).status,200);
+    const turn=f.turns().at(-1);
+    assert.deepEqual(turn.turn_datas.map(a=>a.type),['ITEM','ATTACK']);
+    const [item,hit]=turn.turn_datas;
+    const [healed]=item.attacker_morty_datas;
+    assert.equal(healed.hp,21);
+    assert.equal(healed.is_poisoned,false);
+    const [effect]=hit.effect_datas;
+    assert.ok(effect.damage>0);
+    const remaining=21-effect.damage;
+    assert.equal(effect.defender_morty_datas[0].hp,remaining);
+    assert.equal(await hp(),remaining);
+    assert.equal((await effectState(f.battle_id)).party[f.owned_morty_id].is_poisoned,false);
+    assert.equal(turn.player_datas.player.owned_items.find(i=>i.item_id===item_id).quantity,0);
+    await f.ready();
+    assert.equal((await f.move({type:'RUN'})).status,200);
+    assert.equal(await hp(),remaining);
+    assert.deepEqual(await query('SELECT quantity FROM owned_items WHERE player_id=? AND item_id=?',[f.player_id,item_id]),[{quantity:0}]);
+});
+
 test('cure before retaliation clears only poison and never spends stock on a no-effect retry',async t => {
     const f = await encounter(t);
     await query("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemPoisonCure',2)",[f.player_id]);

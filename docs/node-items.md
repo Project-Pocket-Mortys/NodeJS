@@ -66,7 +66,7 @@ From pocket_mortys_nodejs with Node 24, Docker and dependencies installed, run
 node --test test/shop.test.js test/evolution.test.js test/growth.test.js test/wild.test.js test/effects.test.js test/items.test.js
 ```
 
-The tests cover rollback, concurrent final stock, sparse attacks, malformed AP, half rounding, no-effect rejection, cure before retaliation, damage-item victory and reserve revival followed by a switch. The order of cure and retaliation animations still needs Android verification. Original multiplayer item rounding and rejection policies remain unverified.
+The tests cover rollback, concurrent final stock, sparse attacks, malformed AP, half rounding, no-effect rejection, cure before retaliation, damage-item victory and reserve revival followed by a switch. Android displayed full recovery before retaliation for Pure Curum in the isolated wild battle below. Original multiplayer item rounding and rejection policies remain unverified.
 
 See [Mega Seed evidence and reward tests](node-mega-seeds.md) for the remaining stat and level items.
 
@@ -169,3 +169,33 @@ to check that the private turn event includes the empty stack.
 | Knockout | `abab5c2494d9c3cff2067420df76318aed7f33877c558b3aa288ff87b6006bac` |
 | Replacement prompt | `4f03a18b57305f2984560a6dd12f5e3ee7982cbf29ba284c6f9e685493b24c80` |
 | Starter restored to active slot | `c1449d181258d0b956294db840062f3473eac2e47569a8b44d6d4cc4f2eb640a` |
+
+### Android 2.41.0 (602) Pure Curum and poison
+
+Start a disposable wild encounter with a level-100 starter at 236 HP and
+eight Pure Curums (`ItemFullRecover`). Before the first move, set
+`party[owned_morty_id].is_poisoned` to boolean true in the isolated
+encounter's `wild_effects.effects_json`. This fixture tests treatment.
+It supplies no evidence for the original chance of inflicting poison.
+
+Use Outburst. Against Birdosaur Morty, Android showed poison damage and
+44/236 HP. Choose Item ? Pure Curum ? Morty. The animation began at 44 HP,
+showed full recovery at 236 and returned to the action menu with 137 HP
+after retaliation. MariaDB recorded poison false on turn two. Confirm Run.
+Your Items showed 7/10 Pure Curums and Your Mortys showed 137 HP, matching
+the saved values. Damage varies by encounter.
+
+Run `node --test --test-name-pattern="Pure Curum" test/wild.test.js`.
+The HTTP test seeds the same condition on a new starter. It checks a poison
+tick on turn one, then ITEM and ATTACK with no further tick, the last item's
+zero quantity and persisted HP equal to full HP minus counterattack damage.
+
+| Check | Local PNG SHA-256 |
+| --- | --- |
+| Poison tick | `63abbac19c5d139ecb59fdc97cfb99c0db00df35c3f888f911ceb45386507aeb` |
+| Stock | `7d8af11d2ea6d41d726a6a34eee733cacdcbe8140104fc8a565a0e9e71c95b4f` |
+| Item use | `1a05ed7757eda10d67ca2d2ea5be1722817b60b39656aecad97159a891f7bbfb` |
+| Full HP | `56e152f928c749e105a547194fba3d3c7bb5f4bfc7794caca337f152732da1c6` |
+| Next action | `9c9d65ff5d50fb1ccf6d265289a140e6935c6708e80b5167ab608b5d8a18fd3f` |
+| Remaining stock | `4f83b764892cd157451c211f9ef4def3a16f1aa4c3b3058e4ac3273f91cba36a` |
+| After retreat | `b1d55ce27b09125a09fe23eb61d9933778fbae9b3ae8c06756e4a50271683731` |
