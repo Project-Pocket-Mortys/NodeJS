@@ -446,6 +446,7 @@ async function main() {
     });
     if (events) runtime.startAndroidEvents=await events.prepare(database.pool,huntRoot);
     if (preview) await preview.prepare(database.pool);
+    runtime.serumOffer = content.serumOffer;
     for (let world=1;world<=7;world++) {
         await database.pool.execute('INSERT INTO room_ids (room_id,room_udp_host,room_udp_port,world_id,zone_id) VALUES (?,?,?,?,?)',
             [randomUUID(),udpHost,String(udpPort),String(world),'1']);

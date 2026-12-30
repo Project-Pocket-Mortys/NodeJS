@@ -50,7 +50,7 @@ These are server process settings. The fixtures set them automatically. The opt-
 
 * Verify Android 2.41.0 startup and asset loading against Node, then repeat the seven gameplay areas using the isolated emulator. Check displayed prices before enabling Sensational Serum. The paired shell check covers UDP movement and session transport. Unity UI and input still require device acceptance.
 * Repeat the paired room privacy and reconnect checks inside two Unity clients and verify battle animations and event timers. Repeat process-loss checks on Android. The [wild capture restart test](node-wild.md#worker-restart) covers HTTP and SQL on three successive Node processes. Live battle state resides in the Node process and cannot resume on a different worker.
-* Review guessed multiplayer rules and original-server gaps in the linked feature notes. Retain the tested replacement rules unless stronger evidence becomes available. The feature branches remain local pending write access.
+* Review guessed multiplayer rules and original-server gaps in the linked feature notes. Retain the tested replacement rules unless stronger evidence becomes available. For the combined test checkout use `hayward/staging-18-save-recovery`. Each [draft in the stack](https://github.com/Project-Pocket-Mortys/NodeJS/pull/3) targets the previous batch, starting with PR #3 against main.
 
 See [Android bootstrap](node-android-bootstrap.md) for isolated server and emulator shell checks and remaining device limits.
 

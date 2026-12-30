@@ -70,7 +70,8 @@ module.exports = async function craftFromRoom(pool,{player_id,session_id},post,m
             .map(item_id=>({item_id,quantity:amount(item_id)})));
     }
     const item_id = 'ItemSensationalSerum';
-    assert.equal((await call('buy-item',{item_id},409)).error.code,'ITEM_NOT_AVAILABLE');
+    if (!require('../lib/shop-catalog').get(item_id))
+        assert.equal((await call('buy-item',{item_id},409)).error.code,'ITEM_NOT_AVAILABLE');
     await call('heal');
     const healed = await profile();
     const id = healed.decks.find(d=>d.deck_id===healed.active_deck_id).owned_morty_ids[0];

@@ -45,9 +45,11 @@ function assets(cache,shopPreview=false) {
     manifest.version = '1015';
     manifest.mpdata.version = '1053';
     manifest.spdata.version = '1047';
+    let serumOffer;
     if (shopPreview) {
         const path = new URL(manifest.mpdata.url).pathname;
         files.set(path,require('./shop-preview').build(files.get(path)));
+        serumOffer = require('./shop-preview').serumOffer(files.get(path));
         manifest.version = '1016';
         manifest.mpdata.version = '1054';
     }
@@ -69,6 +71,6 @@ function assets(cache,shopPreview=false) {
             return res.send(files.get(req.path));
         });
     }
-    return {install,files,manifestPath};
+    return {install,files,manifestPath,serumOffer};
 }
 module.exports = {assets};

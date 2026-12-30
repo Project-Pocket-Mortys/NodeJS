@@ -24,6 +24,14 @@ The third command keeps the fixture alive. Append the same --emulator arguments 
 
 ## Unity startup on a dedicated test installation
 
+On December 30 the dedicated AVD reached Multiplayer without another
+terms prompt. Unity registered a new synthetic trainer, logged in, joined
+a room and loaded the event lists. The raid screen displayed the No Dinos
+Morty reward and 50 Hunters Permits. Unity also completed the [Sensational
+Serum purchase and reload](shop-transactions.md#android-2410-unity-transaction-on-december-30-2026).
+The earlier cold-start and shell-only checks below describe separate runs.
+
+
 Use a separate API 30 x86_64 AVD with the localhost-configured Android 2.41.0 build (602). The stock APKM alone does not supply this configuration. In this run the clean PocketMortys_API30_Node AVD received only the two APKs via adb install-multiple. No saves were transferred. SHA-256 values for the test build are
 
 - base.apk `515cf2e13ea677d546533ad09dd19ceb19aa5893aa7a40c252dc8b3bf713542e`

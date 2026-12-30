@@ -1,6 +1,6 @@
 'use strict';
 
-// Android mpdata blob 87c73334. Keep Sensational Serum off sale until the displayed price agrees.
+// Android mpdata blob 87c73334. Only the verified 1054 Android preview supplies a Serum offer.
 const offers = new Map([
     ['ItemShinyPotion',      { level: 0, coupons: 5 }],
     ['ItemMortyChip',        { level: 0, coins: 500 }],
@@ -12,4 +12,5 @@ const offers = new Map([
     ['ItemPurePlutonicRock', { level: 7, coins: 800 }]
 ]);
 
-module.exports = {get:item=>offers.get(item)};
+module.exports = {get:item=>item==='ItemSensationalSerum'
+    ? require('./runtime').serumOffer : offers.get(item)};

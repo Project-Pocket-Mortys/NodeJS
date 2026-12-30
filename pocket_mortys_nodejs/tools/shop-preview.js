@@ -33,28 +33,33 @@ async function prepare(pool) {
     // Only the launcher's throwaway database. Keep the level-5 starter intact.
     await pool.query('CREATE TRIGGER shop_preview BEFORE INSERT ON users FOR EACH ROW '+
         'SET NEW.level=10,NEW.xp=4500,NEW.xp_lower=4500,NEW.xp_upper=5500,NEW.coins=1000,NEW.coupons=5');
-    console.log('Shop preview 1016/1054. Level 10 synthetic trainers. Sensational Serum sales remain disabled.');
+    console.log('Shop preview 1016/1054. Level 10 synthetic trainers. Sensational Serum costs 1000 coins.');
 }
 
 async function verify(profile,auth,post) {
     assert.deepEqual([profile.level,profile.xp,profile.coins,profile.coupons],[10,4500,1000,5]);
-    const rejected = await post('/session/buy-item',{...auth,item_id:item},409);
-    assert.equal(rejected.error.code,'ITEM_NOT_AVAILABLE');
+    assert.deepEqual(require('../lib/shop-catalog').get(item),{level:10,coins:1000});
     const reload = await post('/session/player-details',auth);
     assert.deepEqual([reload.coins,reload.coupons],[1000,5]);
     assert.deepEqual(reload.owned_items,profile.owned_items);
-    console.log('Verified preview eligibility, disabled purchase and unchanged wallet and inventory');
+    console.log('Verified preview eligibility, pinned offer and unchanged wallet and inventory');
 }
 function previewRows(bytes) {
     assert.equal(digest(bytes),preview);
     return JSON.parse(info(bytes));
 }
 
+function serumOffer(bytes) {
+    const row=previewRows(bytes).find(r=>r.item_id===item);
+    assert.deepEqual([row.type,row.store_level,row.cost,row.mp_premium_cost],['ITEM',10,1000,0]);
+    return Object.freeze({level:row.store_level,coins:row.cost});
+}
+
 async function compareOffers(bytes,pool,peer,post) {
     const offers = previewRows(bytes).filter(row=>
-        row.type==='ITEM' && row.store_level>=0 && row.item_id!==item);
-    assert.equal(new Set(offers.map(row=>row.item_id)).size,8);
-    assert.equal(offers.length,8);
+        row.type==='ITEM' && row.store_level>=0);
+    assert.equal(new Set(offers.map(row=>row.item_id)).size,9);
+    assert.equal(offers.length,9);
     const {session_id,player_id} = peer;
     let coins = offers.reduce((sum,row)=>sum+row.cost,0);
     let coupons = offers.reduce((sum,row)=>sum+row.mp_premium_cost,0);
@@ -82,7 +87,7 @@ async function compareOffers(bytes,pool,peer,post) {
     const saved = await profile();
     assert.deepEqual([saved.coins,saved.coupons],[0,0]);
     assert.deepEqual(stock(saved),expected);
-    console.log('Verified eight Android ItemInfo prices, concurrent profile snapshots and final stock');
+    console.log('Verified nine Android ItemInfo prices, concurrent profile snapshots and final stock');
 }
 
-module.exports = {build,prepare,verify,compareOffers,previewRows};
+module.exports = {build,prepare,verify,compareOffers,previewRows,serumOffer};

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const {execFileSync} = require('node:child_process');
 const {randomUUID} = require('node:crypto');
 const preview = require('../tools/shop-preview');
-const catalog = require('../lib/shop-catalog');
+const runtime = require('../lib/runtime');
 const env = require('./fixture').setupServer({growth:true,challenges:true});
 
 test('preview-only Sensational Serum transaction with the pinned Android catalog',async t=>{
@@ -43,9 +43,9 @@ test('preview-only Sensational Serum transaction with the pinned Android catalog
     }
     const credits = async ()=>(await sql('SELECT progress FROM challenge_assignments ORDER BY is_daily DESC')).map(r=>r.progress);
     assert.equal((await buy()).body.error.code,'ITEM_NOT_AVAILABLE');
-    // Only this test process substitutes the catalog lookup. No launcher or HTTP flag enables this price.
-    const lookup = catalog.get;
-    const mock = t.mock.method(catalog,'get',id=>id===item_id ? {level:row.store_level,coins:row.cost} : lookup(id));
+    assert.throws(()=>preview.serumOffer(original));
+    runtime.serumOffer=preview.serumOffer(preview.build(original));
+    t.after(()=>{ delete runtime.serumOffer; });
     await sql('UPDATE users SET level=9');
     assert.equal((await buy()).body.error.code,'PLAYER_LEVEL');
     await sql('UPDATE users SET level=10,coins=999');
@@ -70,7 +70,7 @@ test('preview-only Sensational Serum transaction with the pinned Android catalog
     assert.deepEqual(await profile(),[0,5,1]);
     assert.deepEqual(await credits(),[3,5000]);
     assert.deepEqual(events,[['challenge:complete','[]']]);
-    mock.mock.restore();
+    delete runtime.serumOffer;
     assert.equal((await buy()).body.error.code,'ITEM_NOT_AVAILABLE');
     const use = ()=>post('session/use-item',{item_id,owned_morty_id});
     assert.equal((await use()).status,409);

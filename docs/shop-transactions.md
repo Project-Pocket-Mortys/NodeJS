@@ -10,7 +10,7 @@ purchase one unit each. A stack holds up to ten.
 
 The seven existing Node offers retain their prices. Great Serum requires
 level 4. Pure Plutonic Rock costs 800 coins starting at level 7.
-Sensational Serum remains unavailable pending a verified matching display.
+Sensational Serum costs 1,000 coins from level 10 only with the verified Android preview below. The original bundle remains ineligible.
 The client cannot override balances, price or target player.
 
 Invalid bodies use 400 BAD_REQUEST. Invalid sessions use 401 NOT_AUTHENTICATED.
@@ -127,7 +127,7 @@ then 950 with the same Serum after the 200-coin claim. The fixture also
 checks rollback and connection release after a failed stock query.
 
 The paired --shop-preview check requests a profile alongside each of the
-eight enabled purchases. The wallet and inventory must both match the
+nine enabled purchases. The wallet and inventory must both match the
 state before the transaction or both match its receipt. The final reload
 must show the complete inventory and zero remaining coins and coupons.
 
@@ -165,17 +165,34 @@ The final command leaves the local preview running. See [Android bootstrap](node
 
 The launcher generates manifest 1016 and mpdata 1054 in memory. The Node baseline 87c73334 blob is identical to the input of the [reviewed PHP builder](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/tools/research/build_shop_catalog.py). The source and output SHA-256 digests are enforced in tools/shop-preview.js. A UnityPy comparison found 15 TextAssets. Only ItemInfo changed. Its uncompressed UTF-8 payload begins at byte 1228848 and spans 29995 bytes. The replacement preserves byte length and changes the level-10 ItemSensationalSerum cost from 0 to 1000. The output matches the PHP 1052 preview byte for byte. A separate version avoids collisions with earlier Node and PHP tests. Use a separate installation or a fresh cache for the older 1015/1053 baseline.
 
-The check expects ITEM_NOT_AVAILABLE on the preview trainer and verifies the wallet and inventory after reload. After movement checks, the peer trainer receives exactly the cost of one of each enabled offer. The driver reads the eight prices from the bundle and checks HTTP receipts and persisted quantities, including the starter chip. No external store is contacted. The emulator shell download verifies transport only.
+The launcher derives the ninth offer from the same SHA-256 checked bytes it serves. The peer trainer receives the exact cost of all nine items. The driver checks HTTP receipts against ItemInfo and reloads the wallet and inventory. A request carries no manifest version, so keep the preview server isolated from clients using other assets. A launch without the preview retains ITEM_NOT_AVAILABLE for Sensational Serum.
 
-Before enabling sales, inspect the Sensational Serum row in the Android multiplayer shop on an eligible disposable trainer. Confirm the rendered 1,000-coin label and level gate. A later paired implementation must also verify the debit, grant and reload. A request carries no manifest version, so a server cannot infer what a particular client displayed.
+### Android 2.41.0 Unity transaction on December 30, 2026
 
-### Testing the proposed price before UI verification
+On emulator-5620, build 602 fetched the preview manifest and entered
+multiplayer. In the MortyPad, open Salesman Rick's, choose Items, scroll
+past Great Serum and select Sensational Serum. At trainer level 10 Unity
+displayed 1,000 coins and enabled Buy. The updated launcher reused the
+synthetic trainer after a local fixture restart. One tap on Buy sent
+`POST /session/buy-item` and returned HTTP 200. Unity confirmed the
+purchase. MariaDB showed one unit, zero coins and five coupons. After
+force-stopping the app, launching again and entering multiplayer, Your
+Items displayed Sensational Serum 1/10, 200 HP and five Club Rick Credits.
+The database totals still matched. No real purchase or external checkout
+was involved. Level 9 rejection was tested over HTTP only.
 
-Run `node --test test/serum-preview.js` from pocket_mortys_nodejs with Docker running and Git blob `87c73334aaeef61ea20e107c52fb2398f07ec5c4` available locally. The test builds the reviewed preview in memory and rejects the original bundle as an offer source. It substitutes only the catalog lookup for one synthetic account in the disposable test process. The actual purchase handler, MariaDB writes, challenge completion callback, profile reload and healing handler run normally. The production catalog and interactive preview still reject this item.
+Local screenshot SHA-256 values in order of selection, confirmation and
+inventory after login (raw captures excluded from Git)
+
+* `4e357c3b30924adc5281b28a8fc0b08a566840adc2b90338c7335837c774ca0c`
+* `1489bc7faaf68feb7d71d511e8ad8ec29502da8dc805c9bad0b09f57f5f58814`
+* `c570b13812c1424b3d8d36b2e0a26be47b9aea523ac8633b4b5c6b1efa2ad818`
+
+Run `node --test test/serum-preview.js` from pocket_mortys_nodejs with Docker running and Git blob `87c73334aaeef61ea20e107c52fb2398f07ec5c4` available locally. The test uses the launcher's offer builder and rejects the original unmodified bundle.
 
 The fixture checks rejection at level 9, at 999 coins and with ten items. A deliberate SQL trigger failure logs ER_SIGNAL_EXCEPTION and must leave inventory, money and pending challenge progress unchanged. Two concurrent requests at level 10 with exactly 1,000 coins must produce one Serum, zero coins and five unchanged coupons. The two purchase and spending objectives complete with one private alert. The test restores the regular catalog and checks that a full-health use preserves the item and a damaged starter can use it once.
 
-This rehearsal does not establish what Unity displays. The [Android trace](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/shop-transactions.md) identifies the level and price consumers. Keep sales disabled until the displayed offer is verified.
+The [Android trace](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/shop-transactions.md) identifies the level and price consumers. The price is a replacement policy for the verified preview.
 
 ## Room pickups
 
