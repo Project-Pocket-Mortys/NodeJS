@@ -310,8 +310,8 @@ function install(app,pool,start,busy) {
                 }
                 await db.commit();
                 if (route==='rewards/pending/list') return res.json(await pendingResponse(db,payload));
-                // Keep the existing Fight Pit capacity error on the wire.
-                if (payload instanceof Rejection) return res.status(payload.status).json({error:{code:'FAILED'}});
+                // Settlement is durable even when the pending tier exceeds item capacity.
+                if (payload instanceof Rejection) return res.status(payload.status).json({error:{code:payload.message}});
                 return res.json(payload);
             } catch (err) {
                 if (db) {

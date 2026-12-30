@@ -380,7 +380,7 @@ test('direct full-bag Fight Pit claim freezes standings without paying a partial
     await sql('DELETE FROM owned_items');
     await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemMegaSeedLevelUp',10)",[player_id]);
     const claim = ()=>post('/arena/rewards/claim');
-    assert.deepEqual(await claim(),{status:409,body:{error:{code:'FAILED'}}});
+    assert.deepEqual(await claim(),{status:409,body:{error:{code:'NOT_ENOUGH_SPACE'}}});
     assert.deepEqual(await sql('SELECT * FROM ranked_payout_receipts'),[]);
     assert.deepEqual(await sql('SELECT item_id,quantity FROM owned_items'),[{item_id:'ItemMegaSeedLevelUp',quantity:10}]);
     assert.deepEqual(await sql('SELECT coins,coupons FROM users WHERE player_id=?',[player_id]),[{coins:0,coupons:3}]);
@@ -984,7 +984,7 @@ test('Fight Pit recovery clears four full stacks through healing and revivals be
         ['ItemPureSerum',2,21],['ItemFullRecover',3,21],['ItemFullRecover',4,21]];
     for (const [item_id,index,hp] of steps) {
         assert.equal((await pending())[0].rank,1);
-        assert.deepEqual(await claim(),{status:409,body:{error:{code:'FAILED'}}});
+        assert.deepEqual(await claim(),{status:409,body:{error:{code:'NOT_ENOUGH_SPACE'}}});
         const before = await profile();
         assert.deepEqual([before.coins,before.coupons],[0,3]);
         assert.deepEqual(quantities(before),stock);

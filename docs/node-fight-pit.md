@@ -40,7 +40,7 @@ Run `node --test test/arena.test.js` from pocket_mortys_nodejs. The 504-player f
 
 ### Full bags and frozen ranks
 
-A direct claim can be the first cooldown request. Previously, hitting the item cap rolled back the rank snapshot along with the rewards. If a higher-ranked player then deleted their account, the next request could award a different tier. The isolated server now keeps the standings and catalog on a capacity failure. It rolls back every payout component to a savepoint and retains the existing HTTP 409 response with code `FAILED`. The player can retry until event end. Other failures, including wallet overflow, still roll back the entire transaction.
+A direct claim can be the first cooldown request. Previously, hitting the item cap rolled back the rank snapshot along with the rewards. If a higher-ranked player then deleted their account, the next request could award a different tier. The isolated server now keeps the standings and catalog on a capacity failure. It rolls back every payout component to a savepoint and returns HTTP 409 with code `NOT_ENOUGH_SPACE`. The player can retry until event end. Other failures, including wallet overflow, still roll back the entire transaction.
 
 Deleted players leave gaps in frozen standings. Promotion and relegation scores use the exact ranks immediately above and below the player's bracket. A missing boundary rank returns zero, consistent with the existing missing-score fallback. This is a local policy. Android display with a missing rank remains unverified.
 
@@ -60,7 +60,7 @@ git diff --exit-code -- lib/arena-rewards.json
 node --test test/shop.test.js test/evolution.test.js test/growth.test.js test/wild.test.js test/effects.test.js test/items.test.js test/challenges.test.js test/arena.test.js
 ```
 
-The tests use a temporary MariaDB 10.11 instance with loopback HTTP, real SSE and synthetic accounts. They simulate a second worker by removing the local match from memory. The [Android run](#fight-pit-entry-on-android-2410-build-602) covers the panel, energy tutorial, loss and leaderboard. The later zero-score run covers coupon entry. Full-bag retry remains open on device. The original matchmaking service and live defense teams remain outside the solo replacement.
+The tests use a temporary MariaDB 10.11 instance with loopback HTTP, real SSE and synthetic accounts. They simulate a second worker by removing the local match from memory. The [Android run](#fight-pit-entry-on-android-2410-build-602) covers the panel, energy tutorial, loss and leaderboard. The later zero-score run covers coupon entry. The [full-bag retry](#full-bag-retry-on-android-2410) covers capacity errors and collection on device. The original matchmaking service and live defense teams remain outside the solo replacement.
 
 Pending reward discovery reads a list of candidate IDs. After locking each event, the server rechecks the database clock against that event's current reward window. Expired, removed or postponed candidates are skipped so other eligible seasons remain claimable. Direct claims for expired events still return HTTP 404. The two schedule-change tests in `test/arena.test.js` commit an update on a second connection between discovery and locking. They also verify that energy resets per event while the free tutorial remains account-wide.
 
@@ -475,3 +475,54 @@ simulate the local running tutorial.
 | Walk to Surgeon Rick | `8dda9e733f6f42bc6f80eb064075638ffd45a662d68b5c7fd0bfd4617a8d8b0b` |
 | Manual healing | `4708b772bb1080653cb0a6f0a5b28afa4be671d86dba09d75bac3ab802bedc5e` |
 | Cold launch and walk | `024e8bb09b48286b019900b579b27d6998ab38f50caf2083cfff4c52ba689671` |
+
+## Full-bag retry on Android 2.41.0
+
+The [claim failure handler](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/arena-rewards-native.md)
+at ARM64 0x1564e88 selects WARNING_CANNOT_COLLECT_MORTY_LIST_FULL
+for eSocialRewardsError 4. The Node route previously replaced the
+capacity rejection with FAILED, so Unity gave a generic retry prompt.
+It now preserves NOT_ENOUGH_SPACE after committing the rank snapshot.
+The [optional English preview](node-moving-mortys.md#optional-english-text-preview)
+used here mentions both item limits and Morty storage. Stock English
+attributes this error to Morty storage even when an item stack is full.
+
+Continue the previous Mortyland test in the same single-player season
+at zero score. On the disposable save set Halzinger stock to ten and
+Bacterium to zero HP. Leave the starter healthy. Open the building
+at (54,34) and use the accelerated cooldown schedule above. Press
+Collect. Compare the old and updated servers using the same unpaid
+snapshot. After a restart enter the building again during cooldown.
+
+Both attempts returned HTTP 409, froze rank one and left all grants
+pending. The updated client display explained the capacity problem.
+A host replay also returned NOT_ENOUGH_SPACE with one pending tier.
+Dismiss the warning, leave the building and open Your Items. Use one
+Halzinger on Bacterium, face north at the entrance and retry Collect.
+No database edits were made between this failure and the retry.
+
+| Stored value | Blocked | After item use | After Collect |
+| --- | ---: | ---: | ---: |
+| Bacterium HP | 0 | 10 | 10 |
+| ItemFullRecover | 6 | 6 | 8 |
+| ItemPureSerum | 2 | 2 | 4 |
+| ItemHalzinger | 10 | 9 | 10 |
+| ItemPureHalzinger | 1 | 1 | 2 |
+| ItemMegaSeedLevelUp | 5 | 5 | 10 |
+| Coins | 21,500 | 21,500 | 34,000 |
+
+The six grants persisted. A replay returned 409 ALREADY_CLAIMED,
+pending/list was empty, coupons stayed at 144 and energy at two.
+Continue returned the trainer to WORLD.
+
+Run `node --test --test-name-pattern="direct full-bag|Fight Pit recovery clears|Fight Pit wallet overflow" test/arena.test.js`.
+The first two tests failed before the response change. Wallet overflow
+still returns FAILED and rolls back settlement.
+
+| Local screenshot | SHA-256 |
+| --- | --- |
+| Generic error | `57111503c38aed5d705b6ca1512c9c08507408ce059b385f000bde18cdfd24d5` |
+| Capacity warning | `7050fd42c3a19182235d60a8d634185cc69405e2c09e0e2d204ad36ab296867e` |
+| Full stack | `83f0975f80c63e14e471c1745468482f249cc291d5ae25d1c0290f13fe64bc9a` |
+| After revival | `7bcfaeb079cccb2cbfd615fc15eb89a6a03870ce4fdb78df9f166c165cb886ab` |
+| Payout | `fe1c48bfc273a755e628b009e5b6abeb26f269d78381cc81e8433d0480e5ef14` |
