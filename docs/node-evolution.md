@@ -123,9 +123,46 @@ rejected duplicate confirmation. The duplicate is a synthetic request.
 | Remaining copies | `c37c391ab0dd8f86e1a624cc2a3bdaba7d3904a3165922473bc98f13b81f5d88` |
 | Reopened Edit | `3bb22e619e1919eda3dda5d1b6aca0889134c6bdb06a99b446a1e01e7a720eef` |
 
+### Android Day Care evolution across login
+
+On Android 2.41.0 (602) in Plumbubo Prime 51b, use Day Care (25,52) >
+Evolve Mortys. This run used an isolated Node trainer with level 5 Moving
+Mortys rewards in storage. The starter stayed in the active deck.
+
+1. Choose the Pulsing Bacterium Morty at zero points, then Blender. Select
+   both Normal Bacterium donors and Blend. Unity displayed two points and
+   two filled segments. Both donors disappeared. The recipient retained
+   its public ID, 125 XP, 20 HP, 10 attack, 9 defence and 10 speed.
+2. For the last point we inserted a synthetic level 5 Normal donor with
+   a fresh ID, zero points and matching growth inputs in the disposable
+   database. Restart Multiplayer. Return to Day Care and check that the
+   Pulsing recipient still has two segments before selecting it.
+3. Blend the last donor. Unity announced one point and then displayed
+   the evolution into Land Fish Morty. The next progress bar was empty.
+   With no further donor the Blender button was disabled.
+4. Open Stats. Number 456 showed level 5, 22/22 HP, 12 attack, 11 defence,
+   11 speed, Curl 10/10 and Blink 12/12. MariaDB retained the recipient's
+   numeric row, Pulsing variant, 125 XP, IVs (HP 5, attack 11, defence 3,
+   speed 3) and zero EVs. The public ID changed, both species columns
+   became MortyLandFish and the Mortydex recorded the catch. There were
+   two absorb receipts for three donors.
+
+Run `node --test --test-name-pattern="Day Care preserves" test/growth.test.js`
+for the HTTP and database checks. The cold login and animation were manual.
+This verifies compatibility with the replacement inheritance policy.
+
+| Check | Local PNG SHA-256 |
+| --- | --- |
+| Recipient | `8dad69bb9a7e5d366a7a899f77e0e5de95a4dbcea2444e0720be73c8fdd28f7f` |
+| Normal donors | `90578b34be1e1e34e976765c1740d40c0b94afd8410a244a301c05af6092a411` |
+| Two points | `fbb806e4c45de5832726cba1c8ee46548c13a4215543d95992153705dfe3d052` |
+| Cold login | `e0a9ed9cb3c589ee89a14bf5bd2ef5297fecbb1e41ba10e139e0aac000abc1c0` |
+| Evolution | `5837bf4f8657af8cb18486d1d0ef845cd5eb91315a9155723a40b778aade1e89` |
+| Stats | `9c105da91002b18c823a8a8eb08a4dae16896f2654edf43daab844a277ca608d` |
+
 ## Evolved fighter progression
 
-Run `node tools/android-server.js --check` from pocket_mortys_nodejs. The [emulator option](node-android-bootstrap.md) carries the same HTTP and SSE sequence through an Android shell. This is a scripted transport check. Unity animation, prompting and display still need a UI run.
+Run `node tools/android-server.js --check` from pocket_mortys_nodejs. The [emulator option](node-android-bootstrap.md) carries the same HTTP and SSE sequence through an Android shell. This is a scripted transport check. The Day Care run above verifies Unity playback for one stored family. Post-evolution battle XP still needs a Unity run.
 
 The disposable fixture provisions four normal level-5 Scruffy specimens with verified inputs and one battle item. The target starts at 215 XP with four HP missing and 7 of 12 Slam AP. The check uses the live deck editor, absorbs one donor then two, retries the transformation and verifies that only the new Unkempt ID remains on the active deck. Its HP is 18 of 22. Learning Fixer Upper early must fail.
 

@@ -152,6 +152,43 @@ test('verified evolution changes bases, keeps the damage deficit and never reviv
     }
 });
 
+test('Day Care preserves Pulsing Bacterium through two partial points and a final Normal donor',async ()=>{
+    const {session_id}=await battleFixture();
+    env.battles.clear();
+    await query("UPDATE users SET state='OCCUPIED'");
+    const [user]=await query('SELECT player_id FROM users');
+    const draws=[11,3,3];
+    const inputs=growth.initial('MortyBacterium',()=>draws.shift());
+    async function add(variant='Normal'){
+        const genes=variant==='Pulsing'?inputs:growth.initial('MortyBacterium',()=>16);
+        const member=require('../lib/wild-combat').generate('MortyBacterium',variant,5,genes);
+        return require('../lib/store-morty')(env.pool,user,member,genes);
+    }
+    const {row:target,id}=await add('Pulsing');
+    const donor=async ()=>(await add()).row.owned_morty_id;
+    const absorb=ids=>post('/session/owned_morties/absorb',{session_id,
+        owned_morty_id:target.owned_morty_id,absorb_owned_morty_ids:ids});
+    const first=[await donor(),await donor()];
+    const partial=await absorb(first);
+    assert.equal(partial.status,200);
+    assert.deepEqual(partial.body.removed,first);
+    assert.deepEqual(partial.body.modified,{owned_morty_id:target.owned_morty_id,evolution_points:2});
+    const last=await donor();
+    const result=await absorb([last]);
+    assert.equal(result.status,200);
+    const m=result.body.created;
+    assert.deepEqual(result.body.removed,[last,target.owned_morty_id]);
+    assert.notEqual(m.owned_morty_id,target.owned_morty_id);
+    assert.deepEqual([m.morty_id,m.variant,m.level,m.xp,m.evolution_points,m.hp,m.hp_stat,
+        m.attack_stat,m.defence_stat,m.speed_stat],['MortyLandFish','Pulsing',5,125,0,22,22,12,11,11]);
+    assert.deepEqual(m.owned_attacks,JSON.parse(target.attacks_array));
+    const [saved]=await query('SELECT * FROM owned_morties WHERE id=?',[id]);
+    assert.equal(saved.owned_morty_id,m.owned_morty_id);
+    assert.deepEqual(await growth.read(env.pool,saved),inputs);
+    assert.deepEqual(await query("SELECT operation FROM collection_receipts WHERE operation='absorb'"),
+        [{operation:'absorb'},{operation:'absorb'}]);
+});
+
 async function assign(kind,...ids) {
     const [{id:user_id,now}] = await query('SELECT id,UNIX_TIMESTAMP() AS now FROM users LIMIT 1');
     const ends_at = require('../lib/challenges').periods(now)[kind];
