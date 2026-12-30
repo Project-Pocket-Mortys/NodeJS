@@ -166,6 +166,11 @@ async function combatWindow(db,id,forUpdate=false) {
     if (!event || event.settled || now<event.starts_at || now>=event.kickout_at) return null;
     return {event,now};
 }
+// Unity subtracts the signed battle delta from the total standings change
+// and attributes any remainder to a separate defensive battle.
+function fameDelta(score,win) {
+    return win ? 25 : Math.max(0,score-10)-score;
+}
 async function record(db,user,battle,outcome,actions,entry,{event,now}) {
     const id = event.event_id;
     const [[match]] = await db.execute('SELECT score_after,start_hash FROM pit_matches WHERE battle_id=? AND event_id=? AND user_id=? FOR UPDATE',
@@ -175,7 +180,7 @@ async function record(db,user,battle,outcome,actions,entry,{event,now}) {
     const win = outcome==='WIN';
     const [[row]] = await db.execute('SELECT score,achieved_at,streak FROM pit_players WHERE event_id=? AND user_id=? FOR UPDATE',
         [id,user.id]);
-    const score = Math.max(0,row.score+(win ? 25 : -10));
+    const score = row.score+fameDelta(row.score,win);
     const team = battle.player.owned_morties.map(m=>({id:m.morty_id,variant:m.variant}));
     await db.execute('UPDATE pit_players SET score=?,achieved_at=?,last_battle_at=?,streak=?,team=? WHERE event_id=? AND user_id=?',
         [score,score===row.score ? row.achieved_at ?? now : now,now,win ? row.streak+1 : 0,JSON.stringify(team),id,user.id]);
@@ -321,4 +326,4 @@ function install(app,pool,start,busy) {
         });
     }
 }
-module.exports = {enabled,wire,clock,snapshotHash,subscribe,playable,admit,combatWindow,record,install};
+module.exports = {enabled,wire,clock,snapshotHash,subscribe,playable,admit,combatWindow,fameDelta,record,install};

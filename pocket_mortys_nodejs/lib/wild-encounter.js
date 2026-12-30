@@ -211,7 +211,9 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
             }
             check((scheduled || spawns.get(room)?.includes(spawn)) && spawn.state === 'BATTLE');
             return {battle_id,battle_type:park ? 'PvCB' : hunt ? 'PvMM' : raidRequest ? 'PvRB' : pit ? 'PvA' : bot ? 'PvB' : 'PvWM',
-                meta:pit ? {...admission.response,elo_lose_if_run:10,attacker_win_delta:25,attacker_lose_delta:10,
+                meta:pit ? {...admission.response,elo_lose_if_run:10,
+                    attacker_win_delta:arena.fameDelta(admission.response.attacker_score,true),
+                    attacker_lose_delta:arena.fameDelta(admission.response.attacker_score,false),
                     defender_win_delta:0,defender_lose_delta:0} : bot ? {} : {player_id:player,room_id:room,wild_morty_id:spawn.wild_morty_id},
                 player:{...profile,owned_morties:team.map(project),owned_items,tags:[],active_owned_morty:lead.owned_morty_id,
                     move_log:{cooldown:{},count:{},cooldown_next:{ITEM:1},last_move_type:{}},

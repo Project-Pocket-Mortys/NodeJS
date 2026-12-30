@@ -107,6 +107,28 @@ test('concurrent admission, one free tutorial, retreat and timed abandonment',as
     assert.deepEqual(foreign,[]);
 });
 
+test('Fight Pit battle fame matches signed settlement including the zero floor',async ()=>{
+    assert.equal(await energy(),5);
+    for (const [score,loss] of [[0,0],[5,-5],[10,-10],[25,-10]]) {
+        await sql('UPDATE pit_players SET score=?,achieved_at=?',[score,now]);
+        const entry=await enter();
+        assert.equal(entry.status,200);
+        const {battle_id,meta}=last('battle:start');
+        assert.equal(meta.attacker_score,score);
+        assert.equal(meta.attacker_win_delta,25);
+        assert.equal(meta.attacker_lose_delta,loss);
+        assert.equal(meta.defender_win_delta,0);
+        assert.equal(meta.defender_lose_delta,0);
+        assert.equal((await move()).status,200);
+        assert.equal(last('battle:turn-result').outcome,'RUN');
+        assert.deepEqual(await sql('SELECT score_after FROM pit_matches WHERE battle_id=?',[battle_id]),
+            [{score_after:score+loss}]);
+        assert.equal((await post('/arena/scores/list')).body.results[0].score,score+loss);
+    }
+    assert.equal(await energy(),1);
+    assert.deepEqual(foreign,[]);
+});
+
 test('paid Fight Pit entry survives a rejected room exit and settles once',async ()=>{
     assert.equal(await energy(),5);
     await sql('UPDATE pit_players SET energy=0,due=?',[now+900000]);
@@ -379,19 +401,22 @@ test('a second worker cannot charge for an active match, and mismatched admissio
     assert.equal((await move()).status,200);
 });
 
-for (const legacy of [false,true]) test('event loss deducts ten, saves damage and awards no trainer XP, legacy '+legacy,async t=>{
+for (const score of [0,30]) for (const legacy of [false,true])
+test('event loss applies the floor, saves damage and awards no trainer XP from '+score+', legacy '+legacy,async t=>{
     if (legacy) await sql('DELETE FROM trainer_growth');
     t.mock.method(require('node:crypto'),'randomInt',n=>Math.floor(n/2));
     await energy();
-    await sql('UPDATE pit_players SET score=30,achieved_at=?,last_battle_at=?,team=?',[now,now,'[]']);
+    await sql('UPDATE pit_players SET score=?,achieved_at=?,last_battle_at=?,team=?',[score,now,now,'[]']);
     await sql('UPDATE owned_morties SET hp=1');
     assert.equal((await enter()).status,200);
+    const delta=last('battle:start').meta.attacker_lose_delta;
+    assert.equal(delta,score===0 ? 0 : -10);
     for (let i=0;i<3 && env.battles.size;i++) {
         assert.equal((await ready()).status,200);
         assert.equal((await move('ATTACK','AttackOutburst')).status,200);
     }
     assert.equal(last('battle:turn-result').outcome,'LOSE');
-    assert.deepEqual(await sql('SELECT score,streak FROM pit_players'),[{score:20,streak:0}]);
+    assert.deepEqual(await sql('SELECT score,streak FROM pit_players'),[{score:score+delta,streak:0}]);
     assert.deepEqual(await sql('SELECT hp FROM owned_morties'),[{hp:0}]);
     assert.deepEqual(await sql('SELECT xp FROM users'),[{xp:0}]);
 });

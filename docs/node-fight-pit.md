@@ -248,11 +248,10 @@ XP stayed 10,510. BattleCompleteArena advanced to one, BattleWinArena
 stayed zero. The returning leaderboard request succeeded and Unity
 showed the sole player at rank one with zero points.
 
-Open issue: during the transition, the Activity Log briefly showed a
+Before the signed fame fix, the Activity Log briefly showed a
 win (+10) and a defense loss (-10). Neither matches the recorded match.
-The subsequent tutorial dialogue recognized the loss. Trace the activity
-panel initialization before attributing those values to the protocol.
-No scoring or payment policy changed.
+The subsequent tutorial dialogue recognized the loss. See the
+[signed fame check](#signed-fame-in-the-activity-log) below.
 
 Run `node --test test/arena.test.js` from pocket_mortys_nodejs. The
 active and pending catalog checks failed before the projection. They
@@ -272,3 +271,50 @@ Local Android PNG evidence, SHA-256. Raw files remain outside Git.
 | Direct server | `e6dcde7f868416dcf4a0750cb5a782d15cd77023e94efa6653d0acc644851104` |
 | Tutorial opponent | `1b2bc42cb10391d759b0fd96e386b39cd35a5debe62688d22a126c2e0c4472e3` |
 | Loss and leaderboard | `6ebc7fa09c173c21e485d45bfaf6cace5a5e66ef7c985e42e17c2effbab05f81` |
+
+## Signed fame in the Activity Log
+
+Android 2.41.0 reads attacker_win_delta and attacker_lose_delta as
+signed changes. MPArenaBattleMetaData.SetFromDict (ARM64 0x1582c8c)
+places them at offsets 0x38 and 0x3c. GetBattleFameDelta (0x156d674)
+returns the selected field directly. PlayFameChangedCeremony.MoveNext
+(0x156e4a0) subtracts it from the total standings change and assigns
+the remainder to defense. MPArenaModeActivityCell.Populate (0x169ef3c)
+chooses the win presentation for positive changes.
+
+Sending +10 after a loss at zero therefore displayed a win and a second
+defense loss. The private PvA battle:start metadata now uses the same
+calculation as settlement. A win adds 25. A loss subtracts at most ten
+and cannot cross zero. Defender changes stay zero. The separate
+elo_lose_if_run field and the admission response are unchanged.
+
+Rerun in the PHP research checkout with REA 6.8.0 and Ghidra in WSL.
+The build 602 ARM64 SHA-256 is
+`ff773be7d3718ee307f6342358268748e8fa2487460e7b3857715478cb8e4326`.
+
+```sh
+bash tools/research/rea.sh inspect-artifact .research/android/split_config.arm64_v8a/lib/arm64-v8a/libil2cpp.so --format json > .research/rea-pit-fame.json
+bash tools/research/ghidra-targeted.sh "$PWD/.research/pit-fame.json" '.*(MPArenaModeInfoUI.*(Fame|InitialState|ChangedRank|ChangedBracket)|MPArenaBattleMetaData).*'
+bash tools/research/ghidra-targeted.sh "$PWD/.research/pit-tab.json" '.*(MPArenaModeInfoUI.*(SetTab|Refresh|UpdateActivity|Populate|ShowActivity)|MPArenaModeActivityCell).*'
+```
+
+Run `node --test test/arena.test.js` in the server folder. Retreats from
+0, 5, 10 and 25 check the private start fields, stored score and standings.
+Defeats at 0 and 30 exercise both trainer enrollment paths. Zero-score
+presentation after the fix still needs a separate Android run.
+
+For the Android check restore the preceding tutorial save on the isolated
+server, heal the level-100 starter and give the trainer one Meeseeks Box.
+Enter twice through the building. Use the box in the first match. The
+win consumed the box and one energy, raised fame to 25 and trainer XP
+from 10,510 to 14,581 (level 17). In the second match choose Outburst
+until defeat. Unity showed one loss of ten with no defense row. The
+leaderboard showed 15 and MariaDB agreed. Three energy and five coupons
+remained. The weekly win and daily completion counters were one and
+three respectively, including the earlier tutorial.
+
+| Local screenshot | SHA-256 |
+| --- | --- |
+| Win standings | `9f53da7f43efb30a072e59ff97fa4959bc5195a35d2836b8fe09e417214495bf` |
+| Loss activity | `0b6bd6ae0a6fc2339bd70429576454c23afa2553734007a25c6a4dc5ec465165` |
+| Final standings | `27796aba10ca535c0b590e2975438e2d958c32589d5b92473b9578aa87478e02` |
