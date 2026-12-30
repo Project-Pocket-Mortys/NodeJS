@@ -18,7 +18,7 @@ Use JSON POST with a string session_id. Android sends integer dimension numbers.
 * /session/dimensions/dispense-dimension-ftue-rewards accepts dimension_id. Only this request records completion. Check the room, WORLD state, trainer level, absence of active battles and ordered progress under the account lock. The rewards array contains one AVATAR grant or is empty on replay or prior ownership. The selected avatar stays unchanged. No SSE event is required.
 * /session/player-details exposes the resulting items and avatars. Malformed or ambiguous ownership records reject the mutation. A completion failure rolls back the avatar write.
 
-Run `node --test test/dimensions.test.js` from pocket_mortys_nodejs with Docker running. The isolated MariaDB fixtures exercise all worlds, duplicate requests, wrong levels and rooms, saves, concurrent completion, foreign accounts and rollback. See the world 5 device check below. Park and Froopyland dialogue still need device checks. The server has no independent evidence of Android-only dialogue or navigation steps, particularly in world 6.
+Run `node --test test/dimensions.test.js` from pocket_mortys_nodejs with Docker running. The isolated MariaDB fixtures exercise all worlds, duplicate requests, wrong levels and rooms, saves, concurrent completion, foreign accounts and rollback. See the world 5 and 6 device checks below. Froopyland dialogue still needs a device check. The server has no independent evidence of Android-only dialogue or navigation steps, particularly in world 6.
 
 ## Room changes during entry
 
@@ -236,7 +236,7 @@ bash tools/research/ghidra-targeted.sh /tmp/park.json '.*(SendInviteCustomBattle
 
 From the Node server folder run `node tools/android-server.js --check --shop-preview --events --trading`. Append `--emulator $adb emulator-5616` for the disposable emulator shell transport. The automated shop preview check injects synthetic Park teams during its world 6 visit.
 
-The test pairs labels in numerical order with MortyBacterium and MortyMutantFlu at the lead's level. It spends six staged Meeseeks Boxes, rejects capture, stale results and concurrent starts, checks unchanged XP, collection and wallets, and verifies that completion still requires the separate avatar callback. The encounter ledger and regular item-use counters apply. The test supplies no trainer win credit, XP, dex progress or extra payout. These fixtures establish neither original balance nor Unity playback. Before enabling gameplay, resolve team selection, reward policy and how to reconcile an existing partial client save with an empty server history. Verify native starts, results, retry and the final avatar screen.
+The test pairs labels in numerical order with MortyBacterium and MortyMutantFlu at the lead's level. It spends six staged Meeseeks Boxes, rejects capture, stale results and concurrent starts, checks unchanged XP, collection and wallets, and verifies that completion still requires the separate avatar callback. The encounter ledger and regular item-use counters apply. The test supplies no trainer win credit, XP, dex progress or extra payout. These fixtures establish neither original balance nor Unity playback. Before enabling gameplay, resolve team selection, reward policy and how to reconcile an existing partial client save with an empty server history. The Unity checks below use the peer teams.
 
 ### Optional peer roster rehearsal
 
@@ -271,7 +271,7 @@ node tools/android-server.js --check --shop-preview --park-peer-fixture --events
 The tests check opening attacks at all 100 levels and a level-5 lead with
 a level-81 reserve. The emulator shell check exercises HTTP and SSE, an
 interrupted invitation, six Meeseeks knockouts, reconnects, three stored
-wins and the separate first-visit award. Unity rendering, actual sprite
+wins and the separate first-visit award. The device run below verifies the peer team labels. Original sprite
 matches, ordinary combat balance and old partial quest saves remain open.
 
 ### Ordinary attacks, defeat and replay
@@ -291,8 +291,8 @@ advance the quest. Only the first claim returns AvatarDrXenonBloom.
 
 The test seeds trainer level 10 and world 6, fixes random draws at their
 midpoint and uses the optional peer teams. It exercises Node combat and
-checkpoint recovery. Original roster selection, difficulty and Unity
-presentation remain open.
+checkpoint recovery. Original roster selection, difficulty and forced
+switch presentation in Unity remain open.
 
 ### Interactive Park rehearsal
 
@@ -521,7 +521,7 @@ defeat message has not been checked with the new label. Two Unleash
 attacks defeated the level-99 opponent. Unity returned to Dr. Xenon
 Bloom's dialogue. MariaDB recorded one stage 1 win, no dimension 6
 completion and no new avatar. The wallet and Frank selection were intact.
-Stages 2 and 3 still need device verification.
+The next two encounters are documented below.
 
 | Local screenshot | SHA-256 |
 | --- | --- |
@@ -530,3 +530,65 @@ Stages 2 and 3 still need device verification.
 | Retry introduction | `fc06c1acc7aab7f3e71bd021966b41a4dada32e6af0dd8c1225af6e16e07be2c` |
 | Knockout | `143dc6cb279f7583dff23019fc49e27bec15894110cc9fde94005d7ec6a86791` |
 | After victory | `edc0d087b5c41e4612855bfd96f906e9f418bcfcbf2b75baf65eab93c3420f5e` |
+
+## Alveoli Forest and Intestine Ride in Unity 2.41.0 (602)
+
+After clearing Haunted Liver, finish the dialogue and follow Dr. Xenon
+Bloom north past Swap Stop to the Alveoli Forest fence. For this check,
+add five ItemMrMeeseek to the disposable account after the first win,
+before the next invitation. Leave the starter at 9 HP. In the battle,
+choose Item, Mr. Meeseeks Box and Use once per opponent. After stage 2,
+go east past Morty Labs to the Intestine Ride and speak to Bloom again.
+
+| Stage | English name | Level | HP at entry | Boxes after use | Saved wins |
+| --- | --- | --- | --- | --- | --- |
+| 2 | Gonorrhea Morty | 99 | 229 | 4 | 1 |
+| 2 | Hepatitis C Morty | 99 | 281 | 3 | 2 |
+| 3 | Tuberculosis Morty | 100 | 232 | 2 | 2 |
+| 3 | E. Coli Morty | 99 | 245 | 1 | 2 |
+| 3 | Bubonic Plague Morty | 99 | 318 | 0 | 3 |
+
+HP reflects this run's generated stats. The order verifies that the
+replacement roster renders in Unity. It cannot establish original teams
+or combat balance. After the third victory the account still had only
+Rick and Frank, with Frank active. No world 6 completion existed.
+Bloom directed the player to Pirates of the Pancreas. The peer Park
+test checks the debit, presence of the win for that battle and absence
+of completion after every turn. Run from pocket_mortys_nodejs with Docker.
+
+```sh
+node --test test/park-peer.test.js test/park.test.js
+```
+
+| Local screenshot | SHA-256 |
+| --- | --- |
+| park2a | `b2d35ebbd3953bdb7434f7050c735ace03fa233b29bb5e8785818213c251ff0a` |
+| park2b | `6023363e3133b06c480c9a9eda4b98e394c10aa69bf84e3121b6681f09e50679` |
+| park3a | `e564de2f057a82a515f0def8328c481589cea9deba7d4ed7c23f6359bf42fd53` |
+| park3b | `8bd4147f49f101975a2ec99329ee769377b735315909419ee7f8ccac5dea0937` |
+| park3c | `139527955079bdffc6a288c13dfdd8645571a94d710987f7f7231c6ec1d23762` |
+| park-rejoin | `04408606ed684c597613a1f4155361edd10c95d1a79b025584dc44c301573662` |
+| park-bloom | `12be5964db331b9e7ee60cc81077f9b021e0dda834abfb21624b1cae9cc3f161` |
+
+### Cold return before the Park reward
+
+After stage 3, heal at Surgeon Rick and restart the app without clearing
+local data. On the same device and account, Multiplayer loaded world 6,
+checked the reward flag and resumed Bloom's post-battle dialogue at the
+portal. All three wins remained. No replay of the fight was required.
+
+Go through the turnstiles, east along the park sign, then north toward
+Morty Labs. Take the stairs south immediately west of the orange building.
+Go east past the Colon Log Ride sign to the pirate entrance. Talk to
+Bloom and finish Rick's dialogue. Unity sent one POST to
+/session/dimensions/dispense-dimension-ftue-rewards (200), then refreshed
+player details. The screen showed the Dr. Xenon Bloom avatar. The world 6
+row held step 0, a completion timestamp, AvatarDrXenonBloom and a receipt.
+Battle progress lives in park_wins, independently of the item step.
+
+After Continue, a separate HTTP check on that session returned
+`{"hasFTUERewardsBeenDispensed":true}`. Reposting dimension_id 6 returned
+`{"rewards":[]}`. The receipt and timestamp stayed unchanged, ownership
+held one Bloom, Frank remained selected, and balances stayed at 1,000
+coins and five coupons. This verifies same-device recovery and an HTTP
+retry. A new installation with no local flags remains untested.

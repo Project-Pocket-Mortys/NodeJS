@@ -65,6 +65,7 @@ test('Park uses the strongest reserve and matches Android labels through all thr
         [['MortyDefault',80,2],['MortyHobo',80,3]],
         [['MortyShadow',81,4],['MortyBlob',80,6],['MortyPale',80,5]]
     ];
+    let boxes = 6;
     for (const [index,team] of expected.entries()) {
         const live = await stream(env,t,session_id);
         await claim(409);
@@ -81,7 +82,13 @@ test('Park uses the strongest reserve and matches Android labels through all thr
             await post('session/battle/ready',{battle_id});
             await post('session/battle/move',{battle_id,owned_morty_id,type:'ITEM',move_id:'ItemMrMeeseek'});
             await until(()=>turns().length>i);
-            assert.equal(turns()[i][1].outcome,i===index?'WIN':'CONTINUE');
+            const final = i===team.length-1;
+            assert.equal(turns()[i][1].outcome,final?'WIN':'CONTINUE');
+            const [stock] = await sql("SELECT quantity FROM owned_items WHERE player_id=? AND item_id='ItemMrMeeseek'",[player_id]);
+            assert.equal(stock.quantity,--boxes);
+            const [wins] = await sql('SELECT COUNT(*) AS n FROM park_wins WHERE battle_id=?',[battle_id]);
+            assert.equal(wins.n,final ? 1 : 0);
+            assert.deepEqual(await sql('SELECT user_id FROM dimension_progress WHERE dimension_id=6 AND completed_at IS NOT NULL'),[]);
         }
         await live.close();
         assert.equal((await sql('SELECT stage FROM park_wins')).length,index+1);
