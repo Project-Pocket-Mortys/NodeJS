@@ -47,7 +47,7 @@ npm ci --ignore-scripts
 node --test test/shop.test.js test/evolution.test.js test/growth.test.js
 ```
 
-The disposable fixtures exercise database rollback, sparse edits, a three-turn wild victory, bot victory, foreign ownership, stale AP, exhaustion, healing and reload. They inspect private SSE callbacks. The full-slot level-up check below covers Android playback and cold login. Sparse slot editing still needs device verification. A repeated nonterminal request after the first commit is indistinguishable from a new attack without a verified turn identifier. The live battle is still process-local.
+The disposable fixtures exercise database rollback, sparse edits, a three-turn wild victory, bot victory, foreign ownership, stale AP, exhaustion, healing and reload. They inspect private SSE callbacks. The full-slot level-up check below covers Android playback and cold login. The Morty Labs check below covers saving an empty slot and relearning after login. A repeated nonterminal request after the first commit is indistinguishable from a new attack without a verified turn identifier. The live battle is still process-local.
 
 On an isolated Android client, start at level 5, win enough XP to unlock AttackCry, then place it in slot two and AttackOutburst in slot four. Check the gaps and AP after a reload, swap Outburst out and back, then heal. Confirm an exhausted attack stays at zero until restored and a second account receives no private turn result.
 
@@ -207,3 +207,33 @@ Flail 5/10 and Belch 12/18. The wallet stayed at 33,000 coins and 144 coupons.
 | Offer after fix | `df522975e469846099e8537663d43c88af04152e98d537e8dfb93f0f55439e8e` |
 | Choice | `53b953c32e15c5e77d240fc7fc0e5a4eb193101a246486a03f5c43e90f39e97f` |
 | Cold login | `9bebc7d54330e1ebf8fad7fe3fd40b8b749ef584297f6ba4712081fae6b81f91` |
+
+## Morty Labs after a cold login
+
+On Android 2.41.0 (602) against isolated Node, continue from the level 14
+Swing replacement above. Enter Morty Labs in Plumbubo Prime 51b at (14,65)
+and select the lead. With all four slots occupied, selecting Cry prompts
+the player to forget an attack first.
+
+1. Select Swing and confirm without filling its slot. MariaDB kept positions
+   0, 2 and 3 with 7, 5 and 12 AP. The saved balances for Cry and Swing
+   were 7 and 8 respectively.
+2. Restart the app, log into Multiplayer and inspect MortyPad > Your Mortys >
+   Morty > Stats. Slot two stayed empty. Flail and Belch stayed in slots three
+   and four.
+3. Return to the lab, choose Cry and confirm. The editor displays maximum AP
+   (18 for Cry). Stats and MariaDB showed Outburst 7/12, Cry 7/18, Flail 5/10
+   and Belch 12/18. Only Swing remained in morty_attack_ap with 8 AP. The
+   wallet stayed at 33,000 coins and 144 coupons.
+
+Run `node --test --test-name-pattern="Morty Labs restores" test/growth.test.js`
+from the server directory. The regression also checks that the previous
+session cannot edit the slots. This verifies replacement-server behavior.
+
+| Check | Local PNG SHA-256 |
+| --- | --- |
+| Initial offer | `8a55530851263a190854f6ac53ac50d54183f86f672e986f7b25b6b09600df25` |
+| Empty slot | `eae0f43b994063d9929e92c00d3357560ee653fd98b76656b3b26c286b06e3c1` |
+| Cold login | `132d9a89fa17dca5ebe12b6496f3e08d5b83d11d2601cfdd877c919f88b65d46` |
+| Cry selected | `c81cbe7f4b0c75c39d3a021a2e02b7dc71630c9facc4a663a4b64bb005c96c7b` |
+| Restored AP | `8f86fbbb4e7e423f0b75c43042582df7faf845d5e162109ad0abeb7be6a81704` |

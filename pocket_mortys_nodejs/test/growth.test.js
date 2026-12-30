@@ -545,6 +545,45 @@ for (const [source,destination,level,points,inherited,common,remaining] of [
     }
 });
 
+test('Morty Labs restores a forgotten move after login without shifting slots or refilling AP',async t=>{
+    const owner=await battleFixture();
+    env.battles.clear();
+    const [{secret,player_id}]=await query('SELECT secret,player_id FROM users');
+    const ids=['AttackOutburst','AttackCry','AttackFlail','AttackBelch'];
+    const equipped=ids.map((attack_id,position)=>({attack_id,position,
+        pp:[7,7,5,12][position],pp_stat:[12,18,10,18][position]}));
+    await env.pool.query('UPDATE owned_morties SET ?',[{
+        ...growth.stats('MortyDefault',14,growth.initial('MortyDefault')),...growth.startingXp(14),
+        level:14,hp:36,attacks_array:JSON.stringify(equipped)
+    }]);
+    await query("UPDATE users SET state='OCCUPIED',coins=33000,coupons=144");
+    const swap=id=>learn(owner,[ids[0],id,...ids.slice(2)]);
+    assert.equal((await swap('AttackSwing')).status,200);
+    assert.equal((await swap(null)).status,200);
+    const history=()=>query('SELECT attack_id,pp FROM morty_attack_ap ORDER BY attack_id');
+    const swing={attack_id:'AttackSwing',pp:8};
+    assert.deepEqual(await history(),[{attack_id:'AttackCry',pp:7},swing]);
+    env.world.activeSseConnections.delete(player_id);
+    const auth=await post('/user/login',{secret,consent_identifier:randomUUID()});
+    const url=new URL(auth.body.session_url);
+    const live=await openStream(env,t,url.pathname+url.search);
+    const {session_id}=live.messages.find(([name])=>name==='session:start')[1];
+    assert.notEqual(session_id,owner.session_id);
+    const profile=async()=>(await post('/session/player-details',{session_id})).body;
+    assert.deepEqual((await profile()).owned_morties[0].owned_attacks,equipped.filter(m=>m.position!==1));
+    await query("UPDATE users SET state='OCCUPIED'");
+    assert.equal((await swap('AttackCry')).status,401);
+    const result=await learn({session_id,owned_morty_id:owner.owned_morty_id},ids);
+    assert.equal(result.status,200);
+    assert.deepEqual(result.body.owned_morties[0].owned_attacks,equipped);
+    assert.deepEqual(await history(),[swing]);
+    const saved=await profile();
+    assert.deepEqual(saved.owned_morties[0].owned_attacks,equipped);
+    assert.deepEqual([saved.coins,saved.coupons],[33000,144]);
+    await live.close();
+    await until(()=>!env.world.activeSseConnections.has(player_id));
+});
+
 test('verified learning preserves sparse positions and remembers spent AP across unequip and heal',async () => {
     const f = await battleFixture();
     assert.equal((await learn(f,['AttackOutburst'])).status,409);
