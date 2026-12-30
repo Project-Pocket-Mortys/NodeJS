@@ -392,7 +392,9 @@ For a Morty without a growth record, a valid attack whose stored maximum
 is stale uses the existing default attack repair rule. After the actor
 takes its turn, the server saves the shipped maxima from
 `lib/attack-ap.json` alongside the resulting balances. A faster opponent
-that knocks out the actor first leaves the attack list untouched.
+that knocks out the actor first spends no player AP. A forced switch
+leaves the list untouched. A terminal wild loss applies Healing Center
+recovery, which also restores the shipped maxima.
 Verified Mortys still require matching maxima. No growth data is inferred
 for the old fighter. A newly captured Morty retains its own growth record.
 
@@ -498,3 +500,24 @@ From pocket_mortys_nodejs run the tests and the disposable emulator check.
 node --test --test-name-pattern=party.identity test/legacy-bots.test.js test/legacy-capture.test.js test/wild.test.js
 node tools/android-server.js --check --default-capture --emulator "$adb" emulator-5616
 ```
+
+## Campaign wild defeat on Android
+
+On the isolated campaign server, put a single level-5 No Dinos with 1/25 HP and full Cry AP in the test deck. Enter Mortyland in Android 2.41.0 (602). From the host use the same account's /session/room-details and POST /session/battle-wild-morty with session_id and a wild_morty_id from the room. Android receives battle:start and handles the remaining interaction. Choose Cry and let the opponent knock out the lead.
+
+Against a level-5 Greaser, Cry lowered defence and Slam ended the encounter. Android fetched player details and returned to Surgeon Rick without POST /session/heal. The dialogue promised recovery but Your Mortys showed 0/25 and MariaDB retained 17/18 Cry AP.
+
+Campaign PvWM now heals the active deck inside the loss transaction using the same policy as campaign PvB. Restoring equipped AP to catalog maxima follows the replacement Healing Center rule, including older slots. The private result still reports zero HP for the knockout. A living reserve prompts a switch without recovery. This change leaves default non-campaign battles untouched.
+
+Run `node --test --test-name-pattern="wild defeat after|wild knockout before|faster wild knockout" test/wild.test.js`. A failed heal after a missed chip must roll back the chip, HP and turn together without emitting a result. Retry once to consume one chip, release the spawn and publish one loss without XP. A duplicate must fail.
+
+On repeat against a level-5 Scruffy, the game showed defeat followed by Surgeon Rick and 25/25 HP in Your Mortys. MariaDB showed 18/18 Cry AP and the same 14581 trainer XP. The following SHA-256 values refer to local screenshots kept outside Git.
+
+| Screen | Digest |
+| --- | --- |
+| Greaser | `e877536996feef9cdb1bb18c1bf07d1cc93de3ba1fdf8f2862ed89fc0760cdb9` |
+| Dialogue | `e9bd1105909c1763cc610aba585f6dee1ad9474a59ee7d04411bd2bb4d73006f` |
+| Before fix | `fa625f27c6d2d23661d1e36f894d6be5bf774e7a1f2237af999cd60a9de2ace3` |
+| Scruffy | `8e5e0ad2e2e7f32d3298948062e9469874c22ef9ea937c55561f3d075c52b890` |
+| Defeat | `5fd852a3c375206cd3569c6cbd4915a210cba2a35be2081aec27e48731f5a8e1` |
+| After fix | `eca0ced61598140a9443f9bf7e00903b17b839da9dfd297045da5d090f0e8f5f` |

@@ -436,9 +436,11 @@ async function move(pool,session,battle,request,spawn,project) {
                             [battle_id,row.id,player.xp_datas[0].xp_earned]);
                     }
                 } else if (!active.hp) outcome = reserve ? 'FORCE_SWITCH' : 'LOSE';
-                // Android returns directly to Surgeon Rick after a hunt, raid or campaign bot loss
+                // Android returns directly to Surgeon Rick in these four modes
                 // and displays recovery without posting /session/heal.
-                if ((special || battle.battle_type==='PvB') && outcome==='LOSE') await healParty(db,team);
+                if (outcome==='LOSE' && (special || battle.battle_type==='PvB' || battle.battle_type==='PvWM')) {
+                    await healParty(db,team);
+                }
             }
         }
         if (type === 'ITEM') actions.UseItemNumber = 1;

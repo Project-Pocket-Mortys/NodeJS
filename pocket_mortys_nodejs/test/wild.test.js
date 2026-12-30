@@ -1428,7 +1428,39 @@ for (const [name,slots] of [
     assert.equal((await f.move({type:'RUN'})).status,200);
 });
 
-test('an earlier wild knockout leaves the legacy AP maximum and balance untouched',async t=>{
+test('wild defeat after a missed chip retries recovery without double charging',async t=>{
+    const f=await encounter(t,null,async player=>{
+        const [lead]=await query('SELECT owned_morty_id FROM owned_morties WHERE player_id=?',[player]);
+        await query('UPDATE owned_morties SET hp=1');
+        return lead.owned_morty_id;
+    });
+    await query("UPDATE owned_items SET quantity=2 WHERE item_id='ItemMortyChip'");
+    await f.roll(86);
+    assert.equal((await f.ready()).status,200);
+    await query("CREATE TRIGGER reject_wild_heal BEFORE UPDATE ON owned_morties FOR EACH ROW BEGIN IF OLD.hp=0 AND NEW.hp>0 THEN SIGNAL SQLSTATE '45000'; END IF; END");
+    try {
+        assert.equal((await f.move()).status,500);
+        assert.equal(await f.stock(),2);
+        assert.equal((await f.record()).turn_number,0);
+        assert.equal(f.turns().length,0);
+        assert.deepEqual(await query('SELECT hp FROM owned_morties'),[{hp:1}]);
+    } finally {
+        await query('DROP TRIGGER reject_wild_heal');
+    }
+    assert.equal((await f.move()).status,200);
+    assert.equal((await f.move()).status,404);
+    assert.equal(await f.stock(),1);
+    assert.equal(f.turns().length,1);
+    const [turn]=f.turns();
+    assert.equal(turn.outcome,'LOSE');
+    assert.equal(turn.turn_datas[0].success,false);
+    assert.equal(turn.turn_datas[1].effect_datas[0].defender_morty_datas[0].hp,0);
+    assert.equal(f.spawn.state,'WORLD');
+    assert.deepEqual(await query('SELECT hp FROM owned_morties'),[{hp:21}]);
+    assert.deepEqual(await query('SELECT * FROM wild_xp_awards'),[]);
+});
+
+test('wild knockout before attacking restores legacy AP at the Healing Center',async t=>{
     const slots=[{attack_id:'AttackOutburst',position:2,pp:2,pp_stat:2}];
     const f=await encounter(t,null,async player=>{
         const [lead]=await query('SELECT id,owned_morty_id FROM owned_morties WHERE player_id=?',[player]);
@@ -1440,9 +1472,9 @@ test('an earlier wild knockout leaves the legacy AP maximum and balance untouche
     assert.equal((await f.move({type:'ATTACK',move_id:'AttackOutburst'})).status,200);
     assert.equal(f.turns()[0].outcome,'LOSE');
     assert.equal(f.turns()[0].turn_datas.length,1);
-    const [saved]=await query('SELECT hp,attacks_array FROM owned_morties');
-    assert.equal(saved.hp,0);
-    assert.deepEqual(JSON.parse(saved.attacks_array),slots);
+    const [saved]=await query('SELECT hp,hp_stat,attacks_array FROM owned_morties');
+    assert.equal(saved.hp,saved.hp_stat);
+    assert.deepEqual(JSON.parse(saved.attacks_array),[{...slots[0],pp:12,pp_stat:12}]);
 });
 
 test('an older trainer can win with a new catch and keep both progression systems on reload',async t=>{
