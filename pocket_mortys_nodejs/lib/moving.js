@@ -355,7 +355,12 @@ function subscribe(pool,user,send,drain,claimRevision) {
                 if (event.maintenance || old?.maintenance) emit('maintenance',event);
             }
             const menuStop=menuStops.get(send);
-            if (teleport && menuStop && sameStop(update,menuStop.update)) {
+            // Android reloads the public list without a session. On a fresh
+            // stream restore the saved claim flag without moving a target
+            // or replaying the unkeyed victory notification.
+            if (!old && revision===0 && update?.has_claimed_reward && !event.maintenance) {
+                emit('post-teleport',update);
+            } else if (teleport && menuStop && sameStop(update,menuStop.update)) {
                 if (update.dimension===menuStop.sellerWorld) emit('teleport',update);
             } else if (teleport) {
                 for (const part of ['pre-teleport','teleport','post-teleport']) emit(part,update);

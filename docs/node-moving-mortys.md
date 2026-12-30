@@ -445,8 +445,8 @@ randomness and starts the event 90 seconds before a jump into grace.
   The trainer heals and retries after losses. The worker exits after
   committing the storage grant and before sending the winning response.
 * A fourth worker at the same offset handles a new login. The private
-  event list shows completion. SSE reports grace without a new teleport
-  or claim. A purchase retry returns the original shard and battle entry
+  event list shows completion. SSE reports grace and one private post-teleport status
+  without moving the target or replaying a claim. A purchase retry returns the original shard and battle entry
   is closed. The weekly counter has five points, the active deck is intact
   and storage contains one level-5 Pulsing Bacterium matching the receipt.
 
@@ -886,8 +886,8 @@ outside all decks. After cold login the same receipt still matched that
 row, the authenticated list reported has_claimed_reward true, and balances
 remained at 33,000 coins and 144 coupons. Jerry showed the event timer
 without another purchase offer. The tracker disappeared on victory but
-a question mark returned on cold login. Its intended visibility after
-completion remains unresolved. No second grant was observed.
+a question mark returned on cold login. The reconnect fix below addresses this
+display issue. No second grant was observed.
 
 Run `node --test --test-name-pattern="Easy hunt carries" test/moving.test.js`.
 The test advances the isolated schedule by one stop and uses deterministic
@@ -904,3 +904,41 @@ and rejection of duplicate moves and battle entry after completion.
 | Day Care | `b26f47b6d537914d0eb6b8a2e80f0a57577c6977fc08fdacc700d2983ee55de6` |
 | Victory | `c3f54c093f77b110d2c2012b4a6d3588b4323f937495abab958854574c670d3b` |
 | Cold login | `f0eb88c417ac6118e9b023be630476b7bb9840762231ee48447210e1a0b04646` |
+
+### Completed tracker on Android reconnect
+
+On build 602 a cold login after winning showed a question mark again.
+A temporary presence check confirmed the app's events/list request had
+no recognized session credential. The public response correctly omits
+private pass data. Keep it public even when player_id names the winner.
+
+The [REA 6.8.0 and Ghidra Android trace](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/moving-list-native.md)
+maps PostTeleport (ARM64 RVA 0x179f9dc) to UpdateTeleportData (0x179fad0).
+That method copies the message flag at offset 0x40 into HasClaimedReward
+at 0x6c. MPMovingMortysTimer.OnEventDataUpdate (0x15c5c54) and Update
+(0x15c62a4) check the matching event and that flag before hiding the timer.
+In the isolated app sending a single private post-teleport with the saved
+claim flag removed the question mark without a victory dialogue.
+
+For a completed pass on initial stream synchronization, Node now sends
+the current active or grace phase followed by one private
+`moving-mortys:post-teleport` with `has_claimed_reward: true`. The normal
+session and calendar recheck still applies. No target movement, reward
+grant or replay of `claimed-reward` occurs. A stream that just delivered
+the victory notification skips this synchronization. Maintenance remains
+silent for location updates.
+
+Run `node --test test/moving.test.js test/moving-restart.test.js` for
+the closed and reopened stream, stale poll after victory, paid capacity
+expansion and worker restart cases.
+
+With the automatic update enabled and the temporary diagnostics removed, a cold login into
+Plumbubo Prime 51b kept the question mark hidden. The same saved receipt
+still referenced one level-5 Normal Bacterium outside the decks. The
+wallet stayed at 33,000 coins and 144 coupons.
+
+| Check | Local PNG SHA-256 |
+| --- | --- |
+| Before update | `b9e90076d558a91e95e19be5e71891df52655eb1e95b5397a2f109f3db9733e1` |
+| After isolated update | `d7772e8f92d97b6cb717502230f62fc9141973da7c37daf7dd5ba64a2d23a2af` |
+| Cold login with fix | `13cde2bf748eeafdc6f92ccecfc6331b87282df516a9e2108797645407d7afd8` |

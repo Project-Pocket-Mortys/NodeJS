@@ -874,7 +874,16 @@ test('full storage at the final hit survives teleport, login and one paid expans
     const saved = (await post('session/player-details',{session_id})).body;
     assert.deepEqual([saved.coins,saved.coupons,saved.morty_slots,saved.owned_morties.length],[0,0,101,2]);
     assert.deepEqual(saved.owned_morties.find(m=>m.morty_id==='MortyBacterium'),reward);
-    assert.equal((await list({session_id})).body.update_data.has_claimed_reward,true);
+    // Android's unauthenticated list cannot carry the private completion flag.
+    assert.equal((await list()).body.update_data,null);
+    const completed=(await list({session_id})).body.update_data;
+    assert.equal(completed.has_claimed_reward,true);
+    await until(()=>final.messages.some(([name])=>name==='moving-mortys:post-teleport'));
+    const completionFrames=()=>final.messages.filter(([name])=>name.endsWith('teleport') || name==='moving-mortys:claimed-reward');
+    assert.deepEqual(completionFrames(),[['moving-mortys:post-teleport',completed]]);
+    await sql('UPDATE moving_events SET active_start=active_start-600');
+    await until(()=>final.messages.filter(([name])=>name==='moving-mortys:grace').length===2);
+    assert.deepEqual(completionFrames(),[['moving-mortys:post-teleport',completed]]);
     assert.equal((await start()).status,409);
     await final.close();
     await until(()=>!env.world.activeSseConnections.has(player_id));

@@ -103,7 +103,11 @@ test('paid hunt survives lost pass, damage and reward responses across a grace t
     const live = await openStream({origin},t,url.pathname+url.search);
     session_id = live.messages.find(([n])=>n==='session:start')[1].session_id;
     await until(()=>live.messages.some(([n])=>n==='moving-mortys:grace'));
-    assert.equal((await list()).update_data.has_claimed_reward,true);
+    const completed=(await list()).update_data;
+    assert.equal(completed.has_claimed_reward,true);
+    await until(()=>live.messages.some(([n])=>n==='moving-mortys:post-teleport'));
+    assert.deepEqual(live.messages.filter(([n])=>n.endsWith('teleport')),
+        [['moving-mortys:post-teleport',completed]]);
     assert.equal((await pay()).shard_id,shard_id);
     await start(409);
     const profile = await post('session/player-details');
