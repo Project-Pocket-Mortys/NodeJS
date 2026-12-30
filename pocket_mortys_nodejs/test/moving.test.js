@@ -1319,6 +1319,54 @@ test('oversized party cannot buy either pass or start a paid hunt until repaired
     assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
 });
 
+test('easy hunt disconnect after damage preserves both fighters and one payment on retry',async t=>{
+    fixed(t);
+    await sql('UPDATE users SET coins=34000,coupons=144');
+    const paid=(await buy()).body;
+    await world(paid.update_data.dimension);
+    const live=await stream(t,session_id);
+    await live.wait('moving-mortys:post-teleport');
+    assert.equal((await start()).status,200);
+    const first=await live.wait('battle:start');
+    const old={session_id,battle_id:first.battle_id};
+    assert.equal((await post('session/battle/ready',old)).status,200);
+    const attack={...old,owned_morty_id,type:'ATTACK',move_id:'AttackOutburst'};
+    assert.equal((await post('session/battle/move',attack)).status,200);
+    assert.equal((await live.wait('battle:turn-result')).outcome,'CONTINUE');
+    assert.equal((await post('session/battle/ready',old)).status,200);
+    const [lead]=await sql('SELECT hp,attacks_array FROM owned_morties');
+    const [pass]=await sql('SELECT remaining_hp FROM moving_passes');
+    assert.ok(pass.remaining_hp>0 && pass.remaining_hp<first.opponent.owned_morties[0].hp);
+    assert.ok(lead.hp>0 && lead.hp<first.player.owned_morties[0].hp);
+    await live.close();
+    await require('./stream').until(()=>!env.battles.has(first.battle_id) && !env.world.activeSseConnections.has(player_id));
+    assert.deepEqual(await sql('SELECT turn_number,outcome FROM wild_encounters WHERE battle_id=?',[old.battle_id]),
+        [{turn_number:1,outcome:'ABANDONED'}]);
+    const fresh=await stream(t,session_id);
+    assert.equal((await fresh.wait('moving-mortys:post-teleport')).shard_id,paid.shard_id);
+    const replay=await buy();
+    assert.equal(replay.status,200);
+    assert.deepEqual([replay.body.shard_id,replay.body.coins,replay.body.coupons],[paid.shard_id,33000,144]);
+    assert.equal((await start()).status,200);
+    const retry=await fresh.wait('battle:start');
+    assert.notEqual(retry.battle_id,first.battle_id);
+    assert.equal(retry.opponent.active_owned_morty,first.opponent.active_owned_morty);
+    assert.equal(retry.opponent.owned_morties[0].hp,pass.remaining_hp);
+    assert.equal(retry.player.owned_morties[0].hp,lead.hp);
+    assert.deepEqual(retry.player.owned_morties[0].owned_attacks,JSON.parse(lead.attacks_array));
+    assert.equal((await post('session/battle/move',attack)).status,404);
+    const resumed={session_id,battle_id:retry.battle_id};
+    assert.equal((await post('session/battle/ready',resumed)).status,200);
+    assert.equal((await post('session/battle/move',{...resumed,owned_morty_id,type:'RUN'})).status,200);
+    assert.equal((await fresh.wait('battle:turn-result')).outcome,'RUN');
+    assert.deepEqual(await sql('SELECT hp,attacks_array FROM owned_morties'),[lead]);
+    assert.deepEqual(await sql('SELECT remaining_hp,reward_json FROM moving_passes'),[{...pass,reward_json:null}]);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:33000,coupons:144}]);
+    assert.deepEqual(foreign,[]);
+    await fresh.close();
+    await require('./stream').until(()=>!env.world.activeSseConnections.has(player_id));
+});
+
 test('disconnect at a forced hunt switch restores the surviving reserve without another pass',async t=>{
     fixed(t);
     await sql("UPDATE moving_events SET reward_morty_id='MortyCandelabra'");

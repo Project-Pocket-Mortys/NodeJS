@@ -799,3 +799,37 @@ are level 27 and 100 respectively. After retreat the trainer removes
 the reserve, crosses a jump and retrieves the original pass. The next
 battle retains the same opponent ID, level, variant, moves and stats.
 No second debit occurs. Damage carryover is tested separately.
+
+### Easy hunt after Android force-stop
+
+Use Android 2.41.0 (602), the diagnostic pair with the original layout,
+and the isolated server with `--events --hunt-swap-stop --hunt-text-preview`.
+Schedule a fresh Bacterium event and use Jerry in Mortyland. The Easy card
+still showed x100 with this layout. Confirmation text said 1,000 coins and
+no coupons despite the coupon icon. Buying once changed 34,000 coins to
+33,000 and left 144 coupons. The layout preview described above was absent.
+
+Use the same test session to POST /moving-mortys/battle in the current
+dimension. Use Outburst in Android and wait for the next move menu.
+Force-stop the app before the first jump, then cold launch and sign into
+Multiplayer. The old encounter was ABANDONED at turn one. The tracker
+returned. POST /moving-mortys/events/list and replay /moving-mortys/purchase-pass
+with the original event and mode. Both returned the original shard and
+the wallet remained unchanged. Start another encounter using the host.
+Android showed the same Normal Bacterium at 164/224 HP and starter at
+117/236 HP with 11/12 Outburst AP. Run retained both HP values and the
+pass without a storage grant. Damage depends on the encounter.
+
+Run `node --test --test-name-pattern="easy hunt disconnect" test/moving.test.js`.
+This variant closes the private stream after the next ready request and
+opens a new stream in the same session. It checks the saved turn, both
+fighters, a stale move rejection, payment replay and private retreat.
+The device run interrupted an acknowledged turn. Recovery from a missing
+response and walking to the marker after restart remain separate checks.
+
+| Check | Local PNG SHA-256 |
+| --- | --- |
+| Confirmation | `def4fad2641a9f8348949ac75901e569d8a9e54accf4d091290986ff2b182efe` |
+| After Outburst | `4056b4916f6dca068837598e38b2e3e9cf9aa7a36a2ff9c5f4bab6ebb48ee869` |
+| Tracker after login | `fc597d6a91cf4a4f814f80306b9f848fa65f18f8f4cd268c8b8fee9187acc825` |
+| Retry attack menu | `5ab4dbc625c338ee3617f358a4923299b5397e6a6b26b2be03939c7ef1315a38` |
