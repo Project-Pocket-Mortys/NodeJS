@@ -1828,9 +1828,10 @@ app.post('/session/join-room', async (req, res) => {
         releaseRoom = reserveRoomChange(player_id);
         if (!releaseRoom) return res.status(409).json({success:false});
 
+        const gated = process.env.PM_NODE_DIMENSIONS==='quests-v1';
         const [rooms] = await pool.execute(
-            `SELECT room_id, room_udp_host, room_udp_port, world_id, zone_id 
-             FROM room_ids WHERE world_id = ? LIMIT 1`, 
+            `SELECT room_id, room_udp_host, room_udp_port, world_id, zone_id
+             FROM room_ids r WHERE world_id = ? ${gated ? "AND "+dimensions.joinableRoom : ""} LIMIT 1`,
             [world_id_in]
         );
 
@@ -1841,15 +1842,21 @@ app.post('/session/join-room', async (req, res) => {
         const room = rooms[0];
         const room_id = room.room_id;
         const previousRoomId = String(me.room_id || "");
-        const gated = process.env.PM_NODE_DIMENSIONS==='quests-v1';
         const minimum = dimensions.minimumLevel(String(room.world_id));
         if (gated && minimum===undefined) return res.status(400).json({error:'NO_ROOM_FOUND'});
         // Check the persisted level in the same write that authorizes the transfer.
         const args = [room_id, player_id, session_id, me.room_id];
-        if (gated) args.push(minimum);
+        // room_ids has no unique room key. Match the exact advertised route
+        // and reject aliases that would make later quest lookups ambiguous.
+        const gate = gated ? ` AND level >= ? AND EXISTS (
+            SELECT 1 FROM room_ids r WHERE BINARY r.room_id = ? AND BINARY r.world_id = ?
+              AND BINARY r.zone_id = ? AND BINARY r.room_udp_host <=> ? AND BINARY r.room_udp_port <=> ?
+              AND ${dimensions.joinableRoom}
+        )` : "";
+        if (gated) args.push(minimum,room_id,room.world_id,room.zone_id,room.room_udp_host,room.room_udp_port);
         const [joined] = await pool.execute(
             "UPDATE users SET room_id = ?, state = 'WORLD', last_seen = NOW() "+
-            "WHERE player_id = ? AND session_id = ? AND room_id <=> ?" + (gated ? " AND level >= ?" : ""),
+            "WHERE player_id = ? AND session_id = ? AND room_id <=> ?" + gate,
             args
         );
         if (!joined.affectedRows) return res.status(409).json({success:false});

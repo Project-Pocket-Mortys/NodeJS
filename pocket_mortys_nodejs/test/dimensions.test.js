@@ -329,3 +329,35 @@ for (const [id,first,second] of [
     assert.deepEqual(await post('dimensions/dispense-dimension-ftue-rewards',{dimension_id:id},'fresh'),
         {status:200,body:{rewards:[]}});
 });
+
+for (const change of ['reassigned','removed','duplicated','rerouted']) {
+    test('quest transfer rejects a room '+change+' after lookup and retries from the prior world',async t=>{
+        const {randomUUID}=require('node:crypto');
+        const player=randomUUID(),session=randomUUID();
+        await sql("UPDATE users SET player_id=?,session_id=?,level=5 WHERE player_id='p'",[player,session]);
+        await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('target','2','1')");
+        const execute=env.pool.execute.bind(env.pool);
+        let changed=false;
+        t.mock.method(env.pool,'execute',async (statement,...args)=>{
+            const rows=await execute(statement,...args);
+            if (!changed && statement.includes('room_udp_host') && statement.trimStart().startsWith('SELECT')) {
+                changed=true;
+                if (change==='removed') await sql("DELETE FROM room_ids WHERE room_id='target'");
+                if (change==='reassigned') await sql("UPDATE room_ids SET world_id='4' WHERE room_id='target'");
+                if (change==='duplicated') await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('TARGET','4','1')");
+                if (change==='rerouted') await sql("UPDATE room_ids SET room_udp_port='13004' WHERE room_id='target'");
+            }
+            return rows;
+        });
+        const join=()=>post('join-room',{world_id:'2'},session);
+        const denied=await join();
+        assert.equal(changed,true);
+        assert.equal(denied.status,409);
+        const saved=()=>sql('SELECT room_id,state,level,coupons FROM users WHERE player_id=?',[player]);
+        assert.deepEqual(await saved(),[{room_id:'room',state:'WORLD',level:5,coupons:7}]);
+        await sql("DELETE FROM room_ids WHERE room_id='target'");
+        await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('target','2','1')");
+        assert.equal((await join()).status,200);
+        assert.deepEqual(await saved(),[{room_id:'target',state:'WORLD',level:5,coupons:7}]);
+    });
+}

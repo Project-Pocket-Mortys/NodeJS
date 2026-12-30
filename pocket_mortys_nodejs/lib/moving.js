@@ -67,11 +67,11 @@ function current(event,body) {
 // A trainer can meet a world's level gate while that world has no room
 // on this installation. Check the same world IDs used by join-room.
 async function reachableWorlds(db,user) {
-    const {minimumLevel}=require('./dimensions');
-    const [rooms]=await db.query("SELECT room_id,world_id FROM room_ids WHERE world_id IN ('1','2','3','4')");
+    const {minimumLevel,joinableRoom}=require('./dimensions');
+    const [rooms]=await db.query(`SELECT world_id FROM room_ids r WHERE world_id IN ('1','2','3','4') AND ${joinableRoom}`);
     const eligible=new Set();
-    for (const {room_id,world_id} of rooms) {
-        if (room_id && room_id!=='0' && user.level>=minimumLevel(String(world_id)))
+    for (const {world_id} of rooms) {
+        if (user.level>=minimumLevel(String(world_id)))
             eligible.add(Number(world_id));
     }
     return eligible;

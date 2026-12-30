@@ -11,6 +11,11 @@ const worlds = [1,5,15,30,5,10,15].map((min,index)=>({
 }));
 const minimumLevel = id=>worlds.find(w=>w.world_id===id)?.player_level.min;
 
+// The room table has no unique key on room_id. Exclude disconnect
+// sentinels and IDs that resolve to multiple rows under the DB collation.
+const joinableRoom = `TRIM(r.room_id) NOT IN ('','0','null') AND
+    NOT EXISTS (SELECT 1 FROM room_ids other WHERE other.room_id=r.room_id AND other.id<>r.id)`;
+
 const quests = new Map([
     [5,{items:['ItemDragonsTear','ItemDragonsSweat'],avatar:'AvatarFrank'}],
     [6,{items:[],avatar:'AvatarDrXenonBloom'}],
@@ -193,4 +198,4 @@ function install(app,pool,battles,parkEnabled=false) {
         return dispense(req,res);
     });
 }
-module.exports = {install,worlds,minimumLevel,checkParkStage,recordParkWin};
+module.exports = {joinableRoom,install,worlds,minimumLevel,checkParkStage,recordParkWin};

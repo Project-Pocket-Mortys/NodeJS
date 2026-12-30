@@ -1547,3 +1547,19 @@ test('extending a hunt during stream cleanup cancels a stale end frame',{timeout
     assert.equal((await live.wait('moving-mortys:end')).event_id,event_id);
     assert.equal(live.messages.length,3);
 });
+
+test('first waypoint and join-room skip ambiguous and disconnected room IDs',async t=>{
+    gatedHunt(t);
+    await sql('UPDATE users SET level=5,xp=1000,xp_lower=1000,xp_upper=1500');
+    await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES "+
+        "('double','2','1'),('DOUBLE','4','1'),('NULL','2','1'),('0','2','1'),('','2','1')");
+    const draws=['00000000-0000-4000-8000-000000000000','00000000-0000-4000-8000-000000000005'];
+    const crypto=require('node:crypto'),real=crypto.randomUUID;
+    t.mock.method(crypto,'randomUUID',()=>draws.shift()??real());
+    const paid=await buy();
+    assert.equal(paid.status,200);
+    assert.equal(paid.body.update_data.dimension,1);
+    const join=()=>post('session/join-room',{session_id,world_id:'2'});
+    assert.equal((await join()).status,400);
+    assert.equal((await start()).status,200);
+});

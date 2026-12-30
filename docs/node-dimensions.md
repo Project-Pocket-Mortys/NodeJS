@@ -20,6 +20,27 @@ Use JSON POST with a string session_id. Android sends integer dimension numbers.
 
 Run `node --test test/dimensions.test.js` from pocket_mortys_nodejs with Docker running. The isolated MariaDB fixtures exercise all worlds, duplicate requests, wrong levels and rooms, saves, concurrent completion, foreign accounts and rollback. Device verification still needs the three quest dialogues, reload and avatar selection. The server has no independent evidence of Android-only dialogue or navigation steps, particularly in world 6.
 
+## Room changes during entry
+
+With `quests-v1`, room selection skips blank, zero and null disconnect
+markers. It also skips room IDs that identify multiple rows under the
+database collation. A trainer can meet the advertised minimum even when
+no usable room exists. The disposable Moving Mortys first-stop check
+uses the same selection rule.
+
+The join write checks the saved trainer level and rechecks the chosen
+room ID, world, zone, UDP host and port. If a room changes between lookup
+and that write, the request returns HTTP 409 before changing the player's
+room or sending join notifications. No eligible room at lookup returns
+HTTP 400 with `NO_ROOM_FOUND`. The default profile retains its existing
+room selection behavior.
+
+Run `node --test --test-name-pattern="quest transfer|disconnected room IDs" test/dimensions.test.js test/moving.test.js`.
+The HTTP tests change the route after lookup, check the saved location
+and wallet, then restore the target and retry. The hunt test supplies
+only ambiguous or disconnected rooms in world 2 and verifies admission
+in world 1 instead.
+
 ## Baseline rewards and migration
 
 The default server now authenticates dimension ownership and reward
