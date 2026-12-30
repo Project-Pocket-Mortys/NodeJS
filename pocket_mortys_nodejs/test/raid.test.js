@@ -184,6 +184,39 @@ test('two rooms race for one HP, one player claims all grants once after bag rec
     assert.deepEqual((await winner.call('event/pendingRewards')).body.result,[]);
 });
 
+test('raid defeat restores the party at the Healing Center and commits one hit on retry',async t=>{
+    deterministic(t);
+    const a=await trainer('Red');
+    await sql('UPDATE owned_morties SET hp=1');
+    assert.equal((await a.start()).status,200);
+    assert.equal((await a.ready()).status,200);
+    const snapshot=()=>sql('SELECT hp,attacks_array,turn_number,outcome,total_damage,permits FROM owned_morties '+
+        'CROSS JOIN wild_encounters CROSS JOIN asteroid_events CROSS JOIN asteroid_players');
+    const before=await snapshot();
+    await sql("CREATE TRIGGER reject_raid_heal BEFORE UPDATE ON owned_morties FOR EACH ROW "+
+        "BEGIN IF OLD.hp=0 AND NEW.hp>0 THEN SIGNAL SQLSTATE '45000'; END IF; END");
+    try { assert.equal((await a.move()).status,500); }
+    finally { await sql('DROP TRIGGER reject_raid_heal'); }
+    assert.deepEqual(await snapshot(),before);
+    assert.equal(a.last('battle:turn-result'),undefined);
+    assert.deepEqual(await sql('SELECT * FROM asteroid_hits'),[]);
+    assert.equal((await a.move()).status,200);
+    const turn=a.last('battle:turn-result');
+    assert.equal(turn.outcome,'LOSE');
+    assert.equal(turn.turn_datas[1].effect_datas[0].defender_morty_datas[0].hp,0);
+    assert.equal((await a.move()).status,404);
+    const [lead]=(await a.call('session/player-details')).body.owned_morties;
+    assert.equal(lead.hp,21);
+    assert.equal(lead.owned_attacks[0].pp,12);
+    const [saved]=await snapshot();
+    assert.equal(saved.permits,49);
+    assert.ok(saved.total_damage>0);
+    assert.deepEqual(await sql('SELECT credited FROM asteroid_hits'),[{credited:saved.total_damage}]);
+    assert.equal((await a.start()).status,200);
+    assert.equal(a.battle().opponent.current_health,raid.health-saved.total_damage);
+    assert.equal((await a.move('RUN')).status,200);
+});
+
 test('a late hit failure reverses HP and AP and a grace turn earns base rewards only',async t=>{
     deterministic(t);
     const a = await trainer('Red');
@@ -1389,12 +1422,15 @@ test('recorded zero AP restores a raid reserve that can switch and use Struggle'
     assert.equal(a.last('battle:turn-result').outcome,'FORCE_SWITCH');
     await a.ready();
     assert.equal((await a.move('SWITCH',owned_morty_id)).status,200);
+    const equipped=async()=>JSON.parse((await sql('SELECT attacks_array FROM owned_morties WHERE id=?',[id]))[0].attacks_array);
+    assert.deepEqual(await equipped(),slots);
     await a.ready();
     assert.equal((await a.call('session/battle/move',{battle_id:a.battle().battle_id,
         owned_morty_id,type:'ATTACK',move_id:'AttackStruggle'})).status,200);
     assert.equal(a.last('battle:turn-result').turn_datas[0].attack_id,'AttackStruggle');
-    const [{attacks_array}]=await sql('SELECT attacks_array FROM owned_morties WHERE id=?',[id]);
-    assert.deepEqual(JSON.parse(attacks_array),slots);
+    assert.equal(a.last('battle:turn-result').outcome,'LOSE');
+    assert.deepEqual(await equipped(),[{...slots[0],pp:5}]);
+    assert.deepEqual(await sql('SELECT hp FROM owned_morties WHERE hp<>hp_stat'),[]);
     assert.deepEqual(await sql('SELECT permits FROM asteroid_players'),[{permits:49}]);
 });
 

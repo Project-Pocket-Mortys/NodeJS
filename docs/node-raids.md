@@ -246,3 +246,63 @@ raid. Entry consumed one permit and the server sent FORCE_SWITCH.
 Both the living reserve and a fainted member returned HTTP 409 on switch.
 A valid exhausted attack still supports AttackStruggle. The empty list
 does not. The replacement policy for that save condition is pending.
+
+## Android 2.41.0 build 602 raid defeat and recovery
+
+On the isolated Android launcher, use a fresh active schedule in world 1.
+This run used the numeric suffix experiment above with a 2026 test
+season after 2025 settled. From Mortyland's portal at (30,35), go south
+to the street, east to x=36, then north to (36,56). Face the boss at
+(37,58) and press A. Guard Rick offered entry for one Hunter's Permit.
+The account remained in WORLD during that prompt, then changed to
+OCCUPIED after admission. No menu-state exception was necessary.
+
+With a level-100 starter at 118/236 HP and a dazed level-5 Bacterium
+Morty, Outburst scored 59 damage before a knockout. The leaderboard
+showed rank one and 59 damage. Close it and wait for the Healing Center.
+Surgeon Rick confirmed recovery without a separate heal request. Before
+the repair both Your Mortys and MariaDB still showed 0/236 and 0/20.
+
+Node now restores the active deck in the losing turn transaction, using
+the same equipped AP and HP rules as manual healing and Moving Mortys.
+The knockout effect still reports zero HP. This is replacement behavior
+based on the client dialogue. Fight Pit follows a different return path
+and is unchanged.
+
+For the repeat, retain the first battle and its 49 permits. On a copy
+of the disposable save set only the starter to 1 HP before login. Enter
+again and use Outburst. The second hit earned 56 damage. Unity showed
+115 total, matching both hit rows. The account retained 48 permits.
+After the return animation Your Mortys showed 236/236 and 20/20.
+Equipped AP in MariaDB was 5/5 and 12/12 on the starter, 10/10 and
+12/12 on Bacterium. Damage varies.
+
+Run `node --test --test-name-pattern="raid defeat restores|recorded zero AP restores" test/raid.test.js`.
+A recovery write failure must leave the battle retryable with no hit
+or turn result. Retry once and check a single hit, a single permit debit,
+full HP and AP on profile reload and the reduced boss HP on re-entry.
+A forced switch preserves zero AP until the last fighter falls.
+
+After both losses, set closes_at, cleanup_at and rewards_at on the
+active test row to database time plus 4, 10 and 17 seconds respectively
+in milliseconds. With the boss alive, Unity displayed FAILED and
+enabled Collect for rank one. The base awards included 2,000 coins,
+35 coupons, 14 items and one level-5 Normal MortyNoDinos. Unity
+confirmed Day Care delivery. The wallet moved from 13,500 coins and
+three coupons to 15,500 and 38. Replaying /event/claimRewards for
+this event returned 409 ALREADY_CLAIMED. /event/pendingRewards had
+zero entries. Boss defeat and victory bonuses still need Android checks.
+
+| Local screenshot | SHA-256 |
+| --- | --- |
+| Entry | `ff4cc033ae0fb4667339606137dcd8db13abbafc8f592dbcabb70f2b841c6c57` |
+| Battle | `b607974614a6414625df14eb737170a2f115592ff21c47dbe33aee31bddb1f01` |
+| Brackets | `095d59f5dc44a81063f718279deac129fb74d3580dd8c8f0ada8f6b38b49d200` |
+| First hit | `d31b40262aa7ad9ece97aa04daf46ed26102ca6f40ad5f4dc51d94292cd7cae5` |
+| Surgeon Rick | `80bb643dfb3e7ccf5f3819497b847bec4585cc763073fba338090f449c43098f` |
+| Before repair | `9f2e04c7aa14bab2331f34187f35d956aa6b944feb259cd63aeacb9fa5ff0721` |
+| Repeat | `9582f1ca0491e3ffdfe92be5c7baf2a1f0651c2ccc9a8105d4be9c5da162e3da` |
+| Cumulative damage | `40a805813967fe5d245d430cb0997a4b08bcff2bab3044616bec7808f525af55` |
+| After repair | `c27fb5dafba05117b11cefa5571e7753c4c8b48541164bc12519ffddfd77522f` |
+| Collection | `6dc29c5a7c5f6db4d7c8c7ba7b397d2a4e1d1fb5c3c283810cfb2a850055d64a` |
+| Day Care | `87a6db5c8982cd8657ae0fb51f92d03d504ce141d1dbe761c623e1249f9818a0` |
