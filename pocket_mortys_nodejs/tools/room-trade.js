@@ -34,7 +34,7 @@ async function verifyTrade(db,post,first,second,streams) {
     await claim(second,409);
     assert.equal(serums(await details(second)),serums(peer)+2);
     const complete = await objective();
-    assert.equal(complete.cooldown_expires,Date.parse(complete.end_time)/1000);
+    assert.equal(complete.cooldown_expires,Date.parse(complete.end_time+'Z')/1000);
     console.log('Verified friendship credit on approval, owner-only claim and two Great Serums after reload');
     // Moving Mortys can leave the first trainer in a different dimension.
     const home = await call(first,'session/join-room',{world_id:'1'});

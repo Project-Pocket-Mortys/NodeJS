@@ -159,7 +159,7 @@ test('two automatic boards fund a hunt through private completion, login and sin
     assert.deepEqual(saved.owned_morties.find(m=>m.owned_morty_id===reward.owned_morty_id),reward);
     assert.equal(saved.owned_items.find(i=>i.item_id==='ItemSerum').quantity,
         (initial.owned_items.find(i=>i.item_id==='ItemSerum')?.quantity??0)+1);
-    for (const row of await board()) assert.equal(row.cooldown_expires,Date.parse(row.end_time)/1000);
+    for (const row of await board()) assert.equal(row.cooldown_expires,Date.parse(row.end_time+'Z')/1000);
     const {update_data} = await owner.call('moving-mortys/events/list',{player_id});
     assert.deepEqual([update_data.shard_id,update_data.has_claimed_reward],[pass.shard_id,true]);
     await owner.close();

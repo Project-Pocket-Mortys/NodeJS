@@ -50,7 +50,13 @@ test('authenticated concurrent draws persist nine private assignments and rotate
     assert.deepEqual(a,b);
     assert.equal(a.body.length,9);
     assert.equal(a.body.filter(r=>r.is_daily).length,5);
-    assert.ok(a.body.every(r=>r.progress===0 && r.cooldown_expires===null && r.end_time.endsWith('Z')));
+    assert.ok(a.body.every(r=>r.progress===0 && r.cooldown_expires===null));
+    // Android compares the parsed wall clock directly to DateTime.UtcNow.
+    const saved=await sql('SELECT challenge_id,ends_at FROM challenge_assignments');
+    for (const row of a.body) {
+        const {ends_at}=saved.find(x=>x.challenge_id===row.challenge_id);
+        assert.equal(row.end_time,new Date(ends_at*1000).toISOString().slice(0,-1));
+    }
     const id = a.body[0].challenge_id;
     assert.equal((await claim(id)).status,409);
     await sql('UPDATE challenge_assignments SET progress=target,ends_at=1 WHERE is_daily=?',[a.body[0].is_daily]);
@@ -73,7 +79,7 @@ test('shop completion alerts once and simultaneous claims pay only the owner onc
     const paid = replies.find(r=>r.status===200).body;
     assert.equal(paid.reward.quantity,700);
     assert.equal(paid.challenge_reward,true);
-    assert.equal(paid.challenge.cooldown_expires,Date.parse(paid.challenge.end_time)/1000);
+    assert.equal(paid.challenge.cooldown_expires,Date.parse(paid.challenge.end_time+'Z')/1000);
     assert.equal((await claim(weekly)).body.reward.quantity,7);
     assert.deepEqual(await sql("SELECT coins,coupons FROM users WHERE player_id='p'"),[{coins:700,coupons:7}]);
     assert.equal((await post('player-details')).body.challenge_reward,false);
@@ -980,9 +986,9 @@ test('challenge list crossing UTC reset returns the new board on '+day,async t=>
         const current=await list();
         assert.equal(current.status,200);
         assert.equal(current.body.length,9);
-        assert.ok(current.body.every(row=>Date.parse(row.end_time)/1000===periods(reset)[row.is_daily?'daily':'weekly']));
+        assert.ok(current.body.every(row=>Date.parse(row.end_time+'Z')/1000===periods(reset)[row.is_daily?'daily':'weekly']));
         const retained=prior.filter(old=>current.body.some(row=>row.challenge_id===old.challenge_id));
-        assert.deepEqual(retained,prior.filter(row=>Date.parse(row.end_time)/1000>reset));
+        assert.deepEqual(retained,prior.filter(row=>Date.parse(row.end_time+'Z')/1000>reset));
         assert.deepEqual(await list(),current);
         assert.deepEqual(events,[]);
     } finally {
@@ -1009,7 +1015,7 @@ test('challenge list reflects a concurrent '+change+' before its commit reply',a
     assert.equal(result.status,200);
     const row=result.body.find(r=>r.challenge_id===id);
     assert.equal(row.progress,row.target);
-    assert.equal(row.cooldown_expires,change==='claim'?Date.parse(row.end_time)/1000:null);
+    assert.equal(row.cooldown_expires,change==='claim'?Date.parse(row.end_time+'Z')/1000:null);
     assert.deepEqual(await list(),result);
     assert.equal((await post('player-details')).body.challenge_reward,change==='purchase');
     assert.deepEqual(events,change==='claim'?[]:[['p','challenge:complete','[]']]);

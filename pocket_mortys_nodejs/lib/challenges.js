@@ -100,8 +100,10 @@ async function listBoard(db,user) {
 
 function wire(row) {
     const {challenge_id,tag,progress,target,reward_type,reward_id,reward_amount} = row;
+    // Android Convert.ToDateTime localizes a trailing Z, then the countdown
+    // compares those wall-clock ticks directly with UtcNow. Keep UTC fields.
     return {challenge_id,tag,tag_id:null,is_daily:!!row.is_daily,progress,target,reward_type,reward_id,reward_amount,
-        end_time:new Date(row.ends_at*1000).toISOString(),cooldown_expires:row.claimed_at === null ? null : row.ends_at};
+        end_time:new Date(row.ends_at*1000).toISOString().slice(0,-1),cooldown_expires:row.claimed_at === null ? null : row.ends_at};
 }
 
 async function available(db,id) {

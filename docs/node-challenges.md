@@ -42,7 +42,7 @@ Run `node --test test/challenges.test.js test/trading.test.js`. Two last-slot te
 
 ## HTTP and events
 
-POST /session/challenge/list with session_id returns an array of challenge_id, tag, tag_id (null), is_daily, progress, target, reward_type, reward_id, reward_amount, end_time (ISO UTC) and cooldown_expires (null until claimed, then expiry in Unix seconds). Progress stops at target. The owner receives one private challenge:complete with [] after a transaction completes one or more objectives in a room. POST /session/player-details exposes challenge_reward for pending claims even after reconnect.
+POST /session/challenge/list with session_id returns an array of challenge_id, tag, tag_id (null), is_daily, progress, target, reward_type, reward_id, reward_amount, end_time (ISO date and UTC time without a zone suffix) and cooldown_expires (null until claimed, then expiry in Unix seconds). Progress stops at target. The owner receives one private challenge:complete with [] after a transaction completes one or more objectives in a room. POST /session/player-details exposes challenge_reward for pending claims even after reconnect.
 
 POST /session/challenge/claim-reward also takes challenge_id. It returns challenge_reward, challenge and reward with type, amount, amount_received, absolute quantity and item_id for items. Missing inputs return 400, invalid sessions 401, unknown or foreign IDs 404 and expired, incomplete, duplicate or blocked claims 409. The account lock and conditional claim update protect the grant. A stack exceeding ten rolls back the claim so the owner can retry before expiry.
 
@@ -113,7 +113,7 @@ node --test test/shop.test.js test/evolution.test.js test/growth.test.js test/wi
 
 The isolated fixtures exercise concurrent list and claim requests, expiry, shop rollback, stack retry, private notification across real SSE reconnects, chip and capture credit, bot rollback and wild progression. The [crafting fixture](node-crafting.md) verifies progress on a successful recipe. A party heal can complete both daily and weekly item objectives in one action, with one alert. A no-effect heal earns nothing. Partial absorption earns no evolution credit. The species change earns one. Forced progress failures restore the consumed stock, HP, donors, deck references and growth records in the corresponding tests.
 
-The [paired bot check](node-bots.md#weekly-win-and-claim) covers the weekly win, reconnect and reward reload through emulator transports. Still verify the board, claim UI, reward display and expiry in Unity on Android 2.41.0.
+The [paired bot check](node-bots.md#weekly-win-and-claim) covers the weekly win, reconnect and reward reload through emulator transports. The [Android item claim](#android-challenge-countdown-and-one-item-claim) covers the board, reward display and reconnect. Live rollover at expiry remains unverified in Unity.
 
 ## Funding Moving Mortys with a weekly challenge
 
@@ -175,3 +175,57 @@ a stale upper bound, XP at the next threshold, restoration of valid XP,
 unchanged boards and a fresh draw. In the disposable Android checks,
 `--check --events` temporarily sets the trainer's upper bound to current
 XP and verifies unchanged energy and coupons before restoring the value.
+
+## Android challenge countdown and one item claim
+
+On the Android 2.41.0 (602) emulator in America/New_York, the original
+Node list showed 0s daily and 3d 22h weekly at 20:20 UTC on December 30.
+MariaDB had 13,200 and 358,800 seconds remaining. The five-hour error
+matched the EST offset. A completed daily Connoisseur entry remained
+claimable. Selecting the green row and pressing Claim showed one
+Plutonic Rock. The stack went from absent to one. A host retry of
+the same challenge ID returned 409, leaving one item, the same claim
+timestamp, 1,000 coins and five coupons.
+
+In the Android ARM64 library, MPChallengeData.SetFromDict (0x1587320)
+stores Convert.ToDateTime at offset 0x50. MPChallengeCell.RefreshDisplayValues
+(0x16a12b4) passes that field to TagGamesUtils.GetPrettyStringTimeLeftUntilDateTime
+(0x16bb060), which compares it directly with DateTime.UtcNow. With a Z
+suffix the parser localizes the value before this comparison. For the
+challenge end_time only, Node sends UTC clock fields without an offset,
+for example `2026-12-31T00:00:00.000`. JavaScript consumers should append
+`Z` before Date.parse. The cooldown remains Unix seconds (1798675200 in
+this daily case). The database still closes daily claims at midnight
+UTC and weekly claims at Monday midnight UTC.
+
+Reproduce from the PHP research checkout in default WSL with REA 6.8.0
+and ARM64 SHA-256 `ff773be7d3718ee307f6342358268748e8fa2487460e7b3857715478cb8e4326`.
+
+```sh
+bash tools/research/rea.sh inspect-artifact .research/android/split_config.arm64_v8a/lib/arm64-v8a/libil2cpp.so --format json > .research/rea-challenge-clock.json
+bash tools/research/ghidra-targeted.sh "$PWD/.research/challenge-clock.json" '.*(MPChallengeCell|MPChallengeData).*'
+bash tools/research/ghidra-targeted.sh "$PWD/.research/challenge-format.json" '.*(TagGamesUtils.*(PrettyStringTimeLeftUntilDateTime|TimeLeft|PrettyStringTime)).*'
+```
+
+Run `node --test test/challenges.test.js` from pocket_mortys_nodejs.
+The concurrent draw checks all nine deadlines against MariaDB. The
+rollover tests interpret the returned fields as UTC on any host.
+
+For the Android check open Challenges on the watch, scroll from weekly
+to daily and compare the countdown with ends_at minus UNIX_TIMESTAMP().
+After restoring the isolated save, including its level-15 room access,
+the same emulator at 20:25 UTC showed 4d 3h weekly and 3h 34m daily.
+Connoisseur was grey with an opens-in timer of 3h 35min. The two timer
+displays round minutes differently. Retrying the claim again returned
+409 with the same stack and timestamp. This checks the display and
+duplicate prevention. A live midnight rollover was not exercised.
+
+Local PNGs, SHA-256. Raw captures are excluded from Git.
+
+| Screen | Digest |
+| --- | --- |
+| Weekly before | `40c09c0c9d960eaaf9525b28c91f38cc2d5d55cbec4d3c8ac0fcfefce781ac54` |
+| Daily before | `c4716ea328d87022c5dfc1b25f442379d6a5e5dd68bdf02d308d0b1fea85085e` |
+| Claim | `5820f087d9b20345ee396a4727f153c530de39c2b34d27d0651081ff73220a31` |
+| Weekly after | `129a79706f79f0a58bb12cab27af3280545f4e75d3f7b9f250ac0417421075e3` |
+| Daily after | `68bc4b07c5f9de7b2be464954f72f7a4dac32d01ef37e6e3b664810e3abc74e7` |

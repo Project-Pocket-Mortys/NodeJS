@@ -71,7 +71,7 @@ async function verifyBotChallenge(db,owner,peer,post,reconnect,moveTo) {
     const [rows] = await db.execute('SELECT trainer_xp,xp_earned FROM bot_xp_awards WHERE battle_id=?',[battle_id]);
     assert.deepEqual(rows,[{trainer_xp:reward.player_xp_datas.xp_earned,xp_earned:reward.xp_datas[0].xp_earned}]);
     const final = await challenge();
-    assert.equal(final.cooldown_expires,Date.parse(final.end_time)/1000);
+    assert.equal(final.cooldown_expires,Date.parse(final.end_time+'Z')/1000);
     const rejoined = await join(peer);
     assert.equal(rejoined.bots.find(b=>b.bot_id===bot_id).state,'WORLD');
     console.log('Verified bot victory against',count,'opponents, private weekly completion, trainer XP and one claim');
