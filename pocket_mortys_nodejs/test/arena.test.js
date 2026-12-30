@@ -166,6 +166,68 @@ test('coupon tutorial, insufficient funds, stale choice and admission rollback',
     assert.equal((await move()).status,200);
 });
 
+test('Android menu spends the last energy then two coupons at zero fame and collects once',async t=>{
+    t.mock.method(require('node:crypto'),'randomInt',n=>Math.floor(n/2));
+    const [{id:user_id}]=await sql('SELECT id FROM users');
+    const ends=require('../lib/challenges').periods(Math.floor(now/1000));
+    for (const [kind,template_id,progress] of [['daily','ChallengeFightPit',3],
+        ['weekly','ChallengeFightPitWin',1],['weekly','ChallengeSpendPremium',5]]) {
+        const template=require('../lib/challenge-boards.json')[kind].templates[template_id];
+        await sql('INSERT INTO challenge_assignments SET ?',{user_id,template_id,challenge_id:randomUUID(),
+            is_daily:Number(kind==='daily'),ends_at:ends[kind],...template,progress});
+    }
+    const progress=async()=>Object.fromEntries((await sql(
+        'SELECT tag,progress FROM challenge_assignments WHERE user_id=?',[user_id])).map(r=>[r.tag,r.progress]));
+    await sql('UPDATE users SET coupons=5,coins=1000');
+    await sql('UPDATE owned_morties SET hp=1');
+    await energy();
+    await sql('UPDATE pit_players SET score=15,achieved_at=?,energy=3,due=?',[now,now+1500000]);
+    for (const [amount,score] of [[2,5],[1,0],[0,0]]) {
+        assert.equal((await post('/session/state',{state:'OCCUPIED'})).status,200);
+        const entry=await enter();
+        assert.equal(entry.status,200);
+        assert.equal(entry.body.energy,amount);
+        assert.equal((await move()).status,200);
+        assert.equal(last('battle:turn-result').outcome,'RUN');
+        assert.equal((await post('/arena/scores/list')).body.results[0].score,score);
+    }
+    assert.deepEqual(await progress(),{BattleCompleteArena:3,BattleWinArena:1,SpendPremium:5});
+    assert.equal((await post('/session/state',{state:'OCCUPIED'})).status,200);
+    assert.equal((await enter()).body.error.code,'NOT_ENOUGH_ENERGY');
+    const paid=await enter(false);
+    assert.equal(paid.status,200);
+    assert.equal(paid.body.used_energy,false);
+    assert.equal(last('battle:start').meta.attacker_lose_delta,0);
+    assert.equal((await enter(false)).status,409);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:1000,coupons:3}]);
+    for (let i=0;i<3 && env.battles.size;i++) {
+        assert.equal((await ready()).status,200);
+        assert.equal((await move('ATTACK','AttackOutburst')).status,200);
+    }
+    assert.equal(last('battle:turn-result').outcome,'LOSE');
+    assert.equal((await move()).status,404);
+    assert.deepEqual(await progress(),{BattleCompleteArena:4,BattleWinArena:1,SpendPremium:7});
+    assert.deepEqual(await sql("SELECT score_after FROM pit_matches WHERE payment='COUPONS'"),[{score_after:0}]);
+    assert.equal(await energy(),0);
+    await sql('UPDATE pit_events SET closes_at=?,kickout_at=?,rewards_at=?',[now-2,now-1,now]);
+    const [pending]=(await post('/arena/rewards/pending/list')).body.result;
+    assert.equal(pending.rank,1);
+    checkBrackets(pending.rewards);
+    const claim=()=>post('/arena/rewards/claim');
+    assert.equal((await claim()).body.result.length,6);
+    const replay=await claim();
+    assert.equal(replay.status,409);
+    assert.equal(replay.body.error.code,'ALREADY_CLAIMED');
+    assert.deepEqual((await post('/arena/rewards/pending/list')).body.result,[]);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:13500,coupons:3}]);
+    assert.deepEqual(await sql('SELECT score,final_rank FROM pit_players'),[{score:0,final_rank:1}]);
+    const stock=await sql('SELECT item_id,quantity FROM owned_items WHERE player_id=?',[player_id]);
+    const bag=Object.fromEntries(stock.map(r=>[r.item_id,r.quantity]));
+    assert.deepEqual([bag.ItemFullRecover,bag.ItemPureSerum,bag.ItemHalzinger,bag.ItemPureHalzinger,bag.ItemMegaSeedLevelUp],
+        [2,2,1,1,5]);
+    assert.deepEqual(foreign,[]);
+});
+
 test('paid tutorial and spending credit roll back together before one concurrent admission',async ()=>{
     const [{id:user_id}] = await sql('SELECT id FROM users');
     const template_id = 'ChallengeSpendPremium';

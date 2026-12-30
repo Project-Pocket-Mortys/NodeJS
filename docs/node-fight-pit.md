@@ -60,7 +60,7 @@ git diff --exit-code -- lib/arena-rewards.json
 node --test test/shop.test.js test/evolution.test.js test/growth.test.js test/wild.test.js test/effects.test.js test/items.test.js test/challenges.test.js test/arena.test.js
 ```
 
-The tests use a temporary MariaDB 10.11 instance with loopback HTTP, real SSE and synthetic accounts. They simulate a second worker by removing the local match from memory. The [Android run](#fight-pit-entry-on-android-2410-build-602) covers the panel, energy tutorial, loss and leaderboard. Coupon entry and full-bag retry remain open on device. The original matchmaking service and live defense teams remain outside the solo replacement.
+The tests use a temporary MariaDB 10.11 instance with loopback HTTP, real SSE and synthetic accounts. They simulate a second worker by removing the local match from memory. The [Android run](#fight-pit-entry-on-android-2410-build-602) covers the panel, energy tutorial, loss and leaderboard. The later zero-score run covers coupon entry. Full-bag retry remains open on device. The original matchmaking service and live defense teams remain outside the solo replacement.
 
 Pending reward discovery reads a list of candidate IDs. After locking each event, the server rechecks the database clock against that event's current reward window. Expired, removed or postponed candidates are skipped so other eligible seasons remain claimable. Direct claims for expired events still return HTTP 404. The two schedule-change tests in `test/arena.test.js` commit an update on a second connection between discovery and locking. They also verify that energy resets per event while the free tutorial remains account-wide.
 
@@ -300,8 +300,7 @@ bash tools/research/ghidra-targeted.sh "$PWD/.research/pit-tab.json" '.*(MPArena
 
 Run `node --test test/arena.test.js` in the server folder. Retreats from
 0, 5, 10 and 25 check the private start fields, stored score and standings.
-Defeats at 0 and 30 exercise both trainer enrollment paths. Zero-score
-presentation after the fix still needs a separate Android run.
+Defeats at 0 and 30 exercise both trainer enrollment paths. See the zero-score Android check below.
 
 For the Android check restore the preceding tutorial save on the isolated
 server, heal the level-100 starter and give the trainer one Meeseeks Box.
@@ -318,3 +317,64 @@ three respectively, including the earlier tutorial.
 | Win standings | `9f53da7f43efb30a072e59ff97fa4959bc5195a35d2836b8fe09e417214495bf` |
 | Loss activity | `0b6bd6ae0a6fc2339bd70429576454c23afa2553734007a25c6a4dc5ec465165` |
 | Final standings | `27796aba10ca535c0b590e2975438e2d958c32589d5b92473b9578aa87478e02` |
+
+## Zero fame, coupon entry and collection on Android
+
+Continue the signed fame fixture before energy replenishes. In Edit
+Team, select the active deck and add a living level-5 Bacterium Morty
+from storage behind the dazed starter. The first living Morty started
+against level-5 Gunk Morty. This run used Android 2.41.0 build 602
+on the isolated Node server.
+
+| Action | Energy | Coupons | Fame | Daily completions |
+| --- | ---: | ---: | ---: | ---: |
+| Start | 3 | 5 | 15 | 3 |
+| Retreat | 2 | 5 | 5 | 3 |
+| Retreat | 1 | 5 | 0 | 3 |
+| Retreat at zero | 0 | 5 | 0 | 3 |
+| Enter with coupons and lose | 0 | 3 | 0 | 4 |
+
+At zero energy the button showed two coupons. The battle inventory
+showed three remaining. Blink and four opposing Melt attacks ended in
+defeat. The zero-score retreat and defeat both returned to the zero
+leaderboard with no spurious Activity Log result in the sampled frames.
+SpendPremium rose from five to seven. The win count stayed at one.
+
+With no active matches, shorten only the current disposable season.
+Set closes_at, kickout_at and rewards_at to four, ten and seventeen
+seconds after the current database time respectively, in milliseconds.
+The open panel disabled Battle, counted down and enabled Collect.
+This was a one-player season. Rank one at zero fame awarded two
+ItemFullRecover, two ItemPureSerum, one ItemHalzinger, one
+ItemPureHalzinger, five ItemMegaSeedLevelUp and 12,500 coins.
+The wallet reached 13,500 coins and three coupons. A host replay
+returned 409 ALREADY_CLAIMED and pending/list returned no results.
+
+
+With both team members dazed, the server returned to WORLD but Unity
+displayed a blank Rick dialogue for over a minute. Tapping and attempting
+to walk did not restore control. The cause remains open. Cold launch
+and rejoin Multiplayer on the same save without editing the database.
+The duplicate claim still failed and all six payout rows persisted.
+Your Items showed three Club Rick Credits and two Pure Serums. Use the
+awarded Halzinger on the starter. Your Mortys and MariaDB agreed on
+118/236 HP for the starter and 0/20 for Bacterium. Halzinger stock
+reached zero.
+
+Run `node --test --test-name-pattern="Android menu spends" test/arena.test.js`
+in the server directory. The regression uses a one-HP starter for
+a deterministic defeat and advances the season in SQL. It covers
+payment, scoring, challenge counters and single collection. The blank
+dialogue requires separate client testing.
+
+| Local screenshot | SHA-256 |
+| --- | --- |
+| Coupon price | `ab5a92772e04637da69967fd6e71be2bfc94da2bf33b8826a8047fd0be6bb515` |
+| Three credits | `bb9851e6ce402ccfeaf804d92dc764b12cd2c0f4aa7174b804fd8e81e016ea6f` |
+| Zero fame after loss | `f600b2b28c3eff48600b14d6d77c42542fc3dc83308cc9437cb4728efb594c0d` |
+| Closing | `abf673da2136787312437c2be79a268ef8f0cf4df4823123db77a5ffe0bb8d14` |
+| Collect | `9b2c437aafb67142516ea2b29c28036c6b48d103f166ecf7b0a9e69ff4afb5f0` |
+| Coins | `8256c86ccfa3317c8e996c8457bd9dbae6ceabd01a1e7dd27781c2997e5f2650` |
+| Blank return | `dd37195f26cd3bbeb16498c74c747e9ae9df968d04b328c6f94e3402701b6164` |
+| Reload | `211f0193e14b7a6f3fd9c227aba786cc2cd8d95cd4b765d7fa8a0c814a0a2b6d` |
+| Revival | `117c1c698cc2405cafbce959f80b7734610fc731215869963c174d16daa1c7d8` |
