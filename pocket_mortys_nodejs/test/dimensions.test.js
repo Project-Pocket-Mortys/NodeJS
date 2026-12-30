@@ -389,3 +389,46 @@ for (const change of ['reassigned','removed','duplicated','rerouted']) {
         assert.deepEqual(await saved(),[{room_id:'target',state:'WORLD',level:5,coupons:7}]);
     });
 }
+
+test('Froopyland checks completion independently of local part and location progress',async t=>{
+    const {openStream,until}=require('./stream');
+    const {randomUUID}=require('node:crypto');
+    const path='dimensions/check-if-dimension-ftue-rewards-dispensed';
+    const fields={dimension_id:7};
+    const stock=()=>sql("SELECT item_id,quantity FROM owned_items WHERE player_id='p' ORDER BY item_id");
+    const progress=()=>sql('SELECT * FROM dimension_progress WHERE dimension_id=7');
+    async function reconnect(expected,afterCheck){
+        const login=await fetch(env.origin+'/user/login',{method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({secret:'fixture',consent_identifier:randomUUID()})});
+        assert.equal(login.status,200);
+        const url=new URL((await login.json()).session_url);
+        const stream=await openStream(env,t,url.pathname+url.search);
+        const {session_id}=stream.messages.find(([name])=>name==='session:start')[1];
+        assert.deepEqual(await post(path,fields,session_id),{status:200,body:{hasFTUERewardsBeenDispensed:expected}});
+        assert.equal(await check(7,'t'),false);
+        if(afterCheck) await afterCheck(session_id);
+        await stream.close();
+        await until(()=>!env.world.activeSseConnections.has('p'));
+    }
+    await world(7);
+    for(const name of ['ItemSentientSwitchblade','ItemWristMountedMatterScanner'])
+        assert.equal((await item(name)).status,200);
+    const inventory=await stock();
+    const pending=await progress();
+    assert.equal(pending[0].step,2);
+    assert.equal(pending[0].completed_at,null);
+    await reconnect(false,async session_id=>{
+        assert.equal((await post(path,fields)).status,401);
+        assert.deepEqual(await progress(),pending);
+        // Return the fixture to its quest room before the final dialogue callback.
+        await sql("UPDATE users SET room_id='room',state='WORLD' WHERE player_id='p'");
+        const finish=await post('dimensions/dispense-dimension-ftue-rewards',fields,session_id);
+        assert.equal(finish.status,200);
+        assert.equal(finish.body.rewards[0].id,'AvatarBethTheDestroyer');
+    });
+    const done=await progress();
+    assert.ok(done[0].completed_at);
+    await reconnect(true);
+    assert.deepEqual(await progress(),done);
+    assert.deepEqual(await stock(),inventory);
+});

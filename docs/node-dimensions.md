@@ -689,3 +689,39 @@ The server has no individual scan evidence to enforce the local 7/7 count.
 | froopy-seven | `fa784ed111a21c07b7a6164ff8ac69f80806185a84b0651c846c039a408bd937` |
 | froopy-beth | `11a9c644c9cc6fabc7f8aa3f15e8ef8e2c9f653eb738cf83c01f31289c8f3b06` |
 | froopy-reload | `278def3e45a0cd97b69b32098c50c3722793d3983731574b9ea2fd172406af20` |
+
+### Froopyland resume and STAB or SCAN
+
+The quest has two distinct records. Node stores the item checkpoints and
+final completion. Android stores the four part flags and the seven points
+of interest. A server response of false after both item grants is correct
+until the final reward commits. Never infer a finished quest from the
+scanner or invent a server counter for location choices.
+
+Reproduce from the Node repository root with the prepared PHP checkout
+and default WSL. REA 6.8.0 inspects the artifact. The Ghidra wrapper checks
+the 2.41.0 ARM64 SHA-256 and exports the selected methods. The script checks
+ten RVA mappings and nonempty output. Review the control flow in the PHP
+checkout's ignored .research/node-froopy.json against dumper/dump.cs.
+
+```powershell
+wsl.exe -- bash pocket_mortys_nodejs/tools/inspect-froopyland.sh ../pocket-mortys-php-server
+cd pocket_mortys_nodejs
+node --test --test-name-pattern="Froopyland checks" test/dimensions.test.js
+```
+
+| ARM64 RVA | Client behavior |
+| --- | --- |
+| 0x163a220 | Setup uses cached hasCompletedEntireFTUE when present. Otherwise it requests CheckIfDimensionFTUERewardsDispensed for dimension 7. |
+| 0x163a68c, 0x163a5a4 | ContinueSetup caches the reply. True skips the quest. False enters InitFTUEs. A cached true destroys the tutorial object during initialization. |
+| 0x163a8fc | PlayNextFTUE tests MultiplayerSaveData offsets 0xe9 through 0xec in order and starts the first incomplete part. |
+| 0x163acdc, 0x163ae00 | PlayPOIInteraction and DecisionCallback route the player's choice to the dialogue coroutine. |
+| 0x163b4a4 | The dialogue key includes STAB (0) or SCAN (1) and the point type. After dialogue both paths set the same point type to true in areFroopylandPOIsInteractedWith at 0xf0 and call SaveDataController.Save with 0x80. |
+| 0x15e4a50, 0x15e4c84, 0x163ce4c | The client checks completion and counts interacted points. Part 3 initializes the progress display from saved state. |
+
+The regression opens new login streams before and after the final callback.
+It checks the retired session, another account, the unchanged item inventory
+and the saved completion record. It simulates returning to dimension 7 by setting
+the fixture room and world state. Only the SCAN path above has been played
+through in Unity. STAB and a cold restart partway through the seven locations
+still need device checks. This trace does not establish cross-device sync.
