@@ -564,6 +564,25 @@ public location privacy.
 
 See [event entry with damaged saves](node-integration.md#event-entry-with-damaged-saves) for lead validation before payment and the isolated recovery checks.
 
+## Claim history after evolution
+
+A paid pass records the original reward. The current collection can later
+contain a different species with a new public ID. When restoring the tracker,
+use the pass to decide whether a reward was claimed and player details to
+display the collection.
+
+Run `node --test --test-name-pattern="evolving a Moving" test/moving.test.js`
+from the server directory. The fixture stages the opponent at one HP after
+retreat, wins the fight and supplies three synthetic donors. Evolving the
+Bacterium reward to Land Fish changes its public ID. On SSE reconnect
+`moving-mortys:post-teleport` still carries the claimed flag. Retrying the
+pass returns that same status without charging again. Battle entry fails
+with EVENT_INACTIVE and the client receives no new claim notification.
+
+In the separate [Android Day Care run](node-evolution.md#android-day-care-evolution-across-login),
+the isolated database still held four completed pass records after the
+collection changed. The active-event retry above is a server test.
+
 ## Paid hunts through evolution
 
 The disposable Android launcher accepts one `--hunt-family` alongside

@@ -1206,6 +1206,21 @@ test('a second raid on the same account starts fresh and isolates both payouts',
     assert.deepEqual(await sql('SELECT * FROM asteroid_players WHERE event_id=?',[event_id]),[prior]);
     assert.deepEqual(await sql("SELECT event_id FROM ranked_payout_receipts WHERE kind='raid' ORDER BY event_id"),
         [{event_id},{event_id:next}]);
+    // Day Care can release the two historical rewards in one batch.
+    const grants=await sql('SELECT event_id,grants FROM asteroid_players ORDER BY event_id');
+    const ids=(await sql("SELECT owned_morty_id FROM owned_morties WHERE morty_id='MortyNoDinos'"))
+        .map(m=>m.owned_morty_id);
+    const release=()=>a.call('session/owned_morties/release-multiple',{owned_morty_ids:ids});
+    assert.equal((await release()).status,200);
+    assert.equal((await release()).status,404);
+    assert.equal((await claim()).body.error.code,'ALREADY_CLAIMED');
+    assert.equal((await a.claim()).body.error.code,'NO_REWARDS_PENDING');
+    assert.deepEqual((await a.call('event/pendingRewards')).body.result,[]);
+    const profile=(await a.call('session/player-details')).body;
+    assert.deepEqual(profile.owned_morties.map(m=>m.morty_id),['MortyDefault']);
+    assert.deepEqual([profile.coins,profile.coupons],[4000,75]);
+    assert.deepEqual(await sql('SELECT event_id,grants FROM asteroid_players ORDER BY event_id'),grants);
+    assert.deepEqual(await sql("SELECT caught FROM mortydex WHERE morty_id='MortyNoDinos'"),[{caught:'true'}]);
 });
 
 test('raid rollover removes the old shard before showing the replacement and ends stale combat',async t=>{

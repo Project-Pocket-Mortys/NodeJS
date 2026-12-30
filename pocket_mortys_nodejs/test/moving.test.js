@@ -1858,6 +1858,48 @@ test('first waypoint losing its room before commit rolls back the sale',async t=
     assert.deepEqual(events,[]);
 });
 
+test('evolving a Moving Mortys prize keeps the hunt claimed after reconnect and pass retry',async t=>{
+    fixed(t);
+    const paid=(await buy()).body;
+    await world(paid.update_data.dimension);
+    assert.equal((await start()).status,200);
+    assert.equal((await move('RUN')).status,200);
+    await sql('UPDATE moving_passes SET remaining_hp=1');
+    assert.equal((await start()).status,200);
+    assert.equal((await ready()).status,200);
+    assert.equal((await move()).status,200);
+    assert.equal(last('battle:turn-result').outcome,'WIN');
+    const [pass]=await sql('SELECT * FROM moving_passes');
+    const prize=pass.reward_json.owned_morty;
+    const donors=[];
+    const growth=require('../lib/growth');
+    for(let i=0;i<3;i++){
+        const genes=growth.initial(prize.morty_id);
+        const member=require('../lib/wild-combat').generate(prize.morty_id,'Normal',5,genes);
+        const {row}=await require('../lib/store-morty')(env.pool,{player_id},member,genes);
+        donors.push(row.owned_morty_id);
+    }
+    const evolved=await post('session/owned_morties/absorb',{session_id,owned_morty_id:prize.owned_morty_id,
+        absorb_owned_morty_ids:donors});
+    assert.equal(evolved.status,200);
+    const fish=evolved.body.created;
+    assert.equal(fish.morty_id,'MortyLandFish');
+    assert.notEqual(fish.owned_morty_id,prize.owned_morty_id);
+    const live=await stream(t,session_id);
+    const claimed={...paid.update_data,has_claimed_reward:true};
+    assert.deepEqual(await live.wait('moving-mortys:post-teleport'),claimed);
+    assert.deepEqual((await buy()).body.update_data,claimed);
+    assert.equal((await start()).body.error.code,'EVENT_INACTIVE');
+    const profile=(await post('session/player-details',{session_id})).body;
+    assert.deepEqual(profile.owned_morties.map(m=>m.owned_morty_id),[owned_morty_id,fish.owned_morty_id]);
+    assert.deepEqual([profile.coins,profile.coupons],[0,5]);
+    assert.deepEqual(await sql('SELECT * FROM moving_passes'),[pass]);
+    assert.ok(!live.messages.some(([name])=>name==='moving-mortys:claimed-reward'));
+    await live.close();
+    await require('./stream').until(()=>!env.world.activeSseConnections.has(player_id));
+    assert.deepEqual(foreign,[]);
+});
+
 test('a completed hunt reconnecting during maintenance restores status once on reopening',{timeout:20000},async t=>{
     fixed(t);
     const paid=(await buy()).body;

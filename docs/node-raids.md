@@ -213,6 +213,20 @@ The Android launcher additionally opens a second season after settlement
 and checks live removal, new health, two fresh permit balances, empty
 scores and rejection of the old claim.
 
+### Releasing prizes from consecutive raids
+
+Run `node --test --test-name-pattern="a second raid on" test/raid.test.js`.
+After both payouts, release the two No Dinos Mortys together. The first
+release succeeds and a repeated release returns 404. The active season
+still reports ALREADY_CLAIMED and the expired one reports NO_REWARDS_PENDING.
+The grants, wallet and Mortydex catch remain intact. Neither instance
+returns on profile reload.
+
+The [Android bulk release](node-evolution.md#android-day-care-bulk-release)
+separately verified that releasing two of four copies kept the other two.
+All four raid grant records remained in the disposable database. Replaying
+the claim requests was confined to the automated fixture.
+
 ## Pending rewards at the end of a raid
 
 Before returning a nonempty `/event/pendingRewards` result, Node checks
