@@ -93,25 +93,21 @@ This will install the currently required Node.js dependencies.
 
 Once the dependencies have been installed, configure the server and database connection according to your environment before starting the server.
 
-## To Do
-* IVs and EVs need work base stats etc..
-* Need to work on levels of Wild Morty's based off level in party.
-* Need to work on levels of Bot's based off player level.
-* Need to work on catch rates based of HP etc..
-* Need to work on dynamic Attack power vs wild morty
-* Moving Mortys Event (fix morty spawning by sending it to the /SSE for the current player and battling)
-* Battle friends
-* PVP (XP calculated earned win or loss. Use Items as well.)
-* Raid & other event Battles
-* Fight Pit battles and scores (Battles & Update scores)
-* Use Items
-* Release Morties
-* Blend morties, Buy more deck slots
-* Challenges (Now just doesn't save to unique player.)
-* When we change the positions of morties or decks or morties in decks we need to run room:user-modified
-* Get the swap shop working again
-* Rotate Events
-* Rotate Morties in Gacha
+## Development notes
+
+That checklist predates the current Node work. Feature behavior and validation are documented here:
+
+- [Wild encounters, capture and growth](docs/node-wild.md)
+- [Bot battles and trainer progression](docs/node-bots.md)
+- [Moving Mortys](docs/node-moving-mortys.md)
+- [Raids](docs/node-raids.md)
+- [Fight Pit](docs/node-fight-pit.md)
+- [Challenges](docs/node-challenges.md)
+- [Friend trades](docs/node-trading.md)
+- [Evolution and collection](docs/node-evolution.md)
+- [Gacha](docs/node-gacha.md)
+
+Each feature note separates server-side checks from Android and Unity acceptance. A passing server test does not confirm the client's screens, sprites or controls.
 
 ## Contributing
 
