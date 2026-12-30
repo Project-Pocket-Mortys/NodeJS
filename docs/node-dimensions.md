@@ -18,7 +18,7 @@ Use JSON POST with a string session_id. Android sends integer dimension numbers.
 * /session/dimensions/dispense-dimension-ftue-rewards accepts dimension_id. Only this request records completion. Check the room, WORLD state, trainer level, absence of active battles and ordered progress under the account lock. The rewards array contains one AVATAR grant or is empty on replay or prior ownership. The selected avatar stays unchanged. No SSE event is required.
 * /session/player-details exposes the resulting items and avatars. Malformed or ambiguous ownership records reject the mutation. A completion failure rolls back the avatar write.
 
-Run `node --test test/dimensions.test.js` from pocket_mortys_nodejs with Docker running. The isolated MariaDB fixtures exercise all worlds, duplicate requests, wrong levels and rooms, saves, concurrent completion, foreign accounts and rollback. See the world 5 and 6 device checks below. Froopyland dialogue still needs a device check. The server has no independent evidence of Android-only dialogue or navigation steps, particularly in world 6.
+Run `node --test test/dimensions.test.js` from pocket_mortys_nodejs with Docker running. The isolated MariaDB fixtures exercise all worlds, duplicate requests, wrong levels and rooms, saves, concurrent completion, foreign accounts and rollback. See the world 5, 6 and 7 device checks below. The server has no independent evidence of Android-only dialogue or navigation steps, particularly in world 6.
 
 ## Room changes during entry
 
@@ -592,3 +592,81 @@ After Continue, a separate HTTP check on that session returned
 held one Bloom, Frank remained selected, and balances stayed at 1,000
 coins and five coupons. This verifies same-device recovery and an HTTP
 retry. A new installation with no local flags remains untested.
+
+
+## Froopyland in Unity 2.41.0 (602)
+
+Continue the disposable Park run. Stage the trainer at level 14 with
+10,499 XP and bounds 9,100 to 10,500 as in tools/room-avatars.js.
+Leave the level-100 starter and the two completed quests in place.
+After login, selecting Froopyland showed a disabled Teleport button
+and a level-15 requirement. Return to Mortyland and walk north.
+
+For this run the host read /session/room-details and posted the
+one-member team's bot_id with session_id to /session/battle-bot on
+the isolated listener. Starting the fight from the roaming sprite
+is still unverified. Unity received the live invitation result and
+played the battle. Choose Attack and Outburst. Against level-3 Spooky
+Morty the ledger recorded 7 trainer XP and zero starter XP. Unity
+displayed level 15. MariaDB held 10,506 XP with bounds 10,500 to 12,000.
+Without signing out, return to the portal, dismiss Rick's dialogue
+and select Froopyland. Teleport was enabled and the room resolved to 7.
+
+### Reproduce the seven scans
+
+At the portal, follow Beth's dialogue. Each /session/dispense-item
+returned 200. Unity showed one Sentient Switchblade, then one
+Wrist-Mounted Scanner. Step advanced from 1 to 2 and the tracker
+opened at 0/7. The table gives one working route. Player positions
+are the placement pair from /session/room-details while the choice
+was visible. Face the object, press A, select SCAN and dismiss the
+dialogue. Each interaction added one to the tracker.
+
+| Count | Map object | Player position | Face |
+| --- | --- | --- | --- |
+| 1 | FTUE_Flower_02 | 89, 74 | North |
+| 2 | FTUE_Bush_02 | 55, 78 | North |
+| 3 | FTUE_Tree_01 | 38, 59 | East |
+| 4 | FTUE_BonePile | 31, 28 | North |
+| 5 | FTUE_Bush_01 | 18, 21 | North |
+| 6 | FTUE_Flower_01 | 62, 7 | South |
+| 7 | FTUE_Tree_02 | 69, 28 | East |
+
+From pocket_mortys_nodejs with UnityPy 1.25.2, run the following
+against the extracted Android base. The tool checks the resource hash
+and lists object centers in X and Z under MPDimension7/Nodes/FTUEAssets.
+The stock and diagnostic maps gave identical results. A changed
+resource failed the hash check.
+
+```sh
+python3 tools/froopyland-map.py ../../pocket-mortys-php-server/.research/android/base.apk
+```
+
+At 7/7 the account still had step 2 and no completion. Follow Beth to
+the castle and walk to the marker at 13, 25. Finish the King Tommy and
+Beth dialogue. Unity posted /session/dimensions/dispense-dimension-ftue-rewards
+once (200) and refreshed player details. The server stored one
+AvatarBethTheDestroyer and a receipt. Frank remained selected. A host
+check returned true for hasFTUERewardsBeenDispensed and a second HTTP
+claim returned `{"rewards":[]}` with the same receipt.
+
+Use Salesman Rick's Customize menu to select Beth. Unity sent set-active
+without a purchase. A cold login on the same device restored Beth in
+world 7 at level 15 without the quest tracker. All three receipts,
+four single quest items, 1,000 coins and five coupons persisted.
+No separate award popup was captured. The STAB route, progress after
+a partial scan restart and a fresh installation remain unverified.
+The server has no individual scan evidence to enforce the local 7/7 count.
+
+| Local screenshot | SHA-256 |
+| --- | --- |
+| froopy-locked | `0404078cf97be01e354b91c0f3622c576e0fc04168e9bea2161571b84208c2fc` |
+| froopy-bot | `77edb422bb59f47a9b00ee2246f0eafaf2162684825c8f90093e66f8f82eed1b` |
+| froopy-level | `d52fa8a8c4bf626d51c9a0d2a856930040e12d626fb7f3d94eaa5122029ee0e1` |
+| froopy-enabled | `fe03f13ea88794a89083b3e164f136e15650f24765e7bc488253ec4d5cd94044` |
+| froopy-blade | `037a69f5101959437530de7b23ed838362634423aee6e48ecd7360f02ea7f975` |
+| froopy-scan | `b4b4680a7c13f1d2f04efcb4017b18bdbbbabbfc5cdfcb98c8fa65216fb99bb7` |
+| froopy-zero | `83e97bab2ccb226f772a99229213d1cb9b33a46e49aeaa1fadf9100e09e47e62` |
+| froopy-seven | `fa784ed111a21c07b7a6164ff8ac69f80806185a84b0651c846c039a408bd937` |
+| froopy-beth | `11a9c644c9cc6fabc7f8aa3f15e8ef8e2c9f653eb738cf83c01f31289c8f3b06` |
+| froopy-reload | `278def3e45a0cd97b69b32098c50c3722793d3983731574b9ea2fd172406af20` |
