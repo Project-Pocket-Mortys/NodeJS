@@ -170,7 +170,7 @@ async function credits() {
     const rows = await query('SELECT tag,progress FROM challenge_assignments WHERE progress>0');
     return Object.fromEntries(rows.map(r=>[r.tag,r.progress]));
 }
-async function botFixture(roster,prepare) {
+async function botFixture(roster,prepare,{level=5,placement=[2,2],position=[2,2]}={}) {
     const {session_id,owned_morty_id,events,foreign} = await battleFixture();
     env.battles.clear();
     const [{player_id}] = await query('SELECT player_id FROM users');
@@ -178,8 +178,8 @@ async function botFixture(roster,prepare) {
     await query("UPDATE users SET xp=80,streak=3");
     if (prepare) await prepare(session_id);
     const bot_id = randomUUID();
-    env.world.livePlayerPositions.set(player_id,{roomId:'test',x:2,y:2});
-    env.world.SpawnedBots.set('test',[{bot_id,level:5,state:'WORLD',username:'Bot',player_avatar_id:'AvatarRickDefault',placement:[2,2],owned_morties:roster ?? [
+    env.world.livePlayerPositions.set(player_id,{roomId:'test',x:position[0],y:position[1]});
+    env.world.SpawnedBots.set('test',[{bot_id,level,state:'WORLD',username:'Bot',player_avatar_id:'AvatarRickDefault',placement,owned_morties:roster ?? [
         {owned_morty_id:randomUUID(),morty_id:'MortyDefault',level:5,hp:20}
     ]}]);
     const start = await post('/session/battle-bot',{session_id,bot_id});
@@ -2024,5 +2024,43 @@ test('default bot preserves trainer enrollment across '+outcome+', legacy '+lega
     const won=outcome==='WIN';
     assert.deepEqual(await credits(),won?{BattleCompletePvP:1,BattleWinPvP:1,MortyLevelUp:1}:{BattleCompletePvP:1});
     assert.deepEqual(await query('SELECT trainer_xp FROM bot_xp_awards'),won?[{trainer_xp:legacy?68:53}]:[]);
+    assert.deepEqual(f.foreign,[]);
+});
+
+test('Froopyland bot victory at level 100 refreshes HP with zero Morty XP',async t=>{
+    process.env.PM_NODE_BOTS='campaign-v1';
+    t.after(()=>{delete process.env.PM_NODE_BOTS;});
+    t.mock.method(require('node:crypto'),'randomInt',n=>Math.floor(n/2));
+    const roster=['MortyMullet','MortyVNeck'].map(morty_id=>({
+        morty_id,level:2,hp:14,variant:'Normal',owned_morty_id:randomUUID()
+    }));
+    const f=await botFixture(roster,async()=>{
+        await query("UPDATE room_ids SET world_id='7'");
+        await query('UPDATE users SET level=15,xp=10506,xp_lower=10500,xp_upper=12000');
+        const evs={hp:48,attack:47,defence:48,speed:62};
+        await query('UPDATE morty_growth SET evs=?',[JSON.stringify(evs)]);
+        const attacks=[{attack_id:'AttackUnleash',position:0,pp:5,pp_stat:5},
+            {attack_id:'AttackOutburst',position:1,pp:11,pp_stat:12}];
+        await query(`UPDATE owned_morties SET level=100,xp=1000000,xp_lower=1000000,xp_upper=1030301,
+            hp=234,hp_stat=234,attack_stat=129,defence_stat=129,speed_stat=119,attacks_array=?`,[JSON.stringify(attacks)]);
+    },{level:2,placement:[24,57],position:[37,40]});
+    const {session_id,battle_id}=f;
+    for (const outcome of ['CONTINUE','WIN']) {
+        assert.deepEqual(await query('SELECT * FROM bot_xp_awards'),[]);
+        assert.equal((await post('/session/battle/ready',{session_id,battle_id})).status,200);
+        assert.equal((await f.move()).status,200);
+        assert.equal(f.events.at(-1)[1].outcome,outcome);
+    }
+    const reward=f.events.at(-1)[1].player_datas.player.xp_datas[0];
+    assert.equal(reward.xp_earned,0);
+    assert.equal((await f.move()).status,404);
+    const {body}=await post('/session/player-details',{session_id});
+    assert.equal(body.xp,10510);
+    assert.deepEqual(body.owned_morties,reward.owned_morty_datas);
+    const [lead]=body.owned_morties;
+    assert.deepEqual([lead.hp,lead.hp_stat,lead.xp,lead.owned_attacks[1].pp],[236,236,1000000,9]);
+    assert.deepEqual(JSON.parse((await query('SELECT CAST(evs AS CHAR) AS evs FROM morty_growth'))[0].evs),
+        {hp:94,attack:91,defence:91,speed:105});
+    assert.deepEqual(await query('SELECT xp_earned,trainer_xp FROM bot_xp_awards'),[{xp_earned:0,trainer_xp:4}]);
     assert.deepEqual(f.foreign,[]);
 });

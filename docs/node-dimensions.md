@@ -604,8 +604,8 @@ and a level-15 requirement. Return to Mortyland and walk north.
 
 For this run the host read /session/room-details and posted the
 one-member team's bot_id with session_id to /session/battle-bot on
-the isolated listener. Starting the fight from the roaming sprite
-is still unverified. Unity received the live invitation result and
+the isolated listener. A [later Froopyland fight](node-bots.md#android-trainer-win-in-froopyland)
+verified the roaming sprite and Battle button separately. Unity received the live invitation result and
 played the battle. Choose Attack and Outburst. Against level-3 Spooky
 Morty the ledger recorded 7 trainer XP and zero starter XP. Unity
 displayed level 15. MariaDB held 10,506 XP with bounds 10,500 to 12,000.

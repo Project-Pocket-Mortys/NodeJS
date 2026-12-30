@@ -18,7 +18,7 @@ Use Node's one to three preview species and trainer level capped at 100. Generat
 
 Run the [full isolated suite](node-challenges.md) or run `node --test test/growth.test.js` from pocket_mortys_nodejs with Docker running. The HTTP fixtures check trainer-shaped starts, competing players, duplicate moves, team switching, chip refusal, item debits, timeout, retreat, defeat and a failed victory write followed by retry. The tests inspect private event callbacks and persisted rows.
 
-Still verify Android entry, AI switch animation, forced player switch, timed disconnect and the returning room snapshot. The paired shell check below covers live bot streams through two emulator transports. Original multiplayer AI, respawn schedule and item payouts remain unknown.
+The [Froopyland run](#android-trainer-win-in-froopyland) covers Android entry, an automatic opponent switch and the returning room. Forced player switches and timed disconnects remain open on device. The paired shell check below covers live bot streams through two emulator transports. Original multiplayer AI, respawn schedule and item payouts remain unknown.
 
 ## Weekly win and claim
 
@@ -440,3 +440,48 @@ near the player could be farther than that from its spawn. To diagnose
 a rejection, compare the room ID, placement, player coordinates and
 proximity log for the same invitation. No radius change or client
 position override was made.
+
+## Android trainer win in Froopyland
+
+Continue the [Froopyland fixture](node-dimensions.md#froopyland-in-unity-2410-602)
+on the isolated Android 2.41.0 build 602 emulator with campaign bots enabled.
+The earlier Mortyland win supplied level 15 and 10,506 trainer XP.
+The starter was level 100 with 234/234 HP. These are replacement server
+observations. Generated teams and patrol timing vary.
+
+1. Walk along the long north staircase. When the yellow Bot label stops
+   beside the trainer, face the sprite and press A. At player position
+   (37,40) the level-2 Rick Aqua stood immediately to the right. Its
+   recorded spawn was (24,57). Tap Battle in the challenge panel.
+2. Wait for the command buttons and pick Attack then Outburst. Unity
+   showed Mullet Morty dazed and automatically presented V Neck Morty.
+   Both were level 2 with 14 HP. Repeat Attack and Outburst.
+3. Return to the world and open Your Mortys. The starter showed 236/236
+   immediately, with no login required. Room details reported WORLD for
+   the bot. The trainer returned to WORLD with 1,000 coins and five coupons.
+
+Unity sent one successful POST to /session/battle-bot followed by two
+pairs of /session/battle/ready and /session/battle/move, all HTTP 200.
+The host only read room state. MariaDB recorded WIN on turn two, both
+opponents at zero HP, one new bot_xp_awards row, four trainer XP
+(10,510 total), zero Morty XP and 9/12 AP on Outburst. This interaction
+was within the spawn radius. It does not establish behavior beyond it.
+
+Run `node --test --test-name-pattern="Froopyland bot" test/growth.test.js`
+from pocket_mortys_nodejs. The regression uses the recorded coordinates
+and team with deterministic combat rolls. It seeds the earlier Spooky
+Morty effort values (48 HP, 47 attack, 48 defence, 62 speed). Only the
+final opponent contributes to the win. V Neck raises HP effort to 94,
+so the contribution rises from one to two at level 100. The two extra
+HP appear in the private reward and player details even at the XP cap.
+A repeated move must fail without a second receipt.
+
+Local PNG evidence, SHA-256. Raw captures stay outside Git.
+
+| Screen | Digest |
+| --- | --- |
+| Challenge | `bc15e7d26e63161db7cac0def002e08dbdef65f0da7dea5657b517fc1382db15` |
+| Outburst | `51e6f406aaa54dfe8dac3ec33e5fd25e956d28e4ab99ee6686184bc159bdecf8` |
+| Automatic switch | `8757654134b3dd0181850e1458484ad463472992dfa5fc0b6173d877220ccca9` |
+| Zero XP | `a5090b7373f8bfe62df532aa985c4e6b5e08647744158f48a697a0840331f893` |
+| Updated HP | `478ee3be75494109e34f35cab8e6dbafdcc474b4dd6781de268a0bef37968569` |
