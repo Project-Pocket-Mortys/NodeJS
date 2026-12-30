@@ -112,7 +112,8 @@ function snapshotHash(entry) {
 async function admit(db,user,request,battle,actions) {
     const {event_id:id,use_energy,is_tutorial} = request;
     check(typeof use_energy==='boolean' && typeof is_tutorial==='boolean','FAILED',400);
-    check(user.state==='WORLD' && user.room_id && user.room_id!=='0');
+    // Android 2.41.0 stays OCCUPIED while the Fight Pit menu is open.
+    check(['WORLD','OCCUPIED'].includes(user.state) && user.room_id && user.room_id!=='0');
     const [rooms] = await db.execute('SELECT room_id FROM room_ids WHERE room_id=? FOR UPDATE',[user.room_id]);
     check(rooms.length===1 && rooms[0].room_id===user.room_id);
     // lockAccount serializes all admissions, including those from a second worker.
@@ -199,6 +200,17 @@ async function settle(db,event,rows) {
     await db.execute('UPDATE pit_events SET settled_rewards=? WHERE event_id=?',[JSON.stringify(rewards),event.event_id]);
     return rewards;
 }
+// Android groups all components by rewards_name, then orders items within
+// each bracket. Keep display metadata out of settlement and payout records.
+function rewardBrackets(catalog) {
+    const order=new Map();
+    return catalog.map(row=>{
+        const sort_order=(order.get(row.bracket_start) ?? 0)+1;
+        order.set(row.bracket_start,sort_order);
+        return {...row,rewards_name:'REWARDS_LIVE_1',sort_order};
+    });
+}
+
 function scores(event,now,rows,user,catalog) {
     const results = rows.map((row,index)=>({event_id:event.event_id,player_id:row.player_id,is_player:row.user_id===user.id,
         rank_id:row.final_rank ?? index+1,reward_rank:row.final_rank ?? index+1,index:(row.final_rank ?? index+1)-1,shard_id:1,username:row.username ?? '',
@@ -218,7 +230,7 @@ async function pendingResponse(db,eligible) {
     if (!eligible.length) return {result:[]};
     const now = await clock(db);
     const result = eligible.filter(({event})=>event.rewards_at<=now && now<event.ends_at)
-        .map(({event,rank,rewards})=>({event_id:event.event_id,rank,event_data:wire(event,now),rewards}));
+        .map(({event,rank,rewards})=>({event_id:event.event_id,rank,event_data:wire(event,now),rewards:rewardBrackets(rewards)}));
     return {result};
 }
 
@@ -249,7 +261,7 @@ async function read(db,user,route,id) {
     const rows = await standings(db,id);
     const cooldown = now>=event.rewards_at;
     const catalog = cooldown || event.settled_rewards ? await settle(db,event,rows) : rewards;
-    if (route==='rewards/list') return {rewards:catalog};
+    if (route==='rewards/list') return {rewards:rewardBrackets(catalog)};
     if (route==='scores/list') return scores(event,now,rows,user,catalog);
     const row = rows.find(r=>r.user_id===user.id);
     check(cooldown && row?.final_rank,'NO_REWARDS_PENDING');

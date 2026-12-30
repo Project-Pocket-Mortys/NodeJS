@@ -60,7 +60,7 @@ git diff --exit-code -- lib/arena-rewards.json
 node --test test/shop.test.js test/evolution.test.js test/growth.test.js test/wild.test.js test/effects.test.js test/items.test.js test/challenges.test.js test/arena.test.js
 ```
 
-The tests use a temporary MariaDB 10.11 instance with loopback HTTP, real SSE and synthetic accounts. They simulate a second worker by removing the local match from memory. Still verify the event panel, both tutorial payment paths, battle return, standings and full-bag retry in the Android emulator. The original matchmaking service and live defense teams remain outside the solo replacement.
+The tests use a temporary MariaDB 10.11 instance with loopback HTTP, real SSE and synthetic accounts. They simulate a second worker by removing the local match from memory. The [Android run](#fight-pit-entry-on-android-2410-build-602) covers the panel, energy tutorial, loss and leaderboard. Coupon entry and full-bag retry remain open on device. The original matchmaking service and live defense teams remain outside the solo replacement.
 
 Pending reward discovery reads a list of candidate IDs. After locking each event, the server rechecks the database clock against that event's current reward window. Expired, removed or postponed candidates are skipped so other eligible seasons remain claimable. Direct claims for expired events still return HTTP 404. The two schedule-change tests in `test/arena.test.js` commit an update on a second connection between discovery and locking. They also verify that energy resets per event while the free tutorial remains account-wide.
 
@@ -76,7 +76,7 @@ With a disposable Android emulator, set `$adb` to the SDK executable and replace
 node tools/android-server.js --check --events --shop-preview --trading --emulator $adb emulator-5616
 ```
 
-After the first season settles, the scripted trainer uses the new season's full meter. The first tutorial uses no energy. Repeating the tutorial flag spends the remaining five energy units over five entries. The check rejects premature coupon use and energy use at zero, then spends two earned coupons. A second request during that match must fail. Disconnect before READY and reconnect to verify the debit, the old battle ID's rejection, the other account's untouched energy and all seven payment records. This exercises the emulator shell transport and isolated server. Unity's tutorial screen and displayed wallet still need direct verification.
+After the first season settles, the scripted trainer uses the new season's full meter. The first tutorial uses no energy. Repeating the tutorial flag spends the remaining five energy units over five entries. The check rejects premature coupon use and energy use at zero, then spends two earned coupons. A second request during that match must fail. Disconnect before READY and reconnect to verify the debit, the old battle ID's rejection, the other account's untouched energy and all seven payment records. This exercises the emulator shell transport and isolated server. The direct Android run below covers the energy tutorial only.
 
 ## Combat cutoff changes
 
@@ -208,3 +208,67 @@ and after rejection. Restoring enrollment and retrying the lethal turn
 drops the score from 30 to 20 once. Energy stays at four. Both trainers
 receive arena completion credit. Only the enrolled trainer receives
 the separate PvP completion credit.
+
+## Fight Pit entry on Android 2.41.0 build 602
+
+A fresh event inserted with the SQL above while the trainer was in world
+7 triggered the crossed-swords tutorial. Walk south from the Froopyland
+portal to the east bridge and follow the eastern stairs south. Walk west
+past Swap Stop to the next southbound bridge at x=62. At (66,12) face
+north, walk onto the entrance arrow and press A.
+
+On the old build Unity timed out loading the event. Android logcat
+reported a missing rewards_name key in MPArenaModeRewardsData.Parse
+(ARM64 0x156f670). The [bracket parser](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/arena-rewards-native.md)
+requires one group and integer item ordering. The exported catalog
+contains payout components only. Node now adds REWARDS_LIVE_1 and
+one-based sort_order per bracket on both rewards/list and pending/list,
+following PHP arena_brackets. Existing settlement JSON stays unchanged.
+
+A loopback diagnostic relay changing just the unranked 404 to 400
+reproduced the same failure. Keeping 404 and projecting the two missing
+fields on 48 components opened the rewards screen. Unity displayed
+54m 11s remaining with 3,250.656 seconds on the fixture clock, five
+energy and five coupons. The leaderboard correctly required a battle.
+
+Android left the trainer in OCCUPIED in that menu. Battle returned 409
+without creating a match. Node now admits WORLD and OCCUPIED through
+the existing Fight Pit checks. The account, room, party, active match,
+calendar and payment checks remain in place.
+
+After removing the relay, restart the updated server with the same
+event and isolated trainer. Reopen the building. The direct run at
+(66,14) loaded all four menu requests with the expected unregistered
+404 and three 200s. Battle returned 200, followed by two ready/move
+pairs with 200 responses. The single level-100 starter used Unleash
+against a level-100 Gunk Morty. The second Bone Extract ended the match.
+One TUTORIAL receipt recorded zero points and wild_encounters recorded
+LOSE on turn two. Energy stayed 5/5, coupons stayed at five and trainer
+XP stayed 10,510. BattleCompleteArena advanced to one, BattleWinArena
+stayed zero. The returning leaderboard request succeeded and Unity
+showed the sole player at rank one with zero points.
+
+Open issue: during the transition, the Activity Log briefly showed a
+win (+10) and a defense loss (-10). Neither matches the recorded match.
+The subsequent tutorial dialogue recognized the loss. Trace the activity
+panel initialization before attributing those values to the protocol.
+No scoring or payment policy changed.
+
+Run `node --test test/arena.test.js` from pocket_mortys_nodejs. The
+active and pending catalog checks failed before the projection. They
+verify 48 components, 15 brackets, ordering and unchanged grant fields.
+The menu regression failed with 409 before the state change. It checks
+a free entry, a paid repeat, duplicate admission, invalid states and
+no private frames for another player.
+
+Local Android PNG evidence, SHA-256. Raw files remain outside Git.
+
+| Screen | Digest |
+| --- | --- |
+| Event notice | `f8d7bc14818c74684df3ae2ee2832f1367cb676d866fcac63a864bb5193179ea` |
+| Door | `6fda7d3dc6d78a1be467d1a9e02b3f6eab214bdf8df2be8143ec240062fc451f` |
+| Loading failure | `fa2dc68a7f350c4f982891d8497be1e79d734ecae11a97b14d9fb45e8429864c` |
+| Projected rewards | `635ad9f7713b2c81f3f0e1bea59244dc4a8b3f5450dc88f2330228e42c76d98a` |
+| Direct server | `e6dcde7f868416dcf4a0750cb5a782d15cd77023e94efa6653d0acc644851104` |
+| Tutorial opponent | `1b2bc42cb10391d759b0fd96e386b39cd35a5debe62688d22a126c2e0c4472e3` |
+| Loss and leaderboard | `6ebc7fa09c173c21e485d45bfaf6cace5a5e66ef7c985e42e17c2effbab05f81` |

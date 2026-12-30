@@ -37,13 +37,28 @@ beforeEach(async ()=>{
     env.world.activeSseConnections.set('other',name=>foreign.push(name));
 });
 
+function checkBrackets(rows) {
+    const source=require('../lib/arena-rewards.json');
+    assert.equal(rows.length,48);
+    const order=new Map();
+    for (const [i,{rewards_name,sort_order,...component}] of rows.entries()) {
+        assert.equal(rewards_name,'REWARDS_LIVE_1');
+        const rank=component.bracket_start;
+        order.set(rank,(order.get(rank) ?? 0)+1);
+        assert.equal(sort_order,order.get(rank));
+        assert.deepEqual(component,source[i]);
+        assert.ok(!Object.hasOwn(source[i],'rewards_name'));
+    }
+    assert.equal(order.size,15);
+}
+
 test('phase boundaries, authentication, maintenance and energy catch-up',async ()=>{
     const [event] = await sql('SELECT * FROM pit_events');
     assert.deepEqual([event.visible_at,event.starts_at,event.closes_at,event.kickout_at,event.rewards_at,event.ends_at]
         .map(at=>arena.wire(event,at).current_phase),['NOT_STARTED','ACTIVE','GRACE_NO_NEW_BATTLES','GRACE_KICKOUT','COOLDOWN','ENDED']);
     assert.equal((await post('/arena/events/list',{session_id:'unknown'})).status,401);
     assert.equal((await post('/arena/events/list')).body.events[0].current_phase,'ACTIVE');
-    assert.equal((await post('/arena/rewards/list')).body.rewards.length,48);
+    checkBrackets((await post('/arena/rewards/list')).body.rewards);
     assert.equal((await enter(1)).status,400);
     await sql('UPDATE pit_events SET maintenance=1');
     assert.equal((await enter()).body.error.code,'ARENA_MAINTENANCE');
@@ -52,6 +67,24 @@ test('phase boundaries, authentication, maintenance and energy catch-up',async (
     assert.equal(await energy(),2);
     assert.equal((await sql('SELECT due FROM pit_players'))[0].due,now+1800000);
     assert.equal((await enter(false)).status,409);
+});
+
+test('Android Fight Pit menu admits OCCUPIED once and rejects other busy states',async ()=>{
+    for (const state of ['BATTLE',null]) {
+        await sql('UPDATE users SET state=?',[state]);
+        assert.equal((await enter(true,true)).status,409);
+    }
+    assert.deepEqual(await sql('SELECT payment FROM pit_matches'),[]);
+    for (const [payment,amount] of [['TUTORIAL',5],['ENERGY',4]]) {
+        assert.equal((await post('/session/state',{state:'OCCUPIED'})).status,200);
+        assert.equal((await enter(true,true)).status,200);
+        assert.equal((await enter(true,true)).status,409);
+        assert.equal(await energy(),amount);
+        assert.equal((await move()).status,200);
+        assert.equal((await sql('SELECT COUNT(*) AS n FROM pit_matches WHERE payment=?',[payment]))[0].n,1);
+    }
+    assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:3}]);
+    assert.deepEqual(foreign,[]);
 });
 
 test('concurrent admission, one free tutorial, retreat and timed abandonment',async ()=>{
@@ -165,6 +198,7 @@ test('real win during grace, trainer XP, standings, atomic full tier and duplica
     await sql('UPDATE pit_events SET kickout_at=?,rewards_at=?',[now,now]);
     const pending = async ()=>(await post('/arena/rewards/pending/list')).body.result;
     assert.equal((await pending())[0].rank,1);
+    checkBrackets((await pending())[0].rewards);
     await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemMegaSeedLevelUp',10)",[player_id]);
     assert.equal((await claim()).status,409);
     assert.equal((await sql('SELECT * FROM owned_items')).length,2);
