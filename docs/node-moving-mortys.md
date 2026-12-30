@@ -7,7 +7,7 @@ Use migrations 001 through 011 on a disposable database with PM_NODE_GROWTH=camp
 Walk down and right from Mortyland's portal to Jerry by the sign.
 Unity enters OCCUPIED during the tracker dialogue. Requiring WORLD
 rejected Hard with HTTP 409 even with five coupons. Both states now
-allow purchases in world 1 while preserving battle and payment checks.
+allow purchases in any unlocked world while preserving battle and payment checks.
 Easy appeared as x100 on the card. Confirmation showed 1000 beside a
 coupon icon with the coin balance above. The approved Easy charge took
 1,000 coins and left five coupons. The label discrepancy remains open.
@@ -31,10 +31,38 @@ The level-8 Bacterium started at 26 HP and retained 13 after retreat and
 dialogue left the starter at zero HP and manual Heal restored 21.
 The third encounter won. Unity showed a level-5 Bacterium sent to Day
 Care and MariaDB recorded one grant. The full-party message appeared
-even with a single starter. Hard combat and a live mid-battle jump
-remain unverified. Run `node --test --test-name-pattern=Jerry test/moving.test.js`.
+even with a single starter. Hard victory still needs a Unity playthrough. Run `node --test --test-name-pattern=Jerry test/moving.test.js`.
 The local reward screenshot has SHA-256
 `3f2df0a64014f19d0cc8a7ed4e5310a6abff58ff78e2859b6fc70afb15edff66`.
+
+## Hard tracker, defeat and teleport on Android 2.41.0
+
+The world 2 tracker menu originally returned HTTP 409 for a level-10
+trainer with five coupons. Android has an active MPMovingMortysNPCNode
+under Nodes/NPCs in each of the seven dimensions. From pocket_mortys_nodejs
+with Python 3.11+ and UnityPy 1.25.0, run
+`python3 tools/verify-hunt-maps.py /path/to/base.apk` to check the APK
+hash and each hierarchy. The seller uses the room's minimum trainer level.
+The target still has to be in the trainer's dimension to start combat.
+
+After the fix, buying Hard from Jerry in world 2 left zero coupons and
+one Pulsing pass. The trainer used the portal to Mortyland. To repeat
+the first stop after a jump, we moved active_start forward 600 seconds
+on the disposable event only. At (11,59) near Swap Stop, Unity started
+a level-100 Bacterium with 230 HP. Mutate knocked out the lone level-5
+starter before it dealt damage. Surgeon Rick confirmed recovery without
+a Heal request. MariaDB and the next Unity battle both showed 21/21 HP
+and Outburst at 12/12 AP, up from 11/12 before the loss.
+
+With the retry attack menu open we restored the original active_start.
+This forced a change to world 2 at (46,70) without waiting ten minutes.
+Unity displayed ?The Pulsing Morty teleported away!? and returned to
+the map. The retry became ABANDONED with 230 HP on the same pass and
+zero coupons. This tests a schedule correction during combat. A natural
+timer expiry in combat remains to be checked. Local screenshot SHA-256
+values for the retry menu and teleport message respectively are
+`171293157998fe1072469249353c2c88847078ddbbb5abf24d53ab69d35fe8e2`
+and `54346a0bcddf5402c7322a262cec226f7d4fc22d6224a5e8af81289ae37d1bc3`.
 
 ## Recovery at the Healing Center
 
@@ -135,7 +163,7 @@ VALUES (UUID(),'MortyBacterium',@t,@t+3600,@t+7200);
 The [PHP comparison and linked Android studies](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/moving-mortys.md) describe the native event, pass and turn callbacks. Prices, levels, rotation and payouts use the approved replacement policy.
 
 * POST /moving-mortys/events/list with player_id for the public schedule. A matching session_id in the body or cookie, or a bearer session, restores private update_data. Conflicting credentials fail.
-* POST /moving-mortys/purchase-pass with session_id, player_id, event_id and mode_id in world 1. moving-mortys-easy costs 1,000 coins and gives a 10 percent Shiny chance. moving-mortys-hard costs five coupons and guarantees Pulsing. Only one mode can be purchased per event. A repeat returns current balances and the same shard.
+* POST /moving-mortys/purchase-pass with session_id, player_id, event_id and mode_id in an unlocked world. moving-mortys-easy costs 1,000 coins and gives a 10 percent Shiny chance. moving-mortys-hard costs five coupons and guarantees Pulsing. Only one mode can be purchased per event. A repeat returns current balances and the same shard.
 * POST /moving-mortys/battle with session_id, player_id and event_id from the displayed dimension. PvMM uses the campaign ready and move routes. Easy uses the highest party level plus three capped at 100. Hard uses 100. The first enemy roll and remaining HP persist. Reentry restores enemy AP and clears transient effects. Capture and Meeseeks are unavailable.
 * Each ten-minute jump rotates through two or four worlds. The private shard and cycle select an Android patrol waypoint. An open battle ends before the stream sends pre-teleport, teleport and post-teleport. Grace allows existing passes to retry. Reconnection restores the current location.
 * The winning transaction grants one level-5 storage Morty with fresh IVs, zero EVs and learned attacks. The private turn result precedes moving-mortys:claimed-reward with an empty object. Full storage rolls back the turn. No duplicate claim or further encounter is allowed.

@@ -1591,7 +1591,7 @@ for (const mode of [moving.easy,moving.hard]) test('Jerry menu admits one pass w
     assert.equal((await state('BATTLE')).status,200);
     assert.equal((await buy(mode.mode_id)).status,409);
     assert.equal((await state('OCCUPIED')).status,200);
-    await world(2);
+    await world(8);
     assert.equal((await buy(mode.mode_id)).status,409);
     await world(1);
     assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:1000,coupons:5}]);
@@ -1622,3 +1622,23 @@ test('Jerry menu supplies the first stop once and the next real jump still reach
     const fresh=await stream(t,session_id);
     assert.deepEqual(await fresh.wait('moving-mortys:post-teleport'),next);
 });
+
+for (const [index,level] of [1,5,15,30,5,10,15].entries()) {
+    test('Jerry sells a tracker in unlocked Android dimension '+(index+1),async t=>{
+        process.env.PM_NODE_DIMENSIONS='quests-v1';
+        t.after(()=>{delete process.env.PM_NODE_DIMENSIONS;});
+        await world(index+1);
+        await sql("UPDATE users SET state='OCCUPIED',level=?",[level-1]);
+        assert.equal((await buy(moving.hard.mode_id)).body.error.code,'NOT_IN_CORRECT_DIMENSION');
+        assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:5}]);
+        await sql('UPDATE users SET level=?,xp=?,xp_lower=?,xp_upper=?',
+            [level,50*level*(level-1),50*level*(level-1),50*level*(level+1)]);
+        const paid=await buy(moving.hard.mode_id);
+        assert.equal(paid.status,200);
+        assert.equal(paid.body.coupons,0);
+        assert.equal((await buy(moving.hard.mode_id)).body.shard_id,paid.body.shard_id);
+        await sql("UPDATE users SET state='WORLD'");
+        await world(paid.body.update_data.dimension===1?2:1);
+        assert.equal((await start()).body.error.code,'NOT_IN_CORRECT_DIMENSION');
+    });
+}

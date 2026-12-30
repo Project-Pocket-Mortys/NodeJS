@@ -97,7 +97,10 @@ async function purchase(db,user,body,busy,actions) {
     let saved = pass;
     if (!pass) {
         if (now>=event.grace_start) fail('EVENT_INACTIVE');
-        if (await room(db,user)!==1) fail('NOT_IN_CORRECT_DIMENSION');
+        // All seven Android maps contain Jerry. The target's dimension
+        // restricts battle entry, independently of the tracker seller.
+        const minimum=require('./dimensions').minimumLevel(String(await room(db,user)));
+        if (!(user.level>=minimum)) fail('NOT_IN_CORRECT_DIMENSION');
         // Unity 2.41.0 reports OCCUPIED while Jerry's tracker menu is open.
         if (!['WORLD','OCCUPIED'].includes(user.state) || busy(user.player_id)) fail('UNKNOWN');
         const encounters = await require('./encounter-windows').recent(db,user.player_id);
