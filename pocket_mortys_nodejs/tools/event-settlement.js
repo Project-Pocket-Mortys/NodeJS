@@ -401,6 +401,13 @@ async function verifyHardcorePass(pool,call,read,reconnect,previous,saved,player
     const [current,upcoming] = calendar.plan(config);
     const next = {event_id:current.event_id,player_id};
     assert.equal((await read('moving-mortys:active')).event_id,previous.event_id);
+    // The new stream restores the completed Easy pass before the next hunt.
+    // Verify that private status separately from the first Hardcore waypoint.
+    const completed = await read('moving-mortys:post-teleport');
+    assert.equal(completed.event_id,previous.event_id);
+    assert.equal(completed.shard_id,previous.shard_id);
+    assert.equal(completed.has_claimed_reward,true);
+    assert.deepEqual(completed,(await call('moving-mortys/events/list',{player_id})).update_data);
     await pool.execute('UPDATE moving_events SET grace_start=?,event_end=? WHERE event_id=?',[now,now,previous.event_id]);
     assert.deepEqual(await calendar.install(pool,config),{inserted:2,unchanged:0});
     assert.deepEqual(await calendar.install(pool,config),{inserted:0,unchanged:2});

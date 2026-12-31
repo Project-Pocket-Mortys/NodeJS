@@ -1189,6 +1189,16 @@ and rejection of duplicate moves and battle entry after completion.
 
 ### Completed tracker on Android reconnect
 
+The isolated launcher exercises two consecutive hunts with
+`node tools/android-server.js --check --events --shop-preview --hunt-text-preview`.
+After the Fight Pit disconnect, the replacement stream first restores
+the completed Easy hunt. Check its private post-teleport against the
+authenticated list, including the previous event ID, shard and claim flag.
+Then end Easy, install the next calendar and buy Hardcore. Its first
+post-teleport must match the newly purchased pass. Reading only by frame
+name without consuming the restored status makes the check compare two
+different hunts.
+
 On build 602 a cold login after winning showed a question mark again.
 A temporary presence check confirmed the app's events/list request had
 no recognized session credential. The public response correctly omits
