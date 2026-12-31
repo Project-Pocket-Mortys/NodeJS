@@ -56,6 +56,20 @@ test('campaign stat boundaries and multi-level snapshots',() => {
     assert.deepEqual(result.unlocks.map(m => m.attack_id),['AttackCry','AttackFlail']);
     assert.equal(result.evs.hp,65536);
 });
+test('Android Blue Shirt victory keeps prior seed bonuses and missing HP at level 20',()=>{
+    // Final turn on Android 2.41.0, after the lead took 26 damage.
+    const row={morty_id:'MortyDefault',level:19,xp:7999,xp_lower:6859,xp_upper:8000,
+        hp:26,hp_stat:52,attack_stat:38,defence_stat:38,speed_stat:32};
+    const inputs={ivs:{hp:16,attack:16,defence:16,speed:16},
+        evs:{hp:138,attack:136,defence:136,speed:140},bonuses:{attack:10,defence:10,speed:5}};
+    const enemy={morty_id:'MortyBlueShirt',level:19};
+    assert.equal(growth.earned(row.level,enemy,true),135);
+    assert.deepEqual(growth.victory(row,inputs,enemy,true),{
+        steps:[{level:20,xp:8134,xp_lower:8000,xp_upper:9261,hp:29,hp_stat:55,
+            attack_stat:40,defence_stat:40,speed_stat:33}],
+        evs:{hp:183,attack:181,defence:181,speed:185},unlocks:[]
+    });
+});
 async function battleFixture() {
     assert.equal((await register()).status,200);
     const [row] = await query('SELECT * FROM owned_morties');

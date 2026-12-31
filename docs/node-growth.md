@@ -118,3 +118,48 @@ and win three wild fights against level-5 MortyDefault with Meeseeks Boxes.
 Each win earns 35 XP. The last private turn reaches 230 XP at level 6 and
 offers Fixer Upper. The learn request persists the new move on the same
 physical row with the original IVs. Android UI playback remains unverified.
+
+
+## Android wild level-up and cold login
+
+Android 2.41.0 build 602 on emulator-5620 used the isolated campaign
+server at 3a22408. The level-19 starter had maximum IVs, existing seed
+bonuses of 10 attack, 10 defence and 5 speed, and 52/52 HP. Set its XP
+to 7,999 within the current level on a disposable save before launch.
+Keep level-6 Land Fish second in the deck. This stages the threshold,
+so the run does not measure the time needed to reach it.
+
+In Mortyland walk to a roaming Blue Shirt Morty (near 36, 59 in this
+room), face it and press A. The wild opponent was level 19 with 49 HP.
+Choose Attack and Rush twice. The first turn left 26/52 HP against
+16/49 HP. The second defeated the opponent. Damage and rolls may vary.
+Unity submitted battle-wild-morty, two ready requests and two moves,
+all HTTP 200. The battle ledger recorded WIN on turn 2 and a single
+135 XP award for the starter. With equal levels the campaign yield
+gives floor(50 ? 19 / 7) = 135. MariaDB stored 8,134 XP within
+[8,000, 9,261), with EVs increasing from (138,136,136,140) to
+(183,181,181,185) in HP, attack, defence and speed order.
+
+| Value | Before final move | Level panel | Cold login |
+| --- | --- | --- | --- |
+| Level | 19 | 20 | 20 |
+| HP | 26/52 | 29/55 | 29/55 |
+| Attack | 38 | 40 (+2) | 40 |
+| Defence | 38 | 40 (+2) | 40 |
+| Speed | 32 | 33 (+1) | 33 |
+
+Force-stop, relaunch Multiplayer and open MortyPad ? Your Mortys ?
+Morty ? Stats. Rush retained 6/8 AP, down from 8/8 before combat.
+The reserve stayed at level 6 and 25/25 HP. Trainer XP remained 14,582.
+Level 20 unlocks no new starter attack. The XP total and EVs above
+come from SQL. The Stats screen shows an XP bar.
+
+Run `node --test --test-name-pattern="Android Blue Shirt victory|one wild win persists" test/growth.test.js`.
+The first test replays the numerical inputs. The second independently
+covers HTTP, private events, an unlock, duplicate moves and profile reload.
+
+Local PNG SHA-256 fingerprints
+
+- First turn damage `868afa3a16d33c785bef3c1411eded89961a4ec4496fcaaa8519b5673cf7c04e`
+- Level panel `b6564fe781dbf8b9cb3a024a1d66757842bce793c0190310a76b47a147ac7688`
+- Cold login stats `150b4f79dc856623b066d55e1f62e12c3f94fff1bec260b7e57f83e2c319fe03`
