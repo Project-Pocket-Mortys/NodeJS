@@ -3,7 +3,16 @@ const {test,beforeEach} = require('node:test');
 const assert = require('node:assert/strict');
 const {randomUUID} = require('node:crypto');
 const moving = require('../lib/moving');
-const env = require('./fixture').setupServer({growth:true,challenges:true});
+let interrupt;
+const env = require('./fixture').setupServer({growth:true,challenges:true,beforeLoad(){
+    // Match the Android launcher immediately after body parsing. Winning turns
+    // leave the battle map before res.json, so response-time lookup is too late.
+    const express=require('express');
+    const parse=express.json;
+    require('node:test').mock.method(express,'json',(...args)=>[
+        parse(...args),(req,res,next)=>interrupt ? interrupt(req,res,next) : next()
+    ]);
+}});
 process.env.PM_NODE_MOVING = 'hunt-v1';
 const sql = async (...args)=>(await env.pool.query(...args))[0];
 let player_id,session_id,event_id,owned_morty_id,events,foreign,now;
@@ -65,15 +74,8 @@ test('public calendar excludes private location, credentials agree and racing pu
 });
 
 function dropHuntResponse(t,move=false) {
-    const drop=require('../tools/drop-hunt-reply')(move);
-    const response=require('express').response;
-    const json=response.json;
-    t.mock.method(response,'json',function(payload){
-        // Run the launcher middleware on the real HTTP response before sending it.
-        this.json=json;
-        drop(this.req,this,()=>{});
-        return this.json(payload);
-    });
+    interrupt=require('../tools/drop-hunt-reply')(move);
+    t.after(()=>{interrupt=undefined;});
 }
 
 test('lost pass HTTP reply keeps one paid tracker on list and retry',async t=>{
@@ -1446,6 +1448,48 @@ test('cold login restores a damaged easy target without another purchase or room
     assert.deepEqual(await sql('SELECT shard_id,remaining_hp FROM moving_passes'),[pass]);
     assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
     await live.close();
+    await until(()=>!env.world.activeSseConnections.has(player_id));
+});
+
+test('lost winning hunt reply grants one stored reward through SSE and reconnect',async t=>{
+    fixed(t);
+    const paid=(await buy()).body;
+    await world(paid.update_data.dimension);
+    assert.equal((await start()).status,200);
+    assert.equal((await move('RUN')).status,200);
+    await sql('UPDATE moving_passes SET remaining_hp=1');
+    const live=await stream(t,session_id);
+    await live.wait('moving-mortys:post-teleport');
+    assert.equal((await start()).status,200);
+    const {battle_id}=await live.wait('battle:start');
+    assert.equal((await post('session/battle/ready',{session_id,battle_id})).status,200);
+    dropHuntResponse(t,true);
+    const finish=()=>post('session/battle/move',{session_id,battle_id,owned_morty_id,type:'ATTACK',move_id:'AttackOutburst'});
+    await assert.rejects(finish(),/fetch failed/);
+    const win=await live.wait('battle:turn-result');
+    assert.equal(win.outcome,'WIN');
+    await live.wait('moving-mortys:claimed-reward');
+    const [reward]=win.player_datas.player.rewards;
+    assert.equal(reward.added_to_active_deck,false);
+    assert.equal((await finish()).status,404);
+    assert.equal((await start()).status,409);
+    assert.deepEqual(live.messages.filter(([k])=>k==='battle:turn-result' || k.endsWith(':claimed-reward'))
+        .map(([k])=>k),['battle:turn-result','moving-mortys:claimed-reward']);
+    const {until}=require('./stream');
+    await live.close();
+    await until(()=>!env.world.activeSseConnections.has(player_id));
+    const next=await stream(t,session_id);
+    const marker=await next.wait('moving-mortys:post-teleport');
+    assert.equal(marker.shard_id,paid.shard_id);
+    assert.equal(marker.has_claimed_reward,true);
+    assert.equal((await buy()).body.shard_id,paid.shard_id);
+    const profile=(await post('session/player-details',{session_id})).body;
+    assert.deepEqual([profile.coins,profile.coupons,profile.owned_morties.length],[0,5,2]);
+    assert.deepEqual(profile.owned_morties.find(m=>m.morty_id==='MortyBacterium'),reward.owned_morty);
+    assert.deepEqual(await sql('SELECT COUNT(*) AS total FROM morty_growth'),[{total:2}]);
+    assert.ok(!next.messages.some(([key])=>key.endsWith(':claimed-reward')));
+    assert.deepEqual(foreign,[]);
+    await next.close();
     await until(()=>!env.world.activeSseConnections.has(player_id));
 });
 

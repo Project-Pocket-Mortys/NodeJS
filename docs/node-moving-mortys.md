@@ -1088,3 +1088,44 @@ fixed roll and checks the changes independently of these exact amounts.
 | lost-turn-after | `febcb3bcbaf4d125069d7fe731dbed721fa0e773ea785ccdb04ee81f7038d4c8` |
 | lost-turn-menu | `97adb8d7804b2a5b6c1122d815e20bafcc8b81d405c31c93259d2b75098a1869` |
 | lost-turn-retry | `270cfdf17868e5b149c45d76210323bd9d078201fbe35d38ddb76b30b3bb21aa` |
+
+### Winning move with no HTTP acknowledgement
+
+Run `node --test --test-name-pattern="lost winning hunt" test/moving.test.js`.
+The test installs the interruption after JSON parsing and before route
+dispatch, matching the Android launcher. Looking up the battle inside
+res.json would miss victory because the server already removed it from
+the battle map. The test requires a failed HTTP fetch, one private WIN
+followed by one claimed-reward event and no claim on the other player's
+stream. Repeating the move returns 404. New admission returns 409.
+A replacement stream receives the claimed marker. Pass retrieval and
+profile reload retain the same reward without another claim or debit.
+
+For an Android check start a fresh --drop-hunt-move-reply process with
+the paid Easy pass after retreat. Before login, return the calendar to
+its first stop, set the saved opponent to one remaining HP and heal the
+starter to 52/52. Leave Outburst at 6/12. This setup isolates delivery
+of a winning turn. It supplies no evidence for normal damage rates.
+
+On emulator-5620, Android 2.41.0 (602) walked to (11,58) in Mortyland,
+faced north and entered the level-22 Bacterium battle at Swap Stop.
+The server logged one dropped move response after ready. Outburst went
+from 6/12 AP to 5/12. The first turn ended in WIN. Android displayed a
+level-5 Bacterium sent to Day Care, followed by Jerry's victory dialogue.
+The pass recorded zero HP and a reward. The owned ID in reward_json
+matched one new Normal Bacterium with 125 XP, outside the active deck.
+The counts of owned Mortys and growth records each went from 14 to 15.
+
+Force-stop Unity during Jerry's victory dialogue. Rearm and sign back into
+Multiplayer. The tracker stayed hidden. A host replay of purchase-pass
+returned the original shard with has_claimed_reward true and balances
+of 32,000 coins and 124 coupons. The reloaded profile contained the prize
+ID exactly once. The same ID still joined to one growth record. Both
+table counts stayed at 15.
+
+| Local screenshot | SHA-256 |
+| --- | --- |
+| dropped-win-before | `a9a524d58bca80c35c04d8acb5cf00a6978442af686501f8700746d641d0f8f0` |
+| dropped-win-prize | `5366f761a6be20982bb87ea67b03fa8d3d6d8e1f1b70696d48dc0942da4115be` |
+| dropped-win-jerry | `c4e38fb0521537b82a4fb7b7f9e3e885d9c2db348662f9276560cff66fc4480e` |
+| dropped-win-login | `5ba401a5ad5067361084c80e9d847894ee31b500d8a864a55fd013b9e603824d` |
