@@ -843,8 +843,7 @@ Run `node --test --test-name-pattern="easy hunt disconnect" test/moving.test.js`
 This variant closes the private stream after the next ready request and
 opens a new stream in the same session. It checks the saved turn, both
 fighters, a stale move rejection, payment replay and private retreat.
-The device run interrupted an acknowledged turn. The walk after another cold login is covered below. Recovery from a
-missing response still needs device testing.
+The device run interrupted an acknowledged turn. The walk after another cold login is covered below. See the lost purchase reply check below. A dropped battle turn reply is a separate case.
 
 | Check | Local PNG SHA-256 |
 | --- | --- |
@@ -991,3 +990,53 @@ at zero HP with 33,000 coins and 144 coupons.
 | Reopened before fix | `f74eaa9e2e4edaf4f6dff7d48bc143956606b559a89ca9cebd4a5690d426ad8f` |
 | Maintenance with fix | `e483d0fe4d1d27eecae681a6f7d5b524a6701e0a754a28ccce41fe17f15277a9` |
 | Reopened with fix | `29361a30e3c1658f391db43a6cf6e9c8b00c96bf00067e5dc5ef49601cf557df` |
+
+## Lost pass purchase reply
+
+From pocket_mortys_nodejs run the focused HTTP test and start a disposable
+server using the [Android launcher](node-android-bootstrap.md).
+
+```sh
+node --test --test-name-pattern="lost pass HTTP" test/moving.test.js
+node tools/android-server.js --route-app --events --hunt-swap-stop --hunt-text-preview --drop-hunt-reply --emulator "$adb" emulator-5620
+```
+
+Use one emulator. The launcher closes the socket instead of returning the
+first successful purchase-pass JSON containing a shard ID. This happens
+after the transaction commits. Errors do not disarm it. Subsequent replies
+are normal. Use a fresh event because retrieving a previous pass also
+returns a shard. This simulates response loss independently of database
+commit acknowledgement loss. The HTTP test first rejects insufficient
+coins, then loses a paid response, lists the private stop and replays the
+purchase with no coins left. Both calls identify the original paid pass.
+
+### Android 2.41.0 (602) on emulator-5620
+
+1. Start a fresh Bacterium event in the isolated calendar. Use a level-17
+   account with 33,000 coins and 124 coupons. Speak to Jerry from (22,69)
+   facing east in world 2. Confirm Easy once. The text confirms 1,000 coins
+   and no coupon debit despite the icon on the original layout.
+2. Confirm the fixture logged one dropped reply. The balance changed to
+   32,000 coins and 124 coupons. The event gained one Normal Easy pass
+   without an opponent snapshot. Android stayed on the dimmed mode cards
+   for roughly a minute. The close button did not dismiss the menu.
+   Session pings continued but no second purchase reached the server.
+3. Before restarting, query events/list with session_id and player_id.
+   The saved shard pointed to dimension 1, (11,59), unclaimed. This was
+   a separate HTTP check from the host. No retry was sent from the host
+   before restarting Unity.
+4. Force-stop Unity, rearm the launcher and sign back into Multiplayer.
+   The question-mark tracker returned in world 2. The Android route log
+   included events/list with no new purchase-pass. MariaDB retained the
+   original shard, one pass for the event and the post-payment balances.
+5. Using the new session from the host, replay purchase-pass for the same
+   player, event and moving-mortys-easy mode. The response identified the
+   same shard and waypoint, 32,000 coins and 124 coupons. The pass count
+   stayed at one for that event. This demonstrates cold recovery. The
+   dimmed menu did not recover during the observation window.
+
+| Local screenshot | SHA-256 |
+| --- | --- |
+| drop-price | `a896da7fbde58fafbb055e605dacbac625d60037a30771fc3aca79e236f00659` |
+| drop-stalled | `9a205c17b7bf64e06607c61ed22603c998b8b1d1fd4872b1709b7ab8fbdd7625` |
+| drop-relogin | `1f3b91a98f96839e2b3624653ef401fbb1735a32e9f34f640225afb7687d1c98` |

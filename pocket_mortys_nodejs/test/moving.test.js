@@ -64,6 +64,30 @@ test('public calendar excludes private location, credentials agree and racing pu
     assert.deepEqual(events,[]);
 });
 
+test('lost pass HTTP reply keeps one paid tracker on list and retry',async t=>{
+    const drop=require('../tools/drop-hunt-reply')();
+    const response=require('express').response;
+    const json=response.json;
+    t.mock.method(response,'json',function(payload){
+        // Run the launcher middleware on the real HTTP response before sending it.
+        this.json=json;
+        drop(this.req,this,()=>{});
+        return this.json(payload);
+    });
+    await sql("UPDATE users SET state='OCCUPIED',coins=999");
+    assert.equal((await buy()).status,409);
+    await sql('UPDATE users SET coins=1000');
+    await assert.rejects(buy(),/fetch failed/);
+    const [paid]=await sql('SELECT shard_id FROM moving_passes');
+    const current=await list({session_id});
+    const retry=await buy();
+    assert.equal(retry.status,200);
+    assert.equal(retry.body.shard_id,paid.shard_id);
+    assert.deepEqual(retry.body.update_data,current.body.update_data);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
+    assert.deepEqual(await sql('SELECT shard_id FROM moving_passes'),[paid]);
+});
+
 test('unsupported schedule, funds and failed pass writes leave balances unchanged',async ()=>{
     await world(2);
     assert.equal((await buy()).body.error.code,'NOT_IN_CORRECT_DIMENSION');

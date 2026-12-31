@@ -438,6 +438,9 @@ async function main() {
     if (storageFixture) assert.ok(checkOnly && process.argv.includes('--craft-journey'),
         'Use --storage-tutorial-fixture only with --check --craft-journey');
     if (routeApp) assert.ok(serials.length && !checkOnly,'Use --route-app with --emulator in interactive mode');
+    const dropPassReply=process.argv.includes('--drop-hunt-reply');
+    if (dropPassReply) assert.ok(routeApp && events && serials.length===1,
+        'Use --drop-hunt-reply with --route-app --events and one emulator');
     if (process.argv.includes('--hunt-swap-stop')) {
         assert.ok(routeApp && events,'Use --hunt-swap-stop only with --route-app --events');
         runtime.pickHuntShard=events.swapStopShard;
@@ -502,6 +505,7 @@ async function main() {
         wildHitRoll:defaultCapture ? ()=>0.5 : undefined,
         wildCaptureRoll:defaultCapture ? ()=>0 : undefined,
         parkTeams,install(app) {
+        if (dropPassReply) app.use(require('./drop-hunt-reply')());
         if (routeApp) app.use((req,res,next)=>{
             const asset = content.files.has(req.path) && req.path.split('/').pop();
             // Only log pinned filenames and server-defined route templates.
