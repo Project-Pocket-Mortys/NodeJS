@@ -150,6 +150,8 @@ async function verifyBundles(content,base,label) {
     const path = '/'+content.manifestPath;
     const {bytes,etag} = await download(path);
     const manifest = JSON.parse(bytes);
+    assert.equal(content.versionReport,`Android manifest ${manifest.version}, mpdata ${manifest.mpdata.version}, `+
+        `spdata ${manifest.spdata.version}, text ${manifest.text.version}`);
     assert.equal(manifest.version,huntText ? (preview?'1022':'1021') : (preview?'1016':'1015'));
     assert.equal(manifest.text.version,huntText?'1007':'1004');
     assert.equal(manifest.mpdata.version,preview?'1054':'1053');
@@ -489,6 +491,7 @@ async function main() {
     if (parkTeams) console.log('Anatomy Park fixture enabled:',process.argv.includes('--park-peer-fixture')?'peer':'synthetic');
     if (huntText) assert.ok(events,'Use --hunt-text-preview with --events');
     const content = assets(resolve(__dirname,'../../../pocket-mortys-php-server'),!!preview,huntText);
+    console.log(content.versionReport);
     database = await createDatabase(!defaultCapture,{raidSeasons:!!(events && checkOnly)});
     let launching;
     for (const signal of ['SIGINT','SIGTERM']) process.once(signal,async ()=>{

@@ -34,7 +34,7 @@ async function prepare(pool) {
     await pool.query('CREATE TRIGGER shop_preview BEFORE INSERT ON users FOR EACH ROW '+
         'BEGIN IF NEW.id=0 THEN SET NEW.level=10,NEW.xp=4500,NEW.xp_lower=4500,NEW.xp_upper=5500,'+
         'NEW.coins=1000,NEW.coupons=5; END IF; END');
-    console.log('Shop preview 1016/1054. Level 10 synthetic trainers. Sensational Serum costs 1000 coins.');
+    console.log('Shop preview. Level 10 synthetic trainers. Sensational Serum costs 1000 coins.');
 }
 
 async function verify(profile,auth,post) {

@@ -89,6 +89,8 @@ function assets(cache,shopPreview=false,huntText=false) {
             return res.send(files.get(req.path));
         });
     }
-    return {install,files,manifestPath,serumOffer,rearmProbe};
+    const versionReport = `Android manifest ${manifest.version}, mpdata ${manifest.mpdata.version}, `+
+        `spdata ${manifest.spdata.version}, text ${manifest.text.version}`;
+    return {install,files,manifestPath,serumOffer,rearmProbe,versionReport};
 }
 module.exports = {assets};

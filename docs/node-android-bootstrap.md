@@ -73,6 +73,34 @@ $env:ADB_SERVER_SOCKET = "tcp:127.0.0.1:5038"
 Start-Process -FilePath "$base/sdk/emulator/emulator.exe" -ArgumentList '-avd','PocketMortys_API30_Node','-port','5620','-no-snapshot','-no-boot-anim','-no-metrics','-gpu','host','-feature','-Vulkan,GLESDynamicVersion'
 ```
 
+### Match the launcher to the installed preview
+
+Read the Android manifest line at startup before launching Unity. Keep the
+same preview options on a device that already loaded preview bundles.
+The launcher checks the reported versions against the downloaded manifest
+in `--check` mode. All four configurations serve spdata 1047.
+
+| Options | Manifest | mpdata | text |
+| --- | --- | --- | --- |
+| No previews | 1015 | 1053 | 1004 |
+| `--shop-preview` | 1016 | 1054 | 1004 |
+| `--events --hunt-text-preview` | 1021 | 1053 | 1007 |
+| `--events --shop-preview --hunt-text-preview` | 1022 | 1054 | 1007 |
+
+On December 31, emulator-5620 had previously used 1022. With the shop
+preview alone, Android 2.41.0 (602) reported that game assets could not
+be loaded after the manifest request returned 200. The old shop banner
+printed 1016/1054 even when the combined launcher served 1022. For this
+device add `--hunt-text-preview` to the example below after preparing the
+[local hunt text](node-moving-mortys.md#optional-english-text-preview). With both previews, the same
+installation entered Mortyland with the restored level-17 trainer,
+31,556 coins and 127 coupons. The capture confirms recovery without
+clearing app data. It does not isolate the client's exact rejection check.
+Local world PNG SHA-256
+`8ab2c1bc3c3f4d90191b528d4f0710ffe351d1783dfbc817bae7e4566a78f283`.
+
+### Check the device and launch
+
 After Android boots, verify the dedicated AVD name, build, both APK hashes and free reverse ports. If this fails, check the selected device and leave any existing mappings in place.
 
 ```powershell
