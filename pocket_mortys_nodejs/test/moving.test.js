@@ -244,6 +244,27 @@ async function stream(t,session_id) {
 }
 
 
+test('paid hunt starting with the map open delivers one waypoint across map toggles',{timeout:20000},async t=>{
+    const paid=(await buy()).body;
+    await sql('UPDATE moving_events SET active_start=?',[now+600]);
+    assert.deepEqual((await list()).body.event_data,[]);
+    const live=await stream(t,session_id);
+    const state=async state=>assert.equal((await post('session/state',{session_id,state})).status,200);
+    await state('OCCUPIED');
+    await sql('UPDATE moving_events SET active_start=?',[now-30]);
+    assert.deepEqual(await live.wait('moving-mortys:post-teleport'),paid.update_data);
+    await state('WORLD');
+    await state('OCCUPIED');
+    await state('WORLD');
+    // Wait for a further poll without changing the waypoint.
+    await sql('UPDATE moving_events SET grace_start=grace_start+1');
+    await live.wait('moving-mortys:active',2);
+    assert.deepEqual(live.messages.filter(([name])=>name.includes('teleport')),
+        ['pre-teleport','teleport','post-teleport'].map(kind=>['moving-mortys:'+kind,paid.update_data]));
+    assert.deepEqual(await sql('SELECT state,coins,coupons FROM users'),[{state:'WORLD',coins:0,coupons:5}]);
+    assert.deepEqual(await sql('SELECT shard_id,reward_json FROM moving_passes'),[{shard_id:paid.shard_id,reward_json:null}]);
+});
+
 test('reopened paid hunt restores one private waypoint while a second trainer sees only the calendar',
     {timeout:20000},async t=>{
     const paid=(await buy()).body;

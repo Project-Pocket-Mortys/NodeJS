@@ -147,6 +147,35 @@ on and off also failed to show it. After closing the map, the icon appeared.
 The launcher logged session state changes but no second Moving Mortys list
 request. The original calendar was restored after the check.
 
+#### When the map is already open
+
+On Android 2.41.0 (602), **close the map and reopen it to see the red
+search areas** if a paid hunt starts while you are viewing Mortyland.
+The hunt icon appeared on closing the map. The map that was already open
+had not shown the new areas.
+
+To repeat on a disposable save, schedule a paid, unclaimed Easy hunt with
+its first stop in Mortyland ten minutes ahead. Sign in, open the map and
+check that the trainer is OCCUPIED. Move active_start to 30 seconds ago
+and wait through a stream poll. Close the map, check for the icon, then
+open and close the map again. Restore the original event dates.
+
+The launcher recorded one public event list request at login and no
+second list request during the map changes. The trainer returned to WORLD
+with the original 31,556 coins and 127 coupons. The HTTP and SSE test
+`node --test --test-name-pattern="paid hunt starting with the map open" test/moving.test.js`
+checks a single three-frame waypoint sequence, the saved pass and the
+wallet across the same state changes. Only the Android check covers rendering.
+
+| Local PNG | SHA-256 |
+| --- | --- |
+| map-entry-before | `35f4747842c473cf308e56df9ce51a4e509e3a73d3a7ecdd002dcebf1754f53b` |
+| map-entry-during | `44dfc3d1f555a946d4f72f9ad2c2a4d69ac27e42495760f4d72a4c6ed2ba9310` |
+| map-entry-close | `56bfb66c41d047fe77bf988fdda5fd39801c68247549f3e925db4e2b8fcd09b1` |
+| map-entry-reopen | `d5d361968ddf4e7f8c6534e1fb1f1478004e6f4629584713ea640f8ec5bfd741` |
+
+#### Android timer trace
+
 In the PHP research workspace, repeat the ARM64 trace using default WSL,
 REA 6.8.0 and Ghidra 12.1.4. Use the pinned Android binary from
 [moving-list-native](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/moving-list-native.md).
