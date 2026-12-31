@@ -408,6 +408,33 @@ async function failCredit(action) {
     assert.deepEqual(events,[]);
 }
 
+test('half restores count only effective uses toward weekly completion with odd HP and AP',async ()=>{
+    const weekly=await seed('ChallengeItemUseNumber40',36,'weekly');
+    const owned_morty_id=randomUUID();
+    const attacks=['Upbeat','StarGaze','ArtsyFartsy','Sparkle'].map((name,position)=>({
+        attack_id:'Attack'+name,position,pp:position===3?9:0,pp_stat:[10,15,5,10][position]
+    }));
+    await sql("UPDATE users SET state='OCCUPIED' WHERE player_id='p'");
+    await sql("INSERT INTO owned_morties SET ?",{owned_morty_id,player_id:'p',morty_id:'MortyBirdingMan',
+        hp:0,hp_stat:23,level:6,variant:'Normal',attacks_array:JSON.stringify(attacks)});
+    await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p','ItemHalzinger',2),('p','ItemPlutonicRock',4)");
+    const revive=()=>post('use-item',{owned_morty_id,item_id:'ItemHalzinger'});
+    const rock=()=>post('use-item',{owned_morty_id,item_id:'ItemPlutonicRock'});
+    assert.equal((await rock()).status,409);
+    assert.equal((await revive()).body.owned_morties[0].hp,11);
+    assert.equal((await revive()).status,409);
+    for (const pp of [[5,7,2,10],[10,14,4,10],[10,15,5,10]]) {
+        assert.deepEqual(events,[]);
+        const result=await rock();
+        assert.equal(result.status,200);
+        assert.deepEqual(result.body.owned_morties[0].owned_attacks.map(a=>a.pp),pp);
+    }
+    assert.equal((await rock()).status,409);
+    assert.deepEqual(await sql('SELECT quantity FROM owned_items'),[{quantity:1},{quantity:1}]);
+    assert.deepEqual(await sql('SELECT progress FROM challenge_assignments WHERE challenge_id=?',[weekly]),[{progress:40}]);
+    assert.deepEqual(events,[['p','challenge:complete','[]']]);
+});
+
 test('one successful heal advances both periods once and late credit failure restores HP and stock',async ()=>{
     const daily=await seed('ChallengeItemUseNumber3',2);
     const weekly=await seed('ChallengeItemUseNumber40',39,'weekly');

@@ -2,6 +2,34 @@
 
 The Node world route and default wild battles use the existing tables. Campaign wild item tests use the [campaign profile](node-wild.md) with migrations 001 through 007. This work leaves the bot, PvP and event resolvers unchanged.
 
+## Android half restores and weekly progress
+
+Android 2.41.0 build 602, isolated Node server, December 30. In Your Items,
+select Halzinger for a dazed Unkempt with 23 maximum HP. Reopening the
+target picker showed 11/23 HP and disabled a repeat. Stock fell from
+10 to 9 and weekly item uses rose from 34 to 35.
+
+Select Plutonic Rock for Birding Man with AP maxima 10, 15, 5, 10.
+Starting at 0, 0, 0, 9, MariaDB recorded the following after each use.
+
+| Use | AP in slot order | Rocks left | Weekly uses |
+| --- | --- | --- | --- |
+| First | 5, 7, 2, 10 | 8 | 36 |
+| Second | 10, 14, 4, 10 | 7 | 37 |
+| Third | 10, 15, 5, 10 | 6 | 38 |
+
+The fourth selection disabled Use Item with stock and progress unchanged.
+These are client checks against the replacement round-down rule. They do
+not establish original server rounding. The half restores test in
+`test/challenges.test.js` starts at 36 with a synthetic target to exercise
+completion, one private event and HTTP 409 for ineffective requests.
+Android itself blocked those repeats in the picker.
+
+Local picker screenshot SHA-256 values in order of use
+
+- Halzinger `91f720284f803e30285eb8e3a18db5b29433379b7cdbbf15a59232323a613438`
+- Plutonic Rock `340b0bb508319731f3cfe2e55bdf9f96b249d12830cce08af99589ddb9bb4fc5`
+
 ## Android interfaces
 
 On December 30, Unity 2.41.0 sent a Serum request from Your Items
