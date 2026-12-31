@@ -1,44 +1,17 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {randomUUID}=require('node:crypto');
-const {openStream,until}=require('./stream');
+const client=require('./android-restart-client');
+const {until}=require('./stream');
 const env=require('./fixture').setupServer({growth:true,challenges:true,
     beforeLoad:pool=>pool.query("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('capture','1','1')")});
 
 for (const phase of ['before','after']) test(`Android capture worker drops both replies ${phase} commit and a fresh stream reloads durable state`,{timeout:45000},async t=>{
     const rollback=phase==='before';
-    const {start}=require('../tools/android-capture-restart');
-    let origin,session_id;
-    const children=[],streams=[];
-    t.after(async ()=>{
-        // A worker exit can also reject the reader's close promise.
-        await Promise.allSettled(streams.map(close=>close()));
-        await Promise.all(children.map(child=>child.close()));
-    });
-    const post=async (path,fields={})=>fetch(origin+'/'+path,{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({session_id,...fields}),signal:AbortSignal.timeout(10000)});
-    const request=async (path,fields)=>{
-        const response=await post(path,fields);
-        assert.equal(response.status,200,path);
-        return response.json();
-    };
-    const launch=async crash=>{
-        const child=await start(env.connection,{crash,port:0,udpPort:0});
-        children.push(child);
-        origin='http://127.0.0.1:'+child.port;
-        return child;
-    };
+    const {post,request,launch,login,session}=client(t,env);
     const first=await launch(phase);
     const {secret}=await request('user/register',{username:rollback?'BeforeTest':'AfterTest',player_avatar_ids:['AvatarRickDefault']});
-    async function login(){
-        const {session_url}=await request('user/login',{secret,consent_identifier:randomUUID()});
-        const url=new URL(session_url);
-        const stream=await openStream({origin},{after:close=>streams.push(close)},url.pathname+url.search);
-        session_id=stream.messages.find(([name])=>name==='session:start')[1].session_id;
-        return stream;
-    }
-    const live=await login();
+    const live=await login(secret);
     const {wild_morties}=await request('session/join-room',{world_id:'1'});
     const {wild_morty_id,morty_id}=wild_morties[0];
     await request('session/battle-wild-morty',{wild_morty_id});
@@ -54,10 +27,10 @@ for (const phase of ['before','after']) test(`Android capture worker drops both 
     assert.equal(await first.exit,rollback?71:72);
     await disconnected;
     assert.ok(!live.messages.some(([name])=>name==='battle:turn-result'));
-    const stale=session_id;
+    const stale=session();
     await launch(false);
-    const fresh=await login();
-    assert.notEqual(session_id,stale);
+    const fresh=await login(secret);
+    assert.notEqual(session(),stale);
     assert.equal((await move()).status,404);
     assert.equal((await post('session/player-details',{session_id:stale})).status,401);
     const profile=await request('session/player-details');

@@ -1,0 +1,47 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const client=require('./android-restart-client');
+const {until}=require('./stream');
+const env=require('./fixture').setupServer({growth:true,challenges:true,
+    beforeLoad:pool=>pool.query("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('capture','1','1')")});
+
+test('Android hunt worker exits on new payment and reconnect restores one paid waypoint',{timeout:45000},async t=>{
+    const {post,request,launch,login}=client(t,env,true);
+    const event_id=await require('../tools/android-capture-restart').scheduleHunt(env.pool);
+    const first=await launch('pass');
+    const {secret}=await request('user/register',{username:'PassTest',player_avatar_ids:['AvatarRickDefault']});
+    const [[{player_id,id}]]=await env.pool.query("SELECT player_id,id FROM users WHERE username='PassTest'");
+    await env.pool.execute('UPDATE users SET coins=1250 WHERE id=?',[id]);
+    const live=await login(secret);
+    await request('session/join-room',{world_id:'1'});
+    const pay='moving-mortys/purchase-pass';
+    const body={player_id,event_id,mode_id:'moving-mortys-easy'};
+    assert.equal((await post(pay,{...body,mode_id:'invalid'})).status,400);
+    const disconnected=live.done.catch(error=>assert.equal(error.name,'TypeError'));
+    await assert.rejects(post(pay,body),{name:'TypeError'});
+    assert.equal(await first.exit,74);
+    await disconnected;
+    const saved=async()=> (await env.pool.execute('SELECT shard_id,variant,cost FROM moving_passes WHERE user_id=?',[id]))[0];
+    const balance=async()=> (await env.pool.execute('SELECT coins FROM users WHERE id=?',[id]))[0][0].coins;
+    assert.equal(await balance(),250);
+    const passes=await saved();
+    assert.equal(passes.length,1);
+    assert.equal(passes[0].cost,1000);
+    await launch(false);
+    const fresh=await login(secret);
+    const waypoint=()=>fresh.messages.find(([name])=>name==='moving-mortys:post-teleport');
+    await until(waypoint);
+    const {update_data}=await request('moving-mortys/events/list',{player_id});
+    const frames=fresh.messages.filter(([name])=>name.endsWith('teleport'));
+    assert.deepEqual(frames.map(([name])=>name),['moving-mortys:pre-teleport','moving-mortys:teleport','moving-mortys:post-teleport']);
+    assert.deepEqual(waypoint()[1],update_data);
+    assert.equal(update_data.shard_id,passes[0].shard_id);
+    const retry=await request(pay,body);
+    assert.equal(retry.shard_id,passes[0].shard_id);
+    assert.equal(retry.coins,250);
+    assert.equal((await request('session/player-details')).coins,250);
+    assert.deepEqual(await saved(),passes);
+    assert.equal(await balance(),250);
+    await fresh.close();
+});

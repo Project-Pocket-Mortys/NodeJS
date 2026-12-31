@@ -1403,3 +1403,50 @@ table counts stayed at 15.
 | dropped-win-prize | `5366f761a6be20982bb87ea67b03fa8d3d6d8e1f1b70696d48dc0942da4115be` |
 | dropped-win-jerry | `c4e38fb0521537b82a4fb7b7f9e3e885d9c2db348662f9276560cff66fc4480e` |
 | dropped-win-login | `5ba401a5ad5067361084c80e9d847894ee31b500d8a864a55fd013b9e603824d` |
+
+## Worker exit after payment
+
+Use an isolated Android test installation with the diagnostic relay and a
+funded campaign trainer. This launcher creates one Bacterium event in the
+disposable database at startup with one active hour and one grace hour.
+If importing an offline test save, use expired historical events only,
+keep the launcher rooms and run tools/restore-owned-sequence.sql before
+login. The optional previews used here require the local preview bundles.
+
+```powershell
+node --test test/android-hunt-restart.test.js test/android-capture-restart.test.js
+node tools/android-capture-restart.js $adb emulator-5620 --shop-preview --hunt-text-preview --hunt-pass
+```
+
+1. After Ready, launch Multiplayer. Speak to Jerry and confirm Easy once.
+   The launcher scopes the interruption to a new debit on purchase-pass.
+   The first worker exits with code 74 after COMMIT and before the HTTP
+   response. Its SSE connection closes. The parent keeps the database,
+   calendar and relay alive and replaces the worker.
+2. Wait for Replacement ready and tap Play. Check the tracker and wallet.
+   Compare the authenticated events/list update_data with a host replay
+   of purchase-pass using the same player, event and mode in the new
+   session. Check the shard and wallet even if a ten-minute jump changes
+   the coordinates. Force-stop the test app and enter stop in the launcher.
+3. The automated test first checks that an invalid mode returns 400. It
+   then loses the valid response, verifies a single 1,000-coin debit in
+   MariaDB and reconnects through a fresh HTTP login and real SSE stream.
+   The pre-teleport, teleport and post-teleport frames arrive in order.
+   The last matches the authenticated list. Retry retains the same pass,
+   variant and 250 remaining coins from a starting balance of 1,250.
+
+On 2026-12-31 Android 2.41.0 (602) used the level-17 trainer in world 2.
+Jerry confirmed 1,000 coins and no coupons despite the displayed icon.
+At 17:27:58.604 UTC the worker exited. Unity showed ES_CLOSED. Play
+restored the question-mark tracker without restarting the app. One Normal
+Easy pass remained, with no generated enemy. The balance went from 24,556
+to 23,556 coins and stayed at 127 coupons. The host replay at 17:28:49.859
+returned the same shard, unclaimed waypoint in dimension 1 at (42,19)
+and unchanged wallet. No automatic purchase retry was observed. The run
+ended before battle. It does not test worker loss during combat or payout.
+
+Local PNG SHA-256 fingerprints
+
+- pass-worker-confirm `4c799c91745819d70cae3ccd407557650ac3e08eb27076ce4d514fcf1bfab162`
+- pass-worker-closed `592d9ce6afb6f1b56f63b327212c3e0745136d0332d3a8d2fb8bb9edc9548370`
+- pass-worker-tracker `194c2770b980d4986d7fdc7b764698f7091dd4071c9b3419533e4f72f4cd25fb`
