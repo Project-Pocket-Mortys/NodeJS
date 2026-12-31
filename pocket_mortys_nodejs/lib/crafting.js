@@ -41,7 +41,9 @@ function install(app,pool,battles) {
     const handle = accountAction(pool,async (db,user,{recipe_id})=>{
         if (typeof recipe_id!=='string' || !recipe_id.trim()) throw new Rejection(400,'FAILED');
         if (!Object.hasOwn(recipes,recipe_id)) throw new Rejection(400,'RECIPE_ID_INVALID');
-        if (user.state!=='WORLD' || inBattle(battles,user.player_id)) throw new Rejection(409,'FAILED');
+        // Android enters OCCUPIED while the crafting table is open.
+        if (!['WORLD','OCCUPIED'].includes(user.state) || inBattle(battles,user.player_id))
+            throw new Rejection(409,'FAILED');
         await checkEventParty(db,user.player_id);
         return craft(db,user,recipes[recipe_id]);
     },{unauthorized:'FAILED',collectionOperation:'craft',progress:()=>({Craft:1})});

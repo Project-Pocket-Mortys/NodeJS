@@ -1,12 +1,12 @@
 # Multiplayer crafting on Node
 
-The existing Node recipes agree with all 22 entries in the Android 1011 multiplayer RecipeInfo export. Both profiles now read lib/recipes.json. The default handler retains its existing ingredient-only response and string ITEM type. The isolated PM_NODE_GROWTH=campaign-v1 handler follows the [Android callback](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/crafting-contract.md) and [Quick Craft capture on the PHP replacement](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/crafting-capture.json). The capture verifies one Serum craft against PHP. Android UI acceptance against Node remains open.
+The existing Node recipes agree with all 22 entries in the Android 1011 multiplayer RecipeInfo export. Both profiles now read lib/recipes.json. The default handler retains its existing ingredient-only response and string ITEM type. The isolated PM_NODE_GROWTH=campaign-v1 handler follows the [Android callback](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/crafting-contract.md) and [Quick Craft capture on the PHP replacement](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/crafting-capture.json). The capture verifies one Serum craft against PHP. See the Android Quick Craft check below for the Node campaign profile.
 
 POST /session/recipe/use takes session_id and a case-sensitive recipe_id. The server resolves the ingredients and result. One accepted request crafts one item. There is no request identifier. Repeating the request can craft again if ingredients and capacity remain.
 
 * Return absolute counts in owned_items for every ingredient, including exhausted stacks, followed by the result. result.type is 3 and result.quantity is the final stack size. Both amount and amount_received are 1.
 * With Battery 1, Fleeb 1 and Serum 1, RecipeSerum returns Battery 0, Fleeb 0 and Serum 2. test/quick-craft.json contains the sanitized exchange used by the HTTP regression.
-* Unknown recipes return RECIPE_ID_INVALID. Insufficient ingredients return RECIPE_ITEM_NOT_OWNED. Results above ten return RECIPE_ITEM_RESULT_LIMIT. Invalid state, malformed input and ambiguous stacks return FAILED. These enum names come from Android. Status codes and WORLD-only eligibility follow the [PHP policy](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/crafting-implementation.md).
+* Unknown recipes return RECIPE_ID_INVALID. Insufficient ingredients return RECIPE_ITEM_NOT_OWNED. Results above ten return RECIPE_ITEM_RESULT_LIMIT. Invalid state, malformed input and ambiguous stacks return FAILED. These enum names come from Android. Campaign crafting accepts WORLD and OCCUPIED outside active battles. The status codes follow the [PHP policy](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/crafting-implementation.md).
 * The account lock serializes purchases and crafting. Lock touched inventory rows, reject duplicate or out-of-range counts and commit both changes with any Craft challenge progress. Only the owner receives challenge:complete on crossing the target. No challenge assignment is required to craft.
 
 ## Default server inventory consistency
@@ -80,3 +80,31 @@ The sale remains disabled pending Android price verification. Using it at
 full health must fail without charge. The fixture then stages an injury at
 one HP, uses the crafted item and checks saved HP, inventory and both
 balances. Coins found in crates count toward the final balance.
+
+## Android Quick Craft at the table
+
+On Android 2.41.0 (602) with the isolated campaign server, stage one Battery,
+one Fleeb and zero Serum before login. In dimension 2 face north at (23,21),
+press A at the crafting table and select recipe 2, Serum. Choose Quick Craft.
+
+Before the change, the trainer switched from WORLD to OCCUPIED when opening
+the table. POST /session/recipe/use returned 409 FAILED. Unity displayed
+?Failed to craft recipe.? Both ingredients remained and no receipt appeared.
+
+With the same disposable save and ingredients on the updated server, the
+request returned 200 while OCCUPIED. Unity showed one Serum. MariaDB had
+zero Battery, zero Fleeb, one Serum and one craft receipt. The wallet stayed
+at 33,000 coins and 144 coupons. Continue returned to the recipe with both
+ingredients greyed out and Quick Craft disabled.
+
+Run `node --test test/crafting.test.js` in the server directory. The menu
+regression checks a missing state, an active battle while OCCUPIED, success
+after the battle clears and an exhausted retry. The campaign handler keeps
+the existing event encounter guard. The default crafting route is unchanged.
+
+| Check | Local PNG SHA-256 |
+| --- | --- |
+| Menu | `04314a01047651cded32f9b1c00e13cd6ec8479db6332f7c7198b827d9abdf60` |
+| Before fix | `b48eee23c5da8dbf487340cbf62fa685185f4f0327e4b19b777e18e26aeace6b` |
+| Grant | `570e0b2d55ec84ffd56ea85ba1663badba775124211892099bb61fdcf4062c44` |
+| Exhausted ingredients | `9712017ebd9aa19e648439a04f2ddf9664ecb569fd481e77450788797153bc47` |

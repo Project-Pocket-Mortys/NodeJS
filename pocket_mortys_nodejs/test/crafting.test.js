@@ -38,6 +38,28 @@ test('each Android recipe consumes its slots and returns final counts including 
             [...owned_items,{item_id:ids[0],quantity:6}]);
     }
 });
+test('Android Quick Craft accepts OCCUPIED once with the last ingredients outside battle',async ()=>{
+    await stock('ItemBattery',1);
+    await stock('ItemFleeb',1);
+    await stock('ItemSerum',0);
+    const before=await snapshot();
+    const state=value=>sql("UPDATE users SET state=? WHERE player_id='p'",[value]);
+    await state(null);
+    assert.deepEqual(await craft(),rejected(409));
+    await state('OCCUPIED');
+    env.battles.set('fight',{state:'ACTIVE',player_id:'p'});
+    assert.deepEqual(await craft(),rejected(409));
+    assert.deepEqual(await snapshot(),before);
+    env.battles.clear();
+    const owned_items=[{item_id:'ItemBattery',quantity:0},{item_id:'ItemFleeb',quantity:0},
+        {item_id:'ItemSerum',quantity:1}];
+    assert.deepEqual(await craft(),{status:200,body:{owned_items,
+        result:{type:3,item_id:'ItemSerum',quantity:1,amount_received:1,amount:1}}});
+    assert.deepEqual(await craft(),rejected(409,'RECIPE_ITEM_NOT_OWNED'));
+    assert.deepEqual(await sql('SELECT item_id,quantity FROM owned_items ORDER BY id'),owned_items);
+    assert.deepEqual(await sql("SELECT operation FROM collection_receipts WHERE operation='craft'"),[{operation:'craft'}]);
+    assert.equal((await sql("SELECT state FROM users WHERE player_id='p'"))[0].state,'OCCUPIED');
+});
 test('recipe errors and ambiguous inventory fail without spending',async ()=>{
     await stock('ItemBattery',1);
     const before=await snapshot();
