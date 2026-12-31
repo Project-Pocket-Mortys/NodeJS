@@ -205,7 +205,7 @@ async function recordCollectionChange(db,user,operation) {
     return id;
 }
 
-function accountAction(pool, action, {collectionOperation,unauthorized = 'SESSION_ID_INVALID',failure = 'FAILED',progress = () => ({})} = {}) {
+function accountAction(pool, action, {collectionOperation,refresh,unauthorized = 'SESSION_ID_INVALID',failure = 'FAILED',progress = () => ({})} = {}) {
     return async (req,res) => {
         res.set('Access-Control-Allow-Origin','*');
         const fields = req.body ?? {};
@@ -231,7 +231,7 @@ function accountAction(pool, action, {collectionOperation,unauthorized = 'SESSIO
                 return saved?.user_id === user.id && saved.operation === operation;
             };
             await challenges.commit(db,user,progress(result),undefined,receipt || confirm ? verify : undefined);
-            return res.json(result);
+            return res.json(refresh ? await refresh(db ?? pool,user,result) : result);
         } catch (err) {
             if (db) {
                 try { await db.rollback(); }

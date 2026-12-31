@@ -130,8 +130,8 @@ checks both balances and reloads the selected avatar. It also checks
 session isolation, unowned selections and malformed ownership lists.
 The baseline keeps the existing zero-cost policy for catalog avatars.
 The three quest rewards remain restricted in the quests-v1 shop only.
-Importing an avatar supplies no evidence of completing a quest. Unity
-menu behavior remains unverified.
+Importing an avatar supplies no evidence of completing a quest. See the
+interactive campaign check below for the Unity selection menu.
 
 ### Standalone dimension quests
 
@@ -725,3 +725,46 @@ and the saved completion record. It simulates returning to dimension 7 by settin
 the fixture room and world state. Only the SCAN path above has been played
 through in Unity. STAB and a cold restart partway through the seven locations
 still need device checks. This trace does not establish cross-device sync.
+
+## Avatar selection and delayed shop replies
+
+The Android ARM64 BuyAvatar callback at 0x17a9a70 branches on
+MPPlayerAvatarDefs.CurrencyType. It writes the absolute coin value at
++0x10 for type zero and the coupon value at +0x14 otherwise. See the
+avatar trace above. Even a free selection can overwrite a newer client
+balance when its response arrives late.
+
+Run `node --test --test-name-pattern="delayed avatar reply" test/deck-slots.test.js`.
+The HTTP test delays the response after committing AvatarBugAnne in
+OCCUPIED. It purchases a Serum and Shiny Potion on the same session.
+The previous avatar response still reported 1,000 coins and ten coupons
+after the two purchases left 750 and five. The buy handler now uses the
+shop's post-commit wallet read. It preserves coins_deducted zero and the
+original AVATAR result. A changed session or unavailable read keeps the
+committed response. Reload player details if the client becomes stale.
+Set-active still returns only success. This cannot order packets after
+the final read.
+
+### Android menu check
+
+On emulator-5620 with Android 2.41.0 (602), start with the default Rick
+and all three first-visit avatars. In MortyPad open Salesman Rick and
+Customize. The list showed Bug Anne as Owned before the account had
+AvatarBugAnne. Choosing Use sent POST /session/player-avatar/buy and
+added Bug Anne once. The server retained 32,000 coins and 124 coupons.
+
+After cold login the world showed Bug Anne. With the wallet fix loaded,
+select Morty Jr. for the first time and then Dr. Xenon Bloom from the
+completed Anatomy Park quest. Both cells said Owned. Morty Jr. used
+buy (200) and became the sixth entry. Dr. Xenon Bloom used set-active
+(200). The same six IDs remained, all three quest records retained
+their avatar IDs and neither balance changed. The concurrent purchase
+timing above was tested over HTTP separately from this Unity menu run.
+
+| Local screenshot | SHA-256 |
+| --- | --- |
+| avatar-bug-owned | `da39220e004c5af4c9347bd1d360ef6e432f4271de5042d113067645a8784180` |
+| avatar-bug-selected | `3df58f705386229de0dca519e2f3595166f4b3070a128477b1497568a64a67a8` |
+| avatar-reload | `5d7e4b83a3aab83d77e9aadff16feefda4ac9defa5f55dd62502d10769bdc0da` |
+| avatar-new | `2cf2f7877e5859363f3c29409db47adb14ca5e0901e7b9860253ed7b041df8dc` |
+| avatar-park | `c9b95d631c566d81c8dfe1e7763efdb70ed2cfd1ddb4026cc843da8eaf538279` |

@@ -1,5 +1,6 @@
 'use strict';
 const {accountAction} = require('./evolution');
+const {refreshPurchase} = require('./shop');
 const {Rejection} = require('./account');
 // Quest grants and other avatar writes must share the same account lock.
 const validateRegistration = ()=>process.env.PM_NODE_DIMENSIONS==='quests-v1' || require('./growth').enabled();
@@ -69,7 +70,7 @@ function install(app,pool,questRewards) {
             if (action==='set-active') return {success:true};
             check([user.coins,user.coupons].every(value=>Number.isSafeInteger(value) && value>=0));
             return {coins:user.coins,coupons:user.coupons,coins_deducted:0,result:{type:'AVATAR',player_avatar_id:avatar}};
-        },{unauthorized:'FAILED'});
+        },{unauthorized:'FAILED',refresh:action==='buy' ? refreshPurchase : undefined});
         app.post('/session/player-avatar/'+action,handle);
     }
 }

@@ -88,6 +88,31 @@ function delayReply(t,afterCommit) {
     },{times:1});
 }
 
+for (const scenario of ['shop','rotation','outage'])
+test('delayed avatar reply preserves the grant and checks the wallet after '+scenario,async t=>{
+    const player_avatar_id='AvatarBugAnne';
+    await sql("UPDATE users SET state='OCCUPIED',coins=1000,coupons=10");
+    const purchases=[];
+    let attempted=false;
+    delayReply(t,async db=>{
+        purchases.push(await post('session/buy-item',{item_id:'ItemSerum'}));
+        purchases.push(await post('session/buy-item',{item_id:'ItemShinyPotion'}));
+        if (scenario==='rotation') await sql('UPDATE users SET session_id=?',[randomUUID()]);
+        if (scenario==='outage') t.mock.method(db,'execute',async ()=>{
+            attempted=true;
+            throw new Error('Synthetic avatar wallet outage');
+        },{times:1});
+    });
+    const reply=await post('session/player-avatar/buy',{player_avatar_id});
+    assert.deepEqual(purchases.map(p=>p.status),[200,200]);
+    const wallet=scenario==='shop' ? {coins:750,coupons:5} : {coins:1000,coupons:10};
+    assert.deepEqual(reply,{status:200,body:{...wallet,coins_deducted:0,result:{type:'AVATAR',player_avatar_id}}});
+    if (scenario==='outage') assert.equal(attempted,true);
+    assert.deepEqual(await sql('SELECT player_avatar_id,coins,coupons FROM users'),[{player_avatar_id,coins:750,coupons:5}]);
+    const [owned]=await sql('SELECT player_avatar_id FROM owned_avatars');
+    assert.deepEqual(JSON.parse(owned.player_avatar_id),['AvatarRickDefault',player_avatar_id]);
+});
+
 for (const recovered of [false,true]) for (const product of ['ItemSerum','MORTY_SLOTS','DECK_SLOT'])
 test('delayed shop response keeps current balances and quantities '+product+(recovered?' after receipt recovery':''),async t=>{
     await sql('UPDATE users SET coins=2000,coupons=40');
