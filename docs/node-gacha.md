@@ -186,3 +186,33 @@ Local screenshot SHA-256 values follow. Raw screenshots stay outside Git.
 | Fifteen coupons | `1418aece78f417de8782a04e5439d401e6b9887e302c136c8e218b40aba66d96` |
 | Duplicate items | `0c397477d42a14ed320f953b238aebb82394e6a3a0346d733128939cef9f0208` |
 | Drone Morty | `f00586be9f0f46226027e51cc85e7ce7cc0c5f6623c23d455c4916ccac25245d` |
+
+## Delayed pack responses
+
+Run `node --test --test-name-pattern="delayed pack" test/gacha.test.js`
+from pocket_mortys_nodejs. The tests use two real HTTP purchases against
+the disposable database. They hold the first reply until the second
+purchase commits. The second draw is intentional. A lost client response
+still needs a profile reload before deciding whether to buy again.
+
+With 40 coupons, two 15-coupon packs leave ten. The delayed reply used to
+report 25. The purchase now reads coupons and the awarded item stacks in
+one query after commit or receipt recovery, using the same refresh as
+ranked payouts. For alternating Pure Serum and Halzinger awards, the
+first pack's four quantities change from 1, 1, 2, 2 to 1, 1, 4, 4.
+Android applies each item separately in order. Only its final occurrence
+sets the lasting total. The original amounts, item order and Morty IDs
+stay intact. Both purchases store 14 distinct Mortys in total, two
+receipts and 30 points toward the weekly spend challenge.
+
+Consuming the last Pure Serum before a reply returns quantity zero and
+amount_received one. A changed session, ambiguous inventory or read
+failure leaves the committed response intact. The refresh cannot correct
+a response delayed in transit after the last database read. The normal
+server still has no draw provider.
+
+The --check --gacha-fixture command above passed on emulator-5616 after
+the change, including 155 bundles, all three packs, a full-stack retry,
+20 stored grants, Agent evolution and the restored deck. This runs
+through emulator sockets. The delayed replies are HTTP and MariaDB
+tests, separate from the earlier interactive Unity menu observations.

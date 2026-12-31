@@ -114,6 +114,76 @@ for (const saved of [true,false]) test('pack receipt after interrupted commit '+
     assert.equal((await sql('SELECT * FROM collection_receipts')).length,saved?1:0);
 });
 
+// The first purchase has committed, but the client has not applied its result yet.
+function delayPack(t,action,recover=false) {
+    const acquire=env.pool.getConnection.bind(env.pool);
+    t.mock.method(env.pool,'getConnection',async ()=>{
+        const db=await acquire();
+        const commit=db.commit.bind(db);
+        t.mock.method(db,'commit',async ()=>{
+            await commit();
+            await action(db);
+            if (recover) throw Object.assign(new Error('Lost pack acknowledgement'),{code:'ECONNRESET'});
+        },{times:1});
+        return db;
+    },{times:1});
+}
+
+for (const recover of [false,true])
+test('delayed pack retains draw order and refreshes both final stacks and coupons, recovery '+recover,async t=>{
+    let index=0,later;
+    draw=(product,slot)=>slot.reward==='ITEM'
+        ? {item_id:++index%2 ? 'ItemPureSerum' : 'ItemHalzinger'} : fixture.draw(product,slot);
+    delayPack(t,async ()=>{later=await pull(2);},recover);
+    const first=await pull(2);
+    assert.equal(later.coupons,10);
+    assert.equal(first.coupons,10);
+    assert.deepEqual(first.result.slice(0,4).map(r=>[r.item_id,r.amount,r.amount_received,r.quantity]),[
+        ['ItemPureSerum',1,1,1],['ItemHalzinger',1,1,1],['ItemPureSerum',1,1,4],['ItemHalzinger',1,1,4]
+    ]);
+    const saved=await profile();
+    assert.equal(saved.coupons,10);
+    const granted=[...first.result.slice(4),...later.result.slice(4)].map(r=>r.owned_morty.owned_morty_id);
+    assert.equal(new Set(granted).size,14);
+    assert.deepEqual(granted.sort(),saved.owned_morties.map(m=>m.owned_morty_id).sort());
+    assert.deepEqual(await sql("SELECT progress FROM challenge_assignments WHERE template_id='ChallengeSpendPremium40'"),[{progress:30}]);
+    assert.deepEqual(await sql("SELECT COUNT(*) AS total FROM collection_receipts WHERE operation='gacha'"),[{total:2}]);
+});
+
+test('delayed pack reports a consumed last Serum while preserving its grant',async t=>{
+    let used;
+    delayPack(t,async ()=>{
+        const [{owned_morty_id}]=await sql('SELECT owned_morty_id FROM owned_morties ORDER BY id LIMIT 1');
+        await sql('UPDATE owned_morties SET hp=1 WHERE owned_morty_id=?',[owned_morty_id]);
+        used=await post('use-item',{owned_morty_id,item_id:'ItemPureSerum'});
+    });
+    const pack=await pull(1);
+    assert.equal(used.owned_items[0].quantity,0);
+    assert.deepEqual(pack.result[0],{type:'ITEM',item_id:'ItemPureSerum',amount:1,amount_received:1,quantity:0});
+    assert.equal(pack.coupons,35);
+});
+
+for (const reason of ['rotation','ambiguous stock','outage'])
+test('delayed pack keeps committed totals on '+reason,async t=>{
+    let checked=false;
+    delayPack(t,async db=>{
+        await sql('UPDATE users SET coupons=19');
+        await sql('UPDATE owned_items SET quantity=2');
+        if (reason==='rotation') await sql('UPDATE users SET session_id=?',[randomUUID()]);
+        if (reason==='ambiguous stock') await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES (?,'ItemPureSerum',4)",[player_id]);
+        if (reason==='outage') t.mock.method(db,'query',async ()=>{
+            checked=true;
+            throw new Error('Synthetic pack refresh failure');
+        },{times:1});
+    });
+    const response=await pull(1);
+    if (reason==='outage') assert.equal(checked,true);
+    assert.equal(response.coupons,35);
+    assert.equal(response.result[0].quantity,1);
+    assert.deepEqual(await sql('SELECT coupons FROM users'),[{coupons:19}]);
+    assert.deepEqual(await sql('SELECT operation FROM collection_receipts'),[{operation:'gacha'}]);
+});
+
 test('receipt upgrade retains crafting history and a late challenge failure rolls back all pack writes',async ()=>{
     const migrate = async file=>sql(require('node:fs').readFileSync(require.resolve('../migrations/'+file),'utf8'));
     await migrate('023-inventory-receipts.sql');

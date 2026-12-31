@@ -38,7 +38,7 @@ module.exports.rankedPayout = async function rankedPayout(db,user,kind,eventId,p
     }
 };
 
-// The claim has committed. Another action may already have spent part of
+// The claim or pack purchase has committed. Another action may already have spent part of
 // the grant. Sample all displayed totals together without rewriting history.
 async function refreshPayout(pool,user,payload) {
     try {
@@ -74,12 +74,19 @@ async function refreshPayout(pool,user,payload) {
                 return payload;
             result[i]={...reward,quantity};
         }
+        // Coupon packs carry the wallet outside the ordered reward array.
+        if (Object.hasOwn(payload,'coupons')) {
+            if (!Number.isInteger(account.coupons) || account.coupons<0 || account.coupons>2147483647) return payload;
+            return {...payload,coupons:account.coupons,result};
+        }
         return challenge ? {...payload,reward:result[0],challenge_reward:!!account.pending} : {...payload,result};
     } catch (error) {
         console.error('Payout refresh failed',error.code ?? error.name);
         return payload;
     }
 }
+
+module.exports.refreshPayout = refreshPayout;
 
 // Takes ownership of the connection only for a complete payout. A competing
 // retry can pay the same player, so verify this attempt's UUID.

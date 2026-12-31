@@ -60,7 +60,8 @@ function install(app,pool,battles,project,android) {
         for (const product of catalog(android).gacha) {
             handlers.set(product.gacha_id,accountAction(pool,
                 (db,user)=>purchase(db,user,battles,product,draw,project),
-                {...options,collectionOperation:'gacha',progress:()=>({SpendPremium:product.cost})}));
+                {...options,collectionOperation:'gacha',refresh:grant.refreshPayout,
+                    progress:()=>({SpendPremium:product.cost})}));
         }
     }
     app.post('/session/gacha',(req,res)=>(handlers.get(req.body?.gacha_id)??unavailable)(req,res));
