@@ -719,6 +719,23 @@ row exists. A room reassigned to a higher-level dimension cannot admit
 a trainer below its minimum. The error is HTTP 409 with
 `NOT_IN_CORRECT_DIMENSION`.
 
+New purchases check Jerry's saved room again after challenge writes,
+just before the final timestamp check. MariaDB locks an existing room
+row, but the baseline schema permits another connection to insert the
+same room ID in a different world. Before the fix, this returned HTTP
+200 and charged the trainer even though the saved room had become
+ambiguous. A duplicate visible at the final read now gives HTTP 409
+`NOT_IN_CORRECT_DIMENSION` and rolls back the debit, pass and challenges.
+This check cannot prevent room edits after that read.
+
+Run `node --test --test-name-pattern="conflicting seller|first waypoint made ambiguous" test/moving.test.js`.
+The seller regression uses the normal dimension gate and a second
+connection, with another valid room in the same world. The separate
+first-stop fixture checks that a competing lock fails immediately
+and a duplicate destination ID can still commit. It verifies no private
+events or changes to the wallet, passes or challenges on refusal, then
+retries into world 1 and starts combat for one payment.
+
 Retrieving a paid pass still works. Refusal leaves the stored opponent
 and the original payment intact. This does not select a different first
 stop, reroute later jumps or change an encounter already in progress.

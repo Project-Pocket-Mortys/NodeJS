@@ -1963,6 +1963,63 @@ test('first waypoint losing its room before commit rolls back the sale',async t=
     assert.deepEqual(events,[]);
 });
 
+test('a conflicting seller room inserted during pass payment cannot strand a trainer',async t=>{
+    process.env.PM_NODE_DIMENSIONS='quests-v1';
+    t.after(()=>{delete process.env.PM_NODE_DIMENSIONS;});
+    await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('other','1','1')");
+    t.mock.method(require('node:crypto'),'randomUUID',()=>'00000000-0000-4000-8000-000000000005',{times:1});
+    const challenges=require('../lib/challenges');
+    const commit=challenges.commit;
+    t.mock.method(challenges,'commit',async (...args)=>{
+        await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('hunt','4','1')");
+        return commit(...args);
+    },{times:1});
+    const failed=await buy();
+    assert.equal(failed.status,409);
+    assert.equal(failed.body.error.code,'NOT_IN_CORRECT_DIMENSION');
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:1000,coupons:5}]);
+    assert.deepEqual(await sql('SELECT * FROM moving_passes'),[]);
+    assert.deepEqual(await sql('SELECT * FROM challenge_assignments'),[]);
+    assert.deepEqual(events,[]);
+});
+
+test('first waypoint made ambiguous by a concurrent room edit rolls back and retries',async t=>{
+    gatedHunt(t);
+    await sql('UPDATE users SET level=5,xp=1000,xp_lower=1000,xp_upper=1500');
+    await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('two','2','1')");
+    t.mock.method(require('node:crypto'),'randomUUID',()=>'00000000-0000-4000-8000-000000000000',{times:1});
+    const challenges=require('../lib/challenges');
+    const commit=challenges.commit;
+    t.mock.method(challenges,'commit',async (...args)=>{
+        // The saved seller room is locked, but another connection can
+        // insert a conflicting destination ID under READ COMMITTED.
+        const editor=await env.pool.getConnection();
+        try {
+            await editor.beginTransaction();
+            await assert.rejects(editor.query("SELECT id FROM room_ids WHERE room_id='hunt' FOR UPDATE NOWAIT"),
+                {code:'ER_LOCK_WAIT_TIMEOUT'});
+        } finally {
+            await editor.rollback();
+            editor.release();
+        }
+        await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('two','3','1')");
+        return commit(...args);
+    },{times:1});
+    const failed=await buy();
+    assert.equal(failed.status,409);
+    assert.equal(failed.body.error.code,'NOT_IN_CORRECT_DIMENSION');
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:1000,coupons:5}]);
+    assert.deepEqual(await sql('SELECT * FROM moving_passes'),[]);
+    assert.deepEqual(await sql('SELECT * FROM challenge_assignments'),[]);
+    assert.deepEqual(events,[]);
+    assert.equal((await sql("SELECT id FROM room_ids WHERE room_id='two'")).length,2);
+    const retry=await buy();
+    assert.equal(retry.status,200);
+    assert.equal(retry.body.update_data.dimension,1);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
+    assert.equal((await start()).status,200);
+});
+
 test('evolving a Moving Mortys prize keeps the hunt claimed after reconnect and pass retry',async t=>{
     fixed(t);
     const paid=(await buy()).body;

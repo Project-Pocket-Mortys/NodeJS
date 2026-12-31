@@ -134,6 +134,9 @@ async function purchase(db,user,body,busy,actions) {
     // teleport during payment. Existing pass holders may still retry in grace.
     const payload = {coins:user.coins,coupons:user.coupons,shard_id:saved.shard_id};
     const beforeCommit = async ()=>{
+        // Locking the seller row cannot prevent a second room with the same ID.
+        if (!pass && process.env.PM_NODE_DIMENSIONS==='quests-v1' &&
+            await room(db,user,'purchase')!==sellerWorld) fail('NOT_IN_CORRECT_DIMENSION');
         const worlds = checkStart ? await reachableWorlds(db,user) : null;
         const at = await timestamp(db);
         if (at>=(pass?event.event_end:event.grace_start)) fail('EVENT_INACTIVE');
