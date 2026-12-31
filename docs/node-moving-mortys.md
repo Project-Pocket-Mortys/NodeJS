@@ -18,8 +18,61 @@ try Killer Asteroid. Reopening during the read rejects the raid. A forced
 raid insert failure rolls back retirement and leaves the paid pass intact.
 The next raid succeeds with 49 permits remaining. After retreat and reopening,
 the same shard resumes at the saved HP without a second fee. This is HTTP
-and MariaDB coverage with simulated worker loss. Android presentation of
-this interruption still needs a device check.
+and MariaDB coverage with simulated worker loss. The Android check below
+covers maintenance. Postponement remains a server test.
+
+### Android 2.41.0 build 602 on emulator-5620
+
+At ca966cc use the isolated launcher with events, shop preview, hunt text
+preview and Swap Stop enabled. The disposable database allowed the test
+raid seasons described in the raid notes. Restore an existing Easy pass
+with a level-8 Shiny Bacterium at 20/27 HP. Choose a calendar cycle placing
+its shard at (11,59) in Mortyland. The synthetic account used cycle 233.
+Start a fresh Killer Asteroid season with 50 permits. Enter through the
+map from (11,58) with level-6 Fawn. One Mope left Bacterium at 8 HP and
+Fawn at 10/26 HP with 4/8 Mope AP.
+
+Take a single-transaction data dump during the next turn, then stop Unity
+and the worker. Import the snapshot into a fresh isolated launcher,
+preserving positive user IDs, using its new room IDs and resetting the
+trainer to WORLD in world 1. Set maintenance on the paid event before
+login. Preserve the battle timestamp and teleport deadline. This simulates
+a lost worker using a real Android turn. All battle inputs below came from
+Unity. No calendar jump, inactivity override or host battle request was used.
+
+The tracker showed a question mark. At (36,56), Guard Rick offered entry
+for one permit. Immediately before accepting, the old encounter was ACTIVE
+at turn 1, age 110 seconds. POST /session/battle-boss returned 200 and
+the old row changed to ABANDONED at age 119 seconds, before both the
+181-second timeout and the scheduled jump. One raid began with 49 permits
+left. Run was unavailable in Unity. After a one-turn defeat Surgeon Rick
+confirmed healing and the server restored Fawn to 26 HP and 8 Mope AP.
+
+Clear maintenance while in Mortyland. The tracker returned without a
+restart. At the original stop Android entered the same 8/27 HP encounter.
+Mope won. Unity showed a level-5 Bacterium sent to Day Care and a Shiny
+dialogue. The original shard receipt joined to one Shiny Bacterium at
+125 XP with one growth row, outside the active deck. Storage grew from
+17 to 18. The wallet stayed at 32,106 coins and 124 coupons.
+
+Force-stop during the Shiny dialogue and sign back into Multiplayer.
+The tracker stayed hidden. A host read of /session/player-details found
+the receipt's owned ID exactly once, with the same variant, level and XP.
+It reported 49 permits, 32,106 coins and 124 coupons.
+
+| Local PNG | SHA-256 |
+| --- | --- |
+| recovery-hunt-start | `31d5d91174f794f894b3ecf3123eca09961ed908ce9000c763adcbf821439c07` |
+| recovery-hunt-turn | `b14dab9ec2fb93a7e468f26c52087e59cc5f613d251586da83347705115fb4b6` |
+| recovery-hunt-maintenance | `d1cab4ef09fe5b21b4ea03a3c0e38dbd934bd3b425b18aac1c9b9cdbb3cc8011` |
+| recovery-raid-entry | `7b0d5062add3a5051047f9ba55e5f3e7abfcb3b17edbdbb3bf6fd72c7472ec8f` |
+| recovery-raid-active | `2b58cd7181993332848d00a3bb02d28e24650f78360c71f04b5672cc7db330e7` |
+| recovery-raid-healed | `907051aafd4dac1a51967b4ebe85767ae4bb13ed1ce40b10d7ea678ad93210ee` |
+| recovery-hunt-reopened | `fe730cd680b555cb4d3598159220a989756da62dfcbfc3641437a377b476fda4` |
+| recovery-hunt-resumed | `145737e917ce9531a1ce251553828536af60414c5abc017636a50865497ca896` |
+| recovery-hunt-prize | `48b2adca563291f8f123de50453973553b7f488f332521ae86d300fc2f002a83` |
+| recovery-hunt-shiny | `719026040ecf38cbd04d2ac74d248413c4e93a728e01bd25b5259579abde3d36` |
+| recovery-hunt-login | `cf707429d01ddc2c8da7dda9634f37004bd85fc78b18875974e49e9709a14581` |
 
 ## Public calendar during a schedule change
 
