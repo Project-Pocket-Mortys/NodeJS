@@ -175,6 +175,51 @@ The launcher generates manifest 1016 and mpdata 1054 in memory. The Node baselin
 
 The launcher derives the ninth offer from the same SHA-256 checked bytes it serves. The peer trainer receives the exact cost of all nine items. The driver checks HTTP receipts against ItemInfo and reloads the wallet and inventory. A request carries no manifest version, so keep the preview server isolated from clients using other assets. A launch without the preview retains ITEM_NOT_AVAILABLE for Sensational Serum.
 
+### Android shop limit and Big Spender
+
+Use the verified preview above on emulator-5620, Android 2.41.0 build 602.
+Start with Big Spender at 0/3, 33,356 coins, 127 coupons, eight Great
+Serums and zero Sensational Serums. In Salesman Rick's Items menu the
+prices were 500 and 1,000 coins respectively. Only synthetic coins were
+spent. The balances below were checked in the isolated database.
+
+| Action | Coins | Great Serum | Sensational Serum | Big Spender |
+| --- | ---: | ---: | ---: | --- |
+| Buy Great Serum | 32,856 | 9 | 0 | 1/3 |
+| Buy again | 32,356 | 10 | 0 | 2/3 |
+| Tap Buy at capacity | 32,356 | 10 | 0 | 2/3 |
+| Host POST at capacity | 32,356 | 10 | 0 | 2/3 |
+| Buy Sensational Serum | 31,356 | 10 | 1 | 3/3 |
+| Claim 200 Flurbos | 31,556 | 10 | 1 | Claimed |
+
+Unity displayed the bag limit locally. The launcher saw two buy-item
+requests before the separate host request, which returned 409 ITEM_LIMIT.
+The valid third purchase put one badge on Challenges. The green daily row
+offered 200 coins. Claiming cleared the badge and the profile flag.
+
+Run `node --test test/serum-preview.js` from pocket_mortys_nodejs with
+the pinned Git blob available. The HTTP regression races two requests
+at nine Great Serums. It checks one debit, one stock increment and one
+objective increment, then verifies the preview purchase emits one private
+completion alert. A duplicate reward claim returns 409.
+
+After force-stop and login, Your Items displayed 127 Club Rick Credits,
+10/10 Great Serum and 1/10 Sensational Serum. The host profile read
+returned 31,556 coins, 127 coupons and challenge_reward false.
+
+| Local PNG | SHA-256 |
+| --- | --- |
+| shop-board-prices | `a9f291bd3f50b35935286827bc296d82ff19db7c2ca064a4c171480c831a0b83` |
+| shop-board-ten | `034846769d9cd0925ad80778d92c765190514b3ffd7ffe84e8895a9a02c9ebf4` |
+| shop-board-cap | `73705143ddd6fc165e972ac81240076aaeb92f578b0433aed88a6f51fd836b77` |
+| shop-board-complete | `dc57dfb75c16a542bdef0d8860f4e07d9da2cf04ac713beec1c6c45a5e2a7790` |
+| shop-board-badge | `5e84bcf9205effb60bf14dec477de389b625ef826dd3552496572d4e3745013e` |
+| shop-board-ready | `b431682a96c2940971da670cbf3dae5d7fa53f49d91b7b70d9ced6c74bd71d89` |
+| board-shop-reward | `7e312f2152efb362f57dde0f14c4be2c29013dd799283e7a76f922086a604fc7` |
+| shop-board-clear | `977a73155b3023f34b278c9dfbb32cd06c6e7f7ed49866db76aa7f280d0d4a57` |
+| shop-board-credits | `8cef3ef88a83e473eac6229362ad1fad323886cfdff5b270ab0358e259558bf9` |
+| shop-board-stock | `f3c3de39a13f9c334fec813d6d4e6ff6d6ae0d2cb6638f5c760cd439a5f4bfec` |
+
 ### Android 2.41.0 Unity transaction on December 30, 2026
 
 On emulator-5620, build 602 fetched the preview manifest and entered
