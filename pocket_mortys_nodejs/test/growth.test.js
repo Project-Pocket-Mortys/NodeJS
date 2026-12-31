@@ -1506,6 +1506,25 @@ async function seedFixture(t) {
     return {...f,use,stock,item_id};
 }
 
+test('occupied inventory requires explicit seed fixtures and keeps battle guards',async t=>{
+    const f=await seedFixture(t);
+    const runtime=require('../lib/runtime');
+    const item_id='ItemMegaSeedSpeed';
+    await query("UPDATE users SET state='OCCUPIED'");
+    await query("INSERT INTO owned_items(player_id,item_id,quantity) SELECT player_id,?,1 FROM users",[item_id]);
+    assert.equal((await f.use({item_id})).status,400);
+    runtime.statSeedFixture=true;
+    t.after(()=>{delete runtime.statSeedFixture;});
+    const [{player_id}]=await query('SELECT player_id FROM users');
+    env.battles.set('active',{player_id,state:'ACTIVE'});
+    assert.equal((await f.use()).status,409);
+    assert.equal((await f.use({item_id})).status,409);
+    env.battles.clear();
+    assert.equal((await f.use({item_id})).status,200);
+    assert.equal((await f.use()).status,200);
+    assert.equal(await f.stock(),0);
+});
+
 test('level seed rehearsal spends the last seed once, preserves AP and offers a new attack',async t=>{
     const f=await seedFixture(t);
     const slot={attack_id:'AttackOutburst',pp:0,pp_stat:12,position:2};

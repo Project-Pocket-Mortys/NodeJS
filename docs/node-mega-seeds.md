@@ -49,7 +49,7 @@ maximum level and concurrent last-item use in one transaction per request.
 The Fight Pit restart test checks five earned Level Up seeds and the starter
 after rejection. The raid test crafts to make room, claims rewards, tries all
 four seeds on the awarded Morty and logs back in to compare stock and state.
-These exercise the isolated Node server. Unity presentation remains unverified.
+These exercise the isolated Node server. See the interactive checks below.
 
 ## Level Up seed rehearsal
 
@@ -62,15 +62,15 @@ node tools/android-server.js --check --events --level-seed-fixture
 node tools/android-server.js --check --events --level-seed-fixture --emulator ../../pocket-mortys-php-server/.research/emulator/sdk/platform-tools/adb.exe emulator-5616
 ```
 
-The launcher requires both --check and --events for this fixture. Ordinary
-startup and interactive servers keep the HTTP 400 response. The effect uses
+The fixture requires --events with --check or --route-app. Without
+the seed flag the server keeps the HTTP 400 response. The effect uses
 the campaign behavior above as a candidate multiplayer rule. Android confirms
 the item category and indicates a one-level gain. Original multiplayer XP,
 challenge credit and failure behavior remain unresolved.
 
 The synthetic trainer sends POST /session/use-item with session_id,
 owned_morty_id and item_id ItemMegaSeedLevelUp. Only a verified growth row
-in WORLD outside battle is eligible. An active trade reservation, Fight Pit
+in WORLD or OCCUPIED outside battle is eligible. An active trade reservation, Fight Pit
 assignment, invalid AP, missing stock or level 100 rejects without spending
 a seed. The fixture returns 409 FAILED at the cap. Android also has text for
 a successful transport response with is_success false.
@@ -89,14 +89,13 @@ A fresh login recovers four seeds and the level-6 starter. Reload before
 retrying a lost response. Two legitimate requests with sufficient stock
 are indistinguishable from a retry because the client sends no request ID.
 The Android shell scenario spends a Fight Pit reward on the evolved lead,
-reconnects and continues into a bot fight. Unity item UI and attack prompts
-still need verification. The three permanent stat seeds have a separate check below.
+reconnects and continues into a bot fight. Attack prompts still need verification. The three permanent stat seeds have a separate check below.
 
 ## Raid stat seed rehearsal
 
 The isolated server can test the campaign bonuses against synthetic
 Killer Asteroid reward stacks. Ordinary servers and interactive launchers
-continue to reject all four seeds. No multiplayer gain or stacking cap has
+without explicit fixture flags continue to reject all four seeds. No multiplayer gain or stacking cap has
 been recovered.
 
 From pocket_mortys_nodejs use an interpreter with UnityPy 1.25.0, or the
@@ -138,8 +137,7 @@ world use returns the gain in effect_value, the updated member, the absolute
 stack and no attack prompts. It credits item use only. The transaction rolls
 back on a failed bonus write. Tests cover two concurrent Attack uses, a
 last-Speed-seed race, a trade reservation, a transfer, invalid growth data,
-migration replay and a subsequent level increase. Unity presentation and
-multiplayer policy approval remain open.
+migration replay and a subsequent level increase. Multiplayer policy approval remains open.
 
 ## Older growth tables
 
@@ -170,3 +168,42 @@ level-25 storage member, empty stacks and pending first place. The normal
 claim sequence then verifies the full tier. The subsequent evolution
 check uses a seed earned from that payout. This scenario uses test stock
 only and does not change the ordinary server's item policy.
+
+## Interactive Android inventory
+
+On Android 2.41.0 (602), emulator-5620, open MortyPad, Items and select
+a seed, then Use, the target and Use Item. The server sees OCCUPIED.
+An Attack seed without the flag returned HTTP 400 and left all three
+in stock. To enable both previews on an isolated campaign profile run
+
+```sh
+node tools/android-server.js --route-app --events --stat-seed-fixture --level-seed-fixture --potion-fixture --emulator "$adb" emulator-5620
+```
+
+Use a verified growth row with seed bonuses available. This run used the
+second party member, MortyDefault with 16 in each IV and EVs of 138 HP,
+136 Attack, 136 Defence and 140 Speed. The following are database observations after each HTTP 200. Each stat seed
+went from three to two and the level seed from ten to nine.
+
+| Step | Level | XP | HP | Attack | Defence | Speed |
+| --- | ---: | ---: | --- | ---: | ---: | ---: |
+| Start | 14 | 2744 | 36/41 | 22 | 22 | 21 |
+| Attack | 14 | 2744 | 36/41 | 32 | 22 | 21 |
+| Defence | 14 | 2744 | 36/41 | 32 | 32 | 21 |
+| Speed | 14 | 2744 | 36/41 | 32 | 32 | 26 |
+| Level Up | 15 | 3375 | 38/43 | 33 | 33 | 27 |
+
+Unity confirmed each use. The success message still showed the previous
+level and HP. Reopening the target list showed level 15 and 38/43.
+The stored bonuses remained 10, 10 and 5. No attack prompt was exercised.
+This verifies the preview rules against Android, without establishing
+the original multiplayer gains.
+
+Local PNG evidence (SHA-256)
+
+* seed-disabled `a7d8555f5861ca267087798491e82d785ff3be563e139ba853eff600c4409a48`
+* seed-atk `0025514c9c949d6e93e164cc65647ed853bbb628b4ab281e3e09abe7fea895b7`
+* seed-def `284c81cf89516c5311d2a5c8ea5d176712ff984e0997b25413f6ee9199b1a46b`
+* seed-spd `17f15e272a5dd6e0305204badf599523eacf09cd13047190a4a00744dfb9d45d`
+* seed-lvl `aa539134a9aeb3f37bb9ec5127bdde1e8c9828f61c5f5629815fc4bd52fab77d`
+* seed-after `b08f7d186d492cce79b6959f22d3dcd6af734d8865f946c25f20c49b5946b437`

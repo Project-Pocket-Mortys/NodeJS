@@ -70,7 +70,7 @@ function subscribe(pool,user,send) {
 
 function install(app,pool,battles) {
     const activate = accountAction(pool,async (db,user)=>{
-        if (user.state!=='WORLD' || inBattle(battles,user.player_id)) throw new Rejection(409,'UNKNOWN');
+        if (!['WORLD','OCCUPIED'].includes(user.state) || inBattle(battles,user.player_id)) throw new Rejection(409,'UNKNOWN');
         await checkEventParty(db,user.player_id,'UNKNOWN');
         if (await deadline(db,user.id)) throw new Rejection(409,'ALREADY_ACTIVE_SHINY_POTION');
         const [rows] = await db.execute('SELECT id,player_id,item_id,quantity FROM owned_items '+

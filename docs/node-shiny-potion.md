@@ -2,7 +2,7 @@
 
 The shop sells ItemShinyPotion for five coupons. The new activation handler stays in maintenance by default. With `PM_NODE_GROWTH=campaign-v1` and `PM_NODE_SHINY_POTION=fixtures-v1`, test accounts can use a potion on deliberately marked wild spawns. Apply migration 014 after migrations 001 through 013. It adds one expiry per account and leaves existing accounts unchanged.
 
-The generator keeps the 1 in 5,000 base Shiny roll. Only the disposable event check and targeted tests inject a fixture that marks the first Normal spawn when the room has no eligible spawn. The flag is assigned at creation, before join, room details and room events. The fixture does not change ordinary rooms. The original boost probability is unknown. Keep the fixture switch off for ordinary gameplay until a replacement rate is selected.
+The generator keeps the 1 in 5,000 base Shiny roll. Only the disposable event check, explicit interactive potion fixture and targeted tests inject a fixture that marks the first Normal spawn when the room has no eligible spawn. The flag is assigned at creation, before join, room details and room events. The fixture does not change ordinary rooms. The original boost probability is unknown. Keep the fixture switch off for ordinary gameplay until a replacement rate is selected.
 
 ## Contract and evidence
 
@@ -22,7 +22,7 @@ node --test --test-name-pattern="Shiny Potion" test/challenges.test.js test/wild
 node tools/android-server.js --check --events --shop-preview --trading
 ```
 
-The second command buys and activates one potion using raid coupons and selects an eligible spawn from the join response. It checks that the shared Normal variant, eligibility, UTC deadline and private Shiny opponent survive a fresh login. The two-account test also checks that the next trainer without a potion fights the same spawn as Normal. The interactive launcher leaves fixture activation disabled. Neither command verifies Unity UI.
+The second command buys and activates one potion using raid coupons and selects an eligible spawn from the join response. It checks that the shared Normal variant, eligibility, UTC deadline and private Shiny opponent survive a fresh login. The two-account test also checks that the next trainer without a potion fights the same spawn as Normal. The interactive launcher requires --events and --potion-fixture to enable activation. Neither command verifies Unity UI.
 
 
 ## Private expiry notification
@@ -49,3 +49,27 @@ the private expiry event and stages a successful capture roll. The turn
 and profile must retain the original Shiny opponent, spend one chip and
 grant one Morty. Retrying the old move must fail. This verifies the Node
 battle snapshot policy independently of the Android rendering code.
+
+## Interactive Android inventory
+
+Use the [Android inventory launch command](node-mega-seeds.md#interactive-android-inventory)
+with two ItemShinyPotion in the isolated account. The seed switches are
+optional. Open Items and use one potion. On emulator-5620, Android 2.41.0
+(602) sent use-shiny-potion before leaving OCCUPIED. The server returned
+200, deducted one potion and set a two-hour UTC expiry. Unity returned
+to the world, showed the tutorial and displayed 1h 59m. Selecting Use
+again showed the already-active warning with one potion remaining.
+No second activation request appeared in the route log. The HTTP race
+test independently verifies server rejection of overlapping activations.
+
+To check the private expiry path, return to the world and set only the
+disposable trainer's shiny_potions.expires_at to UTC_TIMESTAMP(6) minus
+one second. The icon and timer disappeared within six seconds while
+the displayed time had still been 1h 58m. No reconnect was needed.
+This checks the UI response to early expiry, not natural elapsed time.
+
+Local PNG evidence (SHA-256)
+
+* potion-active `7b5eabc37c84c9b3cc7ebbba7232ab987b661d4893b4377a42e32fcb1a0d1388`
+* potion-second `997896b7fe73dc2de4b187a5cc3f15eae4ff0c9e6003692c0aea95078bf1459e`
+* potion-expired `6ca74c81c7a0ce2df32a9b6fb4275f29fa8b77ba5690cc3354ff64e1d3b40a2e`

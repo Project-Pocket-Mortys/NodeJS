@@ -81,9 +81,11 @@ test('Shiny Potion promotes only eligible wild snapshots and capture keeps the v
     assert.equal((await post('/session/buy-item',{item_id:'ItemShinyPotion'})).status,200);
     assert.equal((await use()).status,409);
     assert.equal((await f.move({type:'RUN'})).status,200);
+    await query("UPDATE users SET state='OCCUPIED' WHERE session_id=?",[session]);
     const attempts = await Promise.all([use(),use()]);
     assert.deepEqual(attempts.map(r=>r.status).sort(),[200,409]);
     assert.equal(attempts.find(r=>r.status===409).body.error.code,'ALREADY_ACTIVE_SHINY_POTION');
+    await query("UPDATE users SET state='WORLD' WHERE session_id=?",[session]);
     const activation = attempts.find(r=>r.status===200).body;
     const [{seconds}] = await query('SELECT TIMESTAMPDIFF(SECOND,UTC_TIMESTAMP(6),expires_at) AS seconds FROM shiny_potions');
     assert.ok(seconds>=7190 && seconds<=7200);

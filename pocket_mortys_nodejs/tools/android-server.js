@@ -445,14 +445,19 @@ async function main() {
     }
     if (checkOnly && events) {
         runtime.huntStartFixture = true;
+    }
+    if (process.argv.includes('--potion-fixture')) {
+        assert.ok(routeApp && events,'Use --potion-fixture with --route-app --events');
+    }
+    if (events && (checkOnly || process.argv.includes('--potion-fixture'))) {
         runtime.potionFixture = true;
     }
     if (process.argv.includes('--stat-seed-fixture')) {
-        assert.ok(checkOnly && events,'Use --stat-seed-fixture only with --check --events');
+        assert.ok((checkOnly || routeApp) && events,'Use --stat-seed-fixture with --events and --check or --route-app');
         runtime.statSeedFixture = true;
     }
     if (process.argv.includes('--level-seed-fixture')) {
-        assert.ok(checkOnly && events,'Use --level-seed-fixture only with --check --events');
+        assert.ok((checkOnly || routeApp) && events,'Use --level-seed-fixture with --events and --check or --route-app');
         runtime.levelSeedFixture = true;
     }
     if (process.argv.includes('--gacha-fixture')) {
@@ -487,7 +492,7 @@ async function main() {
     }
     Object.assign(process.env,{PM_NODE_TRADING:trading?'exchange-v1':'',PM_NODE_GROWTH:'campaign-v1',PM_NODE_CHALLENGES:'rotate-v1',
         PM_NODE_BOTS:olderBot?'':'campaign-v1',PM_NODE_ARENA:'encounter-v1',PM_NODE_RAID:'asteroid-v1',
-        PM_NODE_STORAGE_TUTORIAL:storageFixture?'peer-fixture':'',PM_NODE_SHINY_POTION:events && checkOnly?'fixtures-v1':'',
+        PM_NODE_STORAGE_TUTORIAL:storageFixture?'peer-fixture':'',PM_NODE_SHINY_POTION:runtime.potionFixture?'fixtures-v1':'',
         PM_NODE_MOVING:'hunt-v1',PM_NODE_DIMENSIONS:'quests-v1',JWT_SECRET:randomUUID()});
     if (defaultCapture) {
         for (const key of ['GROWTH','CHALLENGES','BOTS','ARENA','RAID','MOVING','DIMENSIONS']) process.env['PM_NODE_'+key] = '';

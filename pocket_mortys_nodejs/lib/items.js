@@ -122,7 +122,7 @@ async function apply(db,row,item,target) {
 function installItems(app,pool,battles,project,trading) {
     const use = accountAction(pool,async (db,user,{item_id,owned_morty_id}) => {
         // Unity 2.41.0 opens the inventory in OCCUPIED, including after a retreat.
-        const menu = user.state === 'OCCUPIED' && supported.has(item_id);
+        const menu = user.state === 'OCCUPIED' && (supported.has(item_id) || previewSeed(item_id));
         requireEffect((user.state === 'WORLD' || menu) && !inBattle(battles,user.player_id));
         await checkEventParty(db,user.player_id);
         const [rows] = await db.execute('SELECT * FROM owned_morties WHERE owned_morty_id=? LIMIT 2 FOR UPDATE',
