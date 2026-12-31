@@ -225,6 +225,8 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
                     owned_morties:enemies,active_owned_morty:enemy.owned_morty_id,streak:0,shiny_if_potion:!!spawn.shiny_if_potion,
                     _meta:{isPlayerInDB:false,isControlledByAI:true,isRaidBoss:!!raidRequest}}};
         },async (_,db)=>{
+            // A concurrent room insert can make the saved ID ambiguous after admission.
+            if (hunt && process.env.PM_NODE_DIMENSIONS==='quests-v1') await admission.checkRoom();
             // Cleanup and challenge writes may outlast the entry window. Grace
             // allows existing battles to continue, never a new paid admission.
             if (pit || raidRequest || hunt) {

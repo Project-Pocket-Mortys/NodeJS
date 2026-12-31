@@ -736,6 +736,18 @@ and a duplicate destination ID can still commit. It verifies no private
 events or changes to the wallet, passes or challenges on refusal, then
 retries into world 1 and starts combat for one payment.
 
+The battle route repeats its room check after encounter and challenge
+writes, before checking the teleport deadline. Run
+`node --test --test-name-pattern="room conflict during hunt" test/moving.test.js`.
+A second connection inserts a conflicting room ID after first admission.
+Both a fresh pass and a retry after attacking and running previously
+returned HTTP 200. Both now return HTTP 409 `NOT_IN_CORRECT_DIMENSION`
+without publishing a battle start or retaining a new encounter, match
+or opponent. Removing the conflict allows the original pass to start
+combat, with prior damage intact and no additional charge. These are
+isolated HTTP and MariaDB checks, with the conflict injected before
+commit. They do not cover room edits after the final check.
+
 Retrieving a paid pass still works. Refusal leaves the stored opponent
 and the original payment intact. This does not select a different first
 stop, reroute later jumps or change an encounter already in progress.

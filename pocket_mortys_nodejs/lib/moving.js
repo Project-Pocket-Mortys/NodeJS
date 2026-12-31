@@ -172,7 +172,10 @@ async function admit(db,user,body,team) {
     if (!pass || pass.reward_json) fail('EVENT_INACTIVE');
     if (user.state!=='WORLD') fail('PLAYER_ALREADY_IN_EVENT');
     const update = list.update_data;
-    if (await room(db,user,'battle')!==update.dimension) fail('NOT_IN_CORRECT_DIMENSION');
+    const checkRoom = async ()=>{
+        if (await room(db,user,'battle')!==update.dimension) fail('NOT_IN_CORRECT_DIMENSION');
+    };
+    await checkRoom();
     const [prior] = await db.execute("SELECT m.*,e.event_end,w.turn_number,UNIX_TIMESTAMP(w.updated_at) AS updated "+
         "FROM moving_matches m JOIN moving_events e ON e.event_id=m.event_id "+
         "JOIN wild_encounters w ON w.battle_id=m.battle_id WHERE m.user_id=? AND w.outcome='ACTIVE'",[user.id]);
@@ -195,7 +198,7 @@ async function admit(db,user,body,team) {
             pass.remaining_hp>0 && pass.remaining_hp<=enemy.hp_stat);
         enemy.hp = pass.remaining_hp;
     }
-    return {enemy,update,userId:user.id,closes:update.timestamp*1000,kickout:update.timestamp*1000,response:{success:true}};
+    return {enemy,update,checkRoom,userId:user.id,closes:update.timestamp*1000,kickout:update.timestamp*1000,response:{success:true}};
 }
 function currentStop(battle,event,update) {
     return event?.event_id===battle.huntEvent && !event.maintenance && update?.shard_id===battle.bot_id &&

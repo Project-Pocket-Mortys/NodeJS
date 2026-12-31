@@ -817,6 +817,47 @@ test('a new pass crossing grace during challenge accounting leaves no charge or 
     assert.equal((await buy()).status,200);
 });
 
+for (const retry of [false,true]) test('room conflict during hunt admission preserves '+(retry?'damaged opponent':'unused pass'),async t=>{
+    process.env.PM_NODE_DIMENSIONS='quests-v1';
+    t.after(()=>{delete process.env.PM_NODE_DIMENSIONS;});
+    fixed(t);
+    t.mock.method(require('node:crypto'),'randomUUID',()=>'00000000-0000-4000-8000-000000000005',{times:1});
+    const paid=await buy();
+    assert.equal(paid.status,200);
+    if (retry) {
+        assert.equal((await start()).status,200);
+        assert.equal((await ready()).status,200);
+        assert.equal((await move()).status,200);
+        assert.equal((await move('RUN')).status,200);
+    }
+    const [pass]=await sql('SELECT * FROM moving_passes');
+    if (retry) assert.ok(pass.remaining_hp>0 && pass.remaining_hp<pass.enemy_json.hp_stat);
+    else assert.equal(pass.enemy_json,null);
+    const matches=await sql('SELECT battle_id FROM moving_matches');
+    const encounters=await sql('SELECT battle_id,outcome FROM wild_encounters');
+    events.length=0;
+    const challenges=require('../lib/challenges');
+    const commit=challenges.commit;
+    t.mock.method(challenges,'commit',async (...args)=>{
+        await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('hunt','4','1')");
+        return commit(...args);
+    },{times:1});
+    const denied=await start();
+    assert.equal(denied.status,409);
+    assert.equal(denied.body.error.code,'NOT_IN_CORRECT_DIMENSION');
+    assert.deepEqual(await sql('SELECT * FROM moving_passes'),[pass]);
+    assert.deepEqual(await sql('SELECT battle_id FROM moving_matches'),matches);
+    assert.deepEqual(await sql('SELECT battle_id,outcome FROM wild_encounters'),encounters);
+    assert.equal(env.battles.size,0);
+    assert.equal(last('battle:start'),undefined);
+    await sql("DELETE FROM room_ids WHERE world_id='4'");
+    assert.equal((await buy()).body.shard_id,paid.body.shard_id);
+    assert.equal((await start()).status,200);
+    const [enemy]=last('battle:start').opponent.owned_morties;
+    if (retry) assert.equal(enemy.hp,pass.remaining_hp);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
+});
+
 test('a hunt crossing teleport during admission keeps the paid pass for a retry',async t=>{
     const {update_data} = (await buy()).body;
     await world(update_data.dimension);
