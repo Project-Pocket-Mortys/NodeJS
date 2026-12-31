@@ -403,6 +403,42 @@ async function installPickupReceipts(t) {
     await pool.query(schema);
 }
 
+for (const mode of ['baseline','recovery','rotation','outage'])
+test('delayed pickup keeps crate grants and reconciles shop changes on '+mode,async t=>{
+    if (mode==='recovery') await installPickupReceipts(t);
+    const f=await pickupFixture();
+    f.roomItems[0].contents.push({type:'ITEM',item_id:'ItemSerum',amount:1});
+    let purchase,failedRead=false;
+    const acquire=pool.getConnection.bind(pool);
+    t.mock.method(pool,'getConnection',async ()=>{
+        const db=await acquire();
+        const commit=db.commit.bind(db);
+        t.mock.method(db,'commit',async ()=>{
+            await commit();
+            purchase=await post('ItemSerum');
+            if (mode==='rotation') await pool.query("UPDATE users SET session_id='replacement' WHERE player_id='p'");
+            if (mode==='outage') t.mock.method(db,'query',async ()=>{
+                failedRead=true;
+                throw new Error('Synthetic pickup refresh failure');
+            },{times:1});
+            if (mode==='recovery') throw Object.assign(Error('Lost pickup acknowledgement'),{code:'ECONNRESET'});
+        },{times:1});
+        return db;
+    },{times:1});
+    const reply=await f.collect();
+    assert.equal(purchase.status,200);
+    const fresh=mode==='baseline' || mode==='recovery';
+    assert.deepEqual(reply,{status:200,body:{pickup_id:f.pickup_id,contents:[
+        {type:'COIN',amount:125,amount_received:125,quantity:fresh?875:1125},
+        {type:'ITEM',item_id:'ItemSerum',amount:1,amount_received:1,quantity:1},
+        {type:'ITEM',item_id:'ItemSerum',amount:1,amount_received:1,quantity:fresh?3:2}
+    ]}});
+    if (mode==='outage') assert.equal(failedRead,true);
+    assert.equal((await f.collect(mode==='rotation'?'replacement':'s')).status,409);
+    assert.deepEqual(await state(),{coins:875,coupons:5,morty_slots:350,stock:[{item_id:'ItemSerum',quantity:3}]});
+    assert.deepEqual(f.events,[['room:pickup-removed',{pickup_id:f.pickup_id}],['room:pickup-added',f.roomItems[0]]]);
+});
+
 for (const mode of ['committed','rollback','outage']) test('pickup commit recovery '+mode,async t=>{
     await installPickupReceipts(t);
     const f=await pickupFixture();

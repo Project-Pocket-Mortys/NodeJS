@@ -202,7 +202,21 @@ In a single Node worker the pickup reservation covers connection acquisition thr
 
 Android 2.41.0 ARM64 evidence uses REA 6.8.0 and Ghidra on the [same binary as the room encounter checks](node-wild.md#generated-room-encounters-and-android-spawn-events). NetworkRoomAPI.PickupAddedHandler at RVA 0x17b1cf0 passes the decoded payload directly to AddPickupFromDict. PickupRemovedHandler at 0x17b1d78 reads RoomPickupRemovedResponse.pickup_id at offset 0x10. The RequestPickupCollect callback at 0x17b3f94 uses RoomPickupCollectResponse.contents at 0x18 to construct MPRewardData. BotAddedHandler and BotStateChangedHandler at 0x17b16e0 and 0x17b18e0 pass the decoded dictionary to UpdateBotFromDict at 0x17ae448, which reads bot_id directly.
 
-The Android launcher check moves a host UDP peer to a generated pickup, collects it and compares the receipt with the next profile read. The other stream observes the replacement, which must match a fresh join. It also checks BATTLE and WORLD state notifications for each generated bot. The Android client UI is still unverified.
+The Android launcher check moves a host UDP peer to a generated pickup, collects it and compares the receipt with the next profile read. The other stream observes the replacement, which must match a fresh join. It also checks BATTLE and WORLD state notifications for each generated bot. The bot UI remains outside this pickup check.
+
+### Delayed collection replies
+
+After notifying the room, the server reads current balances and stack quantities for the same player and session. Only the last total for each resource changes. The earned amounts and order stay intact. If the session changes or the read fails, the committed receipt remains the response. A later write can still race network delivery.
+
+Run `node --test --test-name-pattern="delayed pickup" test/shop.test.js` from the server directory. An injected purchase spends 250 coins on Serum after a crate grants 125 coins and two Serum. The reply now reports 875 coins and Serum totals [1, 3] instead of 1125 and [1, 2]. Tests cover the baseline schema, lost commit acknowledgement with migration 024, changed session and read failure.
+
+Separately, Android 2.41.0 on the isolated emulator collected a Bacteria Cell at Mortyland (42, 64) from (43, 64). Pressing A again opened the replacement crate. MariaDB recorded 32,000 ? 32,106 coins, 124 coupons unchanged, one new Paralysis Cure and unchanged stacks of ten Halzingers and ten Morty Manipulator Chips. Unity displayed the full chip warning. A Battery appeared in room details at (2, 79). Replaying the crate ID over HTTP returned 409 PICKUP_ALREADY_COLLECTED with two receipts total and no further changes. This run used generated loot without an injected delay.
+
+Local PNG SHA-256 fingerprints for the isolated run
+
+- Bacteria Cell reward `c182cd2b7e2d9c0a248e6355beaf822562305e128c2d90fe0468cf5ac4be0aa6`
+- Replacement crate `24db8919c1ae633e77de154a974c2766b88a7eef039c5922f2548fcd9260d6ab`
+- Full stack warning `bb228905bec64dcdc61181b9d62392943a215112435c1efea1e235bdf16f91e7`
 
 ## Shop and Moving Mortys wallet checks
 

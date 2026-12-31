@@ -2255,7 +2255,7 @@ function randomPickupContents(exclude = []) {
     return items;
 }
 
-const {grantPickup} = require('./lib/grant');
+const {grantPickup,refreshPayout} = require('./lib/grant');
 const pickupReceipt = require('./lib/pickup-receipt');
 
 app.post('/session/collect-pickup', async (req, res) => {
@@ -2332,6 +2332,7 @@ app.post('/session/collect-pickup', async (req, res) => {
         const contents = collectedPickup.contents || [];
         let results = [];
         let previouslyCollected = false;
+        let collector;
 
         const MAX_RETRIES = 3;
         let attempt      = 0;
@@ -2345,6 +2346,7 @@ app.post('/session/collect-pickup', async (req, res) => {
                     throw new Rejection(401, 'NOT_AUTHENTICATED');
                 }
 
+                collector = owner;
                 const claim = await pickupReceipt.reserve(connection, owner, roomId, pickupId);
                 if (claim?.collected) {
                     await connection.rollback();
@@ -2447,7 +2449,9 @@ app.post('/session/collect-pickup', async (req, res) => {
         await broadcastRoomSSE(roomId, "room:pickup-added", newPickupPayload);
 
         if (previouslyCollected) return res.status(409).json({error:{code:'PICKUP_ALREADY_COLLECTED'}});
-        return res.json({ pickup_id: pickupId, contents: results });
+        // A shop debit or item use may have committed while the room was notified.
+        const {result} = await refreshPayout(connection ?? pool, collector, {result:results});
+        return res.json({ pickup_id: pickupId, contents: result });
 
     } catch (err) {
         try { await connection?.rollback(); } catch { connection.destroy(); }
