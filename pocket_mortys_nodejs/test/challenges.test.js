@@ -85,6 +85,41 @@ test('shop completion alerts once and simultaneous claims pay only the owner onc
     assert.equal((await post('player-details')).body.challenge_reward,false);
 });
 
+test('mixed Android challenge claims retain board IDs and clear the pending flag on the last payout',async ()=>{
+    await sql("UPDATE users SET coins=32106,coupons=124 WHERE player_id='p'");
+    await sql("INSERT INTO owned_items(player_id,item_id,quantity) VALUES ('p','ItemSerum',1)");
+    await seed('ChallengeItemPurchaseNumber',0);
+    await seed('ChallengePvPComplete',0);
+    await seed('ChallengeFightPitWin',1,'weekly');
+    await seed('ChallengePvWMWin40',6,'weekly');
+    await seed('ChallengeItemUseNumber40',34,'weekly');
+    const claims=[
+        [await seed('ChallengeSpendPremium',15,'weekly'),'COUPON',3,127,[32106,127,1]],
+        [await seed('ChallengePvWMCatch',5),'COIN',750,32856,[32856,127,1]],
+        [await seed('ChallengeItemUseNumber3',3),'ITEM',1,2,[32856,127,2]],
+        [await seed('ChallengeEvolveMorty',1),'COIN',500,33356,[33356,127,2]]
+    ];
+    const board=async ()=>(await list()).body.sort((a,b)=>a.challenge_id.localeCompare(b.challenge_id));
+    const expected=await board();
+    assert.equal(expected.length,9);
+    for (const [index,[id,type,amount,quantity,balances]] of claims.entries()) {
+        const row=expected.find(c=>c.challenge_id===id);
+        const pending=index<claims.length-1;
+        const response=await claim(id);
+        assert.equal(response.status,200);
+        const {reward,challenge,challenge_reward}=response.body;
+        assert.deepEqual([reward.type,reward.amount,reward.amount_received,reward.quantity],[type,amount,amount,quantity]);
+        row.cooldown_expires=Date.parse(row.end_time+'Z')/1000;
+        assert.deepEqual(challenge,row);
+        assert.equal(challenge_reward,pending);
+        assert.equal((await claim(id)).status,409);
+        assert.deepEqual(await board(),expected);
+        const profile=(await post('player-details')).body;
+        assert.equal(profile.challenge_reward,pending);
+        assert.deepEqual([profile.coins,profile.coupons,profile.owned_items.find(r=>r.item_id==='ItemSerum').quantity],balances);
+    }
+});
+
 test('one storage upgrade completes weekly coupon spending without buying an item',async ()=>{
     const weekly = await seed('ChallengeSpendPremium',10,'weekly');
     const daily = await seed('ChallengeItemPurchaseNumber',2);

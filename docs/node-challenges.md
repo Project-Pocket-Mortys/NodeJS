@@ -229,3 +229,64 @@ Local PNGs, SHA-256. Raw captures are excluded from Git.
 | Claim | `5820f087d9b20345ee396a4727f153c530de39c2b34d27d0651081ff73220a31` |
 | Weekly after | `129a79706f79f0a58bb12cab27af3280545f4e75d3f7b9f250ac0417421075e3` |
 | Daily after | `68bc4b07c5f9de7b2be464954f72f7a4dac32d01ef37e6e3b664810e3abc74e7` |
+
+## Mixed daily and weekly claims in Android 2.41.0 (602)
+
+On emulator-5620 open MortyPad and select Challenges. The restored trainer
+had five daily and four weekly assignments. Select each green row, press
+Claim, then Continue. Scroll back to the daily rows after each claim.
+Unity displayed the amounts in the reward column. The other columns come
+from host reads of /session/player-details between claims and MariaDB.
+
+| Selection | Reward | Coins | Coupons | Serum | challenge_reward |
+| --- | --- | ---: | ---: | ---: | --- |
+| Before | | 32,106 | 124 | 1 | true |
+| Weekly Loyal Club Rick Customer | 3 Credits | 32,106 | 127 | 1 | true |
+| Daily Morty Catcher | 750 Flurbos | 32,856 | 127 | 1 | true |
+| Daily Connoisseur | 1 Serum | 32,856 | 127 | 2 | true |
+| Daily Advance your Mortys | 500 Flurbos | 33,356 | 127 | 2 | false |
+
+All four claim requests returned 200. After cold login all four claim
+timestamps were present, the final balances persisted and the red badge
+was absent. Run `node --test --test-name-pattern="mixed Android challenge" test/challenges.test.js`
+from pocket_mortys_nodejs. This separate HTTP test seeds the nine rows,
+checks the grant amount and resulting quantity, retries every claim (409)
+and checks all assignments and cooldowns after each retry.
+
+### Why the red badge can exceed the number of payouts
+
+The watch initially showed six with four claimable assignments. Android
+counts unseen challenges too. On ARM64, MPPauseState.ChallengesRetrieved
+(0x15d04ec) passes the list to MPPauseUI.UpdateChallengePips (0x15d0570).
+It skips cooling rows, looks up MPChallengeData.id (0x10) in the local
+seenChallenges dictionary (0xc8) and counts a row if unseen or claimable.
+The local dictionary was not extracted. The two extra IDs are unknown.
+Keep the profile flag Boolean and preserve assignment IDs across list reads.
+
+Reproduce with REA 6.8.0 and Ghidra in default WSL at the PHP research
+checkout. Set POCKET_WINDOWS_PYTHON to the installed executable's WSL path.
+
+~~~bash
+set -eu
+out=.research/claim-pip-$(date -u +%Y%m%dT%H%M%SZ)
+mkdir "$out"
+echo "$out"
+bash tools/research/rea.sh --version
+bash tools/research/rea.sh inspect-artifact .research/android/split_config.arm64_v8a/lib/arm64-v8a/libil2cpp.so --format json > "$out/artifact.json"
+methods='MPPauseState\$\$ChallengesRetrieved|MPPauseUI\$\$UpdateChallengePips|MPChallengeData\$\$(SetFromDict|get_IsComplete|get_isComplete)'
+bash tools/research/ghidra-targeted.sh "$(realpath "$out")/ghidra.json" "$methods" > "$out/run.log" 2>&1
+"$POCKET_WINDOWS_PYTHON" -X utf8 -B tools/research/trade-cancellation-bounded.py "$out" "$methods"
+~~~
+
+| Local PNG | SHA-256 |
+| --- | --- |
+| board-watch-before | `910411b8e35ea1f0c14da10f10da72bf0848bd7d7fdf4364d8e233856b691298` |
+| board-weekly | `3deee057bdf6afcdb5e2e988b8fd5fe7c2b6336016c6fef36f4dce8a67e2b99a` |
+| board-coupon | `bf6114d3f09f5d089f7905645f32edeedb425b712ea98ddb2f56951366205a98` |
+| board-daily | `0a6b5e77324de9d58bc5ec47eb455727639a94e7b3afd9b462c2ece6e04cb3ee` |
+| board-catch | `41d7de86be613d3669642c57a26a64fdccfe6d3664c3f4a0efe152f1e52eff28` |
+| board-serum | `beffb76f628c467ab983a89448aeae17a6601331ad61fc7315c74710d82c1a06` |
+| board-evolve-ready | `5157471d01b5a793b6f2eb1ac436405ae55b7e3b0ec015f54904fd4714a9ea66` |
+| board-evolve | `047f2243d71e826b329ec0da7a09b37ef4e1dbc76611903c72aa2a035665c6c4` |
+| board-watch-after | `b1b1f89cad5de8c86ab314aea61e40432abf1ebdb5f9550e90e08a916d5c1862` |
+| board-reload | `da8cfa575319c81671cb12b1509f4d4cd83c7bd82a860f118c7ae11c6a241032` |
