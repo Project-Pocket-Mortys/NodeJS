@@ -50,7 +50,9 @@ These are server process settings. The fixtures set them automatically. The opt-
 
 Android 2.41.0 build 602 has entered Multiplayer on the isolated Node server. Representative Unity runs include the [1,000-coin Sensational Serum preview purchase and reload](shop-transactions.md#android-2410-unity-transaction-on-december-30-2026), [Day Care evolution](node-evolution.md), [wild level-up and cold login](node-growth.md#android-wild-level-up-and-cold-login), [bot combat](node-bots.md), [challenge claim](node-challenges.md), [Fight Pit](node-fight-pit.md), [raid](node-raids.md), [Moving Mortys](node-moving-mortys.md) and [dimension quests](node-dimensions.md). The preview price check applies to that manifest and fixture.
 
-* Check the complete capture, evolution, wild XP and Fixer Upper learning sequence in Unity. The level-20 starter check had no new move. Repeat the Froopyland quest with a partial scan restart and the alternate STAB choice.
+The [Android Scruffy journey](node-growth.md#android-scruffy-journey) verified capture, evolution, deck editing, wild XP, Fixer-Upper and cold login together. The host initiated battles and a disposable trigger fixed the first Scruffy capture roll.
+
+* Repeat the chain with ordinary rolls and on-map encounters. Repeat the Froopyland quest with a partial scan restart and the alternate STAB choice.
 * Repeat the paired room privacy and reconnect checks inside two Unity clients and verify battle animations and event timers. Repeat process-loss checks on Android. The [wild capture restart test](node-wild.md#worker-restart) covers HTTP and SQL on three successive Node processes. Live battle state resides in the Node process and cannot resume on a different worker.
 * Review guessed multiplayer rules and original-server gaps in the linked feature notes. Retain the tested replacement rules unless stronger evidence becomes available. For the combined test checkout use `hayward/staging-18-save-recovery`. Each [draft in the stack](https://github.com/Project-Pocket-Mortys/NodeJS/pull/3) targets the previous batch, starting with PR #3 against main.
 

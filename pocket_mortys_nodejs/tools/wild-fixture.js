@@ -71,4 +71,11 @@ async function verify(dimensions,pool,session,post,readFrame) {
     assert.ok(profile.owned_morties.some(m=>m.owned_morty_id===reward.owned_morty_id && m.morty_id===target.morty_id));
     console.log('Verified all 56 wild slots across seven peer rosters, Froopyland capture and replacement');
 }
-module.exports = {load,verifyRoom};
+// Interactive Android journey. Only the launcher's disposable DB receives this trigger.
+async function scruffyJourney(pool) {
+    await pool.query(`CREATE TRIGGER scruffy_roll BEFORE INSERT ON wild_encounters
+        FOR EACH ROW SET NEW.next_roll=IF(JSON_VALUE(NEW.opponent_json,'$.morty_id')='MortyScruffy',0,NEW.next_roll)`);
+    let draws=0;
+    return ()=>draws++%2 ? 'MortyDefault' : 'MortyScruffy';
+}
+module.exports = {load,verifyRoom,scruffyJourney};

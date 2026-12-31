@@ -116,3 +116,20 @@ test('the Android wild fixture requires an explicit local snapshot and validates
         }
     }
 });
+
+test('Scruffy journey alternates species and fixes only the initial Scruffy roll',async t=>{
+    const {pool}=env;
+    const draw=await require('../tools/wild-fixture').scruffyJourney(pool);
+    t.after(async ()=>{await pool.query('DROP TRIGGER scruffy_roll');});
+    assert.deepEqual(Array.from({length:8},draw),Array(4).fill(['MortyScruffy','MortyDefault']).flat());
+    for (const [id,expected] of [['MortyScruffy',0],['MortyDefault',193]]) {
+        const key=randomUUID();
+        await pool.execute(`INSERT INTO wild_encounters
+            (battle_id,player_id,room_id,spawn_id,opponent_json,growth_json,current_json,next_roll)
+            VALUES (?,?,?,?,?,'{}','{}',193)`,[key,randomUUID(),'journey',randomUUID(),JSON.stringify({morty_id:id})]);
+        const read=async ()=>(await pool.execute('SELECT next_roll FROM wild_encounters WHERE battle_id=?',[key]))[0][0].next_roll;
+        assert.equal(await read(),expected);
+        await pool.execute('UPDATE wild_encounters SET next_roll=145 WHERE battle_id=?',[key]);
+        assert.equal(await read(),145);
+    }
+});

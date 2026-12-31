@@ -471,7 +471,13 @@ async function main() {
         if (routeApp) console.log('Win Mortys uses fixed test rewards and the built-in banner.');
         runtime.gachaDraw = require('./gacha-fixture').draw;
     }
+    const scruffy = process.argv.includes('--scruffy-fixture');
     const wildFixture = require('./wild-fixture').load(process.argv.slice(2));
+    if (scruffy) {
+        assert.ok(routeApp && serials.length===1 && !wildFixture,
+            'Use --scruffy-fixture with --route-app and one emulator, without --wild-fixture');
+        console.log('Disposable Scruffy journey uses alternating species and a zero first Scruffy capture roll.');
+    }
     if (wildFixture) {
         runtime.pickWild = wildFixture.pickWild;
         console.log('Peer wild rosters and experimental division weights enabled for this disposable fixture only.');
@@ -489,6 +495,7 @@ async function main() {
         try { await launching; } catch {}
         await stop(0);
     });
+    if (scruffy) runtime.pickWild=await require('./wild-fixture').scruffyJourney(database.pool);
     if (events) runtime.startAndroidEvents=await events.prepare(database.pool,huntRoot);
     if (preview) await preview.prepare(database.pool);
     runtime.serumOffer = content.serumOffer;

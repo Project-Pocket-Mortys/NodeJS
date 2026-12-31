@@ -117,7 +117,8 @@ one into Unkempt with the other three, activate it through the deck editor
 and win three wild fights against level-5 MortyDefault with Meeseeks Boxes.
 Each win earns 35 XP. The last private turn reaches 230 XP at level 6 and
 offers Fixer Upper. The learn request persists the new move on the same
-physical row with the original IVs. Android UI playback remains unverified.
+physical row with the original IVs. The [Android journey](#android-scruffy-journey)
+below covers the enabled campaign path. Profile switching remains an HTTP check.
 
 
 ## Android wild level-up and cold login
@@ -163,3 +164,67 @@ Local PNG SHA-256 fingerprints
 - First turn damage `868afa3a16d33c785bef3c1411eded89961a4ec4496fcaaa8519b5673cf7c04e`
 - Level panel `b6564fe781dbf8b9cb3a024a1d66757842bce793c0190310a76b47a147ac7688`
 - Cold login stats `150b4f79dc856623b066d55e1f62e12c3f94fff1bec260b7e57f83e2c319fe03`
+
+
+## Android Scruffy journey
+
+Use the [isolated Android launcher](node-android-bootstrap.md) from
+pocket_mortys_nodejs with one test emulator. For example, after preparing
+the app and local asset route, run
+
+```sh
+node tools/android-server.js --route-app --scruffy-fixture --emulator "$ADB" emulator-5620
+```
+
+This interactive option alternates MortyScruffy and MortyDefault spawns.
+It installs an insert trigger in the disposable MariaDB only. A Scruffy
+encounter starts with next_roll 0, so use a chip on turn one. Later rolls,
+IVs and variants remain random. Do not combine with --wild-fixture.
+Use a level-5 lead, four open storage slots, at least four chips and
+three Mr. Meeseeks Boxes. The observed Android 2.41.0 build 602 run used
+a saved test account with No Dinos alone in Deck A, ten chips and three
+boxes. The launcher does not provision those items.
+
+For each battle the host called POST /session/room-details with the
+fixture session_id and chose the first wild_morties entry matching the
+required morty_id. POST /session/battle-wild-morty with session_id and
+that wild_morty_id while Unity is in WORLD. Wait for Unity to return to
+the map before querying the next spawn. All seven starts used this
+shortcut. Item selection, evolution, deck changes and learning used Unity.
+
+1. Catch four level-5 Scruffys with Item ? Morty Manipulator Chip ? Use.
+   Four CAUGHT receipts referenced four different rows. Six chips
+   remained. Each Normal Scruffy went to Day Care with 125 XP.
+2. From Mortyland's portal walk south then west to Day Care (22,34).
+   Choose Evolve Mortys, select a recipient and blend all three donors.
+   In this run the first UI row was the last capture. It retained the
+   numeric row and IVs (HP 3, attack 0, defence 8, speed 3). Its public ID
+   changed. Only one Unkempt remained, at 21 HP and 125 XP.
+3. Choose Storage ? Deck A ? Edit. Add Unkempt, remove No Dinos from
+   the deck and exit. Check the deck contains only the evolved public ID.
+4. Defeat three level-5 MortyDefault opponents using one Mr. Meeseeks
+   Box per fight. Three awards of 35 XP yielded 160, 195 and 230 XP.
+   The third crossed 216 XP. Unity showed level 6, 23 HP, 11 attack,
+   12 defence and 12 speed. The row retained the original IVs and gained
+   EVs (135,135,135,120) in the same order. All three boxes were spent.
+5. Acknowledge the level panel. Unity announced Fixer-Upper and sent
+   POST /session/owned_morties/learn-attacks (200). No slot replacement
+   was required.
+6. Force-stop the app, sign in again and inspect MortyPad ? Your Mortys
+   ? Unkempt ? Stats. The sole fighter retained level 6, 23/23 HP,
+   Slam at 12/12 AP and Fixer-Upper at 18/18 AP. MariaDB still held
+   the same evolved ID, 230 XP, IVs, EVs and both attacks.
+
+Run `node --test --test-name-pattern="Scruffy journey" test/wild-rosters.test.js`
+to check the launcher draw order, an unaffected ordinary opponent and
+an unaffected subsequent roll. This rehearsal tests a successful capture
+path. It does not establish original capture odds or ordinary spawn weights.
+
+Local PNG SHA-256 fingerprints
+
+- scruffy-daycare `7cc3909c95b31cc52eeccaaf66da0a922fed9b965fbe4d2318fda9bca70c94a7`
+- scruffy-four `affde2a926a2823dc11c1b325666b80fef3e9cfb1737955609c23c84a9f7fd08`
+- scruffy-evolved `cff7fd5564fbbe3a66d49a97676e2e60cca4cd6ee005cd55992277b2e0cea165`
+- scruffy-level `1d957cd6e93f3952f6df1a1f5b66d62f36c53173faf0fd9f9bf6dc02cdec34c7`
+- scruffy-fixer `d57289dfb6e4508c22ccfe2c5695369f55c628c4743ec6758934e94f06679c90`
+- scruffy-reload `49b24873ccc31046352222cdc7e10081fd88b9d588dc2430e02518758553fad3`
