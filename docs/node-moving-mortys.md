@@ -1450,3 +1450,79 @@ Local PNG SHA-256 fingerprints
 - pass-worker-confirm `4c799c91745819d70cae3ccd407557650ac3e08eb27076ce4d514fcf1bfab162`
 - pass-worker-closed `592d9ce6afb6f1b56f63b327212c3e0745136d0332d3a8d2fb8bb9edc9548370`
 - pass-worker-tracker `194c2770b980d4986d7fdc7b764698f7091dd4071c9b3419533e4f72f4cd25fb`
+
+## Worker loss after hunt damage and victory
+
+From pocket_mortys_nodejs with the isolated Android relay, run
+
+```powershell
+node --test test/android-hunt-combat.test.js
+node tools/android-capture-restart.js $adb emulator-5620 --shop-preview --hunt-text-preview --hunt-combat
+```
+
+Use the preview flags only with the matching local bundles. The launcher
+creates a single Bacterium calendar. Use a funded test trainer and buy
+Easy. To continue the preceding payment run, replace --hunt-combat with
+--resume-hunt. This skips calendar creation. Before launching Unity,
+import a copy of the still-active fixture including its paid pass, remap
+the room and run tools/restore-owned-sequence.sql with no other writers.
+
+1. Enter the target dimension and deal nonlethal damage. After moving.save
+   reduces the target HP and COMMIT succeeds, worker one exits with code 75
+   before the turn result. Keep the parent and relay running.
+2. At ES_CLOSED, force-stop Unity, type rearm in the launcher after
+   Replacement ready, then cold-launch through the attached relay. See
+   [watchdog comparison](node-wild.md#delayed-disconnect-after-play).
+   Check HP and AP. Retry at the next stop or after the reservation expires.
+3. Continue until victory. The second worker exits with code 76 immediately
+   after committing the winning turn. Repeat the cold launch. Check the
+   claimed flag, storage, wallet and rejection of another entry. Stop the
+   test app and type stop to dispose of the fixture.
+
+The automated test uses real HTTP and SSE across three workers. Its
+single-room setup fixes the first waypoint and combat rolls, ages the
+interrupted receipt by 182 seconds, verifies enemy identity and remaining
+HP on re-entry, then retreats. It sets the enemy to one HP and heals the
+fighter to isolate the winning turn. It checks stale moves, one stored
+reward, pass retry and a single post-teleport status on the fresh stream.
+
+### Android combat interruption on 2026-12-31
+
+The emulator used the restored paid Easy pass above. The host requested
+battle entry using the signed-in test session. Unity handled portal travel
+and moves. No HP, AP, combat roll, waypoint or clock edits were made in
+this device run. These observations describe the isolated Node server.
+
+* The first level-11 Bacterium at (42,19) in Mortyland defeated level-8
+  Fork before it could act. Surgeon Rick restored Fork. On the rematch,
+  Outburst reduced Bacterium from 33 to 25 HP. The worker exited at
+  17:34:06.950 UTC. Android showed ES_CLOSED. After cold login, Fork
+  showed 10/28 HP and 11/12 Outburst AP, matching MariaDB. The host
+  received HTTP 409 PLAYER_ALREADY_IN_EVENT at the same stop.
+* After the scheduled jump to (28,69) in Plumbubo Prime 51b, the next entry
+  retired the old receipt as ABANDONED. Android displayed 25/33 and 10/28
+  HP. Damage persisted across losses. Poke brought the target to 17, 9,
+  1 and finally zero HP. All seven receipts referenced the same opponent.
+* At 17:40:35.625 UTC the reward worker exited. Unity showed ES_CLOSED.
+  The trainer had five losses, one abandoned encounter and one win.
+  The reward linked to owned row 39, a level-5 Normal Bacterium in storage.
+  The prior Normal and Shiny Bacteriums remained in rows 27 and 33.
+
+After cold login the tracker was gone and Jerry displayed VICTORY.
+The authenticated list marked the pass claimed. Host re-entry returned
+409 EVENT_INACTIVE. Replaying the original Easy purchase returned the
+same shard and claimed flag, 23,556 coins and 127 coupons. The collection
+stayed at 21 (previously 20). Fork retained 9/28 HP and 11/12 Poke AP.
+The reward record matched the new owned ID with Curl 10/10 and Blink
+12/12. The victory screen confirms the event state. Reward details
+were checked in MariaDB.
+
+Local PNG SHA-256 fingerprints
+
+- hunt-combat-start `547f4d38f18b873d997cacd3644a6b3824b1d411413d95a6506653c7565b4d65`
+- hunt-combat-loss `d527dbd04ed16b913e400b1ac78c1af396ea406b61c63b8ee4646a698b6ab43b`
+- hunt-combat-fork `b43d2ffc4d78886f75fa45c6b6083c897a88f5e56ca7636c8eb14c50e25d113c`
+- hunt-combat-resumed `f99cedb9762acdf611a2bc066c901ac3885f4ce8c36c852e914cbcdffa215197`
+- hunt-combat-one `1517c2b50ee7accf17d233f458ab2eaafe557ae2dbcbe864b911c4d6dd9a350e`
+- hunt-combat-reward `f1dedf322746e830af604132a936a6929b44625ff95ac3e6363e23d984e80ba2`
+- hunt-combat-victory `b4f71508f6fd0431389d157ef95a286b2a768c2b1734d04c1b0aa193b21a831d`

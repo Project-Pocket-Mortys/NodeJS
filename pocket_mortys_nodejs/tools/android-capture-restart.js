@@ -1,10 +1,13 @@
 'use strict';
 // This launcher owns the disposable database and emulator relay. Only the
-// loopback game worker is lost at the selected chip or hunt pass commit boundary.
+// loopback game worker is lost at the selected chip or hunt commit boundary.
 const assert=require('node:assert/strict');
 const {fork}=require('node:child_process');
 const {once}=require('node:events');
 const {randomUUID}=require('node:crypto');
+const exits={before:71,after:72,pass:74,damage:75,reward:76};
+const labels={71:'Exited before commit.',72:'Capture committed.',74:'Pass committed.',
+    75:'Hunt damage committed.',76:'Hunt reward committed.'};
 
 async function scheduleHunt(pool) {
     const event=randomUUID();
@@ -21,6 +24,11 @@ async function worker({connection,port,udpPort,crash,preview,huntText,hunt}) {
     Object.assign(process.env,{PM_NODE_GROWTH:'campaign-v1',PM_NODE_CHALLENGES:'rotate-v1',
         PM_NODE_MOVING:hunt?'hunt-v1':'',PM_NODE_DIMENSIONS:'quests-v1',PM_NODE_BOTS:'campaign-v1',JWT_SECRET:randomUUID()});
     const runtime=require('../lib/runtime');
+    if (port===0 && (crash==='damage' || crash==='reward')) {
+        // The HTTP test has one room and needs a reproducible nonlethal hit.
+        runtime.pickHuntShard=require('./android-events').swapStopShard;
+        require('node:test').mock.method(require('node:crypto'),'randomInt',n=>Math.floor(n/2));
+    }
     const payment=new (require('node:async_hooks').AsyncLocalStorage)();
     const content=port ? require('./android-assets').assets(
         require('node:path').resolve(__dirname,'../../../pocket-mortys-php-server'),preview,huntText) : null;
@@ -37,10 +45,21 @@ async function worker({connection,port,udpPort,crash,preview,huntText,hunt}) {
         process.on('message',msg=>{if(msg==='rearm') content.rearmProbe();});
     }};
     if (crash) {
+        const turns=new WeakSet();
+        const combat=crash==='damage' || crash==='reward';
+        if (combat) {
+            const moving=require('../lib/moving');
+            const save=moving.save;
+            moving.save=async (db,user,pass,enemy,...rest)=>{
+                await save(db,user,pass,enemy,...rest);
+                if (crash==='reward' ? enemy.hp===0 : enemy.hp>0 && enemy.hp<pass.remaining_hp)
+                    turns.add(db);
+            };
+        }
         const challenges=require('../lib/challenges');
         const commit=challenges.commit;
         challenges.commit=async (db,user,actions,...rest)=>{
-            const interrupt=crash==='pass'
+            const interrupt=combat ? turns.delete(db) : crash==='pass'
                 ? payment.getStore() && (actions?.SpendGrind>0 || actions?.SpendPremium>0)
                 : actions?.BattleCatchPvWM===1;
             if (!interrupt) return commit(db,user,actions,...rest);
@@ -48,7 +67,7 @@ async function worker({connection,port,udpPort,crash,preview,huntText,hunt}) {
             db.commit=async ()=>{
                 if (crash==='before') process.exit(71);
                 await original.call(db);
-                process.exit(crash==='pass'?74:72);
+                process.exit(exits[crash]);
             };
             try { return await commit(db,user,actions,...rest); }
             finally { db.commit=original; }
@@ -83,20 +102,23 @@ async function start(connection,options) {
 async function main(){
     const [adb,serial,...flags]=process.argv.slice(2);
     assert.match(serial,/^emulator-[0-9]+$/);
-    assert.ok(flags.every(f=>['--shop-preview','--hunt-text-preview','--before-commit','--hunt-pass'].includes(f)));
+    assert.ok(flags.every(f=>['--shop-preview','--hunt-text-preview','--before-commit','--hunt-pass','--hunt-combat','--resume-hunt'].includes(f)));
     require('./unity-preflight').preflight(adb,serial,'--free',undefined,'0');
     const {bridge,fixturePorts}=require('./emulator-movement');
     const {port,udpPort}=fixturePorts(false);
-    const hunt=flags.includes('--hunt-pass');
-    assert.ok(!hunt || !flags.includes('--before-commit'),'Choose one interruption point');
-    const crash=hunt?'pass':flags.includes('--before-commit')?'before':'after';
+    const modes=['--hunt-pass','--hunt-combat','--resume-hunt','--before-commit'].filter(f=>flags.includes(f));
+    assert.ok(modes.length<=1,'Choose one interruption point');
+    const combat=flags.includes('--hunt-combat') || flags.includes('--resume-hunt');
+    const hunt=combat || flags.includes('--hunt-pass');
+    const phases=combat?['damage','reward']:[hunt?'pass':flags.includes('--before-commit')?'before':'after'];
+    let crash=phases.shift();
     const options={port,udpPort,hunt,preview:flags.includes('--shop-preview'),huntText:flags.includes('--hunt-text-preview')};
     const db=await require('./isolated-db').createDatabase(true,{raidSeasons:true});
     let relay,current,commands;
     const stop=Promise.withResolvers();
     for(const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>stop.resolve('stop'));
     try {
-        if (hunt) await scheduleHunt(db.pool);
+        if (hunt && !flags.includes('--resume-hunt')) await scheduleHunt(db.pool);
         for(let world=1;world<=7;world++) await db.pool.execute(
             'INSERT INTO room_ids(room_id,room_udp_host,room_udp_port,world_id,zone_id) VALUES (?,?,?,?,?)',
             [randomUUID(),'127.0.0.1',String(udpPort),String(world),'1']);
@@ -111,14 +133,15 @@ async function main(){
             if(line.trim()==='rearm') current?.rearm();
         });
         console.log('Ready on loopback',port,'temporary MariaDB port',db.connection.port);
-        for(let attempt=0;attempt<2;attempt++){
+        while(true){
             const result=await Promise.race([current.exit,stop.promise]);
             if(result==='stop') break;
-            assert.ok(attempt===0 && result===({before:71,after:72,pass:74})[crash],'Unexpected launcher exit '+result);
+            assert.ok(crash && result===exits[crash],'Unexpected launcher exit '+result);
             current=null;
-            console.log(new Date().toISOString(),result===71?'Exited before commit.':result===74?'Pass committed.':'Capture committed.',
+            console.log(new Date().toISOString(),labels[result],
                 'Restarting the game worker.');
-            current=await start(db.connection,{...options,crash:false});
+            crash=phases.shift() || false;
+            current=await start(db.connection,{...options,crash});
             console.log('Replacement ready. Use Play to reconnect or cold-launch Unity.');
         }
     } finally {
