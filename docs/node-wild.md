@@ -527,3 +527,58 @@ On repeat against a level-5 Scruffy, the game showed defeat followed by Surgeon 
 The default PvWM and room PvB handlers use the campaign recovery policy established by the Android wild and [bot](node-bots.md#android-campaign-defeat-and-forced-switch) runs. This is a replacement policy. A terminal loss restores HP and equipped AP in the same transaction as the move, item or chip and any trainer completion. A revived bench member can still take over. A double knockout with a living reserve wins without healing. Stored Mortys are outside the recovery transaction.
 
 Run `node --test test/legacy-capture.test.js test/legacy-bots.test.js test/growth.test.js`. The fixtures include a failed heal on the second party member, rollback and retry, a duplicate move, an untouched storage member, earlier knockouts and challenge rollback. For the original schema over the emulator network use the `--check --default-capture` command above. The disposable checks stage a one-HP Cry user against Scruffy and compare the zero-HP knockout in the private stream with full HP and Cry AP on the next player-details request. This exercises HTTP and SSE through the emulator. Unity menu playback used the campaign server.
+
+
+## Android map capture after a loss
+
+Android 2.41.0 build 602 used the isolated Node campaign at c284c51.
+Restart the disposable launcher without --scruffy-fixture or --wild-fixture.
+This run retained the [evolved Unkempt](node-growth.md#android-scruffy-journey)
+as the only deck member at level 6 with 23 HP and 230 XP. The account
+had 16 Mortys and six chips. No database trigger was present on
+wild_encounters. Both battles began with movement and A in Unity. The
+host read room details and SQL without setting rolls or initiating combat.
+
+Follow a roaming Morty, face it and press A. In this run a Fawn roamed
+near Mortyland (36,59). Damage, rolls, placements and species vary.
+
+1. Slam left Fawn at 21/27 after Mope took Unkempt to 11/23. Select
+   Item ? Morty Manipulator Chip ? Use. Unity reported failure and
+   defeat. The first battle ended LOSE without a captured row. Five
+   chips remained. Surgeon Rick restored 23 HP and both attacks to full AP.
+2. The same spawn ID remained in room details. Return and challenge it
+   again. This battle started at 25/25 HP. A chip failed, Mope left
+   Unkempt at 12/23 HP and four chips remained. The next chip succeeded.
+   The second battle ended CAUGHT with a single new storage row, three
+   chips left and no wild XP award for either battle. Room details held
+   eight spawns including a new Survivor in place of Fawn.
+3. Force-stop, relaunch Multiplayer and inspect Day Care (22,34) ?
+   Storage ? Deck A ? Edit. The count was 17/750 and only Unkempt was
+   active, still at 12/23. In Owned, select Fawn ? Stats. The level-6
+   Fawn showed 25 HP, 16 attack, 14 defence, 18 speed, Dead Stare 10/10
+   and Mope 7/8. MariaDB held 216 XP, a new owned ID, the second battle's
+   IVs, EVs and remaining AP, and a caught Mortydex entry.
+
+The two records shared a spawn ID but had distinct battle IDs. The
+first IVs were (12,16,10,10) and the second (2,1,1,4) in HP, attack,
+defence and speed order. Campaign admission in lib/wild-encounter.js
+calls growth.initial for each new battle. Whether the original service
+reused IVs across encounters remains unknown. This run establishes
+neither original odds nor an expected distribution.
+
+Run `node --test --test-name-pattern="losing then catching" test/wild.test.js`
+for deterministic HTTP and event coverage. The test uses a weakened
+starter and controlled rolls. A stale move from the loss returns 404
+during both rematch windows. The test compares the winning growth and
+attack records, checks the loss stayed unchanged and counts one public
+spawn removal.
+
+Local PNG SHA-256 fingerprints
+
+- organic-fawn-damage `4b1824e676f8d1c2c25b8d2afd1830f09e7b9be361b2b4f737c9eed3a9cd3c49`
+- organic-fawn-miss `72be9926d579b53d082b2e9ed4965cfcc6dc6020fbc45f6f7402068f62a544d9`
+- organic-fawn-loss `80121c2ddd1836d6c39d860788a3442c58121462571fb48e0a48bcf75f7da658`
+- organic-fawn-retry `60808e232223d47e1905232eafa2e35f3efd3854d24c507624f763cbe3a2034d`
+- organic-fawn-storage `6b66f4b0a57a97d54bd1427d1d643ddf44df108ec801db558b81a25958c71514`
+- organic-fawn-reload `e7af4b5879051f5093de403bf4ad80bf7ddf604ee43ce69742a200fb18f00a3c`
+- organic-fawn-stats `6ac80581a102571f10af500d88d3a827bdf24d382d5ba660f09eb754a1aa73e4`

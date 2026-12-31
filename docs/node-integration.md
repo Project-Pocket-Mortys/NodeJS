@@ -52,7 +52,9 @@ Android 2.41.0 build 602 has entered Multiplayer on the isolated Node server. Re
 
 The [Android Scruffy journey](node-growth.md#android-scruffy-journey) verified capture, evolution, deck editing, wild XP, Fixer-Upper and cold login together. The host initiated battles and a disposable trigger fixed the first Scruffy capture roll.
 
-* Repeat the chain with ordinary rolls and on-map encounters. Repeat the Froopyland quest with a partial scan restart and the alternate STAB choice.
+The [Fawn rematch](node-wild.md#android-map-capture-after-a-loss) verified a loss, recovery, capture and cold login through Unity with ordinary rolls and on-map encounters.
+
+* Repeat the full family evolution and attack-learning sequence with ordinary spawns and rolls. Repeat the Froopyland quest with a partial scan restart and the alternate STAB choice.
 * Repeat the paired room privacy and reconnect checks inside two Unity clients and verify battle animations and event timers. Repeat process-loss checks on Android. The [wild capture restart test](node-wild.md#worker-restart) covers HTTP and SQL on three successive Node processes. Live battle state resides in the Node process and cannot resume on a different worker.
 * Review guessed multiplayer rules and original-server gaps in the linked feature notes. Retain the tested replacement rules unless stronger evidence becomes available. For the combined test checkout use `hayward/staging-18-save-recovery`. Each [draft in the stack](https://github.com/Project-Pocket-Mortys/NodeJS/pull/3) targets the previous batch, starting with PR #3 against main.
 

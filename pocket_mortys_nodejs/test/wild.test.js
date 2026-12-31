@@ -1546,6 +1546,43 @@ test('wild defeat after a missed chip retries recovery without double charging',
     assert.deepEqual(await query('SELECT * FROM wild_xp_awards'),[]);
 });
 
+test('losing then catching the same wild spawn keeps the two battle receipts separate',async t=>{
+    const f=await encounter(t,null,async player=>{
+        const [lead]=await query('SELECT owned_morty_id FROM owned_morties WHERE player_id=?',[player]);
+        await query('UPDATE owned_morties SET hp=1');
+        return lead.owned_morty_id;
+    },'MortyFawn');
+    await query("UPDATE owned_items SET quantity=3 WHERE item_id='ItemMortyChip'");
+    await f.roll(86);
+    assert.equal((await f.ready()).status,200);
+    assert.equal((await f.move()).status,200);
+    const loss=await f.record();
+    assert.equal(loss.outcome,'LOSE');
+    assert.equal(loss.captured_row_id,null);
+    assert.equal((await f.start()).status,200);
+    const [again]=await query("SELECT battle_id FROM wild_encounters WHERE outcome='ACTIVE'");
+    const {battle_id}=again;
+    assert.notEqual(battle_id,f.battle_id);
+    for (const roll of [86,85]) {
+        await query('UPDATE wild_encounters SET next_roll=? WHERE battle_id=?',[roll,battle_id]);
+        assert.equal((await f.ready(again)).status,200);
+        assert.equal((await f.move()).status,404);
+        assert.equal((await f.move(again)).status,200);
+    }
+    assert.equal(await f.stock(),0);
+    assert.deepEqual(f.turns().map(turn=>turn.outcome),['LOSE','CONTINUE','CAUGHT']);
+    assert.deepEqual(await f.record(),loss);
+    const [caught]=await query('SELECT * FROM wild_encounters WHERE battle_id=?',[battle_id]);
+    assert.equal(caught.spawn_id,loss.spawn_id);
+    assert.equal(caught.outcome,'CAUGHT');
+    const [saved]=await query("SELECT * FROM owned_morties WHERE morty_id='MortyFawn'");
+    assert.equal(saved.id,caught.captured_row_id);
+    assert.deepEqual(await growth.read(env.pool,saved),caught.growth_json);
+    assert.deepEqual(JSON.parse(saved.attacks_array),caught.current_json.owned_attacks);
+    assert.deepEqual(await query('SELECT * FROM wild_xp_awards'),[]);
+    assert.equal(f.publicEvents.filter(([name])=>name==='room:wild-morty-removed').length,1);
+});
+
 test('wild knockout before attacking restores legacy AP at the Healing Center',async t=>{
     const slots=[{attack_id:'AttackOutburst',position:2,pp:2,pp_stat:2}];
     const f=await encounter(t,null,async player=>{
