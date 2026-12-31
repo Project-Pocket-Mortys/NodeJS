@@ -18,8 +18,11 @@ try Killer Asteroid. Reopening during the read rejects the raid. A forced
 raid insert failure rolls back retirement and leaves the paid pass intact.
 The next raid succeeds with 49 permits remaining. After retreat and reopening,
 the same shard resumes at the saved HP without a second fee. This is HTTP
-and MariaDB coverage with simulated worker loss. The Android check below
-covers maintenance. Postponement remains a server test.
+and MariaDB coverage with simulated worker loss. The Android checks below
+cover both interruptions. The defeat cases play through a raid knockout,
+verify the credited damage and healing, then resume and retreat from the
+hunt. The server also accepts raid retreat in synthetic HTTP tests. Unity
+blocks that action.
 
 ### Android 2.41.0 build 602 on emulator-5620
 
@@ -73,6 +76,45 @@ It reported 49 permits, 32,106 coins and 124 coupons.
 | recovery-hunt-prize | `48b2adca563291f8f123de50453973553b7f488f332521ae86d300fc2f002a83` |
 | recovery-hunt-shiny | `719026040ecf38cbd04d2ac74d248413c4e93a728e01bd25b5259579abde3d36` |
 | recovery-hunt-login | `cf707429d01ddc2c8da7dda9634f37004bd85fc78b18875974e49e9709a14581` |
+
+### Postponed hunt on Android 2.41.0 build 602
+
+Use a separate copy of the active turn above. This replay at 4a3a4f6
+used a synthetic clock setup because the saved turn was already stale.
+Let T be current database time in seconds. Set the encounter updated_at
+to T, the previous stop to T minus 30 at dimension 1 and (11,59), and
+teleport_at to T plus 570. Leave maintenance off. Move the event start
+to T plus 600 before Multiplayer login. Keep the original shard, enemy,
+8 HP and 50 raid permits. The old turn and the completed Shiny save
+were each preserved separately.
+
+Unity showed the raid without a hunt tracker. At T plus 69 the encounter
+was still ACTIVE. At T plus 74 Guard Rick admitted Fawn and the hunt
+became ABANDONED with 49 permits left. The raid credited 11 damage in
+one losing turn. Surgeon Rick healed Fawn to 26/26 and Mope to 8/8.
+
+While connected, restore active_start to T minus 30 minus 233 times 600.
+The Bacterium sprite appeared at Swap Stop. **The tracker icon stayed
+hidden until the map was opened and closed.** This is a remaining display
+gap. The session state changes around map use are a lead. The trace does
+not establish the cause. Retest with the tracker visible before any menu
+interaction and without duplicate teleport frames.
+
+Pressing A from (11,58) resumed combat at 8/27 HP. Confirming Run in the
+hunt left 8 HP on the same paid pass, 32,106 coins, 124 coupons and 49
+permits. The server returned 200 for both battle starts and moves.
+
+| Local PNG | SHA-256 |
+| --- | --- |
+| postponed-login | `b316f3a92fbba4366ff8188d41b239ffe515cd7869467868edd13c7b4e9739ac` |
+| postponed-guard | `e9cdc9e75cd47b56851426447ae5fed54f6bc177cf28c31cc6623165ea06c1b7` |
+| postponed-entry | `41fa237a15dcc2b5ae91a6796361ab007f5bc2fc3af3d1ab0fa569b80dd08edc` |
+| postponed-defeat | `c190f3e4869d98c3d57f871b5ed62597ebb9d36967f71588cec82c2ef7694a2f` |
+| postponed-heal | `1063c589a0d1ed385e6d94c9679bd6523f094f373622141d2bb0f3d379689f82` |
+| postponed-reopen | `e82d8198c5a19957ecc6d78c58b952ab5bc0c0f2f4dd92e42dd0ea7508c906b3` |
+| postponed-map | `82647889c66375b660cc16e07b1e9bdc3856078de41d542a3390180e9097b43f` |
+| postponed-tracker | `ae4060f426b5838e3480286019c0f5a4592ff73f62915be8198190e705e091b9` |
+| postponed-resumed | `825e79a43ec23df6e4c0b01866862463fae70c36058043a420b921da57b110b5` |
 
 ## Public calendar during a schedule change
 

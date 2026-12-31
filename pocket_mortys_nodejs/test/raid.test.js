@@ -1336,8 +1336,11 @@ test('expired raid permits a hunt purchase without changing the raid until admis
     assert.deepEqual(await sql('SELECT permits FROM asteroid_players'),[{permits:49}]);
 });
 
-for (const reason of ['teleport','calendar correction','postponement','maintenance'])
-test('expired hunt releases the party for a raid at '+reason,async t=>{
+for (const [reason,defeat] of [
+    ['teleport'],['calendar correction'],['postponement'],['maintenance'],
+    ['postponement',true],['maintenance',true]
+])
+test('expired hunt releases the party for a raid at '+reason+(defeat?' with Android defeat recovery':''),async t=>{
     process.env.PM_NODE_MOVING='hunt-v1';
     t.after(()=>{delete process.env.PM_NODE_MOVING;});
     const a=await trainer('Red');
@@ -1411,7 +1414,23 @@ test('expired hunt releases the party for a raid at '+reason,async t=>{
     assert.deepEqual(await sql('SELECT outcome FROM wild_encounters WHERE battle_id=?',[old]),[{outcome:'ABANDONED'}]);
     assert.deepEqual(await sql('SELECT permits FROM asteroid_players'),[{permits:49}]);
     if (interrupted) {
-        assert.equal((await a.move('RUN')).status,200);
+        if (defeat) {
+            // Android 2.41.0 disables raid retreat. Play through the knockout.
+            for (let turn=0;turn<10;turn++) {
+                assert.equal((await a.ready()).status,200);
+                assert.equal((await a.move()).status,200);
+                if (a.last('battle:turn-result').outcome==='LOSE') break;
+            }
+            assert.equal(a.last('battle:turn-result').outcome,'LOSE');
+            const [lead]=(await a.call('session/player-details')).body.owned_morties;
+            assert.equal(lead.hp,21);
+            assert.equal(lead.owned_attacks[0].pp,12);
+            const [{total_damage}]=await sql('SELECT total_damage FROM asteroid_events');
+            assert.ok(total_damage>0);
+            assert.deepEqual(await sql('SELECT SUM(credited) AS credited FROM asteroid_hits'),
+                [{credited:String(total_damage)}]);
+            assert.deepEqual(await sql('SELECT * FROM moving_passes'),saved);
+        } else assert.equal((await a.move('RUN')).status,200);
         await reopen();
         await sql('UPDATE room_ids SET world_id=?',[String(paid.body.update_data.dimension)]);
         assert.equal((await buy()).body.shard_id,paid.body.shard_id);
@@ -1419,6 +1438,8 @@ test('expired hunt releases the party for a raid at '+reason,async t=>{
         assert.equal(a.battle().opponent.owned_morties[0].hp,saved[0].remaining_hp);
         assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:3}]);
         assert.equal((await a.move('RUN')).status,200);
+        assert.deepEqual(await sql('SELECT * FROM moving_passes'),saved);
+        assert.deepEqual(await sql('SELECT permits FROM asteroid_players'),[{permits:49}]);
     }
 });
 
