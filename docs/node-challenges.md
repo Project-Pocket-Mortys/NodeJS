@@ -230,6 +230,26 @@ Local PNGs, SHA-256. Raw captures are excluded from Git.
 | Weekly after | `129a79706f79f0a58bb12cab27af3280545f4e75d3f7b9f250ac0417421075e3` |
 | Daily after | `68bc4b07c5f9de7b2be464954f72f7a4dac32d01ef37e6e3b664810e3abc74e7` |
 
+## Weekly Connoisseur on Android 2.41.0 (602)
+
+Continue the [half restore scenario](node-items.md#android-half-restores-and-weekly-progress)
+at 38/40. A fourth Plutonic Rock on Fawn restored the last missing AP
+(7/8 to 8/8). One Serum on Unkempt restored 11/23 to 23/23. Weekly
+progress advanced to 39 and then 40. The watch showed one notification.
+Select Connoisseur under Weekly Challenges and tap Claim. Android showed
+two Pure Plutonic Rocks after a successful claim-reward request. MariaDB
+recorded one claim timestamp and a new stack of two, separate from the
+five regular rocks. After force-stop and Multiplayer login, Your Items
+still displayed 5/10 regular and 2/10 Pure. The claim timestamp was unchanged.
+The HTTP regression races two claims, expects one 200 and one 409,
+then reloads the stacks and weekly cooldown.
+
+Local screenshot hashes (SHA-256)
+
+- Ready `8a9f8c0ec040d4a1bac3edaca10c19ca2aa4cdab6947003604b7a43db26d2f79`
+- Reward `eac17fae9f5d8d972d2c92f2b19fcc12b60161053712338eda6d47fc32cfbc3d`
+- Cold inventory `7345eb8ba7c626e25391a94663fadd637bafd151b935c7512c5ce115fab9c831`
+
 ## Mixed daily and weekly claims in Android 2.41.0 (602)
 
 On emulator-5620 open MortyPad and select Challenges. The restored trainer

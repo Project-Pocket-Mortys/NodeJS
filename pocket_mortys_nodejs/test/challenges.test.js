@@ -433,6 +433,17 @@ test('half restores count only effective uses toward weekly completion with odd 
     assert.deepEqual(await sql('SELECT quantity FROM owned_items'),[{quantity:1},{quantity:1}]);
     assert.deepEqual(await sql('SELECT progress FROM challenge_assignments WHERE challenge_id=?',[weekly]),[{progress:40}]);
     assert.deepEqual(events,[['p','challenge:complete','[]']]);
+
+    const attempts=await Promise.all([claim(weekly),claim(weekly)]);
+    assert.deepEqual(attempts.map(r=>r.status).sort(),[200,409]);
+    const {reward,challenge}=attempts.find(r=>r.status===200).body;
+    assert.deepEqual([reward.type,reward.amount,reward.amount_received,reward.quantity],['ITEM',2,2,2]);
+    assert.equal(challenge.cooldown_expires,Date.parse(challenge.end_time+'Z')/1000);
+    const profile=(await post('player-details')).body;
+    const stock=item=>profile.owned_items.find(row=>row.item_id===item).quantity;
+    assert.equal(stock('ItemPurePlutonicRock'),2);
+    assert.equal(stock('ItemPlutonicRock'),1);
+    assert.deepEqual((await list()).body.find(row=>row.challenge_id===weekly),challenge);
 });
 
 test('one successful heal advances both periods once and late credit failure restores HP and stock',async ()=>{
