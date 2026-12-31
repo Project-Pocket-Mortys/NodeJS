@@ -1534,7 +1534,7 @@ test('level seed rehearsal spends the last seed once, preserves AP and offers a 
     assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
     const {body}=results.find(r=>r.status===200);
     assert.deepEqual(body.owned_items,[{item_id:f.item_id,quantity:0}]);
-    assert.equal(body.effect_value,1);
+    assert.equal(body.effect_value,6,'Unity formats the new level, not the gain');
     assert.equal(body.is_success,true);
     const [m]=body.owned_morties;
     assert.deepEqual([m.level,m.xp,m.xp_lower,m.xp_upper,m.hp,m.hp_stat,m.attack_stat,m.defence_stat,m.speed_stat],
@@ -1547,6 +1547,36 @@ test('level seed rehearsal spends the last seed once, preserves AP and offers a 
     assert.deepEqual((await post('/session/player-details',{session_id:f.session_id})).body.owned_morties[0].xp,216);
     assert.equal((await learn(f,['AttackCry',null,'AttackOutburst'])).status,200);
     assert.equal((await persistedAttacks()).find(a=>a.attack_id==='AttackOutburst').pp,0);
+});
+
+test('level seed announces 19 and keeps a full move set until Rush is accepted',async t=>{
+    const f=await seedFixture(t);
+    const ids=['AttackOutburst','AttackCry','AttackFlail','AttackBelch'];
+    const attacks=ids.map((attack_id,position)=>({
+        attack_id,position,pp:[7,7,5,12][position],pp_stat:[12,18,10,18][position]
+    }));
+    await query("UPDATE users SET state='OCCUPIED'");
+    await env.pool.query('UPDATE owned_morties SET ?',[{
+        ...growth.stats('MortyDefault',18,growth.initial('MortyDefault')),level:18,hp:41,
+        xp:5832,xp_lower:5832,xp_upper:6859,attacks_array:JSON.stringify(attacks)
+    }]);
+    const {session_id,owned_morty_id}=f;
+    const {body}=await f.use();
+    assert.equal(body.effect_value,19);
+    assert.deepEqual(body.attacks_to_learn,[{owned_morty_id,attacks_available:[{attack_id:'AttackRush'}]}]);
+    assert.deepEqual(await persistedAttacks(),attacks);
+    ids[1]='AttackRush';
+    const accept=()=>post('/session/owned_morties/learn-attacks',{session_id,morty_labs:false,
+        owned_morties:[{owned_morty_id,attack_ids:ids}]});
+    assert.equal((await accept()).status,200);
+    assert.equal((await accept()).status,200);
+    attacks[1]={attack_id:'AttackRush',position:1,pp:8,pp_stat:8};
+    const profile=(await post('/session/player-details',{session_id})).body;
+    assert.equal(profile.owned_morties[0].level,19);
+    assert.deepEqual(profile.owned_morties[0].owned_attacks,attacks);
+    assert.deepEqual(await query('SELECT attack_id,pp FROM morty_attack_ap'),[{attack_id:'AttackCry',pp:7}]);
+    assert.equal(await f.stock(),0);
+    assert.deepEqual(await credits(),{UseItemNumber:1,MortyLevelUp:1});
 });
 
 test('level seed rehearsal rolls back late failures and rejects unverifiable growth',async t=>{

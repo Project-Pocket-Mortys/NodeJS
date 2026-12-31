@@ -138,9 +138,11 @@ function installItems(app,pool,battles,project,trading) {
             requireEffect(inputs && !current.is_trading_locked && !current.fight_pit_id);
             const equipped = slots(row);
             const stock = await debit(db,user.player_id,item_id,32767);
-            let stats,attacks_to_learn=[],effect_value=1;
+            let stats,attacks_to_learn=[],effect_value;
             if (item_id===levelSeed) {
                 ({stats,attacks_to_learn} = growth.seedLevel(row,inputs,equipped));
+                // Unity inserts this value directly into the level-up message.
+                effect_value = stats.level;
             } else {
                 const [key,gain] = statSeeds.get(item_id);
                 const bonuses = {attack:0,defence:0,speed:0,...inputs.bonuses};

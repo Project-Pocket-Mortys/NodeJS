@@ -163,6 +163,7 @@ async function verifyEvolution(db,{session_id,player_id},post,reconnect) {
         const seed = await call('use-item',{item_id,owned_morty_id:id});
         assert.deepEqual(seed.owned_items,[{item_id,quantity:4}]);
         const level = healed.level+1;
+        assert.equal(seed.effect_value,level);
         const stats = growth.stats(healed.morty_id,level,await growth.read(db,saved));
         const expected = {...healed,...stats,hp:stats.hp_stat,level,xp:level**3,xp_lower:level**3,xp_upper:(level+1)**3};
         assert.deepEqual(seed.owned_morties,[{...expected,is_poisoned:false,is_paralysed:false}]);

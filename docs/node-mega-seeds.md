@@ -77,7 +77,7 @@ a successful transport response with is_success false.
 
 A success spends one seed, sets XP to the new level cubed, retains IVs,
 EVs and equipped AP, preserves missing HP and leaves fainted members down.
-It returns effect_value 1, is_success true, a full Morty, absolute remaining
+It returns the resulting level as effect_value, is_success true, a full Morty, absolute remaining
 stock and newly available attacks using the battle unlock shape. The same
 transaction credits one item use and one Morty level on assigned objectives.
 The level-5 starter at 200 XP and 17/21 HP reaches 216 XP and 19/23 HP,
@@ -89,7 +89,7 @@ A fresh login recovers four seeds and the level-6 starter. Reload before
 retrying a lost response. Two legitimate requests with sufficient stock
 are indistinguishable from a retry because the client sends no request ID.
 The Android shell scenario spends a Fight Pit reward on the evolved lead,
-reconnects and continues into a bot fight. Attack prompts still need verification. The three permanent stat seeds have a separate check below.
+reconnects and continues into a bot fight. See the Android attack checks below. The three permanent stat seeds have a separate check below.
 
 ## Raid stat seed rehearsal
 
@@ -195,7 +195,7 @@ went from three to two and the level seed from ten to nine.
 
 Unity confirmed each use. The success message still showed the previous
 level and HP. Reopening the target list showed level 15 and 38/43.
-The stored bonuses remained 10, 10 and 5. No attack prompt was exercised.
+The stored bonuses remained 10, 10 and 5. This level did not unlock an attack.
 This verifies the preview rules against Android, without establishing
 the original multiplayer gains.
 
@@ -207,3 +207,39 @@ Local PNG evidence (SHA-256)
 * seed-spd `17f15e272a5dd6e0305204badf599523eacf09cd13047190a4a00744dfb9d45d`
 * seed-lvl `aa539134a9aeb3f37bb9ec5127bdde1e8c9828f61c5f5629815fc4bd52fab77d`
 * seed-after `b08f7d186d492cce79b6959f22d3dcd6af734d8865f946c25f20c49b5946b437`
+
+## Android level announcement and attack choices
+
+Reproduce with the interactive fixture above. On Android 2.41.0 (602)
+the first acknowledgement still shows the old HP. Tap through to the
+second message before leaving the selector. With effect_value set to 1,
+the formatter announced level 1 while the party showed level 16. In the
+REA trace above, MPItemDefs.GetItemUsedResultText selects BATTLE_REWARD_LEVEL
+and formats its integer argument. Returning the resulting level fixed the
+message at 17, 18 and 19 on emulator-5620. The stat seed gains and the
+one-level increment remain unchanged.
+
+* With an open slot, level Land Fish Morty from five to six. The initial
+  use-item committed 216 XP and left Curl 7/10 and Blink 12/12 equipped.
+  After acknowledgement Unity sent learn-attacks automatically. Cell
+  Division occupied position 2 with 10/10 AP, retained on login.
+* With four slots filled, level MortyDefault from 18 to 19. At the Rush
+  prompt the database already showed 6859 XP, 47/52 HP and four seeds
+  remaining. All four original attacks were still equipped. Replace Cry
+  in the second slot. POST /session/owned_morties/learn-attacks returned
+  200. Rush had 8/8 AP. Outburst 7/12, Flail 5/10 and Belch 12/18 were
+  unchanged. The AP table retained Cry at 7 and the previous Swing at 8.
+  One additional learn-attacks receipt appeared without another item debit.
+
+Run `node --test --test-name-pattern="level seed" test/growth.test.js`
+for the HTTP and MariaDB checks including repeated acceptance. These
+observations establish the Android display contract for the fixture.
+
+| Local screenshot | SHA-256 |
+| --- | --- |
+| seed-wrong-level | `cbccc6c145e0d4004c8a1742da17a6563e0bc9a14c9b2a3f786a37f4e43742f1` |
+| seed-17 | `14dfef3b26563571985b8c6736752646030b247ae1b1401f4f99f5f95c247da8` |
+| seed-19 | `81206fc910e8d6a7814317b0e31c48fc7c431e2dcc8ff1fb4c24aa2b1ee82c95` |
+| seed-rush | `2f30e6705c7c70468ce1f41eb87cd61400916f0041b170da9386d2296cb4852a` |
+| seed-choice | `1fabb885ac89ce78df8d604e1749807c6ab8b86a4e6f3e44b8597bbbaf4e2125` |
+| seed-learned | `8622bdfbc1c3c668e9a646788779ca0b742149c0a23830c5332085e066c686b7` |
