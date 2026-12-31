@@ -244,6 +244,36 @@ async function stream(t,session_id) {
 }
 
 
+test('reopened paid hunt restores one private waypoint while a second trainer sees only the calendar',
+    {timeout:20000},async t=>{
+    const paid=(await buy()).body;
+    const other=randomUUID();
+    assert.equal((await post('user/register',{username:'Watcher',player_avatar_ids:['AvatarRickDefault']})).status,200);
+    await sql("UPDATE users SET session_id=?,room_id='hunt',state='WORLD' WHERE username='Watcher'",[other]);
+    const owner=await stream(t,session_id);
+    const watcher=await stream(t,other);
+    const phase=(name,n=1)=>Promise.all([owner,watcher].map(live=>live.wait('moving-mortys:'+name,n)));
+    await phase('active');
+    await owner.wait('moving-mortys:post-teleport');
+    await sql('UPDATE moving_events SET active_start=?',[now+600]);
+    await phase('end');
+    assert.equal((await list({session_id})).body.update_data,null);
+    await sql('UPDATE moving_events SET active_start=?',[now-30]);
+    await phase('active',2);
+    assert.deepEqual(await owner.wait('moving-mortys:post-teleport',2),paid.update_data);
+    // Refresh the phase without changing the stop, as in the Android HUD check.
+    await sql('UPDATE moving_events SET grace_start=grace_start+1');
+    await phase('active',3);
+    const names=live=>live.messages.map(([name])=>name.slice('moving-mortys:'.length));
+    const stop=['active','pre-teleport','teleport','post-teleport'];
+    assert.deepEqual(names(owner),[...stop,'end',...stop,'active']);
+    assert.deepEqual(names(watcher),['active','end','active','active']);
+    assert.ok(!JSON.stringify(watcher.messages).includes(paid.shard_id));
+    assert.equal((await list()).body.update_data,null);
+    assert.deepEqual((await list({session_id})).body.update_data,paid.update_data);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users WHERE player_id=?',[player_id]),[{coins:0,coupons:5}]);
+});
+
 test('future hunt scheduling leaves combat alone until a real jump preserves damage and pass',async t=>{
     fixed(t);
     process.env.PM_NODE_DIMENSIONS='quests-v1';

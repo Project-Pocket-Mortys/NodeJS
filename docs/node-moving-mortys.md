@@ -116,6 +116,66 @@ permits. The server returned 200 for both battle starts and moves.
 | postponed-tracker | `ae4060f426b5838e3480286019c0f5a4592ff73f62915be8198190e705e091b9` |
 | postponed-resumed | `825e79a43ec23df6e4c0b01866862463fae70c36058043a420b921da57b110b5` |
 
+### Missing tracker after a paid event starts during play
+
+**Player workaround on Android 2.41.0 (602)** Open and close the world map
+once. In two emulator runs the icon appeared without another pass purchase
+or restart. Automatic visibility on this transition remains unresolved.
+
+Repeat on Mortyland with a paid, unclaimed Easy pass. Set its active start
+20 minutes ahead before login. With the trainer stationary in WORLD, bring
+the start back to 30 seconds ago. Jerry's marker appeared while the timer
+stayed hidden. Move grace_start one second later without changing the stop.
+The second active notification did not restore the timer. Toggling maintenance
+on and off also failed to show it. After closing the map, the icon appeared.
+The launcher logged session state changes but no second Moving Mortys list
+request. The original calendar was restored after the check.
+
+In the PHP research workspace, repeat the ARM64 trace using default WSL,
+REA 6.8.0 and Ghidra 12.1.4. Use the pinned Android binary from
+[moving-list-native](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/docs/protocol/moving-list-native.md).
+
+~~~bash
+set -eu
+out=.research/reopen-hud-$(date -u +%Y%m%dT%H%M%SZ)
+mkdir "$out"
+echo "$out"
+bash tools/research/rea.sh --version
+bash tools/research/rea.sh inspect-artifact .research/android/split_config.arm64_v8a/lib/arm64-v8a/libil2cpp.so --format json > "$out/artifact.json"
+methods='NetworkMovingMortysAPI\$\$(UpdateTeleportData|PostTeleport|EventActive)|MPMovingMortysTimer\$\$(Awake|TweenIn|TweenOut|OnEventDataUpdate|OnPostTeleport)|MPWorldUI\$\$(TweenInStandard|TweenIn)|NetworkRoomAPI\$\$(OnMovingMortysEventChange|OnMovingMortysPostTeleport)'
+bash tools/research/ghidra-targeted.sh "$(realpath "$out")/ghidra.json" "$methods" > "$out/run.log" 2>&1
+"$POCKET_WINDOWS_PYTHON" -X utf8 -B tools/research/trade-cancellation-bounded.py "$out" "$methods"
+~~~
+
+Set POCKET_WINDOWS_PYTHON to the WSL path of the installed Windows Python
+executable. The run produced 12 decompilations and 13 bounded bodies
+including the HTTP success accessor.
+
+| ARM64 RVA | Finding |
+| --- | --- |
+| 0x15c5924 | Timer Awake subscribes to event data updates and post-teleport. |
+| 0x179f538, 0x17b2448 | EventActive dispatches via offset 0x20. The room registers event data and dispatches its change listener. |
+| 0x17a03c4 (earlier list trace), 0x15c5c54 | UpdateCurrentEventData writes mode, shard and event, then calls the delegate at 0x40. The timer data callback checks the saved event and participation before showing the timer. |
+| 0x179f9dc, 0x179fad0, 0x15c61e4 | PostTeleport updates saved position, event and shard. The timer callback animates the silhouette. |
+| 0x164cc24, 0x15c5ecc | MPWorldUI.TweenIn calls the timer's TweenIn directly. It checks participation and claim status and can activate the timer object. |
+
+This gives a plausible explanation for the map workaround. No verified
+server message directly triggers that UI call. Keep the frame sequence
+unchanged until a stock-client trace establishes a reliable refresh.
+
+Run `node --test --test-name-pattern="reopened paid hunt" test/moving.test.js`
+in pocket_mortys_nodejs. Two HTTP streams follow a paid hunt through
+postponement and reopening. Only the buyer receives the three location
+frames on reopening. The later calendar refresh sends no extra waypoint.
+The public list stays private with respect to pass data.
+
+| Local PNG | SHA-256 |
+| --- | --- |
+| tracker-first-active | `bf8d7f894180589c69099f749e9935d673a1d22911305dcb18d187a5dd238616` |
+| tracker-repeat-active | `79299668527cc401c91f7aa16a649720aafa6a07760165b4c05467dcb54c785b` |
+| tracker-after-maint | `7b2c2a4ecb809c52becf92ffc7ef386758932f7fbc0658f21a4e3ccaf2dcc52c` |
+| tracker-map-dismiss | `be5a599f1f5e34d2b6e388e86c86f13a42fc7efc174960481ddcd60f3847f207` |
+
 ## Public calendar during a schedule change
 
 Android can POST /moving-mortys/events/list with just player_id. The public
