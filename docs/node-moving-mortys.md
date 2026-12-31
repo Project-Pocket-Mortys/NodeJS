@@ -843,7 +843,7 @@ Run `node --test --test-name-pattern="easy hunt disconnect" test/moving.test.js`
 This variant closes the private stream after the next ready request and
 opens a new stream in the same session. It checks the saved turn, both
 fighters, a stale move rejection, payment replay and private retreat.
-The device run interrupted an acknowledged turn. The walk after another cold login is covered below. See the lost purchase reply check below. A dropped battle turn reply is a separate case.
+The device run interrupted an acknowledged turn. The walk after another cold login is covered below. See the lost purchase reply check below. The next section also covers a lost battle move reply.
 
 | Check | Local PNG SHA-256 |
 | --- | --- |
@@ -1040,3 +1040,51 @@ purchase with no coins left. Both calls identify the original paid pass.
 | drop-price | `a896da7fbde58fafbb055e605dacbac625d60037a30771fc3aca79e236f00659` |
 | drop-stalled | `9a205c17b7bf64e06607c61ed22603c998b8b1d1fd4872b1709b7ab8fbdd7625` |
 | drop-relogin | `1f3b91a98f96839e2b3624653ef401fbb1735a32e9f34f640225afb7687d1c98` |
+
+## Lost battle move reply
+
+Use the same interactive launcher as the purchase check, replacing
+`--drop-hunt-reply` with `--drop-hunt-move-reply`. It requires one
+emulator with --events and --route-app. This switch drops the first
+successful HTTP move acknowledgement from a Moving Mortys battle.
+It leaves the private SSE connection open. The turn resolver sends
+battle:turn-result before acknowledging the move over HTTP.
+
+Run `node --test --test-name-pattern="lost hunt move HTTP" test/moving.test.js`.
+The client socket closes after one attack. The owner's stream receives
+CONTINUE and the opponent has reduced HP. Sending the same attack before
+ready returns 409 with unchanged HP, AP and turn number. Ready and RUN
+then succeed on the same stream. The original pass keeps the damage.
+This tests a duplicate within one turn. Once ready opens another turn,
+the same attack can be an intentional choice. Avoid automatic replay.
+
+### Android turn recovery on the paid Easy tracker
+
+On emulator-5620 with Android 2.41.0 (602), restore the paid pass from
+the purchase check. Before login, put the level-19 starter first and
+reset the disposable event's active_start to eight seconds before the
+database clock so that Swap Stop is the current waypoint again.
+Use the portal from world 2 to Mortyland and approach (11,59) from
+(11,58) facing north. Choose Outburst once against the level-22 target.
+
+| Observation | Starter HP | Outburst AP | Bacterium HP |
+| --- | --- | --- | --- |
+| Before the attack | 47/52 | 7/12 | 58/58 |
+| After Outburst and Mutate | 15/52 | 6/12 | 42/58 |
+| After retreat and re-entry | 15/52 | 6/12 | 42/58 |
+
+The launcher logged a dropped move reply between two successful ready
+requests. Unity displayed the damage and offered the next action. Run
+returned 200 and closed the first encounter at turn two. Face north again
+after retreat. Press A and open Attack to compare AP. Retreat without
+another attack. The second encounter closed at turn one. The same pass
+retained 42 HP with no reward issued. The wallet stayed at 32,000 coins and 124 coupons.
+These numbers describe one observed roll. The automated test uses a
+fixed roll and checks the changes independently of these exact amounts.
+
+| Local screenshot | SHA-256 |
+| --- | --- |
+| lost-turn-before | `35d06a5597e79e2881579b5a9d17e803de48fb9a9c205d6c9c9221d1a39c7f40` |
+| lost-turn-after | `febcb3bcbaf4d125069d7fe731dbed721fa0e773ea785ccdb04ee81f7038d4c8` |
+| lost-turn-menu | `97adb8d7804b2a5b6c1122d815e20bafcc8b81d405c31c93259d2b75098a1869` |
+| lost-turn-retry | `270cfdf17868e5b149c45d76210323bd9d078201fbe35d38ddb76b30b3bb21aa` |

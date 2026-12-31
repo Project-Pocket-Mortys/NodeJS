@@ -64,8 +64,8 @@ test('public calendar excludes private location, credentials agree and racing pu
     assert.deepEqual(events,[]);
 });
 
-test('lost pass HTTP reply keeps one paid tracker on list and retry',async t=>{
-    const drop=require('../tools/drop-hunt-reply')();
+function dropHuntResponse(t,move=false) {
+    const drop=require('../tools/drop-hunt-reply')(move);
     const response=require('express').response;
     const json=response.json;
     t.mock.method(response,'json',function(payload){
@@ -74,6 +74,10 @@ test('lost pass HTTP reply keeps one paid tracker on list and retry',async t=>{
         drop(this.req,this,()=>{});
         return this.json(payload);
     });
+}
+
+test('lost pass HTTP reply keeps one paid tracker on list and retry',async t=>{
+    dropHuntResponse(t);
     await sql("UPDATE users SET state='OCCUPIED',coins=999");
     assert.equal((await buy()).status,409);
     await sql('UPDATE users SET coins=1000');
@@ -1443,6 +1447,39 @@ test('cold login restores a damaged easy target without another purchase or room
     assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
     await live.close();
     await until(()=>!env.world.activeSseConnections.has(player_id));
+});
+
+test('lost hunt move HTTP reply leaves one SSE result and one debit before ready',async t=>{
+    fixed(t);
+    dropHuntResponse(t,true);
+    const paid=(await buy()).body;
+    await world(paid.update_data.dimension);
+    const live=await stream(t,session_id);
+    await live.wait('moving-mortys:post-teleport');
+    assert.equal((await start()).status,200);
+    const first=await live.wait('battle:start');
+    const fields={session_id,battle_id:first.battle_id};
+    const submit=(type='ATTACK')=>post('session/battle/move',{...fields,owned_morty_id,type,move_id:'AttackOutburst'});
+    const arm=()=>post('session/battle/ready',fields);
+    assert.equal((await arm()).status,200);
+    await assert.rejects(submit(),/fetch failed/);
+    assert.equal((await live.wait('battle:turn-result')).outcome,'CONTINUE');
+    const snapshot=()=>sql('SELECT hp,attacks_array,remaining_hp,turn_number FROM owned_morties CROSS JOIN moving_passes CROSS JOIN wild_encounters');
+    const [saved]=await snapshot();
+    assert.equal(saved.turn_number,1);
+    assert.ok(saved.remaining_hp>0 && saved.remaining_hp<first.opponent.owned_morties[0].hp);
+    assert.equal(JSON.parse(saved.attacks_array)[0].pp,first.player.owned_morties[0].owned_attacks[0].pp-1);
+    assert.equal((await submit()).status,409);
+    assert.deepEqual(await snapshot(),[saved]);
+    assert.equal((await arm()).status,200);
+    assert.equal((await submit('RUN')).status,200);
+    assert.equal((await live.wait('battle:turn-result',2)).outcome,'RUN');
+    assert.deepEqual(live.messages.filter(([n])=>n==='battle:turn-result').map(([,v])=>v.outcome),['CONTINUE','RUN']);
+    assert.deepEqual(await sql('SELECT remaining_hp,shard_id FROM moving_passes'),
+        [{remaining_hp:saved.remaining_hp,shard_id:paid.shard_id}]);
+    assert.deepEqual(foreign,[]);
+    await live.close();
+    await require('./stream').until(()=>!env.world.activeSseConnections.has(player_id));
 });
 
 test('easy hunt disconnect after damage preserves both fighters and one payment on retry',async t=>{

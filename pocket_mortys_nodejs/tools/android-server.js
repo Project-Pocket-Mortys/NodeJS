@@ -439,6 +439,9 @@ async function main() {
         'Use --storage-tutorial-fixture only with --check --craft-journey');
     if (routeApp) assert.ok(serials.length && !checkOnly,'Use --route-app with --emulator in interactive mode');
     const dropPassReply=process.argv.includes('--drop-hunt-reply');
+    const dropMoveReply=process.argv.includes('--drop-hunt-move-reply');
+    if (dropMoveReply) assert.ok(routeApp && events && serials.length===1,
+        'Use --drop-hunt-move-reply with --route-app --events and one emulator');
     if (dropPassReply) assert.ok(routeApp && events && serials.length===1,
         'Use --drop-hunt-reply with --route-app --events and one emulator');
     if (process.argv.includes('--hunt-swap-stop')) {
@@ -505,6 +508,7 @@ async function main() {
         wildHitRoll:defaultCapture ? ()=>0.5 : undefined,
         wildCaptureRoll:defaultCapture ? ()=>0 : undefined,
         parkTeams,install(app) {
+        if (dropMoveReply) app.use(require('./drop-hunt-reply')(true));
         if (dropPassReply) app.use(require('./drop-hunt-reply')());
         if (routeApp) app.use((req,res,next)=>{
             const asset = content.files.has(req.path) && req.path.split('/').pop();
