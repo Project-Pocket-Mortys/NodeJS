@@ -117,6 +117,22 @@ for (const legacy of [false,true]) test('park checkpoints survive reconnect, rol
     await run(1);
     assert.deepEqual(await wins(),[{stage:1,battle_id:first}]);
     await a.start(3,409);
+    // A second connection can insert a conflicting room even after the
+    // existing row was locked. Reject the encounter before publishing it.
+    const challenges=require('../lib/challenges');
+    const commit=challenges.commit;
+    const prior=await sql('SELECT battle_id,outcome FROM wild_encounters ORDER BY battle_id');
+    t.mock.method(challenges,'commit',async (...args)=>{
+        await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('PARK','1','1')");
+        return commit(...args);
+    },{times:1});
+    await a.start(2,409);
+    assert.deepEqual(await sql('SELECT battle_id,outcome FROM wild_encounters ORDER BY battle_id'),prior);
+    assert.deepEqual(await wins(),[{stage:1,battle_id:first}]);
+    assert.equal(env.battles.size,0);
+    assert.equal(live.messages.some(([name])=>name==='battle:start'),false);
+    assert.equal(observer.messages.some(([name])=>name==='battle:start'),false);
+    await sql("DELETE FROM room_ids WHERE world_id='1'");
     const second = await run(2);
     await a.claim(409);
     const third = await run(3);

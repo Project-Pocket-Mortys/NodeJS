@@ -140,15 +140,16 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
             }
             let enemies,inputs;
             if (park) {
-                check(user.state==='WORLD' && user.level>=dimensions.minimumLevel('6') &&
-                    await dimensions.lockedWorld(db,user)==='6');
+                check(user.state==='WORLD' && user.level>=dimensions.minimumLevel('6'));
+                const checkRoom=async ()=>check(await dimensions.lockedWorld(db,user)==='6');
+                await checkRoom();
                 await dimensions.checkParkStage(db,user,park.stage);
                 // Only server-injected rehearsal rosters can select opponents from the locked party.
                 const roster = typeof park.team==='function' ? park.team(team) : park.team;
                 Object.assign(spawn,{parkStage:park.stage,bot_id:crypto.randomUUID(),level:lead.level,placement:[0,0],owned_morties:roster});
                 ({enemies,inputs} = botRoster(spawn));
                 enemies.forEach((m,i)=>m.custom_morty_name_localisation_id=roster[i].custom_morty_name_localisation_id);
-                admission = {kickout:Infinity,response:{success:true}};
+                admission = {checkRoom,kickout:Infinity,response:{success:true}};
             } else if (hunt) {
                 admission = await moving.admit(db,user,hunt,team);
                 spawn.bot_id = admission.update.shard_id;
@@ -226,7 +227,7 @@ async function start(pool,session,player,room,spawn,project,bot=false,{pit,raidR
                     _meta:{isPlayerInDB:false,isControlledByAI:true,isRaidBoss:!!raidRequest}}};
         },async (_,db)=>{
             // A concurrent room insert can make the saved ID ambiguous after admission.
-            if (hunt && process.env.PM_NODE_DIMENSIONS==='quests-v1') await admission.checkRoom();
+            if (park || (hunt && process.env.PM_NODE_DIMENSIONS==='quests-v1')) await admission.checkRoom();
             // Cleanup and challenge writes may outlast the entry window. Grace
             // allows existing battles to continue, never a new paid admission.
             if (pit || raidRequest || hunt) {

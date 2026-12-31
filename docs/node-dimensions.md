@@ -82,6 +82,17 @@ scanner requests both acknowledge one stored scanner. Concurrent completion
 requests return one Beth award in total. The unmigrated Anatomy Park
 case also rolls back its avatar and grants Dr. Xenon Bloom once on retry.
 
+Anatomy Park also repeats its room check after preparing a battle and
+before committing the encounter. Run `node --test --test-name-pattern="park checkpoints" test/park.test.js`.
+After a stage-one win, reconnect and replay, a second connection inserts
+PARK in world 1 while the server prepares stage two for park in world 6.
+Both the enrolled trainer and the legacy trainer previously received 200.
+The conflicting start now returns 409. The prior encounter rows and first
+win remain unchanged, no live battle remains, and neither the trainer nor
+the observer receives a start frame. Removing the conflicting row allows
+stages two and three to finish and the separate avatar claim to pay once.
+These tests use the synthetic teams on a disposable server.
+
 ## Baseline rewards and migration
 
 The default server now authenticates dimension ownership and reward
@@ -288,9 +299,9 @@ per stage. The ordinary server has neither roster enabled.
 
 | Invitation | Species in encounter order | Android label suffix | Level relative to best party member |
 | --- | --- | --- | --- |
-| AnatomyParkFTUE1 | Flu | 1 | ?1 |
-| AnatomyParkFTUE2 | Default, Hobo | 2, 3 | ?1, ?1 |
-| AnatomyParkFTUE3 | Shadow, Blob, Pale | 4, 6, 5 | 0, ?1, ?1 |
+| AnatomyParkFTUE1 | Flu | 1 | -1 |
+| AnatomyParkFTUE2 | Default, Hobo | 2, 3 | -1, -1 |
+| AnatomyParkFTUE3 | Shadow, Blob, Pale | 4, 6, 5 | 0, -1, -1 |
 
 UnityPy inspection of the Android 1011 text bundle identified suffixes
 1 through 6 as Hepatitis A, Gonorrhea, Hepatitis C, Tuberculosis, Bubonic
