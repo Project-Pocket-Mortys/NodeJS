@@ -582,3 +582,38 @@ Local PNG SHA-256 fingerprints
 - organic-fawn-storage `6b66f4b0a57a97d54bd1427d1d643ddf44df108ec801db558b81a25958c71514`
 - organic-fawn-reload `e7af4b5879051f5093de403bf4ad80bf7ddf604ee43ce69742a200fb18f00a3c`
 - organic-fawn-stats `6ac80581a102571f10af500d88d3a827bdf24d382d5ba660f09eb754a1aa73e4`
+
+## Restored Fawn as the active fighter (Android 2.41.0 build 602)
+
+Restore the preceding synthetic capture into a fresh isolated launcher database,
+keeping the new server's room IDs and rejoining world 1. Before login, compare
+the captured row with the encounter receipt. The owned ID differed from the
+opponent ID. The attacks, IVs and EVs matched the receipt. Fawn had 216 XP,
+25/25 HP and 7/8 Mope AP.
+
+In Day Care, add Fawn to Deck A, save, reopen Edit and remove Unkempt from
+the party. Approach Rabbit near (24,76) and press A. The level 6 Rabbit had
+22 HP. Android showed 10/10 Dead Stare and 7/8 Mope. Mope left Rabbit at
+8 HP and Nibble left Fawn at 20 HP. A second Mope won. This used normal
+spawns and combat rolls, with no host battle request or forced outcome.
+
+The same owned row had one 42 XP award, 258 total XP, unchanged IVs
+(HP 2, attack 1, defence 1, speed 4) and EVs (45,43,43,41) in that order.
+MortyPad matched storage at level 6, 21/26 HP, 16 attack, 15 defence,
+18 speed and 5/8 Mope AP. Three chips remained. This verifies the replacement
+server's progression and Android display.
+
+The launcher's optional --shop-preview installs a BEFORE INSERT trigger on
+users. It reset the imported trainer to level 10, 4500 XP, 1000 coins and
+five coupons. These values stayed fixed during combat. The six affected
+trainer fields including XP bounds were restored from the backup afterward.
+Omit that flag for save imports testing trainer or wallet persistence.
+
+The restart test uses a separate Shiny Scruffy fixture. After its victory,
+a fourth process must load Deck B, reject the stale finish, return the
+trained fighter and persist one AP spent in another battle.
+
+Local PNG SHA-256 fingerprints
+
+- recovered-fawn-attack `5fb2ec4c2f2f1c9cc6635ea6f66486ef0f6b1de9702dee6429e9fbe4f8decf3a`
+- recovered-fawn-stats `25ba912ec1913360ba63dbee16b7811677f77c37d60901304a33a3aa44f23936`

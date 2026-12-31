@@ -48,11 +48,15 @@ test('capture crashes preserve one chip debit, challenge rewards and a playable 
         }
         if (crash==='reload') {
             const stale = session_id;
-            const auth = await post('/user/login',{secret,consent_identifier:randomUUID()});
-            assert.equal(auth.status,200);
-            const url = new URL((await auth.json()).session_url);
-            const live = await openStream({origin},t,url.pathname+url.search);
-            session_id = live.messages.find(([name])=>name==='session:start')[1].session_id;
+            async function login() {
+                const auth = await post('/user/login',{secret,consent_identifier:randomUUID()});
+                assert.equal(auth.status,200);
+                const url = new URL((await auth.json()).session_url);
+                const live = await openStream({origin},t,url.pathname+url.search);
+                session_id = live.messages.find(([name])=>name==='session:start')[1].session_id;
+                return live;
+            }
+            const live = await login();
             assert.notEqual(session_id,stale);
             const profile = await (await post('/session/player-details')).json();
             assert.equal(profile.challenge_reward,true);
@@ -116,6 +120,34 @@ test('capture crashes preserve one chip debit, challenge rewards and a playable 
                 {ivs:row.growth_json.ivs,evs:{hp:45,attack:35,defence:40,speed:40}});
             assert.equal(await stock(),1);
             await live.close();
+            await running.stop();
+
+            // Recover the trained deck on a fresh process and spend one AP.
+            const nextSpawn = randomUUID();
+            origin = (await startWorker(t,env,{player,room,spawn:nextSpawn,crash:'reload'})).origin;
+            const resumed = await login();
+            const readLead = async ()=>{
+                const details = await (await post('/session/player-details')).json();
+                assert.equal(details.active_deck_id,1);
+                assert.deepEqual(details.decks.find(d=>d.deck_id===1).owned_morty_ids,[lead]);
+                return details.owned_morties.find(m=>m.owned_morty_id===lead);
+            };
+            const fighter = await readLead();
+            assert.deepEqual(fighter,award.owned_morty_datas.at(-1));
+            assert.equal((await finish()).status,404);
+            assert.equal((await post('/session/join-room',{world_id:'1'})).status,200);
+            assert.equal((await post('/session/battle-wild-morty',{wild_morty_id:nextSpawn})).status,200);
+            const started = ()=>resumed.messages.find(([name])=>name==='battle:start');
+            await until(started);
+            const next = started()[1];
+            assert.equal(next.player.active_owned_morty,lead);
+            assert.equal((await post('/session/battle/ready',{battle_id:next.battle_id})).status,200);
+            const attack = fighter.owned_attacks[0];
+            assert.equal((await post('/session/battle/move',{battle_id:next.battle_id,
+                owned_morty_id:lead,type:'ATTACK',move_id:attack.attack_id})).status,200);
+            assert.equal((await readLead()).owned_attacks[0].pp,attack.pp-1);
+            assert.equal(await stock(),1);
+            await resumed.close();
             break;
         }
         if (crash==='after') {
