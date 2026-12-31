@@ -166,6 +166,61 @@ test('verified evolution changes bases, keeps the damage deficit and never reviv
     }
 });
 
+test('Spoon evolves into Fork and learns Poke at level eight instead of seven',async ()=>{
+    const {session_id}=await battleFixture();
+    env.battles.clear();
+    await query("UPDATE users SET state='OCCUPIED'");
+    const [user]=await query('SELECT player_id FROM users');
+    const spoons=[];
+    for (const draws of [[2,13,2],[15,11,2],[11,8,3],[6,10,11]]) {
+        const genes=growth.initial('MortySpoon',()=>draws.shift());
+        const member=require('../lib/wild-combat').generate('MortySpoon','Normal',6,genes);
+        spoons.push(await require('../lib/store-morty')(env.pool,user,member,genes));
+    }
+    const [{row:target,id},...donors]=spoons;
+    const result=await post('/session/owned_morties/absorb',{session_id,owned_morty_id:target.owned_morty_id,
+        absorb_owned_morty_ids:donors.map(d=>d.row.owned_morty_id)});
+    assert.equal(result.status,200);
+    const fork=result.body.created;
+    const {owned_morty_id}=fork;
+    assert.notEqual(owned_morty_id,target.owned_morty_id);
+    assert.deepEqual([fork.morty_id,fork.level,fork.xp,fork.hp,fork.attack_stat,fork.defence_stat,fork.speed_stat],
+        ['MortyFork',6,216,23,12,13,12]);
+    const [row]=await query('SELECT * FROM owned_morties WHERE id=?',[id]);
+    assert.equal(row.owned_morty_id,owned_morty_id);
+    const genes=await growth.read(env.pool,row);
+    assert.deepEqual(genes.ivs,{hp:5,attack:2,defence:13,speed:2});
+    assert.deepEqual(await query("SELECT species FROM morty_growth WHERE species IN ('MortySpoon','MortyFork')"),
+        [{species:'MortyFork'}]);
+    // Replay the recorded opponent order, with full healing between wins.
+    const wins=['Rabbit','Rookie','Rookie','Rabbit','Scruffy','Strawberry','Rabbit'];
+    const xp=[258,300,342,384,429,479,528];
+    const learn=()=>post('/session/owned_morties/learn-attacks',{session_id,morty_labs:false,
+        owned_morties:[{owned_morty_id,attack_ids:['AttackOutburst','AttackLick','AttackPoke']}]});
+    for (const [i,name] of wins.entries()) {
+        const last=i===6;
+        row.hp=last?11:row.hp_stat;
+        const win=growth.victory(row,genes,{morty_id:'Morty'+name,level:row.level},true);
+        assert.deepEqual(win.unlocks,last?[{level:8,attack_id:'AttackPoke'}]:[]);
+        const stats=win.steps.at(-1);
+        assert.equal(stats.xp,xp[i]);
+        Object.assign(row,stats);
+        genes.evs=win.evs;
+        if (i<5) continue;
+        const attacks=JSON.parse(row.attacks_array);
+        if (last) attacks[0].pp=8;
+        await env.pool.query('UPDATE owned_morties SET ? WHERE id=?',[{...stats,attacks_array:JSON.stringify(attacks)},id]);
+        await query('UPDATE morty_growth SET evs=? WHERE owned_row_id=?',[JSON.stringify(win.evs),id]);
+        assert.equal((await learn()).status,last?200:409);
+    }
+    const profile=(await post('/session/player-details',{session_id})).body;
+    const saved=profile.owned_morties.find(m=>m.owned_morty_id===owned_morty_id);
+    assert.deepEqual([saved.level,saved.xp,saved.hp,saved.hp_stat,saved.attack_stat,saved.defence_stat,saved.speed_stat],
+        [8,528,13,28,15,16,15]);
+    assert.deepEqual(genes.evs,{hp:315,attack:299,defence:304,speed:298});
+    assert.deepEqual(saved.owned_attacks.map(a=>[a.attack_id,a.pp]),[['AttackOutburst',8],['AttackLick',18],['AttackPoke',12]]);
+});
+
 test('Day Care preserves Pulsing Bacterium through two partial points and a final Normal donor',async t=>{
     const {session_id,events,foreign,owned_morty_id:starter}=await battleFixture();
     env.battles.clear();

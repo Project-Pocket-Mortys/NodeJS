@@ -166,6 +166,63 @@ Local PNG SHA-256 fingerprints
 - Cold login stats `150b4f79dc856623b066d55e1f62e12c3f94fff1bec260b7e57f83e2c319fe03`
 
 
+## Ordinary Spoon captures and Fork progression
+
+December 31, Android 2.41.0 (602), disposable Node trainer on 9be1982.
+Use the combined 1022 preview in [Android bootstrap](node-android-bootstrap.md)
+with no wild fixture and no capture trigger. The hunt swap-stop option
+affects new hunt passes only. The level-17 account had 18 Mortys, three
+chips, 31,556 coins, 127 coupons and a lowest active level of six.
+
+1. With Unity stopped, log the synthetic trainer in via the local HTTP
+   client, open its SSE stream and join unlocked worlds 1, 2, 3, 5, 6 and
+   7 in turn. Group the returned normal spawns by species. This run had
+   six Spoons across worlds 2, 5 and 7. Availability and rolls vary.
+   Rejoin the target room and use the battle, ready, item and retreat
+   sequence from `test/capture-journey.js`. Heal before each attempt.
+   Three catches took 11 chips and eight retreats in worlds 7 and 5.
+   Buy chips as needed, finishing with six. Fourteen purchases at 500
+   coins account for the entire 7,000 coin change.
+2. Sign back in with Unity and use the portal to enter Plumbubo Prime
+   51b. From the host start a wild Spoon from room-details as in the
+   Scruffy run below. Use a chip in Unity. The first attempt failed and
+   the battle timed out. The next encounter retained Fawn's 19/26 HP
+   and five chips. A second chip caught the fourth Spoon. All four had
+   216 XP, zero EVs and distinct IVs.
+3. In Day Care select Evolve Mortys, the first Spoon, Blender and all
+   three donors. Unity displayed three points and the evolution to Fork.
+   The collection fell from 22 to 19. Only the recipient's numeric row
+   and growth record remained from the four. HP rose from 21 to 23.
+   HP, attack, defence and speed IVs stayed at 5, 2, 13 and 2. In Storage
+   add Fork to empty Deck B and exit. Deck A retained three members.
+4. With Unity stopped, use the same trainer and Deck B over HTTP and SSE.
+   Heal and use Outburst against ordinary level-matched opponents. Rabbit,
+   Rookie, Rookie, Rabbit, Scruffy and Strawberry yielded cumulative XP of
+   258, 300, 342, 384, 429 and 479. A learn-attacks request adding Poke at
+   level seven returned 409. Spoon learns it at seven and Fork at eight.
+5. Heal and sign back into Unity. The host started a level-seven Rabbit.
+   Four Outbursts including one miss earned 49 XP. Unity announced Poke
+   and learn-attacks returned 200. After a cold login, Your Mortys ? Stats
+   showed level 8, 13/28 HP, 15 attack, 16 defence and 15 speed. Outburst
+   had 8/12 AP, Lick 18/18 and Poke 12/12. MariaDB held 528 XP and EVs
+   of 315, 299, 304 and 298. Four chips, 24,556 coins and 127 coupons remained.
+
+Run `node --test --test-name-pattern="Spoon evolves" test/growth.test.js`.
+The regression seeds the four IV sets, calls the absorb endpoint, replays
+the observed opponents through the growth calculator and writes the last
+two snapshots to exercise attack eligibility and profile reload. The
+interactive run used ordinary spawns and rolls with host-assisted starts.
+A complete touch-only walkthrough remains untested.
+
+| Local PNG | SHA-256 |
+| --- | --- |
+| spoon-natural-daycare | `bc0d5fbe9b19dc86d2571b9233118018b5bc1d2d34d562c72fcb8f527ec7e308` |
+| spoon-four | `789bd7e10356bee8cf09512e5aa1347c28f45a8e5ce27970037214f5a5838498` |
+| spoon-fork-evolution | `9b014ee92f57fbe16c044f78120cd26f441f1217122c8d19f003e3d94ed3909f` |
+| fork-deck-b | `87860378661da7fcf0c5938aae2ef5470dbe893ae032d29e9ff06435d335d651` |
+| fork-level8 | `1c75ac64a15e97a5b298cf56958e25cfe6027c2d8b59998a4aac6c3d3d6bb0b4` |
+| fork-cold-stats | `81461d9d1b3b5f1836c1a060643b35e26560974ccb3173ff816a569abb052c4d` |
+
 ## Android Scruffy journey
 
 Use the [isolated Android launcher](node-android-bootstrap.md) from
