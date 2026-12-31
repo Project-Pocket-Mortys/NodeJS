@@ -2,6 +2,22 @@
 
 Use migrations 001 through 011 on a disposable database with PM_NODE_GROWTH=campaign-v1 and PM_NODE_MOVING=hunt-v1. Both new and older trainers can enter. PM_NODE_CHALLENGES=rotate-v1 optionally counts pass payments. No event is installed by default.
 
+## Public calendar during a schedule change
+
+Android can POST /moving-mortys/events/list with just player_id. The public
+reply always sets update_data to null, even when that player owns a pass.
+One MariaDB statement reads the active hunt and earliest future start.
+Overlapping current hunts still return EVENT_MAINTENANCE.
+
+Run `node --test --test-name-pattern="public calendar" test/moving.test.js`
+from pocket_mortys_nodejs. The HTTP regression postpones a paid hunt by ten
+minutes immediately after the first calendar read. Previously the response
+contained the same hunt as both current and upcoming. The first response now
+shows only the original active hunt. The next request shows only the new
+start time. Removing the last event returns an empty event_data array and
+null next_event_active. The separate grace transition test compares public
+and authenticated calendars while another hunt is scheduled.
+
 ## Android 2.41.0 Unity playthrough on December 30
 
 Walk down and right from Mortyland's portal to Jerry by the sign.

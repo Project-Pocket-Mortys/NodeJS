@@ -50,6 +50,31 @@ beforeEach(async ()=>{
     env.world.activeSseConnections.set('other',name=>foreign.push(name));
 });
 
+test('public calendar never lists a rescheduled hunt as both current and upcoming',async t=>{
+    assert.equal((await buy()).status,200);
+    const execute = env.pool.execute.bind(env.pool);
+    let moved = false;
+    t.mock.method(env.pool,'execute',async (statement,...args)=>{
+        const result = await execute(statement,...args);
+        if (!moved && statement.includes('FROM moving_events')) {
+            moved = true;
+            await sql('UPDATE moving_events SET active_start=? WHERE event_id=?',[now+600,event_id]);
+        }
+        return result;
+    });
+    const first = await list();
+    assert.equal(moved,true);
+    assert.equal(first.status,200);
+    assert.deepEqual(first.body.event_data.map(e=>e.event_id),[event_id]);
+    assert.equal(first.body.update_data,null);
+    assert.equal(first.body.next_event_active,null);
+    const future = new Date((now+600)*1000).toISOString();
+    assert.deepEqual((await list()).body,{event_data:[],update_data:null,next_event_active:future});
+    await sql('DELETE FROM moving_passes');
+    await sql('DELETE FROM moving_events');
+    assert.deepEqual((await list()).body,{event_data:[],update_data:null,next_event_active:null});
+});
+
 test('public calendar excludes private location, credentials agree and racing purchases charge once',async ()=>{
     const initial = await list();
     assert.equal(initial.status,200);
@@ -240,7 +265,9 @@ test('future hunt scheduling leaves combat alone until a real jump preserves dam
         active_start:nextStart,grace_start:nextStart+3600,event_end:nextStart+7200});
     await sql('UPDATE moving_events SET grace_start=? WHERE event_id=?',[now,event_id]);
     await live.wait('moving-mortys:grace');
-    const calendar = (await list({session_id})).body.update_data;
+    const privateList = (await list({session_id})).body;
+    assert.deepEqual((await list()).body,{...privateList,update_data:null});
+    const calendar = privateList.update_data;
     assert.deepEqual(calendar,{...initial,next_event_active:new Date(nextStart*1000).toISOString()});
     assert.equal((await post('session/battle/ready',turn)).status,200);
     await live.wait('battle:move-timer-started');

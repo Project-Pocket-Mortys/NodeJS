@@ -39,6 +39,19 @@ function location(event,pass,now,next,claimed=pass.reward_json!==null) {
         timestamp:Math.min(previous_timestamp+cycle,event.event_end),has_claimed_reward:claimed,
         next_event_active:next};
 }
+// Android requests the public calendar without a session. Read both dates
+// in one snapshot so a reschedule cannot put one hunt in both slots.
+async function publicList(pool) {
+    const [rows] = await pool.execute(`SELECT UNIX_TIMESTAMP() AS now_sec,e.*,calendar.upcoming
+        FROM (SELECT MIN(active_start) AS upcoming FROM moving_events
+              WHERE active_start>UNIX_TIMESTAMP()) AS calendar
+        LEFT JOIN moving_events e ON e.active_start<=UNIX_TIMESTAMP() AND e.event_end>UNIX_TIMESTAMP()
+        LIMIT 2`);
+    if (rows.length>1) fail('EVENT_MAINTENANCE');
+    const [row] = rows;
+    return {event_data:row.event_id?[wire(row,row.now_sec)]:[],update_data:null,
+        next_event_active:row.upcoming ? iso(row.upcoming) : null};
+}
 async function state(db,id,lock=false) {
     const now = await timestamp(db);
     const [events] = await db.execute('SELECT * FROM moving_events WHERE active_start<=? AND event_end>? LIMIT 2'+
@@ -398,7 +411,7 @@ function install(app,pool,start,busy) {
                 const session = credentials(req,list);
                 const player = req.body?.player_id;
                 if (!player || typeof player!=='string') fail('NO_SUCH_PLAYER',400);
-                if (!session) return res.json((await state(pool,null)).list);
+                if (!session) return res.json(await publicList(pool));
                 if (route==='battle') return res.json(await start(req.body));
                 db = await pool.getConnection();
                 await db.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
