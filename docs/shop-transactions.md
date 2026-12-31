@@ -163,6 +163,14 @@ node tools/android-server.js --shop-preview
 
 The final command leaves the local preview running. See [Android bootstrap](node-android-bootstrap.md) for connection details. The launcher leaves the game's current port mappings alone. A temporary insert trigger in the disposable database starts trainers at level 10 with 4,500 XP, 1,000 coins and five coupons. The starter stays level 5. These values are test inputs. No migration, permanent account, checked-in bundle or production shop setting changes.
 
+The trigger seeds only inserts that request an auto-generated user ID. Preserve
+positive user IDs when restoring a synthetic dump. Otherwise the launcher treats
+those rows as registrations. Run `node --test test/shop-preview.test.js` to check
+both paths. Replaying the users insert from the [Fawn rehearsal](node-wild.md#restored-fawn-as-the-active-fighter-android-2410-build-602)
+in a fresh MariaDB 10.11 fixture preserved level 17, 14,582 XP, bounds 13,600
+and 15,300, 32,106 coins and 124 coupons. This change takes effect when the
+launcher creates a new database. It cannot recover previously overwritten fields.
+
 The launcher generates manifest 1016 and mpdata 1054 in memory. The Node baseline 87c73334 blob is identical to the input of the [reviewed PHP builder](https://github.com/Project-Pocket-Mortys/PHP/blob/e3eb51fb3b30dfc66ac884e6ff9ca39d36a18251/tools/research/build_shop_catalog.py). The source and output SHA-256 digests are enforced in tools/shop-preview.js. A UnityPy comparison found 15 TextAssets. Only ItemInfo changed. Its uncompressed UTF-8 payload begins at byte 1228848 and spans 29995 bytes. The replacement preserves byte length and changes the level-10 ItemSensationalSerum cost from 0 to 1000. The output matches the PHP 1052 preview byte for byte. A separate version avoids collisions with earlier Node and PHP tests. Use a separate installation or a fresh cache for the older 1015/1053 baseline.
 
 The launcher derives the ninth offer from the same SHA-256 checked bytes it serves. The peer trainer receives the exact cost of all nine items. The driver checks HTTP receipts against ItemInfo and reloads the wallet and inventory. A request carries no manifest version, so keep the preview server isolated from clients using other assets. A launch without the preview retains ITEM_NOT_AVAILABLE for Sensational Serum.
