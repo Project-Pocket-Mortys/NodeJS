@@ -250,6 +250,36 @@ Fixtures use local HTTP, disposable MariaDB and two loopback SSE clients. Tests 
 * Live party state, spawn reservation and timers still require a single Node process. The SQL ledger survives restart but does not restore active battles or replay undelivered SSE. A retry after a later ready is indistinguishable from a new move. Completed battle IDs return 404 once removed from memory.
 * Test on the Android emulator using an isolated Node route after user review of the terms. Check sentinel rendering, attack order, failed roll, success animation, storage and AP after reconnect. Verify the second account sees only public room changes.
 
+## Data-only restores after evolution or release
+
+Before opening a restored campaign database to clients, preserve the
+source AUTO_INCREMENT values when available. A data-only dump omits them.
+After restoring the [Spoon family](node-growth.md#ordinary-spoon-captures-and-fork-progression),
+the highest surviving owned row was 34. The three consumed donors still
+had unique capture receipts for 35, 36 and 37. The first new capture tried
+35 and returned HTTP 500. MariaDB rolled back the chip and the new Morty.
+
+For a fresh, offline MariaDB copy with the campaign migrations applied,
+run the following from the server directory in a MariaDB client connected
+to that copy, after importing data and before allowing writes.
+
+~~~sql
+SOURCE tools/restore-owned-sequence.sql;
+~~~
+
+This raises the next owned ID above the maximum saved owned row, capture
+or wild and bot XP reference. Growth and AP rows have cascading foreign keys.
+The command may issue ALTER TABLE, which commits implicitly. Run it outside
+a transaction. It leaves a higher sequence alone. It cannot reconstruct
+unreferenced deleted IDs or correct IDs already reused. Restore a fresh
+copy if any assignments have already collided. This is an offline recovery
+aid for the Node campaign schema, with no change to live request handling.
+
+Run `node --test --test-name-pattern="data-only restore" test/wild.test.js`.
+The MariaDB fixture keeps all three receipts, repeats the repair and
+captures the next opponent using one chip. It also checks both XP tables
+and preserves a higher sequence after the largest history row disappears.
+
 ## Worker restart
 
 Run `node --test test/restart.test.js` from pocket_mortys_nodejs. The parent owns a temporary MariaDB and starts three Node workers in sequence. The fixture supplies two chips, one Mr. Meeseeks Box, a Shiny Scruffy spawn, a successful capture roll and daily capture and item-use objectives one action short of completion.

@@ -56,6 +56,48 @@ async function encounter(t,attack,prepareLead,species='MortyScruffy') {
     return {payload,ready,move,roll,stock,record,start,turns,spawn,publicEvents,player_id,owned_morty_id,battle_id};
 }
 
+test('data-only restore reserves consumed donor IDs before another chip capture',async t=>{
+    const f=await encounter(t);
+    await f.roll(0);
+    const [{id}]=await query('SELECT id FROM owned_morties');
+    const old=[];
+    for (let n=1;n<=3;n++) {
+        const battle=randomUUID();
+        old.push(battle);
+        await query('INSERT INTO wild_encounters (battle_id,player_id,room_id,spawn_id,opponent_json,growth_json,'+
+            'current_json,next_roll,outcome,captured_row_id) SELECT ?,player_id,room_id,?,opponent_json,growth_json,'+
+            "current_json,0,'CAUGHT',? FROM wild_encounters WHERE battle_id=?",[battle,randomUUID(),id+n,f.battle_id]);
+    }
+    const sql=require('node:fs').readFileSync(require.resolve('../tools/restore-owned-sequence.sql'),'utf8');
+    async function repair(){
+        const db=await env.pool.getConnection();
+        try {
+            for (const stmt of sql.split(';').filter(s=>s.trim())) await db.query(stmt);
+        } finally { db.release(); }
+    }
+    const next=async ()=>Number((await query("SELECT AUTO_INCREMENT AS n FROM information_schema.TABLES "+
+        "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='owned_morties'"))[0].n);
+    assert.equal(await next(),id+1);
+    await repair();
+    await repair();
+    assert.equal(await next(),id+4);
+    assert.equal((await f.ready()).status,200);
+    assert.equal((await f.move()).status,200);
+    assert.equal((await f.record()).captured_row_id,id+4);
+    assert.equal(await f.stock(),0);
+    assert.deepEqual(await query("SELECT battle_id FROM wild_encounters WHERE outcome='CAUGHT' ORDER BY captured_row_id"),
+        [...old,f.battle_id].map(battle_id=>({battle_id})));
+    await query('INSERT INTO wild_xp_awards VALUES (?,?,1,NOW())',[randomUUID(),id+8]);
+    await repair();
+    assert.equal(await next(),id+9);
+    await query('INSERT INTO bot_xp_awards VALUES (?,?,1,1,NOW())',[randomUUID(),id+11]);
+    await repair();
+    assert.equal(await next(),id+12);
+    await query("DELETE FROM bot_xp_awards WHERE owned_row_id=?",[id+11]);
+    await repair();
+    assert.equal(await next(),id+12);
+});
+
 test('campaign chip boundaries and binary32 damage fixtures',() => {
     for (const [max,hp,count] of [[100,100,86],[100,50,171],[100,34,251],[100,33,255],[299,100,255],[1,1,86]]) {
         for (let roll=0;roll<255;roll++) assert.equal(combat.caught(max,hp,roll),roll<count);
