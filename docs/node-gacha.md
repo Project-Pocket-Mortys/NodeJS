@@ -70,8 +70,9 @@ uses storage and a different pool. Neither establishes the original allocation p
 
 ## Synthetic verification
 
-Only the automated launcher accepts --gacha-fixture. It supplies fixed
-draws and 60 synthetic coupons after the ordinary login checks. No real
+The isolated launcher accepts --gacha-fixture with --check or --route-app.
+Both use fixed draws. Only --check supplies 60 synthetic coupons after
+the ordinary login checks. No real
 purchase service is involved. The HTTP tests exercise all three packs.
 
 | Product | Coupon cost | Items | Mortys |
@@ -88,8 +89,8 @@ identity, campaign stats, zero EVs, learned attacks and dex ownership.
 A purchase leaves the deck unchanged. The transaction locks the account, rejects battles,
 checks storage, debits coupons, grants every slot and advances SpendPremium.
 Full stacks or a failed write roll everything back. The HTTP status choices
-and fixed results are test policies. Random selection, promo odds, eligibility,
-duplicate item presentation and the Unity reward screen remain unverified.
+and fixed results are test policies. Random selection, promo odds and eligibility remain unverified.
+See the Android checks below for duplicate items and Day Care.
 
 Apply optional migration 026 after 023 to add gacha to collection_receipts.
 A lost acknowledgement can then be reconciled by transaction UUID before
@@ -111,3 +112,77 @@ set, including the four dimension quest items. All 12 unavailable
 [recipe parts](node-crafting.md#crafting-from-room-pickups) have reward
 bounds 1000 through 1000. None occur among Node's ten advertised item IDs.
 The flag alone cannot establish drop eligibility. No pool expansion is enabled.
+
+
+## Win Mortys on the Android emulator
+
+On emulator-5620, Android 2.41.0 (602) requested /session/gacha-info and
+Cust1605801458922.png successfully. Unity then exited before a draw.
+The ARM32 crash stack included libil2cpp.so PCs 0xeea9cc and 0xec05b0.
+The matching dumper-arm32/script.json places them in
+NetworkHTTPResponse.get_texture (+0xc4) and the LoadGenericImageAndCache
+callback (+0x444). The ARM32 library SHA-256 was
+`d51c2884f6a3045febfa1434ffdc83e4775ebaa8790fe4153fa1a1660b3742e7`.
+This identifies a failure in the texture path on the emulator. It does
+not establish a corrupt image or a crash on physical devices.
+
+To review the corresponding ARM64 control flow, use the prepared PHP
+checkout in default WSL with the REA and Ghidra versions above.
+
+```sh
+bash tools/research/ghidra-targeted.sh /tmp/win-menu.json '^(MPGachaState.*NetPromotionGachaInfoLoadedHandler.*|MPGachaUI..SetPromotionBar|GachaData..Cast|GachaHeroBar..SetUp)$'
+```
+
+GachaData.Cast (0x1580890) parses the supplied keys. The loaded handler
+(0x15ade60) installs the products and skips the image request when there
+is no promotion. GachaHeroBar.SetUp (0x14b9840) selects the default
+banner when both the promotion and texture are absent. The interactive
+--route-app fixture omits gacha_promo and sets gacha_promo_chance to
+the string zero. The normal catalog and --check retain the promo.
+
+For interactive testing run the following from pocket_mortys_nodejs with
+a disposable campaign profile and the Android routing prerequisites.
+
+```sh
+node tools/android-server.js --route-app --gacha-fixture --shop-preview --events --hunt-swap-stop --hunt-text-preview --trading --park-peer-fixture --emulator "$adb" emulator-5620
+```
+
+Open Win Mortys from the MortyPad. Unity enters OCCUPIED. The fixture
+accepts that state or WORLD, subject to battle and event checks.
+All three overview buttons showed Free. The confirmation screens showed
+5, 15 and 40 coupons. To inspect the two labels in the PHP checkout run
+
+```sh
+bash tools/research/ghidra-targeted.sh /tmp/win-price.json '^(GachaProductData..Cast|GachaPullBtn..SetUp|GachaProductPopupBuyButton..SetUp|MPGachaProductPopupUI..SetUp)$'
+```
+
+GachaPullBtn.SetUp (0x14ba354) uses SALESMAN_RICK_CUSTOMIZE_FREE.
+MPGachaProductPopupUI.SetUp (0x15af140) reads product cost at +0x18
+and GachaProductPopupBuyButton.SetUp (0x14bde58) converts the integer
+to text. Treat the overview as misleading. Keep draws isolated until
+pricing communication and a real reward policy are resolved.
+
+The test account started with 144 coupons, 33,000 coins, four Mortys
+and four Pure Serums. Check the following in order.
+
+| Confirmed cost | Android result | Coupons | Pure Serums | Owned Mortys | Receipts |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 5 | Three level-32 Mortys sent to Day Care | 139 | 5 | 7 | 1 |
+| 40 | Club Rick unavailable, HTTP 409, ten items would exceed capacity | 139 | 5 | 7 | 1 |
+| 15 | Separate Pure Serum x1 slots and seven level-32 Mortys | 124 | 9 | 14 | 2 |
+
+After force-stopping Unity during the final reward sequence and reconnecting
+to multiplayer, /session/player-details returned 33,000 coins, 124 coupons,
+nine Pure Serums and all 14 Mortys. These are deterministic test results.
+Local screenshot SHA-256 values follow. Raw screenshots stay outside Git.
+
+| Screen | SHA-256 |
+| --- | --- |
+| Overview | `e6a3437abf52cba6ea9cb914139122502e41f87594ba704c2936e69cf1c35668` |
+| Five coupons | `59846b1f790f45136413baf275d5543bd258e5b9d21e930c8e13a7d5c5ac8dab` |
+| Day Care | `37e6af64955212a2fb42e5742a04e6bb932c7637e51032a78aad763d1039b0ea` |
+| Forty coupons | `e32604e6debadd6c01f906d2064015179e809fad6216b03b23f50b6ef6d9a5ed` |
+| Overflow | `5178cba06ffa1f7086ba6627b7c056af2ecc171570b5647e3fd9489c818c8d4c` |
+| Fifteen coupons | `1418aece78f417de8782a04e5439d401e6b9887e302c136c8e218b40aba66d96` |
+| Duplicate items | `0c397477d42a14ed320f953b238aebb82394e6a3a0346d733128939cef9f0208` |
+| Drone Morty | `f00586be9f0f46226027e51cc85e7ce7cc0c5f6623c23d455c4916ccac25245d` |

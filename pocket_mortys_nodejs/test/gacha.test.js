@@ -196,3 +196,28 @@ test('failed third pack preserves earlier awards and weekly spend until all Seru
     assert.equal(final.owned_items.find(item=>item.item_id===serum).quantity,10);
     assert.equal(final.owned_items.find(item=>item.item_id==='ItemGreatSerum').quantity,2);
 });
+
+test('Unity coupon fixture uses the built-in banner without changing the packs',()=>{
+    const catalog=require('../lib/gacha-catalog');
+    const original=catalog(true);
+    const menu=catalog({useDefaultGachaBanner:true});
+    assert.equal(Object.hasOwn(menu,'gacha_promo'),false);
+    assert.equal(menu.gacha_promo_chance,'0');
+    assert.deepEqual(menu.gacha,original.gacha);
+    assert.deepEqual(menu.drop_rates,original.drop_rates);
+    assert.ok(catalog(false).gacha_promo.image_url.startsWith('https://assets.bps-pmnet.com/'));
+    assert.equal(original.gacha_promo_chance,'0.06');
+});
+test('Win Mortys permits a coupon draw in the occupied menu outside combat',async ()=>{
+    await sql("UPDATE users SET state='OCCUPIED',coupons=5");
+    env.battles.set('fight',{player_id,state:'ACTIVE'});
+    await pull(1,409);
+    assert.equal((await profile()).coupons,5);
+    env.battles.clear();
+    assert.equal((await pull(1,200)).coupons,0);
+    assert.equal((await pull(1,409)).error.code,'INSUFFICIENT_COUPONS');
+    const saved=await profile();
+    assert.equal(saved.owned_morties.length,3);
+    assert.equal(saved.coupons,0);
+    assert.deepEqual(await sql('SELECT operation FROM collection_receipts'),[{operation:'gacha'}]);
+});

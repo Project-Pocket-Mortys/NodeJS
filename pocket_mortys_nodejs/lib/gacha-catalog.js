@@ -4,7 +4,7 @@
 module.exports = function catalog(android) {
     const nowSeconds = Math.floor(Date.now()/1000);
     const expiresAtSeconds = nowSeconds+7*24*60*60;
-    return {
+    const info = {
         gacha_promo: {
             gacha_promo_id: "GachaMPPromo20230207_2025",
             period: [nowSeconds, expiresAtSeconds],
@@ -357,4 +357,10 @@ module.exports = function catalog(android) {
             }
         ]
     };
+    // The ARM32 emulator can crash in Unity's texture loader on the promo PNG.
+    if (android?.useDefaultGachaBanner) {
+        delete info.gacha_promo;
+        info.gacha_promo_chance='0';
+    }
+    return info;
 };

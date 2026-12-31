@@ -18,7 +18,7 @@ function check(condition,code='FAILED') {
 // A draw provider is injected by disposable fixtures only. Never accept rewards,
 // odds, prices, placement or the account to charge from a client.
 async function purchase(db,user,battles,product,draw,project) {
-    check(user.state==='WORLD' && !inBattle(battles,user.player_id));
+    check(['WORLD','OCCUPIED'].includes(user.state) && !inBattle(battles,user.player_id));
     await checkEventParty(db,user.player_id);
     check(Number.isSafeInteger(user.coupons) && user.coupons>=0);
     check(user.coupons>=product.cost,'INSUFFICIENT_COUPONS');

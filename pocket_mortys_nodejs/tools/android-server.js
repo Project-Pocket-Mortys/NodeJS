@@ -456,7 +456,8 @@ async function main() {
         runtime.levelSeedFixture = true;
     }
     if (process.argv.includes('--gacha-fixture')) {
-        assert.ok(checkOnly,'Use --gacha-fixture only with --check');
+        assert.ok(checkOnly || routeApp,'Use --gacha-fixture only with --check or --route-app');
+        if (routeApp) console.log('Win Mortys uses fixed test rewards and the built-in banner.');
         runtime.gachaDraw = require('./gacha-fixture').draw;
     }
     const wildFixture = require('./wild-fixture').load(process.argv.slice(2));
@@ -492,6 +493,7 @@ async function main() {
         for (const key of ['GROWTH','CHALLENGES','BOTS','ARENA','RAID','MOVING','DIMENSIONS']) process.env['PM_NODE_'+key] = '';
     }
     runtime.android = {pool:database.pool,port,udpHost,udpPort,
+        useDefaultGachaBanner:routeApp,
         wildHitRoll:defaultCapture ? ()=>0.5 : undefined,
         wildCaptureRoll:defaultCapture ? ()=>0 : undefined,
         parkTeams,install(app) {
