@@ -24,7 +24,8 @@ async function recent(db,player) {
     if (hunting)
         include('moving','moving.teleport_at<=UNIX_TIMESTAMP() OR moving_calendar.event_end<=UNIX_TIMESTAMP()');
     if (!joins.length) return [];
-    const huntField=hunting ? 'moving.battle_id AS hunt_id,' : '';
+    const huntField=hunting ? 'moving.battle_id AS hunt_id,'+
+        '(moving_calendar.active_start>UNIX_TIMESTAMP() OR moving_calendar.maintenance=1) AS interrupted,' : '';
     const [rows]=await db.execute('SELECT w.battle_id,w.turn_number,'+huntField+'CAST(COALESCE('+owners.join(',')+',NULL) AS UNSIGNED) AS owner,'+
         '('+expired.join(' OR ')+') AS expired FROM wild_encounters w '+joins.join(' ')+
         " WHERE w.player_id=? AND w.outcome='ACTIVE' AND w.updated_at>NOW()-INTERVAL 181 SECOND",[player]);
@@ -39,7 +40,17 @@ async function recent(db,player) {
 async function prepare(db,user,ordinary) {
     for (const row of await recent(db,user.player_id)) {
         if (row.owner===null) continue;
-        if (!row.expired || row.owner!==user.id) {
+        // A live stream ends combat on postponement or maintenance. A lost
+        // worker can only release that reversible hold inside a replacement
+        // transaction. Party edits still wait until the encounter is retired.
+        let retire=row.expired;
+        if (!retire && row.interrupted && row.owner===user.id) {
+            const [[stillClosed]]=await db.execute('SELECT e.event_id FROM moving_matches m '+
+                'JOIN moving_events e ON e.event_id=m.event_id WHERE m.battle_id=? AND m.user_id=? '+
+                'AND (e.active_start>UNIX_TIMESTAMP() OR e.maintenance=1) FOR UPDATE',[row.hunt_id,user.id]);
+            retire=!!stillClosed;
+        }
+        if (!retire || row.owner!==user.id) {
             if (ordinary) throw new Rejection(409,'FAILED');
             continue; // Mode-specific admission still checks corrected stops and active conflicts.
         }

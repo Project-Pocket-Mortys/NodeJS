@@ -1336,7 +1336,7 @@ test('expired raid permits a hunt purchase without changing the raid until admis
     assert.deepEqual(await sql('SELECT permits FROM asteroid_players'),[{permits:49}]);
 });
 
-for (const reason of ['teleport','calendar correction'])
+for (const reason of ['teleport','calendar correction','postponement','maintenance'])
 test('expired hunt releases the party for a raid at '+reason,async t=>{
     process.env.PM_NODE_MOVING='hunt-v1';
     t.after(()=>{delete process.env.PM_NODE_MOVING;});
@@ -1352,13 +1352,25 @@ test('expired hunt releases the party for a raid at '+reason,async t=>{
     await sql('UPDATE room_ids SET world_id=?',[String(paid.body.update_data.dimension)]);
     assert.equal((await a.call('moving-mortys/battle',request)).status,200);
     const old=a.battle().battle_id;
+    const interrupted=reason==='postponement' || reason==='maintenance';
+    if (interrupted) {
+        deterministic(t);
+        assert.equal((await a.ready()).status,200);
+        assert.equal((await a.move()).status,200);
+    }
     clearTimeout(env.battles.get(old).timeoutId);
     env.battles.delete(old);
     await sql("UPDATE room_ids SET world_id='1'");
     assert.equal((await a.start()).status,409);
     const saved=await sql('SELECT * FROM moving_passes');
+    const suspend=()=>reason==='postponement' ? sql('UPDATE moving_events SET active_start=?',[at+600]) :
+        sql('UPDATE moving_events SET maintenance=1');
+    const reopen=()=>sql('UPDATE moving_events SET maintenance=0,active_start=?',[at-30]);
     if (reason==='teleport') await sql('UPDATE moving_matches SET teleport_at=? WHERE battle_id=?',[at,old]);
-    else {
+    else if (interrupted) {
+        assert.ok(saved[0].remaining_hp>0 && saved[0].remaining_hp<a.battle().opponent.owned_morties[0].hp);
+        await suspend();
+    } else {
         await sql('UPDATE moving_events SET grace_start=?',[at]);
         assert.equal((await a.start()).status,409);
         await sql('UPDATE moving_events SET active_start=active_start-600');
@@ -1368,10 +1380,46 @@ test('expired hunt releases the party for a raid at '+reason,async t=>{
         assert.equal((await a.start()).status,409);
         await sql('UPDATE moving_matches SET stop_key=? WHERE battle_id=?',[stop_key,old]);
     }
+    if (interrupted) {
+        const acquire=env.pool.getConnection.bind(env.pool);
+        let reopened=false;
+        t.mock.method(env.pool,'getConnection',async ()=>{
+            const db=await acquire();
+            const execute=db.execute.bind(db);
+            t.mock.method(db,'execute',async (statement,...params)=>{
+                const result=await execute(statement,...params);
+                if (!reopened && statement.includes('moving.battle_id AS hunt_id')) {
+                    reopened=true;
+                    await reopen();
+                }
+                return result;
+            });
+            return db;
+        });
+        assert.equal((await a.start()).status,409);
+        assert.equal(reopened,true);
+        await suspend();
+        await sql("CREATE TRIGGER reject_entry BEFORE INSERT ON asteroid_matches FOR EACH ROW SIGNAL SQLSTATE '45000'");
+        try { assert.equal((await a.start()).status,500); }
+        finally { await sql('DROP TRIGGER reject_entry'); }
+        assert.deepEqual(await sql('SELECT outcome FROM wild_encounters WHERE battle_id=?',[old]),[{outcome:'ACTIVE'}]);
+        assert.deepEqual(await sql('SELECT permits FROM asteroid_players'),[]);
+        assert.deepEqual(await sql('SELECT * FROM moving_passes'),saved);
+    }
     assert.equal((await a.start()).status,200);
     assert.deepEqual(await sql('SELECT * FROM moving_passes'),saved);
     assert.deepEqual(await sql('SELECT outcome FROM wild_encounters WHERE battle_id=?',[old]),[{outcome:'ABANDONED'}]);
     assert.deepEqual(await sql('SELECT permits FROM asteroid_players'),[{permits:49}]);
+    if (interrupted) {
+        assert.equal((await a.move('RUN')).status,200);
+        await reopen();
+        await sql('UPDATE room_ids SET world_id=?',[String(paid.body.update_data.dimension)]);
+        assert.equal((await buy()).body.shard_id,paid.body.shard_id);
+        assert.equal((await a.call('moving-mortys/battle',request)).status,200);
+        assert.equal(a.battle().opponent.owned_morties[0].hp,saved[0].remaining_hp);
+        assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:3}]);
+        assert.equal((await a.move('RUN')).status,200);
+    }
 });
 
 for (const first of ['shop','raid']) test('Great Serum shop and raid share the last two spaces, '+first+' first',async t=>{

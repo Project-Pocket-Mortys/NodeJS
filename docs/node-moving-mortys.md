@@ -2,6 +2,25 @@
 
 Use migrations 001 through 011 on a disposable database with PM_NODE_GROWTH=campaign-v1 and PM_NODE_MOVING=hunt-v1. Both new and older trainers can enter. PM_NODE_CHALLENGES=rotate-v1 optionally counts pass payments. No event is installed by default.
 
+## Interrupted hunt when the battle worker is gone
+
+A live Moving Mortys stream ends combat when the hunt enters maintenance
+or its active start moves into the future. If the worker disappears first,
+the SQL encounter can still hold the party for up to 181 seconds. Under
+the Node recovery policy, a replacement battle transaction checks the
+trainer ID and locks the interrupted calendar row before retiring the old
+encounter. A reopened hunt at the original stop retains its guard. Ordinary
+party edits cannot release this hold. Grace alone still allows combat.
+
+Run `node --test --test-name-pattern="expired hunt releases" test/raid.test.js`.
+The two interruption cases deal damage, remove the in-memory battle and
+try Killer Asteroid. Reopening during the read rejects the raid. A forced
+raid insert failure rolls back retirement and leaves the paid pass intact.
+The next raid succeeds with 49 permits remaining. After retreat and reopening,
+the same shard resumes at the saved HP without a second fee. This is HTTP
+and MariaDB coverage with simulated worker loss. Android presentation of
+this interruption still needs a device check.
+
 ## Public calendar during a schedule change
 
 Android can POST /moving-mortys/events/list with just player_id. The public
