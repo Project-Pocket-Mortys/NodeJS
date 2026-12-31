@@ -390,6 +390,45 @@ for (const change of ['reassigned','removed','duplicated','rerouted']) {
     });
 }
 
+for (const grant of ['scanner','avatar']) test('Froopyland '+grant+' rolls back on a late room conflict and retries once',async t=>{
+    await world(7);
+    const blade='ItemSentientSwitchblade',scanner='ItemWristMountedMatterScanner';
+    assert.equal((await item(blade)).status,200);
+    if (grant==='avatar') assert.equal((await item(scanner)).status,200);
+    const claim=()=>grant==='scanner' ? item(scanner) : complete(7);
+    const snapshot=async ()=>({
+        progress:await sql('SELECT d.* FROM dimension_progress d JOIN users u ON u.id=d.user_id WHERE u.player_id=?',['p']),
+        items:await sql('SELECT item_id,quantity FROM owned_items ORDER BY item_id'),
+        avatars:await sql('SELECT player_avatar_id FROM owned_avatars')
+    });
+    const before=await snapshot();
+    const db=await env.pool.getConnection();
+    const execute=db.execute.bind(db);
+    let changed=false;
+    t.mock.method(db,'execute',async (statement,...args)=>{
+        const result=await execute(statement,...args);
+        // A second connection commits the ambiguity after the quest write.
+        if (!changed && statement.startsWith('UPDATE dimension_progress SET step=')) {
+            await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('ROOM','1','1')");
+            changed=true;
+        }
+        return result;
+    });
+    t.mock.method(env.pool,'getConnection',async ()=>db,{times:1});
+    const refused=await claim();
+    assert.equal(changed,true);
+    assert.deepEqual(refused,{status:409,body:{error:{code:'FAILED'}}});
+    assert.deepEqual(await snapshot(),before);
+    assert.equal(await check(7),false);
+    await sql("DELETE FROM room_ids WHERE world_id='1'");
+    const replies=await Promise.all([claim(),claim()]);
+    assert.ok(replies.every(r=>r.status===200));
+    assert.equal(await check(7),grant==='avatar');
+    if (grant==='avatar') assert.deepEqual(replies.flatMap(r=>r.body.rewards.map(a=>a.id)),['AvatarBethTheDestroyer']);
+    else assert.ok(replies.every(r=>r.body.item_id===scanner));
+    assert.deepEqual((await snapshot()).items,[blade,scanner].map(item_id=>({item_id,quantity:1})));
+});
+
 test('Froopyland checks completion independently of local part and location progress',async t=>{
     const {openStream,until}=require('./stream');
     const {randomUUID}=require('node:crypto');

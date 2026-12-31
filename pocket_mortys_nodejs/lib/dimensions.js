@@ -137,7 +137,10 @@ async function advance(db,user,id,item,battles,parkEnabled,onUncertainCommit) {
     }
     check(user.state==='WORLD' && user.level>=minimumLevel(String(id)) && !inBattle(battles,player));
     await checkEventParty(db,player);
-    check(await lockedWorld(db,user)===String(id));
+    // A row lock cannot stop another connection inserting a duplicate
+    // room ID. Check again after the inventory and checkpoint writes.
+    const checkRoom = async ()=>check(await lockedWorld(db,user)===String(id));
+    await checkRoom();
 
     // Restore only a consecutive prefix. A consumed checkpoint never grants another copy.
     let step = row.step;
@@ -157,18 +160,23 @@ async function advance(db,user,id,item,battles,parkEnabled,onUncertainCommit) {
     if (item) {
         const response = await acknowledgeItem(db,user,item,requestedEntry,onUncertainCommit,step);
         await db.execute('UPDATE dimension_progress SET step=? WHERE user_id=? AND dimension_id=?',[step,...key]);
+        await checkRoom();
         return response;
     }
     check(step===quest.items.length);
     if (id===6 && parkEnabled) check(await parkProgress(db,user)===3);
     const rewards = await avatars.award(db,player,quest.avatar);
-    if (!tracked) return {rewards};
+    if (!tracked) {
+        await checkRoom();
+        return {rewards};
+    }
     // A previously owned avatar or a concurrent retry cannot identify this transaction.
     const receipt = Object.hasOwn(row,'completion_receipt') ? randomUUID() : null;
     const [saved] = await db.execute('UPDATE dimension_progress SET step=?,completed_at=UTC_TIMESTAMP(6),avatar_id=?'+
         (receipt ? ',completion_receipt=?' : '')+' WHERE user_id=? AND dimension_id=? AND completed_at IS NULL',
         [step,quest.avatar,...(receipt ? [receipt] : []),...key]);
     check(saved.affectedRows===1);
+    await checkRoom();
     if (receipt) onUncertainCommit(async pool=>{
         const confirmed = await readReceipt(pool,'SELECT user_id,dimension_id,avatar_id FROM dimension_progress '+
             'WHERE completion_receipt=? AND completed_at IS NOT NULL',receipt);

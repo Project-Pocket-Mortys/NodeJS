@@ -60,6 +60,28 @@ test checks a case mismatch and a disconnect, then restores the exact
 room, waits for the private start frame and retreats without a win.
 These are replacement-server checks on disposable accounts.
 
+### Room conflict during a grant
+
+The baseline schema allows duplicate room IDs under its case-insensitive
+collation. Locking the account and the original room row still allows
+a concurrent insert. In the isolated Froopyland tests a second connection
+inserted ROOM in world 1 after the scanner or completion write for room
+in world 7. Both requests previously returned 200.
+
+Tracked item grants and first-visit rewards now recheck the saved room
+after their writes. A conflict visible to this final read returns HTTP
+409 `FAILED`. The grant transaction rolls back inventory, avatar ownership,
+progress and any completion receipt. The independent room edit remains.
+This check cannot prevent a later room edit. An already completed visit
+still acknowledges retries with an empty rewards array. The legacy item
+path without a checkpoint table remains unchanged.
+
+Run `node --test --test-name-pattern="late room conflict" test/baseline-dimensions.test.js test/dimensions.test.js`
+from pocket_mortys_nodejs. Repair the room and retry twice. Concurrent
+scanner requests both acknowledge one stored scanner. Concurrent completion
+requests return one Beth award in total. The unmigrated Anatomy Park
+case also rolls back its avatar and grants Dr. Xenon Bloom once on retry.
+
 ## Baseline rewards and migration
 
 The default server now authenticates dimension ownership and reward

@@ -55,6 +55,23 @@ for (const [id,avatar,items] of [
     assert.deepEqual(await done(id),{hasFTUERewardsBeenDispensed:false});
 });
 
+test('unmigrated Anatomy Park rolls back its avatar on a late room conflict',async t=>{
+    await sql("UPDATE room_ids SET world_id='6'");
+    const avatars=require('../lib/avatars');
+    const award=avatars.award;
+    t.mock.method(avatars,'award',async (...args)=>{
+        const rewards=await award(...args);
+        await sql("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('ROOM','1','1')");
+        return rewards;
+    },{times:1});
+    assert.equal((await grant(6,409)).error.code,'FAILED');
+    const [saved]=await sql("SELECT player_avatar_id FROM owned_avatars WHERE player_id='p'");
+    assert.deepEqual(JSON.parse(saved.player_avatar_id),['AvatarRickDefault']);
+    await sql("DELETE FROM room_ids WHERE world_id='1'");
+    assert.deepEqual((await grant(6)).rewards.map(r=>r.id),['AvatarDrXenonBloom']);
+    assert.deepEqual((await grant(6)).rewards,[]);
+});
+
 test('baseline account with migration 012 persists actual completion through login independently of avatar import',async t=>{
     await env.pool.query(readFileSync(require.resolve('../migrations/012-dimensions.sql'),'utf8'));
     t.after(()=>env.pool.query('DROP TABLE dimension_progress'));
