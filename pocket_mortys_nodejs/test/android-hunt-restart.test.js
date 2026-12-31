@@ -7,7 +7,7 @@ const env=require('./fixture').setupServer({growth:true,challenges:true,
     beforeLoad:pool=>pool.query("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('capture','1','1')")});
 
 test('Android hunt worker exits on new payment and reconnect restores one paid waypoint',{timeout:45000},async t=>{
-    const {post,request,launch,login}=client(t,env,true);
+    const {post,request,launch,login}=client(t,env,{hunt:true});
     const event_id=await require('../tools/android-capture-restart').scheduleHunt(env.pool);
     const first=await launch('pass');
     const {secret}=await request('user/register',{username:'PassTest',player_avatar_ids:['AvatarRickDefault']});

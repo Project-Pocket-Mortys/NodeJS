@@ -7,7 +7,7 @@ const env=require('./fixture').setupServer({growth:true,challenges:true,
     beforeLoad:pool=>pool.query("INSERT INTO room_ids(room_id,world_id,zone_id) VALUES ('hunt','1','1')")});
 
 test('hunt worker loss after damage and reward preserves enemy HP and one stored prize',{timeout:45000},async t=>{
-    const {post,request,launch,login}=client(t,env,true);
+    const {post,request,launch,login}=client(t,env,{hunt:true});
     const event_id=await require('../tools/android-capture-restart').scheduleHunt(env.pool);
     const first=await launch('damage');
     const {secret}=await request('user/register',{username:'CombatTest',player_avatar_ids:['AvatarRickDefault']});

@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
 const {openStream}=require('./stream');
-function client(t,env,hunt=false) {
+function client(t,env,{hunt=false,pit=false}={}) {
     const {start}=require('../tools/android-capture-restart');
     let origin,session_id;
     const children=[],streams=[];
@@ -19,7 +19,7 @@ function client(t,env,hunt=false) {
         return response.json();
     };
     const launch=async crash=>{
-        const child=await start(env.connection,{crash,hunt,port:0,udpPort:0});
+        const child=await start(env.connection,{crash,hunt,pit,port:0,udpPort:0});
         children.push(child);
         origin='http://127.0.0.1:'+child.port;
         return child;

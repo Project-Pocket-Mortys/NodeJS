@@ -581,3 +581,69 @@ change. Only the energy case was played through Unity.
 | Activity log | `d8d708dcc1bc52b79957c978f1a4377aa339a45f1d06e26e1b5c1a1287533cfd` |
 | Returned leaderboard | `93b950c933ce8697b594230d0d408f34c71b06fe7ac0b5b1a6c01c1ea0afbf64` |
 | SQL NULL after fix | `9c7c4d51e4046c52c1dba234f0b439c6e58041e2a823aedd90a2892624fd747c` |
+
+## Android worker loss after victory and payout
+
+From pocket_mortys_nodejs with the isolated diagnostic relay, run
+
+```powershell
+node --test test/android-pit-restart.test.js
+node tools/android-capture-restart.js $adb emulator-5620 --shop-preview --hunt-text-preview --pit
+```
+
+Omit the preview flags without the matching local bundles. The parent
+creates one active season and replaces the server process twice. Keep
+the parent running throughout. For an offline fixture import, preserve
+launcher rooms, use only expired prior Pit seasons and run
+tools/restore-owned-sequence.sql before login. The emulator run used
+a restored level-17 trainer, a level-8 Fork at 9/28 HP, nine Pure Serums
+and one Meeseeks Box supplied for the test. These are observations of the
+isolated server on Android 2.41.0 (602), 2026-12-31.
+
+1. Walk to (54,34) in Mortyland, face north and enter. Battle for one
+   energy. Use the box on Gunk. Worker one exits with code 78 after
+   COMMIT and before the winning turn reaches Unity. At 17:47:42.407 UTC
+   the launcher recorded the win. Unity showed ES_CLOSED.
+2. After Replacement ready, follow the [cold launch procedure](node-wild.md#delayed-disconnect-after-play).
+   The leaderboard showed 25 fame, first place and four energy. MariaDB
+   held one WIN with ENERGY payment, streak one, zero boxes and 325
+   trainer XP earned (14,582 to 14,907).
+3. With no active encounters, use the accelerated season described above.
+   Close in four seconds, kick out at ten and enable rewards at seventeen.
+   Collect returned HTTP 409 and showed the capacity warning. The final
+   rank was one, grants were null and no payout receipt existed.
+4. Exit the building, use one Pure Serum on Fork and return. Fork healed
+   to 28/28 and stock fell to eight. Collect again. Worker two exits with
+   code 79 after committing the arena receipt and before the HTTP reply.
+   The launcher recorded this at 17:50:53.139 UTC. Unity showed ES_CLOSED.
+5. Tap Play after Replacement ready. Replay arena/rewards/claim from the
+   host with the new session and same event. It returned 409 ALREADY_CLAIMED.
+   The pending list was empty. One receipt and six components remained.
+   Force-stop Unity and enter stop in the launcher.
+
+| MariaDB value | Blocked | After serum | After reconnect and retry |
+| --- | ---: | ---: | ---: |
+| Coins | 23,556 | 23,556 | 36,056 |
+| Coupons | 127 | 127 | 127 |
+| Full Recover | 8 | 8 | 10 |
+| Pure Serum | 9 | 8 | 10 |
+| Halzinger | 9 | 9 | 10 |
+| Pure Halzinger | 2 | 2 | 3 |
+| Level Up Mega Seed | 4 | 4 | 9 |
+
+Android inventory confirmed ten Pure Serums, ten Halzingers and nine
+Level Up Mega Seeds. The automated test uses a fresh starter (203 XP
+earned), three workers, real HTTP and SSE. It checks both dropped replies,
+stale move rejection, failed and successful claims, cooldown on the fresh
+stream and unchanged inventory, energy, XP and score after replay.
+
+Local PNG SHA-256 fingerprints
+
+- pit-worker-entry `1467bbf319e9f3e259d25ef39618f20db7718f626e77653c93435627fbf9163b`
+- pit-worker-win `e6e9dbd185409eca4bb8671ea581689e86574d0660677d0ce617ea3bf461a817`
+- pit-worker-score `96dcc5e34f03fd5ead1b0bf84a45bcf8eed3d3dbf3695f82294299662889087f`
+- pit-worker-full `1659e74112e0f8fcbbb1fea02a20f265d43d834308dd6b838d2a8356055339fc`
+- pit-worker-space `e8e611526cebc1702166e44da295f919ca7679c3c1b7d6e9ffee01c33edf4c48`
+- pit-worker-claim `dab0c48a93c05130aaa691299e4fe377c546c4794b0fd9c691f1b3775102833e`
+- pit-worker-reload `31a200a854be2957224a8e0b20addd19525aef8004c15c63801f28a7ba195c87`
+- pit-worker-seeds `e2b3a83f8bef70ceaefdae2534f52e70bbdd32ec3209bdca898bb3c0ba71c427`
