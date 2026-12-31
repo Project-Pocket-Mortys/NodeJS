@@ -116,6 +116,22 @@ permits. The server returned 200 for both battle starts and moves.
 | postponed-tracker | `ae4060f426b5838e3480286019c0f5a4592ff73f62915be8198190e705e091b9` |
 | postponed-resumed | `825e79a43ec23df6e4c0b01866862463fae70c36058043a420b921da57b110b5` |
 
+### Jerry purchase interrupted before the first paid poll
+
+While Jerry's menu is open, the purchase callback handles the first stop.
+The stream normally skips the duplicate waypoint sequence. If the hunt
+emits END before a poll sees that pass, reopening at the same stop used
+to skip the sequence again. In the isolated HTTP and SSE regression at
+468cfad the owner received no waypoint frames after reopening.
+
+The stream now drops the suppression for the ending event only. Reopening
+sends one private pre-teleport, teleport and post-teleport sequence. A
+calendar refresh at the same stop must send no second sequence. A purchase
+retry must retain the shard and the original single debit. Run
+`node --test --test-name-pattern="Jerry purchase interrupted|Jerry menu skips|reopened paid hunt" test/moving.test.js`.
+This reproduces the timing in the server fixture. Android visibility when
+the client already received all three frames remains a separate issue.
+
 ### Missing tracker after a paid event starts during play
 
 **Player workaround on Android 2.41.0 (602)** Open and close the world map

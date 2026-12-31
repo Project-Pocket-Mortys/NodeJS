@@ -366,6 +366,9 @@ function subscribe(pool,user,send,drain,claimRevision) {
             if ((changed || teleport || ended) && !await currentFrames(pool,user,event,update)) return;
             if (closed || revision!==claimRevision()) return;
             if (ended) {
+                // Stop suppressing the menu waypoint at END. A replacement
+                // event may already have sold its own pass on this stream.
+                if (menuStops.get(send)?.update.event_id===old.event_id) menuStops.delete(send);
                 emit('end',{...old,phase:'END'});
                 old = null;
             }

@@ -2278,6 +2278,30 @@ for (const mode of [moving.easy,moving.hard]) test('Jerry menu admits one pass w
     assert.equal((await list({session_id})).body.update_data.shard_id,paid.body.shard_id);
 });
 
+test('Jerry purchase interrupted before first poll restores the waypoint after END',{timeout:20000},async t=>{
+    // Keep the first paid poll from publishing until the calendar closes.
+    const subscribe=moving.subscribe;
+    let hold=true;
+    t.mock.method(moving,'subscribe',(pool,user,send,drain,revision)=>
+        subscribe(pool,user,send,(event,update)=>hold && update ? false : drain(event,update),revision));
+    const live=await stream(t,session_id);
+    await live.wait('moving-mortys:active');
+    assert.equal((await post('session/state',{session_id,state:'OCCUPIED'})).status,200);
+    const paid=(await buy()).body;
+    assert.ok(paid.update_data);
+    await sql('UPDATE moving_events SET active_start=?',[now+600]);
+    await live.wait('moving-mortys:end');
+    hold=false;
+    await sql('UPDATE moving_events SET active_start=?',[now-30]);
+    await live.wait('moving-mortys:active',2);
+    await sql('UPDATE moving_events SET grace_start=grace_start+1');
+    await live.wait('moving-mortys:active',3);
+    assert.deepEqual(live.messages.filter(([name])=>name.includes('teleport')),
+        ['pre-teleport','teleport','post-teleport'].map(kind=>['moving-mortys:'+kind,paid.update_data]));
+    assert.equal((await buy()).body.shard_id,paid.shard_id);
+    assert.deepEqual(await sql('SELECT coins,coupons FROM users'),[{coins:0,coupons:5}]);
+});
+
 test('Jerry menu skips the first cross-world stop and the next real jump still reaches the stream',{timeout:15000},async t=>{
     const runtime=require('../lib/runtime');
     runtime.pickHuntShard=require('../tools/android-events').swapStopShard;
