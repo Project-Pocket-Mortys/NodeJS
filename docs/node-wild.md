@@ -392,6 +392,32 @@ second disconnect separately. Early profile reload alone missed this
 failure. Compare with a force-stop and fresh launch after ES_CLOSED on
 another disposable save. Never retry the chip to restore the session.
 
+On a second --before-commit run with the same starting save, the host
+selected a normal level-8 Spoon (26 HP) and again fixed the first roll
+to zero. Ready completed at 17:20:34.671 UTC, worker exit at 17:20:50.062.
+At ES_CLOSED, force-stop the app, enter rearm in the launcher, then
+launch again through the attached relay. Leave the parent running.
+Do not clear application data.
+
+```powershell
+& $adb -P 5038 -s emulator-5620 shell am force-stop com.turner.pocketmorties
+# Enter rearm at the fixture prompt before the following command.
+node tools/unity-preflight.js $adb emulator-5620 --launch
+```
+
+The Unity PID changed. Multiplayer logged in at 17:21:48.223. No second
+disconnect appeared through the 17:25:20.159 successful ping, almost
+212 seconds after login and 285 seconds after ready. Items showed three
+chips and 127 credits. MariaDB retained 20 Mortys and ten CAUGHT receipts.
+Spoon was still ACTIVE at turn zero without an owned row. Restarting the
+app helped in this run. It does not resume battle or retire a receipt.
+
+Local PNG SHA-256 fingerprints
+
+- cold-spoon-closed `ad7c6e2c4383cbba19ea9d73e3199983a86fb04f209ea2e3e45f3d752bd1384c`
+- cold-spoon-world `750e0ae3965bba7f64a2497aa43a2f516145927ec30a02dc27e7183880baf34a`
+- cold-spoon-chip `d502e0995da4fcfc931f84a75099b27051048ffdcb5223f4991cede28cd39029`
+
 The leading explanation is an Android watchdog surviving Play. Compare
 the [ready callback](https://github.com/Project-Pocket-Mortys/PHP/blob/83ef8cd36b19c5922e18f9be14726a4ee8f0a68b/docs/protocol/bot-start-native.md)
 and [timeout disassembly](https://github.com/Project-Pocket-Mortys/PHP/blob/1b6f022470aec8c0c2dca3b55886b0e6a1aed41c/docs/protocol/battle-timeout-contract.md).
@@ -405,7 +431,7 @@ All addresses below are RVAs.
 * UpdateTimeOut passes reason 11 (BATTLE_TIMED_OUT) to Disconnect at
   0x178728c?0x1787298. This timer is separate from the move countdown.
 
-Both runs showed those messages in that order. Neither directly observed
+Both Play runs showed those messages in that order. Neither directly observed
 the timer value or object lifetime across login. Keep the diagnosis
 provisional. Do not synthesize a turn result or change server deadlines
 based on this trace.
