@@ -701,7 +701,8 @@ scanner or invent a server counter for location choices.
 Reproduce from the Node repository root with the prepared PHP checkout
 and default WSL. REA 6.8.0 inspects the artifact. The Ghidra wrapper checks
 the 2.41.0 ARM64 SHA-256 and exports the selected methods. The script checks
-ten RVA mappings and nonempty output. Review the control flow in the PHP
+sixteen RVA mappings, the five save keys, seven default entries and
+the local file read and write references. Review the control flow in the PHP
 checkout's ignored .research/node-froopy.json against dumper/dump.cs.
 
 ```powershell
@@ -718,6 +719,33 @@ node --test --test-name-pattern="Froopyland checks" test/dimensions.test.js
 | 0x163acdc, 0x163ae00 | PlayPOIInteraction and DecisionCallback route the player's choice to the dialogue coroutine. |
 | 0x163b4a4 | The dialogue key includes STAB (0) or SCAN (1) and the point type. After dialogue both paths set the same point type to true in areFroopylandPOIsInteractedWith at 0xf0 and call SaveDataController.Save with 0x80. |
 | 0x15e4a50, 0x15e4c84, 0x163ce4c | The client checks completion and counts interacted points. Part 3 initializes the progress display from saved state. |
+
+### Local quest data in Android 2.41.0
+
+The same ARM64 trace links the dialogue callback to local persistence.
+The offsets below refer to MultiplayerSaveData except where noted.
+
+| ARM64 RVA | Evidence |
+| --- | --- |
+| 0x149951c | ResetFroopylandFTUE clears the four bytes at 0xe9 through 0xec and replaces the dictionary at 0xf0 with the default table. |
+| 0x1768014 | GetDefaultPOICompletedLUT adds seven false entries keyed 0 through 6. The IL2CPP enum order is BUSH, BONEPILE, RAINBOWTREE, DARKRAINBOWTREE, RAINBOWDAISY, RAINBOWTULIPS, DARKBUSH. |
+| 0x14995b0 | SerializeValues writes HasPlayerCompletedFroopylandFTUEPart1 through Part4 from 0xe9 through 0xec and completedFroopylandFTUEPOIs from 0xf0. |
+| 0x149b2a4 | DeserializeValues dispatches on those same five keys. A present dictionary value passes a type check before assignment. A null value can also be stored at 0xf0. |
+| 0x1497548 | SaveDataController.Save checks bit 7 (MULTIPLAYER = 128 in dump.cs), writes its multiplayer object at controller offset 0x68 to multiplayer.dat and also calls SaveActiveSaveContainerLocalAndCloud. |
+| 0x14ab8ac | SaveDataController.Load deserializes multiplayer.dat and assigns a non-null, type-compatible object at controller offset 0x68. |
+
+The script checks Ghidra output for this pinned build. It ignores literal
+initialization when checking field references. A changed decompiler can
+require manual review. These checks establish a local storage path.
+They cannot confirm a successful disk write, the save chosen after a
+conflict, cloud synchronization or whether later setup resets the flags.
+
+For device acceptance, use a separate disposable trainer and Android
+profile. After both grants, choose STAB at one point and SCAN at another.
+Record 2/7, force-stop after dialogue, relaunch and revisit both points.
+Check whether the count resumes at 2/7 without a second item grant.
+Before the castle callback expect step 2 and no completion reward.
+Retain the completed profile for comparison.
 
 The regression opens new login streams before and after the final callback.
 It checks the retired session, another account, the unchanged item inventory
