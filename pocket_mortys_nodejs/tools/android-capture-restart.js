@@ -1,6 +1,6 @@
 'use strict';
 // This launcher owns the disposable database and emulator relay. Only the
-// loopback game worker is lost when the first successful chip commits.
+// loopback game worker is lost at the first successful chip commit boundary.
 const assert=require('node:assert/strict');
 const {fork}=require('node:child_process');
 const {once}=require('node:events');
@@ -21,7 +21,7 @@ async function worker({connection,port,udpPort,crash,preview,huntText}) {
         if (!content) return;
         console.log(content.versionReport);
         app.use((req,res,next)=>{
-            res.once('finish',()=>console.log('[app]',req.method,req.route?.path??'asset',res.statusCode));
+            res.once('finish',()=>console.log('[app]',new Date().toISOString(),req.method,req.route?.path??'asset',res.statusCode));
             next();
         });
         content.install(app);
@@ -34,6 +34,7 @@ async function worker({connection,port,udpPort,crash,preview,huntText}) {
             if (actions?.BattleCatchPvWM!==1) return commit(db,user,actions,...rest);
             const original=db.commit;
             db.commit=async ()=>{
+                if (crash==='before') process.exit(71);
                 await original.call(db);
                 process.exit(72);
             };
@@ -70,10 +71,11 @@ async function start(connection,options) {
 async function main(){
     const [adb,serial,...flags]=process.argv.slice(2);
     assert.match(serial,/^emulator-[0-9]+$/);
-    assert.ok(flags.every(f=>['--shop-preview','--hunt-text-preview'].includes(f)));
+    assert.ok(flags.every(f=>['--shop-preview','--hunt-text-preview','--before-commit'].includes(f)));
     require('./unity-preflight').preflight(adb,serial,'--free',undefined,'0');
     const {bridge,fixturePorts}=require('./emulator-movement');
     const {port,udpPort}=fixturePorts(false);
+    const crash=flags.includes('--before-commit')?'before':'after';
     const options={port,udpPort,preview:flags.includes('--shop-preview'),huntText:flags.includes('--hunt-text-preview')};
     const db=await require('./isolated-db').createDatabase(true,{raidSeasons:true});
     let relay,current,commands;
@@ -83,7 +85,7 @@ async function main(){
         for(let world=1;world<=7;world++) await db.pool.execute(
             'INSERT INTO room_ids(room_id,room_udp_host,room_udp_port,world_id,zone_id) VALUES (?,?,?,?,?)',
             [randomUUID(),'127.0.0.1',String(udpPort),String(world),'1']);
-        current=await start(db.connection,{...options,crash:true});
+        current=await start(db.connection,{...options,crash});
         relay=await bridge(adb,serial,false);
         relay.child.once('exit',()=>stop.resolve('relay'));
         await relay.routeApp(port);
@@ -97,9 +99,10 @@ async function main(){
         for(let attempt=0;attempt<2;attempt++){
             const result=await Promise.race([current.exit,stop.promise]);
             if(result==='stop') break;
-            assert.ok(attempt===0 && result===72,'Unexpected launcher exit '+result);
+            assert.ok(attempt===0 && result===(crash==='before'?71:72),'Unexpected launcher exit '+result);
             current=null;
-            console.log('Capture committed. Restarting the game worker.');
+            console.log(new Date().toISOString(),result===71?'Exited before commit.':'Capture committed.',
+                'Restarting the game worker.');
             current=await start(db.connection,{...options,crash:false});
             console.log('Replacement ready. Use Play to reconnect or cold-launch Unity.');
         }

@@ -336,11 +336,53 @@ linked to row 38 with 512 XP. Unity matched MariaDB for level-8 Scruffy,
 26/26 HP, 11 attack, 13 defence, 13 speed, Slam 12/12, Fixer-Upper 18/18
 and Flail 10/10. These are replacement-server observations.
 
-The automated test uses two separate workers with real HTTP and SSE.
+Each automated case uses two separate workers with real HTTP and SSE.
 It checks the dropped reply and stream, absence of a turn result, a fresh
 login without battle replay, HTTP 404 on explicit move retry and 401 on
-the stale session. Its one chip becomes zero and the collection grows
-from one to two. It does not simulate Unity timers.
+the stale session. After commit the chip count drops from one to zero and the collection
+grows from one to two. Before commit the starter and chip remain. Both
+cases compare actual owned IDs against the fresh profile. It does not simulate Unity timers.
+
+#### Android rollback before commit
+
+Append `--before-commit` to the launcher command above on a fresh fixture.
+The worker now exits with code 71 when the first successful chip would
+commit. Closing the SQL connection rolls back the transaction. Wait for
+Replacement ready and tap Play once. Keep Unity in the foreground without
+starting another encounter while observing the watchdog. Use the UTC
+timestamps on the launcher route logs. Request bodies and session URLs
+are unnecessary.
+
+Android 2.41.0 (602) used a restored copy of the 20-Morty trainer above.
+The host requested a new normal Scruffy (level 8, 25 HP) and pinned its
+first roll to zero. The Android player selected the chip with Fork at
+13/28 HP. The launcher recorded ready HTTP 200 at 17:14:34.023 UTC on
+2026-12-31 and worker exit at 17:14:51.973. Unity showed ES_CLOSED.
+Play logged in at 17:15:14.319. Items still showed three chips and 127
+credits. MariaDB retained 20 Mortys, ten CAUGHT receipts and the prior
+Scruffy in row 38. The interrupted encounter remained ACTIVE on turn zero
+with no captured row. No refund or replay was necessary.
+
+With no further battles, ping-dynamic still returned 200 at 17:17:14.994.
+The next session/state completed at 17:17:34.846, 180.823 seconds after
+ready. Unity logged a thread abort around that second and displayed
+BATTLE_TIMED_OUT on returning to login. This is a timing correlation,
+not an exact measurement of the disconnect instruction.
+
+Play succeeded again at 17:17:52.114. The interrupted receipt was still
+ACTIVE. The host requested a fresh normal Rabbit at 17:18:05.327, past
+the 181-second cutoff. This changed Scruffy to ABANDONED on turn zero,
+raising the abandoned count from 15 to 16. Unity displayed level-8 Rabbit
+and accepted Run. The new receipt ended RUN on turn one. The trainer
+returned to WORLD with no ACTIVE encounters, 20 Mortys and three chips.
+
+Local PNG SHA-256 fingerprints
+
+- rollback-chip-before `394338acdddd171fb41f72253af96d285e1bc4f7a091fcdc5440fd79c050f7bc`
+- rollback-closed `f7cb24fc29a36e080f4225b30934ff2946b784f298996ce9b6eb8ef90e0353fb`
+- rollback-chip-after `7fb1fc4e932e1592fc04f876c6dcaca03a7a61c7add1ea6a730107c8ce4fefab`
+- rollback-timeout `c59ae6146a6192b641cefb46d561c425da9bd57a8691120dd761c64f33fbec64`
+- rollback-run `9407d01d1fdaa1e6c8b3bfbd5ef0087f4e1dc709819f436997b6e4cc0cd9b797`
 
 #### Delayed disconnect after Play
 
@@ -363,7 +405,7 @@ All addresses below are RVAs.
 * UpdateTimeOut passes reason 11 (BATTLE_TIMED_OUT) to Disconnect at
   0x178728c?0x1787298. This timer is separate from the move countdown.
 
-The run showed both messages in that order. It did not directly observe
+Both runs showed those messages in that order. Neither directly observed
 the timer value or object lifetime across login. Keep the diagnosis
 provisional. Do not synthesize a turn result or change server deadlines
 based on this trace.
