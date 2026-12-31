@@ -330,7 +330,7 @@ node tools/android-capture-restart.js $adb emulator-5620 --shop-preview --hunt-t
 Unity showed ES_CLOSED and returned to login. Play restored the world
 without an app restart. No automatic move retry was observed. A later
 BATTLE_TIMED_OUT appeared after reconnect. Play restored access again.
-Its cause remains open. The profile retained Fork in Deck B at 13/28 HP,
+The profile retained Fork in Deck B at 13/28 HP,
 20/750 storage and three chips. The single new CAUGHT record on turn one
 linked to row 38 with 512 XP. Unity matched MariaDB for level-8 Scruffy,
 26/26 HP, 11 attack, 13 defence, 13 speed, Slam 12/12, Fixer-Upper 18/18
@@ -341,6 +341,32 @@ It checks the dropped reply and stream, absence of a turn result, a fresh
 login without battle replay, HTTP 404 on explicit move retry and 401 on
 the stale session. Its one chip becomes zero and the collection grows
 from one to two. It does not simulate Unity timers.
+
+#### Delayed disconnect after Play
+
+Check the session again after at least 200 seconds in the foreground with
+no new battles. Record the ready response, stream closure, Play and any
+second disconnect separately. Early profile reload alone missed this
+failure. Compare with a force-stop and fresh launch after ES_CLOSED on
+another disposable save. Never retry the chip to restore the session.
+
+The leading explanation is an Android watchdog surviving Play. Compare
+the [ready callback](https://github.com/Project-Pocket-Mortys/PHP/blob/83ef8cd36b19c5922e18f9be14726a4ee8f0a68b/docs/protocol/bot-start-native.md)
+and [timeout disassembly](https://github.com/Project-Pocket-Mortys/PHP/blob/1b6f022470aec8c0c2dca3b55886b0e6a1aed41c/docs/protocol/battle-timeout-contract.md).
+Rechecked the ARM64 library identified there using Capstone 5.0.7.
+All addresses below are RVAs.
+
+* Ready success (NONE, 4) writes 180.0 to +0xa8 at 0x1789890?0x1789894.
+* BattleTurnResultHandler clears +0xa8 at 0x1788f40. The injected exit
+  prevents delivery. Leave clears +0x70, +0x80 and battle references at
+  0x17871a8?0x17871b4 without a corresponding store to +0xa8.
+* UpdateTimeOut passes reason 11 (BATTLE_TIMED_OUT) to Disconnect at
+  0x178728c?0x1787298. This timer is separate from the move countdown.
+
+The run showed both messages in that order. It did not directly observe
+the timer value or object lifetime across login. Keep the diagnosis
+provisional. Do not synthesize a turn result or change server deadlines
+based on this trace.
 
 Local PNG SHA-256 fingerprints
 
