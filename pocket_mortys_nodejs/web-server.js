@@ -7,9 +7,9 @@ import mysql from 'mysql2/promise';
 
 // Server-side createMultiplayer function defined directly in web-server.js
 export function createMultiplayer({ verify, rules, SPAWN, profileOf }) {
-    const players = new Map()   
-    const streams = new Map()   
-    const leaving = new Map()   
+    const players = new Map()
+    const streams = new Map()
+    const leaving = new Map()
     const sse = (res, event, data) => { try { res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`) } catch {} }
     const broadcast = (event, data, except) => { for (const [id, set] of streams) if (id !== except) for (const res of set) sse(res, event, data) }
     const partyOf = (pr) => pr.roster.slice(0, 5).map((m) => ({ mortyId: m.mortyId, assetId: rules.M.get(m.mortyId)?.assetId }))
@@ -36,7 +36,7 @@ export function createMultiplayer({ verify, rules, SPAWN, profileOf }) {
         if (!s) { res.writeHead(401); res.end(); return true }
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' })
         res.write('retry: 2000\n\n')
-        if (!players.has(s.id) && profileOf(s.id)) onStart(s, profileOf(s.id))  
+        if (!players.has(s.id) && profileOf(s.id)) onStart(s, profileOf(s.id))
         let set = streams.get(s.id); if (!set) streams.set(s.id, (set = new Set()))
         set.add(res); clearTimeout(leaving.get(s.id))
         sse(res, 'hello', { self: s.id, players: [...players.values()].filter((x) => x.id !== s.id).map(pub) })
@@ -254,6 +254,7 @@ export function createBattleRules(content) {
 
 
 const root = '/var/sub-domain/dashboard';
+const game_root = '/var/sub-domain/game';
 try {
     for (const l of fs.readFileSync(path.join(root, '.env'), 'utf8').split(/\r?\n/)) {
         const m = l.match(/^\s*([A-Z_]+)\s*=\s*(.*?)\s*$/)
@@ -263,6 +264,7 @@ try {
 const E = process.env
 const rawUrl = E.PUBLIC_URL || 'https://dashboard.bps-pmnet.com';
 const formattedUrl = rawUrl.startsWith('http') ? rawUrl : `https://${rawUrl}`;
+const GAME_URL = E.GAME_URL || 'https://game.bps-pmnet.com/';
 
 const cfg = {
     port: Number(E.PORT || 3001),
@@ -277,6 +279,13 @@ if (!cfg.id || !cfg.secret || cfg.key.length < 32) {
     process.exit(1)
 }
 const secure = cfg.url.startsWith('https')
+const cookieDomain = E.COOKIE_DOMAIN !== undefined
+    ? E.COOKIE_DOMAIN
+    : (secure ? '.bps-pmnet.com' : '')
+const allowedOrigins = new Set([
+    cfg.url,
+    new URL(GAME_URL).origin,
+])
 const redirectUri = `${cfg.url}/auth/discord/callback`
 const D = 'https://discord.com/api'
 
@@ -299,23 +308,23 @@ const cookies = (req) =>
         (req.headers.cookie || '').split(';').map((c) => c.trim().split(/=(.*)/s).slice(0, 2)).filter((p) => p[0]),
     )
 const setCookie = (n, v, age) =>
-    `${n}=${v}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure ? '; Secure' : ''}`
+    `${n}=${v}; Path=/${cookieDomain ? `; Domain=${cookieDomain}` : ''}; HttpOnly; SameSite=Lax; Max-Age=${age}${secure ? '; Secure' : ''}`
 
 // player records keyed by Discord id (swap for a real database later)
-const dbFile = path.join(root, 'data', 'players.json')
+const dbFile = path.join(game_root, 'data', 'players.json')
 fs.mkdirSync(path.dirname(dbFile), { recursive: true })
 const db = fs.existsSync(dbFile) ? JSON.parse(fs.readFileSync(dbFile, 'utf8')) : {}
 const saveDb = () => persist()
 
 
 // ---- game state: dimension 1 world, default Morty, spawn ----
-const world = JSON.parse(fs.readFileSync(path.join(root, 'data', 'world-1.json'), 'utf8'))
+const world = JSON.parse(fs.readFileSync(path.join(game_root, 'data', 'world-1.json'), 'utf8'))
 const walk = new Set(world.tiles.map((t) => `${t[0]},${t[1]}`))
 const SPAWN = { x: 30, y: 35, dir: 'down' }
-const content = JSON.parse(fs.readFileSync(path.join(root, 'data', 'content.json'), 'utf8'))
+const content = JSON.parse(fs.readFileSync(path.join(game_root, 'data', 'content.json'), 'utf8'))
 
 const rules = createBattleRules(content)
-const dataFile = (n) => JSON.parse(fs.readFileSync(path.join(root, 'data', n), 'utf8'))
+const dataFile = (n) => JSON.parse(fs.readFileSync(path.join(game_root, 'data', n), 'utf8'))
 const wildPool = dataFile('wild-pool.json').filter((e) => rules.M.has(e.mortyId))
 const wildPoints = dataFile('wild-spawn-points.json').filter(([x, y]) => walk.has(`${x},${y}`))   // original Mortyland spawn tiles
 const WILD_COUNT = 6
@@ -348,7 +357,7 @@ function ensureProfile(pr) {
 const summary = (pr) => ({ trainer: rules.trainerBounds(pr.trainerXp), party: rules.partyView(pr.roster), inventory: pr.inventory })
 
 // only these are ever served to the browser: never server.js, .env, package files or data/players.json
-const PUBLIC_FILES = new Set(['logged_in.html', 'dashboard.html', 'game.html', 'mp-client.js'])
+const PUBLIC_FILES = new Set(['logged_in.html', 'dashboard.html', 'mp-client.js'])
 const PUBLIC_DATA = new Set(['content.json', 'world-1.json', 'interactables.json', 'music.json', 'wild-pool.json', 'wild-spawn-points.json'])
 const mp = createMultiplayer({ verify, rules, SPAWN, profileOf: (id) => db[id]?.profile })   // other players, shown live
 
@@ -390,28 +399,33 @@ const pool = mysql.createPool({
 });
 
 http.createServer(async (req, res) => {
+    const origin = req.headers.origin
+    if (origin && allowedOrigins.has(origin)) {
+        res.setHeader('Access-Control-Allow-Origin', origin)
+        res.setHeader('Access-Control-Allow-Credentials', 'true')
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+        res.setHeader('Vary', 'Origin')
+    }
+    if (req.method === 'OPTIONS') {
+        res.writeHead(204)
+        return res.end()
+    }
+
     const u = new URL(req.url, cfg.url)
     const p = u.pathname
     const ck = cookies(req)
     try {
-		if (p === '/game' || p === '/game/') {
+        if (p === '/game' || p === '/game/' || p === '/game.html') {
             const s = verify(ck.pm_session)
             if (!s) return redirect(res, '/')
-
-            const filePath = path.join(root, 'game.html')
-            if (!fs.existsSync(filePath)) {
-                res.writeHead(404, { 'Content-Type': 'text/html' })
-                return res.end('<h1>404 Not Found</h1>')
-            }
-
-            res.writeHead(200, { 'Content-Type': 'text/html' })
-            return fs.createReadStream(filePath).pipe(res)
+            return redirect(res, GAME_URL)
         }
         if (p === '/api/generate') {
             if (req.method !== 'POST') {
                 return json(res, 405, { success: false, error: 'METHOD_NOT_ALLOWED' });
             }
-            
+
             const s = verify(ck.pm_session);
             if (!s) {
                 return json(res, 401, { success: false, error: 'UNAUTHORIZED' });
@@ -434,7 +448,7 @@ http.createServer(async (req, res) => {
                 }
 
                 const code = makeRecoveryCode();
-                
+
                 // Hash the code using bcrypt (fully compatible with PHP's password_hash)
                 const hash = await bcrypt.hash(code, 10);
 
@@ -465,7 +479,7 @@ http.createServer(async (req, res) => {
                     "SELECT discord_username, recovery_code_hash FROM registered_users WHERE discord_id = ?",
                     [String(s.id)] // Use String if discord_id is a VARCHAR, or Number if it's a bigint
                 );
-				
+
                 const regUser = regRows[0] || {};
                 const got_hash = regUser.recovery_code_hash || null;
                 const discord_username = regUser.discord_username || s.name;
@@ -587,7 +601,7 @@ http.createServer(async (req, res) => {
             if (!s) return redirect(res, '/') // Redirect to login if unauthenticated
 
             const filePath = path.join(root, 'dashboard.html')
-            
+
             if (!fs.existsSync(filePath)) {
                 res.writeHead(404, { 'Content-Type': 'text/html' })
                 return res.end('<h1>404 Dashboard Template Not Found</h1>')
@@ -627,17 +641,17 @@ http.createServer(async (req, res) => {
             db[me.id] = { ...db[me.id], createdAt: db[me.id]?.createdAt ?? now, lastLogin: now }
             saveDb()
             const user = { id: me.id, name: me.global_name || me.username, avatar: me.avatar, discord_email: me.email || null }
-			
-			await pool.execute(
-                `INSERT INTO registered_users (discord_id, discord_email, discord_username, discord_avatar, discord_linked_at, created_at) 
-                VALUES (?, ?, ?, ?, NOW(), NOW()) 
-                ON DUPLICATE KEY UPDATE 
-                discord_username = VALUES(discord_username), 
+
+            await pool.execute(
+                `INSERT INTO registered_users (discord_id, discord_email, discord_username, discord_avatar, discord_linked_at, created_at)
+                VALUES (?, ?, ?, ?, NOW(), NOW())
+                ON DUPLICATE KEY UPDATE
+                discord_username = VALUES(discord_username),
                 discord_email = VALUES(discord_email),
                 discord_avatar = VALUES(discord_avatar)`,
                 [
-                    String(me.id), 
-                    me.email || null, 
+                    String(me.id),
+                    me.email || null,
                     String(me.global_name),
                     me.avatar || null
                 ]
@@ -668,7 +682,7 @@ http.createServer(async (req, res) => {
             }
             return json(res, 200, { user: { id: s.id, name: s.name, avatar: s.avatar }, profile: rec.profile })
         }
-		if (p === '/api/mp/stream' && req.method === 'GET') return mp.handle(req, res, ck)
+        if (p === '/api/mp/stream' && req.method === 'GET') return mp.handle(req, res, ck)
         if (p === '/api/game/start' && req.method === 'POST') {
             const s = verify(ck.pm_session)
             if (!s) return json(res, 401, { error: 'login' })
@@ -678,11 +692,11 @@ http.createServer(async (req, res) => {
             pr.pos = { ...SPAWN }   // always spawn at the portal
             pr.dimension ??= '1'
             dirty = true
-			
-			ensureProfile(pr)
-			
-			mp.onStart(s, pr)
-			
+
+            ensureProfile(pr)
+
+            mp.onStart(s, pr)
+
             return json(res, 200, { profile: pr, ...summary(pr) })
         }
         if (p.startsWith('/api/battle') || p === '/api/game/spawns') {
@@ -716,15 +730,15 @@ http.createServer(async (req, res) => {
                     out.spawns = sess.spawns.map(spawnView)
                 }
                 dirty = true
-				
-				mp.onParty(s.id, pr)
-				
+
+                mp.onParty(s.id, pr)
+
                 return json(res, 200, { ...out, ...summary(pr) })
             }
         }
         if (p === '/api/game/shop' && req.method === 'GET') {
             if (!verify(ck.pm_session)) return json(res, 401, { error: 'login' })
-            const override = path.join(root, 'data', 'shop.json')   // drop a shop.json here to control the store
+            const override = path.join(game_root, 'data', 'shop.json')   // drop a shop.json here to control the store
             if (fs.existsSync(override)) return json(res, 200, JSON.parse(fs.readFileSync(override, 'utf8')))
             return json(res, 200, {
                 currency: 'Schmeckles',
@@ -738,9 +752,9 @@ http.createServer(async (req, res) => {
             const pr = s && db[s.id]?.profile
             if (!pr) return json(res, 401, { error: 'login' })
             pr.lastHealedAt = Date.now()
-		
-		    rules.heal(pr.roster)
-		
+
+            rules.heal(pr.roster)
+
             dirty = true
             return json(res, 200, { ok: true, healed: pr.roster.length })
         }
@@ -752,9 +766,9 @@ http.createServer(async (req, res) => {
             const at = Number.isInteger(b.x) && Number.isInteger(b.y) && walk.has(`${b.x},${b.y}`)
             pr.pos = at ? { x: b.x, y: b.y, dir: 'up' } : { ...SPAWN }
             dirty = true
-			
-			mp.onMove(s.id, pr.pos)
-			
+
+            mp.onMove(s.id, pr.pos)
+
             return json(res, 200, { pos: pr.pos })
         }
         if (p === '/api/game/position' && req.method === 'POST') {
@@ -762,16 +776,16 @@ http.createServer(async (req, res) => {
             const pr = s && db[s.id]?.profile
             if (!pr) return json(res, 401, { error: 'login' })
             const b = await readBody(req)
-		
-		    pr.pos ??= { ...SPAWN }   // after a server restart the in-memory position is gone: resync from the portal
-		
+
+            pr.pos ??= { ...SPAWN }   // after a server restart the in-memory position is gone: resync from the portal
+
             const ok = Number.isInteger(b.x) && Number.isInteger(b.y) && walk.has(`${b.x},${b.y}`) &&
                 Math.abs(b.x - pr.pos.x) + Math.abs(b.y - pr.pos.y) <= 1
             if (ok) {
                 pr.pos = { x: b.x, y: b.y, dir: ['up', 'down', 'left', 'right'].includes(b.dir) ? b.dir : pr.pos.dir }
                 dirty = true
             }
-			if (ok) mp.onMove(s.id, pr.pos)
+            if (ok) mp.onMove(s.id, pr.pos)
             return json(res, 200, { pos: pr.pos, accepted: ok })
         }
         if (p === '/api/health') return json(res, 200, { ok: true })
